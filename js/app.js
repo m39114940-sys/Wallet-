@@ -1,6 +1,7 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
 import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
+import { buildTransferSummary } from "./txsummary.js";
 
 const LEDGER_KEY = "snn.demo.ledger.v2";
 const KEYSTORE_KEY = "snn.demo.keystore.v2";
@@ -206,7 +207,15 @@ async function reviewSend(form) {
 
   pendingSend = { to, amount: amountText };
   setMessage(form);
-  $("#send-confirm-text").textContent = `إرسال ${formatAmount(units)} SNN إلى ${shortAddress(to)}؟ لا يمكن التراجع عن التحويل بعد تأكيده.`;
+  // Full recipient, exact amount, balance after the transfer, and the known limits of the signature.
+  const summary = buildTransferSummary({
+    from: session.address,
+    to,
+    units,
+    balance: ledger.balanceOf(session.address),
+    networkName: "Testnet (تجريبية)",
+  });
+  $("#send-confirm-text").textContent = `${summary.text}\n\nلا يمكن التراجع عن التحويل بعد تأكيده.`;
   $("#send-confirm").hidden = false;
   $("#send-submit").hidden = true;
 }

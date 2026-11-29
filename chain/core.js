@@ -18,6 +18,7 @@ import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINAT
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
 import { isValidAddress } from "../js/ledger.js";
+import { checkBlockLimits, BlockLimitError } from "./blocklimits.js";
 
 export const GENESIS_PREV_HASH = "0".repeat(64);
 export const SLASH_PERCENT = 5n; // double signing burns 5% of the stake and jails the validator
@@ -742,6 +743,14 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
   }
   if (block.evidenceRoot !== evidenceRootOf(block.evidence)) {
     throw new ChainError("BAD_EVIDENCE_ROOT", "جذر الأدلة لا يطابق محتواها.");
+  }
+  // Block size limits apply only when the chain configuration names them. Chains without `blockLimits`,
+  // including the current Testnet, are validated exactly as before.
+  try {
+    checkBlockLimits(block, config.blockLimits);
+  } catch (err) {
+    if (err instanceof BlockLimitError) throw new ChainError(err.code, err.message);
+    throw err;
   }
   // Timestamps must strictly increase along the chain, so history cannot be reordered or stamped out of time.
   if (!Number.isSafeInteger(block.timestamp) || !(block.timestamp > parent.timestamp)) {

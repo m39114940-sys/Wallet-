@@ -142,7 +142,7 @@ export class ChainNode {
   async init() {
     mkdirSync(this.dataDir, { recursive: true });
     const chainPath = join(this.dataDir, "chain.json");
-    if (this.storage === "log") this.recoverBlockLog();
+    if (this.storage === "log") await this.recoverBlockLog();
     if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
       this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
       const blocks = [];
@@ -175,14 +175,18 @@ export class ChainNode {
 
   // Recover an interrupted reorg rewrite without discarding the only verified copy.
   // A new directory wins only after its complete log has been verified; otherwise restore the verified old copy.
-  recoverBlockLog() {
+  async recoverBlockLog() {
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const old = `${dir}.old`;
     const tmp = `${dir}.tmp`;
     const corrupt = `${dir}.corrupt`;
-    const verify = (path) => {
+    const verify = async (path) => {
       try {
-        new RecordLog(path);
+        const log = new RecordLog(path);
+        if (log.length < 1) return false;
+        const blocks = [];
+        for (let i = 1; i <= log.length; i++) blocks.push(log.get(i));
+        await replayChain(blocks, this.genesis);
         return true;
       } catch {
         return false;
@@ -193,13 +197,13 @@ export class ChainNode {
     const hasOld = existsSync(old);
 
     if (!hasDir && hasOld) {
-      if (!verify(old)) throw new Error("تعذر استرداد سجل الكتل: النسخة القديمة تالفة؛ تم الحفاظ على الملفات.");
+      if (!(await verify(old))) throw new Error("تعذر استرداد سجل الكتل: النسخة القديمة تالفة؛ تم الحفاظ على الملفات.");
       renameSync(old, dir);
     } else if (hasDir && hasOld) {
-      if (verify(dir)) {
+      if (await verify(dir)) {
         // The replacement is complete and verified; only now is the old copy safe to remove.
         rmSync(old, { recursive: true, force: true });
-      } else if (verify(old)) {
+      } else if (await verify(old)) {
         // Preserve the damaged replacement for diagnosis instead of deleting it.
         if (existsSync(corrupt)) throw new Error("تعذر استرداد سجل الكتل: مسار حفظ النسخة التالفة موجود مسبقاً.");
         renameSync(dir, corrupt);
@@ -207,7 +211,7 @@ export class ChainNode {
       } else {
         throw new Error("تعذر استرداد سجل الكتل: النسختان غير صالحتين؛ تم الحفاظ على الملفات.");
       }
-    } else if (hasDir && !verify(dir)) {
+    } else if (hasDir && !(await verify(dir))) {
       throw new Error("تعذر استرداد سجل الكتل: السجل الموجود تالف ولا توجد نسخة احتياطية صالحة.");
     }
 

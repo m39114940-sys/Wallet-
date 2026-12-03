@@ -8,10 +8,11 @@
 // - Messages are not retransmitted. Liveness relies on round timeouts and fresh votes.
 // - Each node sends the full chain on sync. There is no pruning or snapshot.
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname } from "node:path";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
@@ -180,10 +181,22 @@ export class ChainNode {
   persist() {
     if (this.storage === "log") return this.persistLog();
     const path = join(this.dataDir, "chain.json");
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ blocks: this.blocks }));
-    // Flush the complete candidate before making it visible as the committed chain.
-    syncFile(tmp);
+    // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      const data = Buffer.from(JSON.stringify({ blocks: this.blocks }), "utf8");
+      let offset = 0;
+      while (offset < data.length) {
+        const written = writeSync(fd, data, offset, data.length - offset);
+        if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
+        offset += written;
+      }
+      // Flush the complete candidate before making it visible as the committed chain.
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, path); // atomic replace on the same filesystem
     // Persist the rename itself so a power loss cannot roll back the directory entry.
     syncDirectory(this.dataDir);

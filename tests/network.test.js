@@ -15,7 +15,23 @@ import { buildBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { makeLimiter } from "../node/node.js";
+import { ChainNode, makeLimiter } from "../node/node.js";
+
+test("block pagination clamps hostile limits and bounds serialized page size", () => {
+  const node = Object.create(ChainNode.prototype);
+  node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));
+
+  assert.equal(node.blocksFrom(0, -1).length, 1, "negative limits cannot request almost the entire chain");
+  assert.equal(node.blocksFrom(0, 0).length, 1, "zero limits are clamped to one block");
+  assert.equal(node.blocksFrom(0, 1_000_000).length, 200, "large limits are capped");
+  assert.equal(node.blocksFrom(-10, 2)[0].height, 0, "negative offsets start at genesis");
+
+  node.blocks = Array.from({ length: 10 }, (_, height) => ({ height, payload: "x".repeat(1_000_000) }));
+  const page = node.blocksFrom(0, 200);
+  assert.ok(page.length > 0 && page.length < 10, "byte budget creates a shorter page");
+  assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= 4_000_000, "serialized page stays within byte budget");
+  assert.equal(node.blocksFrom(page.length, 200)[0].height, page.length, "the next page continues without gaps");
+});
 
 test("rate limiter has a hard cap on tracked remote addresses", () => {
   const originalNow = Date.now;

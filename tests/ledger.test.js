@@ -211,6 +211,43 @@ test("a failed append leaves ledger balances and nonces unchanged and poisons fu
   }
 });
 
+test("an append that reaches the log before reporting failure is recovered exactly once", async () => {
+  const { RecordLog } = await import("../js/record-log.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "snn-ledger-uncertain-write-"));
+  try {
+    const alice = await makeAccount();
+    const bob = await makeAccount();
+    const ledger = new Ledger();
+    ledger.genesisMint(alice.address, 100_000_000n);
+
+    const log = new RecordLog(dir);
+    log.append(ledger.toJSON().transactions[0]);
+    ledger.attachLog(log);
+    const append = log.append.bind(log);
+    log.append = (entry) => {
+      append(entry);
+      throw new Error("simulated fsync failure after complete append");
+    };
+
+    const transfer = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(ledger.transfer(transfer), { code: "LOG_WRITE_FAILED" });
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n, "the uncertain ledger is not published in memory");
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.nextNonce(alice.address), 0);
+
+    const recovered = await Ledger.fromLog(new RecordLog(dir));
+    assert.equal(recovered.balanceOf(alice.address), 99_000_000n);
+    assert.equal(recovered.balanceOf(bob.address), 1_000_000n);
+    assert.equal(recovered.nextNonce(alice.address), 1);
+    assert.equal(recovered.height, 2, "the durable record is replayed once");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a log that does not match the ledger height is refused", async () => {
   const { RecordLog } = await import("../js/record-log.js");
   const { mkdtempSync, rmSync } = await import("node:fs");

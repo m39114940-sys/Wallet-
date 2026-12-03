@@ -29,6 +29,18 @@ test("parseAmount rejects zero, negatives, exponents and extra decimals", () => 
   }
 });
 
+test("parseAmount bounds whole digits and input length before BigInt conversion", () => {
+  assert.equal(parseAmount("999999999999999999"), 999999999999999999000000n);
+  assert.equal(parseAmount("999999999999999999.999999"), 999999999999999999999999n);
+  for (const bad of [
+    "1000000000000000000",
+    "1".repeat(100_000),
+    "1".repeat(19) + ".1",
+  ]) {
+    assert.throws(() => parseAmount(bad), (err) => err.code === "INVALID_AMOUNT");
+  }
+});
+
 test("formatAmount trims trailing zeros", () => {
   assert.equal(formatAmount(1_000_000n), "1");
   assert.equal(formatAmount(1_500_000n), "1.5");

@@ -8,7 +8,7 @@
 // - Messages are not retransmitted. Liveness relies on round timeouts and fresh votes.
 // - Each node sends the full chain on sync. There is no pruning or snapshot.
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join } from "node:path";
@@ -61,6 +61,18 @@ const MAX_PAGE = 200; // maximum blocks per response page
 const MAX_PAGE_BYTES = 4_000_000; // cap serialized block-page responses to bound memory and bandwidth
 const MAX_SYNC_BLOCKS = 100_000;
 const MAX_SYNC_BYTES = 64_000_000; // aggregate cap: a bounded number of blocks alone does not bound memory
+
+// Persist file contents and directory-entry changes on POSIX filesystems. Windows does not
+// expose directory fsync through Node consistently; file fsync is still used there.
+function syncFile(path) {
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function syncDirectory(path) {
+  if (process.platform === "win32") return;
+  syncFile(path);
+}
 
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 
@@ -170,7 +182,10 @@ export class ChainNode {
     const path = join(this.dataDir, "chain.json");
     const tmp = `${path}.tmp`;
     writeFileSync(tmp, JSON.stringify({ blocks: this.blocks }));
+    // Flush the complete candidate before making it visible as the committed chain.
+    syncFile(tmp);
     renameSync(tmp, path); // atomic replace on the same filesystem
+    // Persist the rename itself so a power loss cannot roll back the directory entry.\n    syncDirectory(this.dataDir);
   }
 
   // Recover an interrupted reorg rewrite without discarding the only verified copy.

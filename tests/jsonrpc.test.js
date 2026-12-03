@@ -80,3 +80,21 @@ test("an empty batch is refused", () => {
   const res = handleRpc(evmNode(), []);
   assert.equal(res.error.code, RPC_ERRORS.INVALID_REQUEST);
 });
+
+test("pending EVM balance reads reuse the node's incremental shadow state", () => {
+  const address = "0x1111111111111111111111111111111111111111";
+  const confirmed = {
+    clone() { throw new Error("pending RPC must not clone confirmed state"); },
+    get() { throw new Error("pending RPC must use the shadow state"); },
+  };
+  const pending = { get: (who) => ({ balance: who === address ? 123n : 0n }) };
+  const node = {
+    genesis: { stateRootV1: true },
+    state: { evm: confirmed },
+    evmMempoolState: pending,
+  };
+  const response = handleRpc(node, {
+    jsonrpc: "2.0", id: 99, method: "eth_getBalance", params: [address, "pending"],
+  });
+  assert.equal(response.result, "0x7b");
+});

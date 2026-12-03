@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChainNode } from "../node/node.js";
+import { ChainNode, createHttpServer } from "../node/node.js";
+import { ChainError } from "../chain/core.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { RecordLog } from "../js/record-log.js";
@@ -211,6 +212,22 @@ test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, 
   });
 });
 
+
+test("HTTP reports local storage failure as unavailable instead of a bad request", async () => {
+  const node = {
+    status() { throw new ChainError("STORAGE_FAULT", "simulated disk failure"); },
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/status`);
+    const body = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(body.code, "STORAGE_FAULT");
+  } finally {
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
 
 test("storage faults cannot be hidden by peer sync or restarted consensus", async () => {
   await withDir(async (dir, g) => {

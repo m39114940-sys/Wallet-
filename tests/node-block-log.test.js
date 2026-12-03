@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode, createHttpServer } from "../node/node.js";
-import { ChainError } from "../chain/core.js";
+import { ChainError, voteMessage } from "../chain/core.js";
+import { signText } from "../chain/crypto.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { RecordLog } from "../js/record-log.js";
@@ -212,6 +213,42 @@ test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, 
   });
 });
 
+
+test("pending equivocation evidence is bounded to one proof per validator", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-evidence-pool-"));
+  try {
+    const validator = await generateValidatorKey();
+    const g = createGenesisConfig({
+      chainId: "snn-evidence-pool-test",
+      timestamp: Date.now() - 60_000,
+      allocations: [],
+      validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+      maxShareBps: 10_000,
+    });
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+
+    const makeEvidence = async (blockA, blockB) => ({
+      type: "precommit",
+      validator: validator.publicKey,
+      height: 1,
+      round: 0,
+      blockA,
+      signatureA: await signText(validator.privateKeyDer, voteMessage(g.chainId, "precommit", 1, 0, blockA)),
+      blockB,
+      signatureB: await signText(validator.privateKeyDer, voteMessage(g.chainId, "precommit", 1, 0, blockB)),
+    });
+    const first = await makeEvidence("a".repeat(64), "b".repeat(64));
+    const second = await makeEvidence("c".repeat(64), "d".repeat(64));
+
+    assert.deepEqual(await node.receiveEvidence(first), { status: "accepted" });
+    assert.deepEqual(await node.receiveEvidence(second), { status: "known" });
+    assert.equal(node.evidence.size, 1);
+    assert.equal(node.evidenceValidators.size, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("HTTP reports local storage failure as unavailable instead of a bad request", async () => {
   const node = {

@@ -123,6 +123,7 @@ export class ChainNode {
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
+    this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
     this.queue = Promise.resolve();
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
@@ -568,12 +569,16 @@ export class ChainNode {
   }
 
   async receiveEvidence(raw, fromUrl = null) {
+    this.assertStorageHealthy();
     const ev = normalizeEvidence(raw);
     const key = evidenceKey(ev);
-    if (this.evidence.has(key)) return { status: "known" };
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
     if (ev.height > this.tip.height + 1) throw new ChainError("BAD_EVIDENCE", "الدليل يخص ارتفاعاً مستقبلياً.");
     await verifyEvidence(ev, this.genesis.chainId, this.state);
+    // Re-check after signature verification so concurrent direct callers cannot add two proofs.
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
     this.evidence.set(key, ev);
+    this.evidenceValidators.add(ev.validator);
     this.gossip("/evidence", ev, fromUrl);
     return { status: "accepted" };
   }
@@ -619,9 +624,15 @@ export class ChainNode {
     this.state = state;
     for (const tx of block.txs) this.mempool.delete(txId(tx));
     for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
-    for (const ev of block.evidence) this.evidence.delete(evidenceKey(ev));
+    for (const ev of block.evidence) {
+      this.evidence.delete(evidenceKey(ev));
+      this.evidenceValidators.delete(ev.validator);
+    }
     for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) this.evidence.delete(key);
+      if (state.jailed.has(ev.validator)) {
+        this.evidence.delete(key);
+        this.evidenceValidators.delete(ev.validator);
+      }
     }
     await this.pruneMempool();
   }
@@ -737,7 +748,10 @@ export class ChainNode {
     this.blocks = blocks;
     this.state = state;
     for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) this.evidence.delete(key);
+      if (state.jailed.has(ev.validator)) {
+        this.evidence.delete(key);
+        this.evidenceValidators.delete(ev.validator);
+      }
     }
     await this.pruneMempool();
     return { adopted: true, height: this.tip.height };

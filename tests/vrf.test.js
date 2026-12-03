@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { vrfProve, vrfVerify, vrfPublicKey } from "../chain/vrf.js";
+import { vrfProve, vrfVerify, vrfPublicKey, vrfSeedFromPrivateKeyDer } from "../chain/vrf.js";
+import { proposerForVrf } from "../chain/weights.js";
 
 const SK = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 const ALPHA = "af82";
@@ -94,4 +95,39 @@ test("an invalid public key is rejected", () => {
 test("malformed proof length is rejected", () => {
   const pk = vrfPublicKey(SK);
   assert.equal(vrfVerify(pk, ALPHA, "00".repeat(79)), null);
+});
+
+test("Ed25519 PKCS8 seed extraction binds the VRF public key to the validator identity", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const der = privateKey.export({ format: "der", type: "pkcs8" }).toString("hex");
+  const pk = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+  const seed = vrfSeedFromPrivateKeyDer(der);
+  assert.equal(vrfPublicKey(seed), pk);
+  assert.throws(() => vrfSeedFromPrivateKeyDer("00".repeat(48)));
+});
+
+test("vrf-v1 selects exactly one stake-weighted proposer and binds proofs to chain, height and round", () => {
+  const validators = [];
+  const weights = new Map();
+  for (let i = 0; i < 10; i++) {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const der = privateKey.export({ format: "der", type: "pkcs8" }).toString("hex");
+    const pk = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+    const seed = vrfSeedFromPrivateKeyDer(der);
+    validators.push({ pk, seed });
+    weights.set(pk, 1n);
+  }
+  const chainId = "snn-vrf-test";
+  const height = 7;
+  const round = 2;
+  const alpha = Buffer.from(`SNN-PROPOSER-VRF-v1|${chainId}|${height}|${round}`).toString("hex");
+  const selected = validators.filter(({ pk, seed }) =>
+    proposerForVrf(weights, height, round, chainId, pk, vrfProve(seed, alpha)) === pk
+  );
+  assert.equal(selected.length, 1);
+  const chosen = selected[0];
+  const proof = vrfProve(chosen.seed, alpha);
+  assert.equal(proposerForVrf(weights, height, round, chainId, chosen.pk, proof), chosen.pk);
+  assert.equal(proposerForVrf(weights, height, round, "another-chain", chosen.pk, proof), null);
+  assert.equal(proposerForVrf(weights, height, round, chainId, chosen.pk, proof.slice(0, -2) + "00"), null);
 });

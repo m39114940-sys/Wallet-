@@ -306,7 +306,7 @@ export class ChainNode {
       syncDirectory(this.dataDir);
       try {
         this.blockLog = new RecordLog(dir);
-        if (this.blockLog.length !== this.blocks.length) {
+        if (this.blockLog.length !== blocks.length) {
           throw new Error("عدد سجلات النسخة الجديدة غير مطابق.");
         }
       } catch (err) {

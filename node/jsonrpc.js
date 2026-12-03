@@ -9,7 +9,6 @@ import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { evmChainIdOf } from "../chain/core.js";
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,

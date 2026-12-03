@@ -58,6 +58,23 @@ test("the default json mode writes chain.json and no block log", async () => {
   });
 });
 
+test("default JSON startup refuses a symlinked chain.json", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    const { renameSync, symlinkSync, readFileSync, lstatSync } = await import("node:fs");
+    const chainPath = join(dir, "chain.json");
+    const victim = join(dir, "preserved-chain.json");
+    renameSync(chainPath, victim);
+    symlinkSync(victim, chainPath);
+    const before = readFileSync(victim, "utf8");
+    const reopened = new ChainNode({ dataDir: dir, genesis: g });
+    await assert.rejects(() => reopened.init(), /ملف السلسلة/);
+    assert.equal(readFileSync(victim, "utf8"), before);
+    assert.equal(lstatSync(chainPath).isSymbolicLink(), true);
+  });
+});
+
 test("default JSON persistence does not follow a pre-planted predictable temp symlink", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });

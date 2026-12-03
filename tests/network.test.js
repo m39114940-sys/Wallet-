@@ -15,6 +15,24 @@ import { buildBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
+import { makeLimiter } from "../node/node.js";
+
+test("rate limiter has a hard cap on tracked remote addresses", () => {
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter();
+    for (let i = 0; i < 10_000; i++) assert.equal(allow(`remote-${i}`), true);
+    assert.equal(allow("overflow-address"), false, "new addresses fail closed at capacity");
+    now += 60_001;
+    assert.equal(allow("overflow-address"), true, "expired buckets are reclaimed");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
+import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
 import { buildBlock, voteMessage } from "../chain/core.js";
@@ -31,6 +32,30 @@ test("block pagination clamps hostile limits and bounds serialized page size", (
   assert.ok(page.length > 0 && page.length < 10, "byte budget creates a shorter page");
   assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= 4_000_000, "serialized page stays within byte budget");
   assert.equal(node.blocksFrom(page.length, 200)[0].height, page.length, "the next page continues without gaps");
+});
+
+test("sync rejects an aggregate peer response larger than its memory budget", async () => {
+  const tls = createTlsIdentity("snn-sync-budget");
+  const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(payload);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = {};
+  node.blocks = [{ height: 0, hash: "genesis" }];
+  node.maxSyncBytes = 1_024; // lower test-only budget
+  try {
+    await assert.rejects(node.sync(url), { code: "SYNC_TOO_LARGE" });
+    assert.equal(node.blocks.length, 1, "an over-budget candidate is never adopted");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("rate limiter has a hard cap on tracked remote addresses", () => {

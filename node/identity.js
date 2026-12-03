@@ -21,7 +21,7 @@ function readIdentityFile(path) {
     if (!before.isFile() || before.isSymbolicLink()) throw new Error("identity path is not a regular file");
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > MAX_IDENTITY_FILE_BYTES) throw new Error("identity file is invalid or too large");
+    if (!opened.isFile() || opened.size > MAX_IDENTITY_FILE_BYTES || opened.dev !== before.dev || opened.ino !== before.ino) throw new Error("identity file is invalid, replaced, or too large");
     return readFileSync(fd, "utf8");
   } catch {
     throw new ChainError("BAD_IDENTITY", "تعذر قراءة ملف هوية العقدة بأمان؛ يجب أن يكون ملفاً عادياً وألا يتجاوز الحد المسموح.");

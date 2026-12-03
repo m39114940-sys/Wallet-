@@ -174,6 +174,43 @@ test("the ledger mirrors every record to its log and rebuilds from it", async ()
   }
 });
 
+test("a failed append leaves ledger balances and nonces unchanged and poisons further writes", async () => {
+  const { RecordLog } = await import("../js/record-log.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "snn-ledger-write-fault-"));
+  try {
+    const alice = await makeAccount();
+    const bob = await makeAccount();
+    const ledger = new Ledger();
+    ledger.genesisMint(alice.address, 100_000_000n);
+
+    const log = new RecordLog(dir);
+    log.append(ledger.toJSON().transactions[0]);
+    ledger.attachLog(log);
+    log.append = () => { throw new Error("simulated partial disk write"); };
+
+    const transfer = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(ledger.transfer(transfer), { code: "LOG_WRITE_FAILED" });
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n);
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.nextNonce(alice.address), 0);
+    assert.equal(ledger.height, 1);
+
+    assert.throws(
+      () => ledger.protocolMove({ from: alice.address, to: bob.address, amount: 1n, withdrawalId: 1 }),
+      { code: "LOG_WRITE_FAILED" },
+    );
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n);
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.hasWithdrawal(1), false);
+    assert.equal(ledger.height, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a log that does not match the ledger height is refused", async () => {
   const { RecordLog } = await import("../js/record-log.js");
   const { mkdtempSync, rmSync } = await import("node:fs");

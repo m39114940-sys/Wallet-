@@ -61,3 +61,31 @@ test("node CLI refuses plaintext validator signing keys before starting", async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("node CLI refuses a symlinked validator key file", async () => {
+  const dir = tempDir();
+  try {
+    const account = await createAccount();
+    await initNetwork(dir, "snn-symlink-cli-test", [account.address], {
+      count: 1,
+      passphrase: "test-passphrase-for-cli",
+    });
+    const keyLink = join(dir, "validator-link.json");
+    symlinkSync(join(dir, "validator-1.json"), keyLink);
+    const result = spawnSync(process.execPath, [
+      CLI,
+      "--port", "0",
+      "--data", join(dir, "node-data"),
+      "--genesis", join(dir, "genesis.json"),
+      "--validator-key", keyLink,
+    ], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: "test-passphrase-for-cli" },
+    });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /validator key file must be a regular file, not a symlink/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

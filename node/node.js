@@ -173,14 +173,46 @@ export class ChainNode {
     renameSync(tmp, path); // atomic replace on the same filesystem
   }
 
-  // Finishes or discards an interrupted reorg rewrite. A complete tmp copy that was never moved in is dropped;
-  // an old copy left aside without its replacement is moved back, so the last committed log is always the one used.
+  // Recover an interrupted reorg rewrite without discarding the only verified copy.
+  // A new directory wins only after its complete log has been verified; otherwise restore the verified old copy.
   recoverBlockLog() {
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const old = `${dir}.old`;
-    if (!existsSync(dir) && existsSync(old)) renameSync(old, dir);
-    else if (existsSync(old)) rmSync(old, { recursive: true, force: true });
-    rmSync(`${dir}.tmp`, { recursive: true, force: true });
+    const tmp = `${dir}.tmp`;
+    const corrupt = `${dir}.corrupt`;
+    const verify = (path) => {
+      try {
+        new RecordLog(path);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const hasDir = existsSync(dir);
+    const hasOld = existsSync(old);
+
+    if (!hasDir && hasOld) {
+      if (!verify(old)) throw new Error("تعذر استرداد سجل الكتل: النسخة القديمة تالفة؛ تم الحفاظ على الملفات.");
+      renameSync(old, dir);
+    } else if (hasDir && hasOld) {
+      if (verify(dir)) {
+        // The replacement is complete and verified; only now is the old copy safe to remove.
+        rmSync(old, { recursive: true, force: true });
+      } else if (verify(old)) {
+        // Preserve the damaged replacement for diagnosis instead of deleting it.
+        if (existsSync(corrupt)) throw new Error("تعذر استرداد سجل الكتل: مسار حفظ النسخة التالفة موجود مسبقاً.");
+        renameSync(dir, corrupt);
+        renameSync(old, dir);
+      } else {
+        throw new Error("تعذر استرداد سجل الكتل: النسختان غير صالحتين؛ تم الحفاظ على الملفات.");
+      }
+    } else if (hasDir && !verify(dir)) {
+      throw new Error("تعذر استرداد سجل الكتل: السجل الموجود تالف ولا توجد نسخة احتياطية صالحة.");
+    }
+
+    // A temporary candidate is never committed by the rename protocol; discard it only after recovery succeeds.
+    rmSync(tmp, { recursive: true, force: true });
   }
 
   // Log mode: append only the blocks not yet logged. If the chain was replaced (a reorg), rewrite the whole log.

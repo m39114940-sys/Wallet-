@@ -210,3 +210,27 @@ test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, 
     assert.equal(new RecordLog(logDir).length, 1);
   });
 });
+
+
+test("a failed block persistence leaves the published chain unchanged and fail-stops the node", async () => {
+  for (const storage of ["json", "log"]) {
+    await withDir(async (dir, g) => {
+      const node = new ChainNode({ dataDir: dir, genesis: g, storage });
+      await node.init();
+      const originalTip = node.tip;
+      const originalState = node.state;
+      const originalBlocks = node.blocks;
+      node.persist = () => { throw new Error("simulated disk failure"); };
+
+      await assert.rejects(
+        () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
+        { code: "STORAGE_FAULT" },
+      );
+      assert.equal(node.blocks, originalBlocks, "candidate blocks are not published on disk failure");
+      assert.equal(node.tip, originalTip, "the visible tip remains unchanged");
+      assert.equal(node.state, originalState, "the visible ledger state remains unchanged");
+      assert.throws(() => node.status(), { code: "STORAGE_FAULT" });
+      await assert.rejects(() => node.run(async () => "must not run"), { code: "STORAGE_FAULT" });
+    });
+  }
+});

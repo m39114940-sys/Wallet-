@@ -31,9 +31,14 @@ export function isValidAddress(address) {
 // Accepts "12", "12.5", "0.000001". Rejects negatives, exponents, and more than 6 decimals.
 export function parseAmount(input) {
   const text = String(input ?? "").trim();
-  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(text);
+  // Bound parsing work and align the accepted whole-number width with the ledger's
+  // documented 18-digit amount limit. Network input must not trigger huge BigInt parsing.
+  if (text.length > 25) {
+    throw new LedgerError("INVALID_AMOUNT", "المبلغ يتجاوز الحد الأقصى المسموح به.");
+  }
+  const match = /^(\\d{1,18})(?:\\.(\\d{1,6}))?$/.exec(text);
   if (!match) {
-    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 6 منازل عشرية.");
+    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 18 رقماً صحيحاً و6 منازل عشرية.");
   }
   const whole = BigInt(match[1]);
   const fraction = BigInt((match[2] ?? "").padEnd(6, "0"));

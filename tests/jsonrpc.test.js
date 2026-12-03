@@ -76,6 +76,16 @@ test("a batch returns one response per request, in order", () => {
   assert.equal(res[1].error.code, RPC_ERRORS.METHOD_NOT_FOUND);
 });
 
+test("oversized JSON-RPC batches are rejected before per-item dispatch", () => {
+  const batch = Array.from({ length: 101 }, (_, id) => ({
+    jsonrpc: "2.0", id, method: "eth_blockNumber",
+  }));
+  const res = handleRpc(evmNode(5), batch);
+  assert.equal(res.length, 1);
+  assert.equal(res[0].error.code, RPC_ERRORS.INVALID_REQUEST);
+  assert.equal(res[0].result, undefined);
+});
+
 test("an empty batch is refused", () => {
   const res = handleRpc(evmNode(), []);
   assert.equal(res.error.code, RPC_ERRORS.INVALID_REQUEST);

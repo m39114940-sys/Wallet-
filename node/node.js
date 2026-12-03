@@ -185,7 +185,8 @@ export class ChainNode {
     // Flush the complete candidate before making it visible as the committed chain.
     syncFile(tmp);
     renameSync(tmp, path); // atomic replace on the same filesystem
-    // Persist the rename itself so a power loss cannot roll back the directory entry.\n    syncDirectory(this.dataDir);
+    // Persist the rename itself so a power loss cannot roll back the directory entry.
+    syncDirectory(this.dataDir);
   }
 
   // Recover an interrupted reorg rewrite without discarding the only verified copy.
@@ -214,15 +215,19 @@ export class ChainNode {
     if (!hasDir && hasOld) {
       if (!(await verify(old))) throw new Error("تعذر استرداد سجل الكتل: النسخة القديمة تالفة؛ تم الحفاظ على الملفات.");
       renameSync(old, dir);
+      syncDirectory(this.dataDir);
     } else if (hasDir && hasOld) {
       if (await verify(dir)) {
         // The replacement is complete and verified; only now is the old copy safe to remove.
         rmSync(old, { recursive: true, force: true });
+        syncDirectory(this.dataDir);
       } else if (await verify(old)) {
         // Preserve the damaged replacement for diagnosis instead of deleting it.
         if (existsSync(corrupt)) throw new Error("تعذر استرداد سجل الكتل: مسار حفظ النسخة التالفة موجود مسبقاً.");
         renameSync(dir, corrupt);
+        syncDirectory(this.dataDir);
         renameSync(old, dir);
+        syncDirectory(this.dataDir);
       } else {
         throw new Error("تعذر استرداد سجل الكتل: النسختان غير صالحتين؛ تم الحفاظ على الملفات.");
       }
@@ -231,7 +236,10 @@ export class ChainNode {
     }
 
     // A temporary candidate is never committed by the rename protocol; discard it only after recovery succeeds.
-    rmSync(tmp, { recursive: true, force: true });
+    if (existsSync(tmp)) {
+      rmSync(tmp, { recursive: true, force: true });
+      syncDirectory(this.dataDir);
+    }
   }
 
   // Log mode: append only the blocks not yet logged. If the chain was replaced (a reorg), rewrite the whole log.
@@ -254,8 +262,12 @@ export class ChainNode {
       if (existsSync(old)) {
         throw new Error("تعذر إعادة كتابة سجل الكتل: توجد نسخة احتياطية سابقة؛ تم الحفاظ على جميع الملفات.");
       }
-      if (existsSync(dir)) renameSync(dir, old);
+      if (existsSync(dir)) {
+        renameSync(dir, old);
+        syncDirectory(this.dataDir);
+      }
       renameSync(tmp, dir);
+      syncDirectory(this.dataDir);
       try {
         this.blockLog = new RecordLog(dir);
         if (this.blockLog.length !== this.blocks.length) {
@@ -265,7 +277,10 @@ export class ChainNode {
         // Never remove the verified previous copy if the replacement cannot be reopened.
         throw new Error(`تعذر التحقق من سجل الكتل الجديد؛ النسخة القديمة محفوظة: ${err.message}`);
       }
-      rmSync(old, { recursive: true, force: true });
+      if (existsSync(old)) {
+        rmSync(old, { recursive: true, force: true });
+        syncDirectory(this.dataDir);
+      }
     } else {
       if (this.blockLog === null) this.blockLog = new RecordLog(dir);
       for (let i = this.loggedCount; i < this.blocks.length; i++) this.blockLog.append(this.blocks[i]);

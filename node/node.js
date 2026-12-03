@@ -57,7 +57,8 @@ const TICK_MS = 50;
 const SYNC_COOLDOWN_MS = 2000; // at most one automatic sync per peer in this window
 const RATE_PER_SEC = 200; // requests per second refilled per remote address
 const RATE_BURST = 400;
-const MAX_PAGE = 200; // blocks per request, both when serving and when syncing
+const MAX_PAGE = 200; // maximum blocks per response page
+const MAX_PAGE_BYTES = 4_000_000; // cap serialized block-page responses to bound memory and bandwidth
 const MAX_SYNC_BLOCKS = 100_000;
 
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
@@ -234,7 +235,24 @@ export class ChainNode {
   }
 
   blocksFrom(height, limit = MAX_PAGE) {
-    return this.blocks.slice(height, height + Math.min(limit, MAX_PAGE));
+    const start = Number.isInteger(height) && height >= 0 ? height : 0;
+    const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_PAGE)) : MAX_PAGE;
+    const page = [];
+    let bytes = 2; // opening and closing JSON array brackets
+    const end = Math.min(this.blocks.length, start + count);
+    for (let i = start; i < end; i++) {
+      const encoded = JSON.stringify(this.blocks[i]);
+      const nextBytes = bytes + (page.length > 0 ? 1 : 0) + Buffer.byteLength(encoded, "utf8");
+      if (nextBytes > MAX_PAGE_BYTES) {
+        if (page.length === 0) {
+          throw new ChainError("BLOCK_TOO_LARGE", "الكتلة أكبر من الحد المسموح لصفحة المزامنة.");
+        }
+        break;
+      }
+      page.push(this.blocks[i]);
+      bytes = nextBytes;
+    }
+    return page;
   }
 
   balance(address) {
@@ -540,7 +558,8 @@ export class ChainNode {
       if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
       blocks.push(...page);
       if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
-      if (page.length < MAX_PAGE) break;
+      if (page.length === 0) break;
+      // A page may be shorter than MAX_PAGE because of the byte budget, not because the chain ended.
       from += page.length;
     }
     if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };

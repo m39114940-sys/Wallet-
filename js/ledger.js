@@ -32,13 +32,13 @@ export function isValidAddress(address) {
 export function parseAmount(input) {
   const text = String(input ?? "").trim();
   // Bound parsing work and align the accepted whole-number width with the ledger's
-  // documented 18-digit amount limit. Network input must not trigger huge BigInt parsing.
-  if (text.length > 25) {
+  // 18-digit stored micro-unit limit. Network input must not trigger huge BigInt parsing.
+  if (text.length > 19) {
     throw new LedgerError("INVALID_AMOUNT", "المبلغ يتجاوز الحد الأقصى المسموح به.");
   }
-  const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(text);
+  const match = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(text);
   if (!match) {
-    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 18 رقماً صحيحاً و6 منازل عشرية.");
+    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 12 رقماً صحيحاً و6 منازل عشرية.");
   }
   const whole = BigInt(match[1]);
   const fraction = BigInt((match[2] ?? "").padEnd(6, "0"));

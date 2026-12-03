@@ -97,6 +97,20 @@ test("a complete JSON record without its terminating newline is treated as an un
   }
 });
 
+test("an incomplete non-final segment is rejected instead of being truncated", () => {
+  const dir = tempDir();
+  try {
+    const log = new RecordLog(dir, { segmentRecords: 1 });
+    log.append({ n: 1 });
+    log.append({ n: 2 });
+    const path = join(dir, "seg-000001.log");
+    writeFileSync(path, readFileSync(path, "utf8").trimEnd());
+    assert.throws(() => new RecordLog(dir, { segmentRecords: 1 }), { code: "LOG_CORRUPT" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an interior blank line is rejected as log corruption", () => {
   const dir = tempDir();
   try {

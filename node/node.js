@@ -624,25 +624,34 @@ function requirePeerUrl(body) {
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
 // The hard cap prevents an attacker using many source addresses from growing this map without bound.
 // When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
-export function makeLimiter() {
-  const buckets = new Map();
-  const maxBuckets = 10_000;
+export function makeLimiter({ maxBuckets = 10_000 } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+  const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
+  let lastNow = 0;
   return (key) => {
-    const now = Date.now();
+    // Clamp clock rollback so LRU order and expiry timestamps remain consistent.
+    const now = Math.max(Date.now(), lastNow);
+    lastNow = now;
     let b = buckets.get(key);
     if (!b) {
-      if (buckets.size >= maxBuckets) {
-        for (const [k, v] of buckets) {
-          if (now - v.at > 60_000) buckets.delete(k);
-        }
-        if (buckets.size >= maxBuckets) return false;
+      // Only the oldest entry can be expired: every access moves its bucket to the end.
+      // This makes reclamation amortized O(number of removed buckets), not a full-map scan
+      // for every new address when the table is full.
+      while (buckets.size >= maxBuckets) {
+        const oldest = buckets.entries().next().value;
+        if (!oldest || now - oldest[1].at <= 60_000) return false;
+        buckets.delete(oldest[0]);
       }
       b = { tokens: RATE_BURST, at: now };
     } else {
       b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
       b.at = now;
+      buckets.delete(key); // move active bucket to the most-recently-used end
     }
-    if (b.tokens < 1) return false;
+    if (b.tokens < 1) {
+      buckets.set(key, b);
+      return false;
+    }
     b.tokens -= 1;
     buckets.set(key, b);
     return true;

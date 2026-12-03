@@ -914,8 +914,10 @@ export function createHttpServer(node, tlsOptions = null) {
       return sendJson(res, 404, { error: "not found" });
     } catch (err) {
       const known = err instanceof LedgerError || err instanceof ChainError;
-      if (known && fingerprint !== null) guard.recordBad(fingerprint, err.code);
-      return sendJson(res, known ? 400 : 500, {
+      const storageFault = err?.code === "STORAGE_FAULT";
+      // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
+      if (known && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
+      return sendJson(res, storageFault ? 503 : known ? 400 : 500, {
         error: known ? err.message : "internal error",
         code: known ? err.code : "INTERNAL",
       });

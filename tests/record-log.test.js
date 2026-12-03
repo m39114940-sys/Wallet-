@@ -104,7 +104,7 @@ test("an interior blank line is rejected as log corruption", () => {
     log.append({ n: 1 });
     log.append({ n: 2 });
     const path = join(dir, "seg-000001.log");
-    writeFileSync(path, readFileSync(path, "utf8").replace("\\n", "\\n\\n"));
+    writeFileSync(path, readFileSync(path, "utf8").replace("\n", "\n\n"));
     assert.throws(() => new RecordLog(dir, { segmentRecords: 10 }), { code: "LOG_CORRUPT" });
   } finally {
     rmSync(dir, { recursive: true, force: true });

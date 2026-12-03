@@ -49,6 +49,30 @@ test("rate limiter has a hard cap on tracked remote addresses", () => {
 });
 
 
+test("rate limiter reclaims expired least-recently-used buckets without scanning active entries", () => {
+  const originalNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter({ maxBuckets: 2 });
+    assert.equal(allow("a"), true);
+    assert.equal(allow("b"), true);
+    now += 30_000;
+    assert.equal(allow("a"), true, "access refreshes a bucket and moves it to the newest position");
+    now += 30_001;
+    assert.equal(allow("c"), true, "the expired oldest bucket is reclaimed");
+    assert.equal(allow("d"), false, "a recently active bucket is not evicted");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("rate limiter rejects an invalid capacity", () => {
+  assert.throws(() => makeLimiter({ maxBuckets: 0 }), TypeError);
+  assert.throws(() => makeLimiter({ maxBuckets: 1.5 }), TypeError);
+});
+
+
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";

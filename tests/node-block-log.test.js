@@ -212,6 +212,56 @@ test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, 
 });
 
 
+test("storage faults cannot be hidden by peer sync or restarted consensus", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    node.storageFault = new Error("simulated disk failure");
+    assert.throws(() => node.start(), { code: "STORAGE_FAULT" });
+    node.stop();
+
+    node.storageFault = null;
+    node.addPeer("https://peer.invalid");
+    node.sync = async () => { throw Object.assign(new Error("disk failure"), { code: "STORAGE_FAULT" }); };
+    await assert.rejects(node.syncFromPeers(), { code: "STORAGE_FAULT" });
+  });
+});
+
+test("proposal and vote handlers propagate storage faults from automatic sync", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    node.consensus.onProposal = async () => "behind";
+    node.consensus.onVote = async () => "behind";
+    node.syncIfDue = async () => {
+      node.storageFault = new Error("simulated disk failure");
+      throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" });
+    };
+
+    await assert.rejects(node.receiveConsensus("proposal", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
+    node.storageFault = null;
+    await assert.rejects(node.receiveConsensus("vote", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
+  });
+});
+
+test("block handlers propagate storage faults from both full and rate-limited sync", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    node.sync = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
+    node.syncIfDue = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
+
+    await assert.rejects(
+      node.receiveBlock({ height: 0, hash: "conflicting" }, "https://peer.invalid"),
+      { code: "STORAGE_FAULT" },
+    );
+    await assert.rejects(
+      node.receiveBlock({ height: 2, hash: "future" }, "https://peer.invalid"),
+      { code: "STORAGE_FAULT" },
+    );
+  });
+});
+
 test("a failed block persistence leaves the published chain unchanged and fail-stops the node", async () => {
   for (const storage of ["json", "log"]) {
     await withDir(async (dir, g) => {

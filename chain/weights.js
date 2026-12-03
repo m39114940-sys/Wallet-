@@ -3,7 +3,6 @@
 // Caps are in basis points (1 bps = 0.01%), so 1000 bps = 10%.
 
 import { createHash } from "node:crypto";
-import { vrfVerify } from "./vrf.js";
 
 export const BPS = 10_000n;
 export const DEFAULT_MAX_SHARE_BPS = 1_000n; // 10%
@@ -48,29 +47,6 @@ export function proposerFor(weights, height, round) {
     target -= w;
   }
   return ids[ids.length - 1];
-}
-
-// Versioned proposer selection: the VRF proof is bound to chain, height and round.
-// A proof is accepted only when its output selects the announcing validator by capped stake weight.
-export function proposerForVrf(weights, height, round, chainId, validator, proof) {
-  if (!weights.has(validator) || typeof chainId !== "string" || !Number.isSafeInteger(height) ||
-      height < 1 || !Number.isSafeInteger(round) || round < 0 || typeof proof !== "string") return null;
-  try {
-    const alpha = Buffer.from(`SNN-PROPOSER-VRF-v1|${chainId}|${height}|${round}`, "utf8").toString("hex");
-    const beta = vrfVerify(validator, alpha, proof);
-    if (beta === null) return null;
-    const ids = [...weights.keys()].sort();
-    const total = sumOf(weights);
-    let target = BigInt(`0x${beta}`) % total;
-    for (const id of ids) {
-      const weight = weights.get(id);
-      if (target < weight) return id === validator ? id : null;
-      target -= weight;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 // A quorum needs strictly more than two thirds of the total weight.

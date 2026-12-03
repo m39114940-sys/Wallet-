@@ -126,6 +126,8 @@ export class ChainNode {
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
     this.lastError = null;
+    // A persistence error is fail-stop: never continue consensus with uncertain disk state.
+    this.storageFault = null;
     this.syncedAt = new Map(); // peer url -> time of the last automatic sync
     // Trust anchors: the TLS fingerprints of the genesis validators. A peer must present one of these.
     this.pins = new Set(genesis.validators.map((v) => v.tlsFingerprint).filter((f) => f !== null));
@@ -141,8 +143,17 @@ export class ChainNode {
   }
 
   // Every state change runs through this queue, so no two handlers interleave across awaits.
+  assertStorageHealthy() {
+    if (this.storageFault !== null) {
+      throw new ChainError("STORAGE_FAULT", "توقفت العقدة بعد فشل حفظ السلسلة؛ يلزم فحص التخزين وإعادة تشغيل العقدة.");
+    }
+  }
+
   run(fn) {
-    const result = this.queue.then(fn);
+    const result = this.queue.then(() => {
+      this.assertStorageHealthy();
+      return fn();
+    });
     this.queue = result.catch(() => {});
     return result;
   }
@@ -190,14 +201,14 @@ export class ChainNode {
     this.blocks = stored.blocks;
   }
 
-  persist() {
-    if (this.storage === "log") return this.persistLog();
+  persist(blocks = this.blocks) {
+    if (this.storage === "log") return this.persistLog(blocks);
     const path = join(this.dataDir, "chain.json");
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
     const tmp = `${path}.${randomUUID()}.tmp`;
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      const data = Buffer.from(JSON.stringify({ blocks: this.blocks }), "utf8");
+      const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
       let offset = 0;
       while (offset < data.length) {
         const written = writeSync(fd, data, offset, data.length - offset);
@@ -268,20 +279,20 @@ export class ChainNode {
   }
 
   // Log mode: append only the blocks not yet logged. If the chain was replaced (a reorg), rewrite the whole log.
-  persistLog() {
+  persistLog(blocks = this.blocks) {
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const diverged =
-      this.loggedCount > this.blocks.length ||
-      (this.loggedCount > 0 && this.blocks[this.loggedCount - 1].hash !== this.loggedHash);
+      this.loggedCount > blocks.length ||
+      (this.loggedCount > 0 && blocks[this.loggedCount - 1]?.hash !== this.loggedHash);
     if (diverged) {
       const tmp = `${dir}.tmp`;
       const old = `${dir}.old`;
       rmSync(tmp, { recursive: true, force: true });
       const fresh = new RecordLog(tmp);
-      for (const block of this.blocks) fresh.append(block);
+      for (const block of blocks) fresh.append(block);
       // Validate the complete candidate before touching the currently committed log.
       const candidate = new RecordLog(tmp);
-      if (candidate.length !== this.blocks.length) {
+      if (candidate.length !== blocks.length) {
         throw new Error("تعذر اعتماد سجل الكتل الجديد: عدد السجلات غير مطابق.");
       }
       if (existsSync(old)) {
@@ -308,10 +319,10 @@ export class ChainNode {
       }
     } else {
       if (this.blockLog === null) this.blockLog = new RecordLog(dir);
-      for (let i = this.loggedCount; i < this.blocks.length; i++) this.blockLog.append(this.blocks[i]);
+      for (let i = this.loggedCount; i < blocks.length; i++) this.blockLog.append(blocks[i]);
     }
-    this.loggedCount = this.blocks.length;
-    this.loggedHash = this.blocks[this.blocks.length - 1].hash;
+    this.loggedCount = blocks.length;
+    this.loggedHash = blocks[blocks.length - 1].hash;
   }
 
   get tip() {
@@ -319,6 +330,7 @@ export class ChainNode {
   }
 
   status() {
+    this.assertStorageHealthy();
     return {
       chainId: this.genesis.chainId,
       height: this.tip.height,
@@ -333,6 +345,7 @@ export class ChainNode {
   }
 
   validatorsInfo() {
+    this.assertStorageHealthy();
     return {
       validators: [...this.state.stakes].map(([publicKey, stake]) => ({
         publicKey,
@@ -343,6 +356,7 @@ export class ChainNode {
   }
 
   blocksFrom(height, limit = MAX_PAGE) {
+    this.assertStorageHealthy();
     const start = Number.isInteger(height) && height >= 0 ? height : 0;
     const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_PAGE)) : MAX_PAGE;
     const page = [];
@@ -364,6 +378,7 @@ export class ChainNode {
   }
 
   balance(address) {
+    this.assertStorageHealthy();
     return {
       address,
       units: this.state.ledger.balanceOf(address).toString(),
@@ -581,7 +596,16 @@ export class ChainNode {
 
   // Called by the consensus engine when a block gets a quorum of precommits.
   async commitBlock(block, state) {
-    this.blocks.push(block);
+    // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
+    const candidateBlocks = [...this.blocks, block];
+    try {
+      this.persist(candidateBlocks);
+    } catch (err) {
+      this.storageFault = err;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
+    }
+    this.blocks = candidateBlocks;
     this.state = state;
     for (const tx of block.txs) this.mempool.delete(txId(tx));
     for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
@@ -589,7 +613,6 @@ export class ChainNode {
     for (const [key, ev] of this.evidence) {
       if (state.jailed.has(ev.validator)) this.evidence.delete(key);
     }
-    this.persist();
     await this.pruneMempool();
   }
 
@@ -686,12 +709,18 @@ export class ChainNode {
     const state = await replayChain(blocks, this.genesis);
     // Preference is decided only after the whole candidate has been validated.
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
+    try {
+      this.persist(blocks);
+    } catch (err) {
+      this.storageFault = err;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
+    }
     this.blocks = blocks;
     this.state = state;
     for (const [key, ev] of this.evidence) {
       if (state.jailed.has(ev.validator)) this.evidence.delete(key);
     }
-    this.persist();
     await this.pruneMempool();
     return { adopted: true, height: this.tip.height };
   }

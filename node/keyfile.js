@@ -27,6 +27,33 @@ function checkPassphrase(passphrase) {
   }
 }
 
+const HEX = /^[0-9a-f]+$/i;
+const badKeyfile = () => new ChainError("BAD_KEYFILE", "ملف مفتاح المدقق لا يطابق الصيغة.");
+
+function validateSealedParts(kdf, cipher) {
+  if (
+    kdf?.name !== "PBKDF2" ||
+    kdf?.hash !== "SHA-256" ||
+    !Number.isInteger(kdf.iterations) ||
+    kdf.iterations < MIN_ITERATIONS ||
+    kdf.iterations > MAX_ITERATIONS ||
+    typeof kdf.salt !== "string" ||
+    !/^[0-9a-f]{32}$/i.test(kdf.salt)
+  ) throw badKeyfile();
+
+  if (
+    cipher?.name !== "AES-256-GCM" ||
+    typeof cipher.iv !== "string" ||
+    !/^[0-9a-f]{24}$/i.test(cipher.iv) ||
+    typeof cipher.tag !== "string" ||
+    !/^[0-9a-f]{32}$/i.test(cipher.tag) ||
+    typeof cipher.data !== "string" ||
+    cipher.data.length > 131_072 ||
+    cipher.data.length % 2 !== 0 ||
+    (cipher.data.length > 0 && !HEX.test(cipher.data))
+  ) throw badKeyfile();
+}
+
 // plain: { publicKey, privateKeyDer, tls: { key, cert } }. Returns the file object to write.
 export function encryptKeyfile(plain, passphrase, iterations = DEFAULT_KEYFILE_ITERATIONS) {
   checkPassphrase(passphrase);
@@ -51,13 +78,11 @@ export function encryptKeyfile(plain, passphrase, iterations = DEFAULT_KEYFILE_I
 // passphrase and for a tampered file alike.
 export function decryptKeyfile(file, passphrase) {
   checkPassphrase(passphrase);
+  if (file?.format !== KEYFILE_FORMAT || file?.version !== KEYFILE_VERSION ||
+      typeof file.publicKey !== "string" || !/^[0-9a-f]{64}$/i.test(file.publicKey) ||
+      typeof file.tls?.cert !== "string") throw badKeyfile();
   const { kdf, cipher } = file;
-  if (!Number.isInteger(kdf?.iterations) || kdf.iterations < MIN_ITERATIONS || kdf.iterations > MAX_ITERATIONS) {
-    throw new ChainError("BAD_KEYFILE", "عدد تكرارات KDF خارج الحدود المسموحة.");
-  }
-  if (typeof cipher?.tag !== "string" || typeof cipher?.iv !== "string" || typeof cipher?.data !== "string") {
-    throw new ChainError("BAD_KEYFILE", "ملف مفتاح المدقق لا يطابق الصيغة.");
-  }
+  validateSealedParts(kdf, cipher);
   const key = deriveKey(passphrase, Buffer.from(kdf.salt, "hex"), kdf.iterations);
   let secret;
   try {
@@ -99,10 +124,8 @@ export function sealSecret(secret, label, passphrase, iterations = DEFAULT_KEYFI
 
 export function openSecret(sealed, label, passphrase) {
   checkPassphrase(passphrase);
-  const { kdf, cipher } = sealed;
-  if (!Number.isInteger(kdf?.iterations) || kdf.iterations < MIN_ITERATIONS || kdf.iterations > MAX_ITERATIONS) {
-    throw new ChainError("BAD_KEYFILE", "عدد تكرارات KDF خارج الحدود المسموحة.");
-  }
+  const { kdf, cipher } = sealed ?? {};
+  validateSealedParts(kdf, cipher);
   try {
     const key = deriveKey(passphrase, Buffer.from(kdf.salt, "hex"), kdf.iterations);
     const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(cipher.iv, "hex"));

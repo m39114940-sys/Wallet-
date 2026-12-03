@@ -220,12 +220,17 @@ test("a failed block persistence leaves the published chain unchanged and fail-s
       const originalTip = node.tip;
       const originalState = node.state;
       const originalBlocks = node.blocks;
-      node.persist = () => { throw new Error("simulated disk failure"); };
+      let persistedCandidate;
+      node.persist = (candidate) => {
+        persistedCandidate = candidate;
+        throw new Error("simulated disk failure");
+      };
 
       await assert.rejects(
         () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
         { code: "STORAGE_FAULT" },
       );
+      assert.equal(persistedCandidate.length, originalBlocks.length + 1, "the candidate is prepared separately");
       assert.equal(node.blocks, originalBlocks, "candidate blocks are not published on disk failure");
       assert.equal(node.tip, originalTip, "the visible tip remains unchanged");
       assert.equal(node.state, originalState, "the visible ledger state remains unchanged");

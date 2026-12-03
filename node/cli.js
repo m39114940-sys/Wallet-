@@ -10,6 +10,7 @@ import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
 import { openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
+import { vrfPublicKey, vrfSeedFromPrivateKeyDer } from "../chain/vrf.js";
 
 function parseArgs(argv) {
   const args = { peers: [] };
@@ -47,6 +48,15 @@ try {
 }
 const entry = genesis.validators.find((v) => v.publicKey === validator.publicKey);
 if (!entry) fail("validator key is not in the genesis validator set");
+if (genesis.proposerSelection === "vrf-v1") {
+  try {
+    const vrfPrivateKey = vrfSeedFromPrivateKeyDer(validator.privateKeyDer);
+    if (vrfPublicKey(vrfPrivateKey) !== entry.publicKey) fail("validator VRF key does not match the genesis Ed25519 key");
+    validator.vrfPrivateKey = vrfPrivateKey;
+  } catch (err) {
+    fail(`validator VRF key is invalid: ${err.message}`);
+  }
+}
 if (!validator.tls?.key || !validator.tls?.cert) fail("validator key file has no TLS identity");
 if (fingerprintOfPem(validator.tls.cert) !== entry.tlsFingerprint) {
   fail("TLS certificate does not match the fingerprint in the genesis");
@@ -61,7 +71,7 @@ if (storage !== "json" && storage !== "log") fail("--store must be json or log")
 const node = new ChainNode({
   dataDir: args.data,
   genesis,
-  validator: { publicKey: validator.publicKey, privateKeyDer: validator.privateKeyDer },
+  validator: { publicKey: validator.publicKey, privateKeyDer: validator.privateKeyDer, vrfPrivateKey: validator.vrfPrivateKey },
   tlsIdentity: { key: validator.tls.key, cert: validator.tls.cert },
   // Optional Ed25519 node identity, sealed with SNN_IDENTITY_PASSPHRASE.
   nodeIdentity: args.identity ? loadNodeIdentity(args.identity, process.env.SNN_IDENTITY_PASSPHRASE) : null,

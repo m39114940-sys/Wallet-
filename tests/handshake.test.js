@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Handshake } from "../node/handshake.js";
+import { createHttpServer } from "../node/node.js";
 import { createNodeIdentity, signHello } from "../node/identity.js";
 
 const CHAIN = "snn-handshake-test";
@@ -75,4 +76,34 @@ test("a valid challenge proof authenticates and consumes the nonce exactly once"
   const proof = { nodeId: identity.nodeId, publicKey: identity.publicKey, nonce, signature };
   assert.deepEqual(await verifier.verify(proof), { nodeId: identity.nodeId, publicKey: identity.publicKey });
   await assert.rejects(verifier.verify(proof), { code: "NONCE_UNKNOWN" });
+});
+
+test("a full authenticated-peer table rejects new identities without evicting existing peers", async () => {
+  const verifierId = "v".repeat(64);
+  const identity = await createNodeIdentity();
+  const handshake = new Handshake({ chainId: CHAIN, verifierId });
+  const peers = new Map(Array.from({ length: 1000 }, (_, i) => [`peer-${i}`, { publicKey: "p".repeat(64), at: i }]));
+  const node = {
+    nodeIdentity: { nodeId: verifierId },
+    handshake,
+    authenticatedPeers: peers,
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { nonce } = handshake.challenge();
+    const signature = await signHello(identity, { chainId: CHAIN, verifierId, nonce });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/hello`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ nodeId: identity.nodeId, publicKey: identity.publicKey, nonce, signature }),
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "AUTHENTICATED_PEER_LIMIT");
+    assert.equal(peers.size, 1000);
+    assert.ok(peers.has("peer-0"), "the oldest authenticated peer remains registered");
+    assert.equal(peers.has(identity.nodeId), false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

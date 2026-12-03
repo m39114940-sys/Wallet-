@@ -416,21 +416,12 @@ export class ChainNode {
     this.receiptIndex = { height, hash };
   }
 
-  // EVM entries that apply in order on the confirmed EVM state. Invalid ones are skipped, as SNN transactions are.
+  // Every EVM mempool entry has already been applied in insertion order to evmMempoolState.
+  // That shadow state is rebuilt after every commit or chain adoption, so selecting a block's
+  // entries does not need another full account-state clone or signature verification pass.
   selectEvmTxs() {
     if (this.genesis.stateRootV1 !== true || this.evmMempool.size === 0) return [];
-    const trial = this.state.evm.clone();
-    const chainId = evmChainIdOf(this.genesis);
-    const chosen = [];
-    for (const entry of this.evmMempool.values()) {
-      try {
-        applyTransferEntry(trial, entry, chainId);
-        chosen.push(entry);
-      } catch {
-        // Invalid after earlier entries in this block. It is pruned after the commit.
-      }
-    }
-    return chosen;
+    return [...this.evmMempool.values()];
   }
 
   // ---------- Evidence ----------

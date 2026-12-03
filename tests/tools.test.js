@@ -5,6 +5,11 @@ import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { createAccount } from "../js/signing.js";
+
+const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "snn-tools-"));
@@ -34,5 +39,25 @@ test("initNetwork refuses a pre-existing validator key and does not follow its s
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(outside, { force: true });
+  }
+});
+
+
+test("node CLI refuses plaintext validator signing keys before starting", async () => {
+  const dir = tempDir();
+  try {
+    const account = await createAccount();
+    await initNetwork(dir, "snn-plaintext-cli-test", [account.address], { count: 1 });
+    const result = spawnSync(process.execPath, [
+      CLI,
+      "--port", "0",
+      "--data", join(dir, "node-data"),
+      "--genesis", join(dir, "genesis.json"),
+      "--validator-key", join(dir, "validator-1.json"),
+    ], { encoding: "utf8", timeout: 10_000 });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /plaintext validator key files are not accepted/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

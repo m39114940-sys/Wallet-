@@ -7,7 +7,7 @@ import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
-import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
+import { INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
 import { evmChainIdOf } from "../chain/core.js";
 
@@ -37,16 +37,10 @@ function evmView(node, params, index) {
   const tag = params?.[index] ?? "latest";
   if (!BLOCK_TAGS.includes(tag)) throw new RpcParamError("only the latest and pending block tags are supported");
   if (tag === "latest") return node.state.evm;
-  const view = node.state.evm.clone();
-  const chainId = evmChainIdOf(node.genesis);
-  for (const entry of node.evmMempool.values()) {
-    try {
-      applyTransferEntry(view, entry, chainId);
-    } catch {
-      // Does not apply after the entries before it. It stays in the mempool until the next commit prunes it.
-    }
-  }
-  return view;
+  // The node maintains this shadow state incrementally as entries enter the mempool and
+  // rebuilds it after commits/adoption. Reusing it avoids cloning the full account set for
+  // every eth_getBalance/eth_getTransactionCount pending query.
+  return node.evmMempoolState ?? node.state.evm;
 }
 
 // 0x followed by 40 hex digits. Letter case is ignored, so checksummed addresses are accepted.

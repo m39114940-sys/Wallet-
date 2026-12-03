@@ -145,6 +145,7 @@ export class Ledger {
   #faucetRecipients = new Set();
   #withdrawals = new Set(); // treasury withdrawal ids already executed; a repeat is refused
   #log = null; // optional append-only log that mirrors every record
+  #logFault = null; // a failed append may have written a partial tail; this ledger becomes read-only
   #sealed = false; // true after the first transfer or protocol move; genesis mints are refused from then on
 
   constructor(chainId = "snn-testnet") {
@@ -205,6 +206,7 @@ export class Ledger {
 
   // Mirrors every new record to the log before the caller returns. A failed write must discard this ledger.
   attachLog(log) {
+    if (this.#logFault !== null) throw new LedgerError("LOG_WRITE_FAILED", "تعذر استخدام دفتر فشل حفظ سجله؛ أعد بناءه من سجل صالح.");
     if (this.#log !== null) throw new LedgerError("LOG_ALREADY_ATTACHED", "السجل مرتبط بالفعل بسجل آخر.");
     if (log.length !== this.#transactions.length) {
       throw new LedgerError("LOG_MISMATCH", "طول السجل المحفوظ لا يطابق الدفتر.");
@@ -269,9 +271,10 @@ export class Ledger {
     if (this.#faucetRecipients.has(address)) {
       throw new LedgerError("FAUCET_USED", "تم استخدام صنبور الاختبار لهذه المحفظة مسبقاً.");
     }
+    const entry = this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
     this.#faucetRecipients.add(address);
-    return this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Order of checks: shape, then signature, then nonce and funds. Signature comes first so that unauthenticated
@@ -321,11 +324,12 @@ export class Ledger {
       throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لإتمام التحويل.");
     }
 
+    const entry = this.#record({ type: "transfer", from, to, amount: units, nonce: expected, publicKey, signature });
     this.#balances.set(from, senderBalance - units);
     this.#balances.set(to, this.balanceOf(to) + units);
     this.#nonces.set(from, expected + 1);
     this.#sealed = true;
-    return this.#record({ type: "transfer", from, to, amount: units, nonce: expected, publicKey, signature });
+    return entry;
   }
 
   // Initial supply of a new chain, minted once before any transfer or protocol move. Not available afterwards.
@@ -333,8 +337,9 @@ export class Ledger {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان التأسيس غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ التأسيس غير صالح.");
     if (this.#sealed) throw new LedgerError("LEDGER_SEALED", "لا يمكن إنشاء وحدات بعد بدء الحركة على السلسلة.");
+    const entry = this.#record({ type: "genesis", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
-    return this.#record({ type: "genesis", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Protocol move between accounts without a signature: fee, reward, issuance, or burn (to === null).
@@ -343,9 +348,10 @@ export class Ledger {
   issue(address, units) {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان الإصدار غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الإصدار يجب أن يكون أكبر من صفر.");
+    const entry = this.#record({ type: "issue", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
     this.#sealed = true;
-    return this.#record({ type: "issue", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Sum of balances, leaving out the listed accounts. Used for the circulating base of the issuance cap.
@@ -368,11 +374,7 @@ export class Ledger {
     if (typeof amount !== "bigint" || amount <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الحركة يجب أن يكون أكبر من صفر.");
     const balance = this.balanceOf(from);
     if (balance < amount) throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لحركة البروتوكول.");
-    this.#balances.set(from, balance - amount);
-    if (to !== null) this.#balances.set(to, this.balanceOf(to) + amount);
-    this.#sealed = true;
-    if (withdrawalId !== undefined) this.#withdrawals.add(withdrawalId);
-    return this.#record({
+    const entry = this.#record({
       type: "protocol",
       from,
       to,
@@ -382,6 +384,11 @@ export class Ledger {
       signature: null,
       ...(withdrawalId !== undefined ? { withdrawalId } : {}),
     });
+    this.#balances.set(from, balance - amount);
+    if (to !== null) this.#balances.set(to, this.balanceOf(to) + amount);
+    this.#sealed = true;
+    if (withdrawalId !== undefined) this.#withdrawals.add(withdrawalId);
+    return entry;
   }
 
   hasWithdrawal(withdrawalId) {
@@ -390,8 +397,17 @@ export class Ledger {
 
   #record(tx) {
     const entry = { height: this.#transactions.length + 1, chainId: this.#chainId, ...tx };
-    // The log stores plain JSON: amounts go down as decimal strings, as they are in snapshots.
-    if (this.#log !== null) this.#log.append({ ...entry, amount: String(entry.amount) });
+    // Persist first: if append fails (including after a partial write), no in-memory state is changed.
+    // The ledger is then poisoned because the durable outcome of that append may be uncertain.
+    if (this.#log !== null) {
+      if (this.#logFault !== null) throw new LedgerError("LOG_WRITE_FAILED", "سجل الدفتر في حالة خطأ؛ أعد بناء الدفتر من السجل قبل متابعة التغييرات.");
+      try {
+        this.#log.append({ ...entry, amount: String(entry.amount) });
+      } catch {
+        this.#logFault = true;
+        throw new LedgerError("LOG_WRITE_FAILED", "فشل حفظ سجل الدفتر؛ أوقفنا التغييرات حتى إعادة بنائه من السجل.");
+      }
+    }
     this.#transactions.push(entry);
     return { ...entry };
   }

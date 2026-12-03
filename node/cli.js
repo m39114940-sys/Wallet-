@@ -5,11 +5,34 @@
 //
 // Every node is a validator for now. Relay nodes need their own pinned identity, which is not built yet.
 
-import { readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
+
+const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
+
+// Read security-sensitive startup files without following symlinks on platforms that support
+// O_NOFOLLOW. lstat + fstat also require a regular file and bound memory use.
+function readStartupFile(path, maxBytes, label) {
+  let fd;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink()) {
+      throw new Error(`${label} must be a regular file, not a symlink`);
+    }
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > maxBytes) {
+      throw new Error(`${label} is not a regular file or exceeds the size limit`);
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 function parseArgs(argv) {
   const args = { peers: [] };
@@ -37,8 +60,18 @@ if (!Number.isInteger(port) || !args.data || !args.genesis || !args["validator-k
   );
 }
 
-const genesis = JSON.parse(readFileSync(args.genesis, "utf8"));
-const keyFile = JSON.parse(readFileSync(args["validator-key"], "utf8"));
+let genesis;
+let keyFile;
+try {
+  genesis = JSON.parse(readStartupFile(args.genesis, MAX_GENESIS_FILE_BYTES, "Genesis file"));
+} catch (err) {
+  fail(`cannot read Genesis file: ${err.message}`);
+}
+try {
+  keyFile = JSON.parse(readStartupFile(args["validator-key"], MAX_VALIDATOR_KEY_FILE_BYTES, "validator key file"));
+} catch (err) {
+  fail(`cannot read validator key file: ${err.message}`);
+}
 // Plaintext key files remain supported by low-level test helpers only. The node CLI is a
 // production-like entry point and must never start a validator with an unencrypted signing key.
 if (!isEncryptedKeyfile(keyFile)) {

@@ -101,7 +101,7 @@ test("recovery refuses to discard either copy when both block logs are corrupt",
     mkdirSync(logDir);
     writeFileSync(join(logDir, "seg-000001.log"), "{bad-new}\\n");
     writeFileSync(join(oldDir, "seg-000001.log"), "{bad-old}\\n");
-    assert.throws(() => node.recoverBlockLog(), /النسختان غير صالحتين/);
+    await assert.rejects(() => node.recoverBlockLog(), /النسختان غير صالحتين/);
     assert.equal(existsSync(logDir), true);
     assert.equal(existsSync(oldDir), true);
   });
@@ -132,7 +132,7 @@ test("recovery validates a lone old log before restoring it", async () => {
     const { renameSync, writeFileSync } = await import("node:fs");
     renameSync(logDir, oldDir);
     writeFileSync(join(oldDir, "seg-000001.log"), "{bad-old}\\n");
-    assert.throws(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
+    await assert.rejects(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
     assert.equal(existsSync(oldDir), true);
     assert.equal(existsSync(logDir), false);
   });

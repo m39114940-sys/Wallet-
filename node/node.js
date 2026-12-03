@@ -80,7 +80,8 @@ function readRegularFile(path) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    if (!fstatSync(fd).isFile()) throw new Error("ملف السلسلة ليس ملفاً عادياً.");
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("ملف السلسلة ليس الملف العادي الذي تم فحصه.");
     return readFileSync(fd, "utf8");
   } finally {
     if (fd !== undefined) closeSync(fd);

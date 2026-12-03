@@ -58,6 +58,24 @@ test("the default json mode writes chain.json and no block log", async () => {
   });
 });
 
+test("default JSON persistence does not follow a pre-planted predictable temp symlink", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    const { symlinkSync, writeFileSync, readFileSync, lstatSync } = await import("node:fs");
+    const victim = join(dir, "unrelated.txt");
+    const planted = join(dir, "chain.json.tmp");
+    writeFileSync(victim, "preserve-this-file");
+    symlinkSync(victim, planted);
+    node.persist();
+    assert.equal(readFileSync(victim, "utf8"), "preserve-this-file");
+    assert.equal(lstatSync(planted).isSymbolicLink(), true);
+    const reopened = new ChainNode({ dataDir: dir, genesis: g });
+    await reopened.init();
+    assert.equal(reopened.tip.hash, node.tip.hash);
+  });
+});
+
 test("an existing json chain migrates to the log on the next persist", async () => {
   await withDir(async (dir, g) => {
     const legacy = new ChainNode({ dataDir: dir, genesis: g });

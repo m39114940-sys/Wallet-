@@ -508,7 +508,7 @@ export class ChainNode {
     }
     // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
     this.mempoolState = trial;
-    if (this.genesis.stateRootV1 === true) {
+    if (this.genesis.stateRootV1 === true && this.evmMempool.size > 0) {
       const evmTrial = this.state.evm.clone();
       const chainId = evmChainIdOf(this.genesis);
       for (const [id, entry] of [...this.evmMempool]) {
@@ -518,7 +518,7 @@ export class ChainNode {
           this.evmMempool.delete(id);
         }
       }
-      this.evmMempoolState = evmTrial;
+      this.evmMempoolState = this.evmMempool.size > 0 ? evmTrial : null;
     } else {
       this.evmMempoolState = null;
     }

@@ -77,6 +77,7 @@ export class ChainNode {
     this.nodeIdentity = nodeIdentity; // { publicKey, privateKeyDer, nodeId }: Ed25519 identity of this node
     this.handshake = new Handshake({ chainId: genesis.chainId, verifierId: nodeIdentity?.nodeId ?? "none" });
     this.authenticatedPeers = new Map(); // nodeId -> { publicKey, at }: peers that proved their key
+    this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = dataDir;
     this.genesis = genesis;
@@ -696,6 +697,17 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         const peer = await node.handshake.verify(await readJson(req));
+        if (fingerprint !== null) {
+          node.authenticatedPeerCertificates ??= new Map();
+          const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);
+          if (boundNodeId !== undefined && boundNodeId !== peer.nodeId) {
+            throw new ChainError("PEER_IDENTITY_CONFLICT", "شهادة TLS موثقة مرتبطة مسبقاً بهوية عقدة أخرى.");
+          }
+          if (boundNodeId === undefined && node.authenticatedPeerCertificates.size >= MAX_AUTHENTICATED_PEERS) {
+            throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد شهادات النظراء الموثقة الحد المسموح.");
+          }
+          node.authenticatedPeerCertificates.set(fingerprint, peer.nodeId);
+        }
         if (!node.authenticatedPeers.has(peer.nodeId) && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
           throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد النظراء الموثقين الحد المسموح.");
         }

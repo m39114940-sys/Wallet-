@@ -73,6 +73,22 @@ test("an unknown storage mode is refused", async () => {
 });
 
 
+test("a reorg rewrite refuses to overwrite an existing backup", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+    await node.init();
+    const logDir = join(dir, "blocks-log");
+    const oldDir = `${logDir}.old`;
+    const { mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
+    mkdirSync(oldDir);
+    writeFileSync(join(oldDir, "preserve.txt"), "do-not-delete");
+    node.loggedHash = "force-reorg-path";
+    assert.throws(() => node.persistLog(), /نسخة احتياطية سابقة/);
+    assert.equal(readFileSync(join(oldDir, "preserve.txt"), "utf8"), "do-not-delete");
+    assert.equal(new RecordLog(logDir).length, 1);
+  });
+});
+
 test("recovery restores a verified old log and preserves a corrupt replacement", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });

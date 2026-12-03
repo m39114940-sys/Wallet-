@@ -153,6 +153,10 @@ test("the ledger mirrors every record to its log and rebuilds from it", async ()
     assert.equal(rebuilt.balanceOf(mint), 975n);
     assert.equal(rebuilt.balanceOf(dest), 20n);
     assert.equal(rebuilt.height, 3);
+    await assert.rejects(
+      Ledger.fromLog(new RecordLog(dir, { segmentRecords: 2 }), "snn-mainnet"),
+      { code: "LEDGER_CORRUPT" },
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

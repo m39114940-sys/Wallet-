@@ -91,6 +91,7 @@ export class ChainNode {
     // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
     this.mempoolState = null;
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on stateRootV1 chains
+    this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
@@ -342,8 +343,12 @@ export class ChainNode {
     const id = evmEntryId(entry);
     if (this.evmMempool.has(id)) return { evmTxId: id, status: "known" };
     if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
+    // Clone the full EVM account set only once per mempool epoch. Applying each new entry
+    // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
+    // entries from consuming repeated O(ledger-size) clone work.
+    if (this.evmMempoolState === null) this.evmMempoolState = this.state.evm.clone();
     try {
-      applyTransferEntry(this.state.evm.clone(), entry, evmChainIdOf(this.genesis));
+      applyTransferEntry(this.evmMempoolState, entry, evmChainIdOf(this.genesis));
     } catch (err) {
       if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", err.message);
       throw err;
@@ -513,6 +518,9 @@ export class ChainNode {
           this.evmMempool.delete(id);
         }
       }
+      this.evmMempoolState = evmTrial;
+    } else {
+      this.evmMempoolState = null;
     }
   }
 

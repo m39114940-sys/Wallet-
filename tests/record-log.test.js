@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, symlinkSync, lstatSync, constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RecordLog, RecordLogError } from "../js/record-log.js";
@@ -18,6 +18,38 @@ test("records survive reopen, split across segments, and are read back by sequen
     assert.equal(reopened.length, 5);
     assert.deepEqual(reopened.get(4), { n: 4 });
     assert.equal(reopened.append({ n: 6 }), 6);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("record log refuses a pre-planted segment symlink when appending", () => {
+  if (constants.O_NOFOLLOW === undefined) return;
+  const dir = tempDir();
+  try {
+    const log = new RecordLog(dir, { segmentRecords: 10 });
+    const victim = join(dir, "victim.txt");
+    const segment = join(dir, "seg-000001.log");
+    writeFileSync(victim, "preserve-this-file");
+    symlinkSync(victim, segment);
+    assert.throws(() => log.append({ attacker: true }));
+    assert.equal(readFileSync(victim, "utf8"), "preserve-this-file");
+    assert.equal(lstatSync(segment).isSymbolicLink(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("record log refuses symlinked existing segments during verification", () => {
+  if (constants.O_NOFOLLOW === undefined) return;
+  const dir = tempDir();
+  try {
+    const victim = join(dir, "victim.txt");
+    const segment = join(dir, "seg-000001.log");
+    writeFileSync(victim, "not-a-record");
+    symlinkSync(victim, segment);
+    assert.throws(() => new RecordLog(dir), { code: "LOG_CORRUPT" });
+    assert.equal(readFileSync(victim, "utf8"), "not-a-record");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

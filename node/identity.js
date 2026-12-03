@@ -30,7 +30,9 @@ export function saveNodeIdentity(path, identity, passphrase) {
     publicKey: identity.publicKey,
     sealed: sealSecret(identity.privateKeyDer, `${LABEL}|${identity.publicKey}`, passphrase),
   };
-  writeFileSync(path, JSON.stringify(file, null, 2), { mode: 0o600 });
+  // Refuse to replace an existing identity or follow a pre-created symlink: doing so can
+  // silently rotate the node ID and permanently orphan its authenticated peer relationships.
+  writeFileSync(path, JSON.stringify(file, null, 2), { flag: "wx", mode: 0o600 });
 }
 
 export function loadNodeIdentity(path, passphrase) {

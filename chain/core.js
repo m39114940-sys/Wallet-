@@ -67,7 +67,9 @@ function normalizeWithdrawal(tx) {
 export function normalizeTx(tx) {
   if (tx === null || typeof tx !== "object") throw new ChainError("BAD_TX", "المعاملة غير صالحة.");
   if (isWithdrawal(tx)) return normalizeWithdrawal(tx);
+  if (typeof tx.chainId !== "string" || tx.chainId.length === 0) throw new ChainError("BAD_TX", "معرّف شبكة المعاملة مطلوب.");
   return {
+    chainId: tx.chainId,
     from: tx.from,
     to: tx.to,
     amount: formatAmount(parseAmount(tx.amount)),
@@ -261,7 +263,7 @@ export function genesisBlock(config) {
 
 export function genesisState(config) {
   validateGenesis(config);
-  const ledger = new Ledger();
+  const ledger = new Ledger(config.chainId);
   for (const address of config.allocations) {
     // Testnet only: every allocation gets one faucet-sized credit.
     ledger.credit(address, TESTNET_FAUCET_UNITS);
@@ -416,7 +418,9 @@ export function feeOf(parent, config) {
 
 // Applies one user transfer and, on economics chains, moves its fee to feeAddress. Callers discard the state on error.
 export async function applyUserTx(state, tx, config, fee, height) {
+  if (state.ledger.chainId !== config.chainId) throw new ChainError("STATE_CHAIN_MISMATCH", "هوية دفتر الحالة لا تطابق شبكة التأسيس.");
   if (isWithdrawal(tx)) return applyTreasuryWithdrawal(state, tx, config, height);
+  if (tx.chainId !== config.chainId) throw new ChainError("TX_CHAIN_MISMATCH", "المعاملة موقّعة لشبكة مختلفة.");
   if (config.economics !== undefined) {
     // Only the available part of a balance can be spent: balance minus what is still locked at this height.
     const entry = vestingOf(config).get(tx.from);
@@ -536,7 +540,7 @@ async function applyTreasuryWithdrawal(state, tx, config, height) {
 
 export async function cloneState(state) {
   return {
-    ledger: await Ledger.fromSnapshot(JSON.parse(JSON.stringify(state.ledger))),
+    ledger: await Ledger.fromSnapshot(JSON.parse(JSON.stringify(state.ledger)), state.ledger.chainId),
     stakes: new Map(state.stakes),
     jailed: new Set(state.jailed),
     ...(state.evm !== undefined ? { evm: state.evm.clone() } : {}),

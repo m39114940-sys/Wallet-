@@ -54,9 +54,9 @@ test("impersonation: an attacker cannot spend from a victim's address with their
   const attacker = await makeAccount();
   const ledger = await funded(victim);
   // Attacker signs with their own key, but claims the victim's address and public key.
-  const signature = await signTransfer(attacker.signingKey, { from: victim.address, to: BOB, units: "1000000", nonce: 0 });
+  const signature = await signTransfer(attacker.signingKey, { chainId: attacker.chainId, from: victim.address, to: BOB, units: "1000000", nonce: 0 });
   await expectCode(
-    ledger.transfer({ from: victim.address, to: BOB, amount: "1", nonce: 0, publicKey: toHex(victim.publicKey), signature }),
+    ledger.transfer({ chainId: attacker.chainId, from: victim.address, to: BOB, amount: "1", nonce: 0, publicKey: toHex(victim.publicKey), signature }),
     "BAD_SIGNATURE",
   );
   assert.equal(ledger.balanceOf(victim.address), TESTNET_FAUCET_UNITS);

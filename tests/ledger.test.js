@@ -109,6 +109,16 @@ test("a stored ledger reloads exactly when its records are intact", async () => 
   assert.equal(restored.height, 2);
 });
 
+test("snapshot chain identity is mandatory and cannot be changed during restore", async () => {
+  const ledger = new Ledger("snn-testnet");
+  ledger.genesisMint("snn1" + "a".repeat(40), 100n);
+  const snapshot = JSON.parse(JSON.stringify(ledger.toJSON()));
+  await assert.rejects(Ledger.fromSnapshot(snapshot, "snn-mainnet"), { code: "LEDGER_CORRUPT" });
+  const legacy = { ...snapshot };
+  delete legacy.chainId;
+  await assert.rejects(Ledger.fromSnapshot(legacy), { code: "LEDGER_CORRUPT" });
+});
+
 test("a snapshot keeps treasury withdrawal ids and refuses a replayed id on reload", async () => {
   const { Ledger: L } = await import("../js/ledger.js");
   const mint = "snn1" + "b".repeat(40);

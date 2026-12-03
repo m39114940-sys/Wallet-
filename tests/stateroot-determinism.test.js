@@ -28,11 +28,11 @@ async function certify(block, keys, chainId) {
 test("four independent nodes reach the same state root for the same certified block", async () => {
   const dirs = [];
   try {
-    const alice = await makeAccount();
-    const bob = await makeAccount();
+    const chainId = "snn-determinism-test";
+    const alice = await makeAccount(chainId);
+    const bob = await makeAccount(chainId);
     const keys = [];
     for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
-    const chainId = "snn-determinism-test";
     const genesis = createGenesisConfig({
       chainId,
       timestamp: T0,

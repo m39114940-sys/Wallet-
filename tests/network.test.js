@@ -125,8 +125,8 @@ async function certifiedBlock(block, round, signers) {
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "snn-net-"));
-  alice = await makeAccount();
-  bob = await makeAccount();
+  alice = await makeAccount(CHAIN);
+  bob = await makeAccount(CHAIN);
   // Validator keys are encrypted, so every node must open its file with the passphrase.
   ({ validators } = await initNetwork(dir, CHAIN, [alice.address, bob.address], { passphrase: KEY_PASSPHRASE }));
   pins = new Set(validators.map((v) => v.tls.fingerprint));

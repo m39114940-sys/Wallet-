@@ -22,8 +22,8 @@ const T0 = 1_700_000_000;
 const EASY = "0000" + "f".repeat(60);
 
 async function setup({ stateRoot = true, chainId = "snn-stateroot-test" } = {}) {
-  const alice = await makeAccount();
-  const bob = await makeAccount();
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const config = createGenesisConfig({

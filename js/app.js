@@ -5,6 +5,7 @@ import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./s
 const LEDGER_KEY = "snn.demo.ledger.v2";
 const KEYSTORE_KEY = "snn.demo.keystore.v2";
 const MIN_PASSPHRASE_LENGTH = 10;
+const TESTNET_CHAIN_ID = "snn-testnet";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -15,7 +16,7 @@ const views = {
 };
 
 // The ledger is the testnet state kept in localStorage. Private keys live only in memory for the session.
-let ledger = new Ledger();
+let ledger = new Ledger(TESTNET_CHAIN_ID);
 let session = null; // { address, signingKey (non-extractable CryptoKey), publicKey (hex) }
 let pendingSend = null; // { to, amount } waiting for user confirmation
 
@@ -49,14 +50,14 @@ function removeStorage(key) {
 // Loads and fully verifies the stored ledger. A tampered ledger throws and is never silently replaced.
 async function loadLedger() {
   const raw = readStorage(LEDGER_KEY);
-  if (!raw) return new Ledger();
+  if (!raw) return new Ledger(TESTNET_CHAIN_ID);
   let snapshot;
   try {
     snapshot = JSON.parse(raw);
   } catch {
     throw new LedgerError("LEDGER_CORRUPT", "سجل المحفظة تالف.");
   }
-  return Ledger.fromSnapshot(snapshot);
+  return Ledger.fromSnapshot(snapshot, TESTNET_CHAIN_ID);
 }
 
 function saveLedger() {
@@ -167,7 +168,7 @@ function resetWallet() {
   if (!window.confirm("سيتم حذف المحفظة وكل سجلها من هذا المتصفح. هل أنت متأكد؟")) return;
   removeStorage(KEYSTORE_KEY);
   removeStorage(LEDGER_KEY);
-  ledger = new Ledger();
+  ledger = new Ledger(TESTNET_CHAIN_ID);
   start();
   toast("تم حذف المحفظة من هذا المتصفح", "ok");
 }
@@ -223,12 +224,14 @@ async function executeSend(form) {
     const units = parseAmount(amount);
     const nonce = ledger.nextNonce(session.address);
     const signature = await signTransfer(session.signingKey, {
+      chainId: TESTNET_CHAIN_ID,
       from: session.address,
       to,
       units: units.toString(),
       nonce,
     });
     const tx = await ledger.transfer({
+      chainId: TESTNET_CHAIN_ID,
       from: session.address,
       to,
       amount: units,

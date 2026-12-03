@@ -21,8 +21,8 @@ const MAX_SHARE = 4000; // basis points: 40%
 const T0 = 1_700_000_000;
 
 async function setup() {
-  const alice = await makeAccount();
-  const bob = await makeAccount();
+  const alice = await makeAccount(CHAIN);
+  const bob = await makeAccount(CHAIN);
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const config = createGenesisConfig({

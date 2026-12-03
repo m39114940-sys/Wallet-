@@ -11,8 +11,8 @@ const T0 = 1_700_000_000;
 const BLOCKS = 300;
 
 test(`a ${BLOCKS}-block certified chain replays from genesis with exact balances`, async () => {
-  const alice = await makeAccount();
-  const bob = await makeAccount();
+  const alice = await makeAccount(CHAIN);
+  const bob = await makeAccount(CHAIN);
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const config = createGenesisConfig({

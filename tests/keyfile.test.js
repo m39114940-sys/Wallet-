@@ -44,6 +44,17 @@ test("iteration counts outside the accepted range are refused before any work", 
   assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, iterations: 1 } }, PASS), { code: "BAD_KEYFILE" });
 });
 
+test("malformed KDF and AES-GCM parameters are rejected before key derivation", () => {
+  const file = encryptKeyfile(PLAIN, PASS, FAST);
+  assert.throws(() => decryptKeyfile({ ...file, version: 99 }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, hash: "SHA-1" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, salt: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, iv: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, tag: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, data: "xyz" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, name: "AES-128-GCM" } }, PASS), { code: "BAD_KEYFILE" });
+});
+
 test("empty and oversized passphrases are refused", () => {
   assert.throws(() => encryptKeyfile(PLAIN, "", FAST), { code: "BAD_PASSPHRASE" });
   assert.throws(() => encryptKeyfile(PLAIN, "x".repeat(257), FAST), { code: "BAD_PASSPHRASE" });

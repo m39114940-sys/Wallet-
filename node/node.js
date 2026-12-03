@@ -86,6 +86,9 @@ export class ChainNode {
     this.blocks = [];
     this.state = null;
     this.mempool = new Map();
+    // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
+    // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
+    this.mempoolState = null;
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on stateRootV1 chains
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
@@ -298,9 +301,10 @@ export class ChainNode {
     if (this.mempool.has(id)) return { txId: id, status: "known" };
     if (this.mempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
 
-    // Full check against the confirmed state. The nonce must be the sender's next confirmed nonce.
-    const trial = await cloneState(this.state);
-    await applyUserTx(trial, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
+    // Apply against a cached shadow state that already includes earlier pending transactions.
+    // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
+    if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
+    await applyUserTx(this.mempoolState, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
 
     this.mempool.set(id, tx);
     this.gossip("/tx", tx);
@@ -479,6 +483,8 @@ export class ChainNode {
         this.mempool.delete(id);
       }
     }
+    // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
+    this.mempoolState = trial;
     if (this.genesis.stateRootV1 === true) {
       const evmTrial = this.state.evm.clone();
       const chainId = evmChainIdOf(this.genesis);

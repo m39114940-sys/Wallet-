@@ -32,6 +32,7 @@ const evmEnabled = (node) => node.genesis?.stateRootV1 === true;
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.
 const BLOCK_TAGS = ["latest", "pending"];
+const MAX_RPC_BATCH_SIZE = 100;
 
 function evmView(node, params, index) {
   const tag = params?.[index] ?? "latest";
@@ -198,6 +199,9 @@ function handleOne(node, request) {
 export function handleRpc(node, body) {
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Empty batch");
+    if (body.length > MAX_RPC_BATCH_SIZE) {
+      return [rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Batch size exceeds the node limit")];
+    }
     return body.map((request) => handleOne(node, request));
   }
   return handleOne(node, body);

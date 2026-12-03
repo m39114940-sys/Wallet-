@@ -93,7 +93,7 @@ test("missing, truncated or non-hex signatures are rejected", async () => {
 test("an unsigned transfer with no key is rejected before any state changes", async () => {
   const alice = await makeAccount();
   const ledger = await funded(alice);
-  await expectCode(ledger.transfer({ from: alice.address, to: BOB, amount: "1", nonce: 0 }), "BAD_SIGNATURE");
+  await expectCode(ledger.transfer({ chainId: "snn-testnet", from: alice.address, to: BOB, amount: "1", nonce: 0 }), "BAD_SIGNATURE");
   assert.equal(ledger.nextNonce(alice.address), 0);
 });
 

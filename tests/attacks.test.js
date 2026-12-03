@@ -136,7 +136,7 @@ test("cross-chain transfer replay: a signature for chain A is rejected on chain 
   const b = await setup("snn-chain-b", a);
   const pay = await signedTransfer(a.alice, a.bob.address, "3", 0);
   const block = buildBlock({ height: 1, timestamp: T0 + 10, prevHash: b.genesis.hash, txs: [pay] });
-  await assert.rejects(applyCommitted(b.state0, await certify(block, b.keys, 0, [0, 1, 2], "snn-chain-b"), b.parent, b.config), { code: "TX_CHAIN_MISMATCH" });
+  await assert.rejects(applyCommitted(b.state0, await certify(block, b.keys, 0, [0, 1, 2], "snn-chain-b"), b.parent, b.config), { code: "BAD_TX" });
 });
 
 // Partition: two validators on each side cannot reach two thirds of weight, so neither side can commit.

@@ -106,6 +106,9 @@ export const voteMessage = (chainId, type, height, round, blockHash) =>
 export const proposalMessage = (chainId, height, round, polkaRound, blockHash) =>
   `SNN-PROPOSAL-v1|${chainId}|${height}|${round}|${polkaRound}|${blockHash}`;
 
+export const proposalMessageVrf = (chainId, height, round, polkaRound, blockHash, proof) =>
+  `SNN-PROPOSAL-VRF-v1|${chainId}|${height}|${round}|${polkaRound}|${blockHash}|${proof}`;
+
 // ---------- Evidence of double signing ----------
 
 // Two different votes of one type from one validator, for the same height and round.
@@ -150,7 +153,7 @@ export async function verifyEvidence(evRaw, chainId, state) {
 // rules: optional. Absent means the current Testnet rules, and the key is then not written at all, so
 // existing Testnet genesis hashes do not change. 'hybrid-v1' adds the proof-of-work check (see docs/hybrid-consensus.md).
 // powTarget: hex target for 'hybrid-v1' blocks. Fixed for now; difficulty retargeting is not wired in yet.
-export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, evmChainId, evmAllocations, economics }) {
+export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, proposerSelection, stateRootV1, evmChainId, evmAllocations, economics }) {
   const config = {
     chainId,
     timestamp,
@@ -161,6 +164,7 @@ export function createGenesisConfig({ chainId, timestamp, allocations, validator
       .sort((a, b) => (a.publicKey < b.publicKey ? -1 : 1)),
   };
   if (rules !== undefined) config.rules = rules;
+  if (proposerSelection !== undefined) config.proposerSelection = proposerSelection;
   if (powTarget !== undefined) config.powTarget = powTarget;
   if (powRetargetWindow !== undefined) config.powRetargetWindow = powRetargetWindow;
   if (powBlockTimeMs !== undefined) config.powBlockTimeMs = powBlockTimeMs;
@@ -197,6 +201,9 @@ export function validateGenesis(config) {
   }
   if (!Array.isArray(config.validators) || config.validators.length === 0) throw bad("لا يوجد مدققون في التأسيس.");
   if (config.rules !== undefined && config.rules !== RULES_HYBRID) throw bad("قواعد الشبكة غير معروفة.");
+  if (config.proposerSelection !== undefined && config.proposerSelection !== "vrf-v1") {
+    throw bad("خوارزمية اختيار المقترح غير معروفة.");
+  }
   if (config.rules === RULES_HYBRID) {
     if (typeof config.powTarget !== "string" || !/^[0-9a-f]{1,64}$/.test(config.powTarget)) throw bad("هدف إثبات العمل غير صالح.");
     if (BigInt("0x" + config.powTarget) === 0n) throw bad("هدف إثبات العمل يجب ألا يكون صفراً.");

@@ -25,7 +25,7 @@ function readStartupFile(path, maxBytes, label) {
     }
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > maxBytes) {
+    if (!opened.isFile() || opened.size > maxBytes || opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error(`${label} is not a regular file or exceeds the size limit`);
     }
     return readFileSync(fd, "utf8");

@@ -36,7 +36,7 @@ export function parseAmount(input) {
   if (text.length > 25) {
     throw new LedgerError("INVALID_AMOUNT", "المبلغ يتجاوز الحد الأقصى المسموح به.");
   }
-  const match = /^(\\d{1,18})(?:\\.(\\d{1,6}))?$/.exec(text);
+  const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(text);
   if (!match) {
     throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 18 رقماً صحيحاً و6 منازل عشرية.");
   }

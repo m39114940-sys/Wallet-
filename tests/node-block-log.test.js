@@ -83,7 +83,7 @@ test("recovery restores a verified old log and preserves a corrupt replacement",
     renameSync(logDir, oldDir);
     mkdirSync(logDir);
     writeFileSync(join(logDir, "seg-000001.log"), "{corrupt}\\n");
-    node.recoverBlockLog();
+    await node.recoverBlockLog();
     assert.equal(new RecordLog(logDir).length, 1);
     assert.equal(existsSync(oldDir), false);
     assert.equal(existsSync(`${logDir}.corrupt`), true);
@@ -104,6 +104,22 @@ test("recovery refuses to discard either copy when both block logs are corrupt",
     assert.throws(() => node.recoverBlockLog(), /النسختان غير صالحتين/);
     assert.equal(existsSync(logDir), true);
     assert.equal(existsSync(oldDir), true);
+  });
+});
+
+
+test("recovery refuses an empty old log instead of treating it as a valid backup", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+    await node.init();
+    const logDir = join(dir, "blocks-log");
+    const oldDir = `${logDir}.old`;
+    const { renameSync, mkdirSync } = await import("node:fs");
+    renameSync(logDir, oldDir);
+    mkdirSync(oldDir);
+    await assert.rejects(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
+    assert.equal(existsSync(oldDir), true);
+    assert.equal(existsSync(logDir), false);
   });
 });
 
@@ -131,7 +147,7 @@ test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, 
     const { renameSync, mkdirSync } = await import("node:fs");
     renameSync(logDir, `${logDir}.old`);
     mkdirSync(`${logDir}.tmp`);
-    node.recoverBlockLog();
+    await node.recoverBlockLog();
     assert.equal(existsSync(logDir), true);
     assert.equal(existsSync(`${logDir}.old`), false);
     assert.equal(existsSync(`${logDir}.tmp`), false);

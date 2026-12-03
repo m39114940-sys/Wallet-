@@ -691,7 +691,7 @@ export function createHttpServer(node, tlsOptions = null) {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         const peer = await node.handshake.verify(await readJson(req));
         if (!node.authenticatedPeers.has(peer.nodeId) && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
-          node.authenticatedPeers.delete(node.authenticatedPeers.keys().next().value);
+          throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد النظراء الموثقين الحد المسموح.");
         }
         node.authenticatedPeers.set(peer.nodeId, { publicKey: peer.publicKey, at: Date.now() });
         return sendJson(res, 200, { authenticated: peer.nodeId });

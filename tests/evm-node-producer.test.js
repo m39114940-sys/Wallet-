@@ -67,6 +67,24 @@ test("a valid EVM transfer is accepted, then included in the next block and appl
   });
 });
 
+test("pending EVM transfers use one shadow-state clone and enforce sequential nonces", async () => {
+  await withNode({}, async (node) => {
+    const originalClone = node.state.evm.clone.bind(node.state.evm);
+    let clones = 0;
+    node.state.evm.clone = () => {
+      clones++;
+      return originalClone();
+    };
+    await node.submitEvmTx(entryFor(0));
+    await node.submitEvmTx(entryFor(1));
+    assert.equal(clones, 1, "the confirmed EVM account set is cloned once for the mempool epoch");
+    assert.equal(node.evmMempool.size, 2);
+    await assert.rejects(node.submitEvmTx(entryFor(1)), (err) => err.code === "BAD_EVM_TX");
+    assert.equal(node.evmMempool.size, 2, "duplicate sender nonce is not accepted");
+    assert.equal(clones, 1, "rejected entries do not trigger another full-state clone");
+  });
+});
+
 test("the same EVM entry submitted twice is reported as known, not added twice", async () => {
   await withNode({}, async (node) => {
     await node.submitEvmTx(entryFor(0));

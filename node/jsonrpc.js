@@ -7,8 +7,9 @@ import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
-import { INTRINSIC_GAS } from "../evm/transfer.js";
+import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
+import { evmChainIdOf } from "../chain/core.js";
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
@@ -36,10 +37,22 @@ function evmView(node, params, index) {
   const tag = params?.[index] ?? "latest";
   if (!BLOCK_TAGS.includes(tag)) throw new RpcParamError("only the latest and pending block tags are supported");
   if (tag === "latest") return node.state.evm;
-  // The node maintains this shadow state incrementally as entries enter the mempool and
+  // ChainNode maintains this shadow state incrementally as entries enter the mempool and
   // rebuilds it after commits/adoption. Reusing it avoids cloning the full account set for
-  // every eth_getBalance/eth_getTransactionCount pending query.
-  return node.evmMempoolState ?? node.state.evm;
+  // every pending query. The fallback preserves compatibility with lightweight RPC adapters
+  // that expose a mempool Map but do not implement ChainNode's shadow-state cache.
+  if (node.evmMempoolState !== undefined && node.evmMempoolState !== null) return node.evmMempoolState;
+  if (!node.evmMempool || node.evmMempool.size === 0) return node.state.evm;
+  const view = node.state.evm.clone();
+  const chainId = evmChainIdOf(node.genesis);
+  for (const entry of node.evmMempool.values()) {
+    try {
+      applyTransferEntry(view, entry, chainId);
+    } catch {
+      // Ignore entries that do not apply after earlier pending entries.
+    }
+  }
+  return view;
 }
 
 // 0x followed by 40 hex digits. Letter case is ignored, so checksummed addresses are accepted.

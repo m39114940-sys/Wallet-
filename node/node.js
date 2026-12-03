@@ -593,7 +593,10 @@ export class ChainNode {
     }
     if (kind === "vote") {
       const result = await this.consensus.onVote(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }

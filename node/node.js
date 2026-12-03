@@ -8,7 +8,7 @@
 // - Messages are not retransmitted. Liveness relies on round timeouts and fresh votes.
 // - Each node sends the full chain on sync. There is no pruning or snapshot.
 
-import { mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
+import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname } from "node:path";
@@ -73,6 +73,21 @@ function syncFile(path) {
 function syncDirectory(path) {
   if (process.platform === "win32") return;
   syncFile(path);
+}
+
+function readRegularFile(path) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error("ملف السلسلة يجب أن يكون ملفاً عادياً وليس رابطاً رمزياً.");
+  }
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    if (!fstatSync(fd).isFile()) throw new Error("ملف السلسلة ليس ملفاً عادياً.");
+    return readFileSync(fd, "utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }
 
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
@@ -172,7 +187,7 @@ export class ChainNode {
       this.persist();
       return;
     }
-    const stored = JSON.parse(readFileSync(chainPath, "utf8"));
+    const stored = JSON.parse(readRegularFile(chainPath));
     // A stored chain is accepted only if it replays from genesis with valid certificates.
     this.state = await replayChain(stored.blocks, this.genesis);
     this.blocks = stored.blocks;

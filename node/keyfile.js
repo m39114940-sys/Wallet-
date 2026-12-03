@@ -21,6 +21,12 @@ function deriveKey(passphrase, salt, iterations) {
   return pbkdf2Sync(Buffer.from(passphrase, "utf8"), salt, iterations, 32, "sha256");
 }
 
+function checkIterations(iterations) {
+  if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+    throw new ChainError("BAD_KEYFILE", "عدد تكرارات KDF خارج الحدود المسموحة.");
+  }
+}
+
 function checkPassphrase(passphrase) {
   if (typeof passphrase !== "string" || passphrase.length === 0 || passphrase.length > MAX_PASSPHRASE_LENGTH) {
     throw new ChainError("BAD_PASSPHRASE", "كلمة مرور مفتاح المدقق غير صالحة.");
@@ -57,6 +63,7 @@ function validateSealedParts(kdf, cipher) {
 // plain: { publicKey, privateKeyDer, tls: { key, cert } }. Returns the file object to write.
 export function encryptKeyfile(plain, passphrase, iterations = DEFAULT_KEYFILE_ITERATIONS) {
   checkPassphrase(passphrase);
+  checkIterations(iterations);
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const key = deriveKey(passphrase, salt, iterations);

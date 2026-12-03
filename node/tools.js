@@ -22,7 +22,7 @@ export async function generateValidatorKey() {
 
 // passphrase: when set, every validator file is encrypted with it. When null, files are plaintext (tests only).
 // rules and powTarget are optional; both absent gives the Testnet rules.
-export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget } = {}) {
+export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget, proposerSelection } = {}) {
   mkdirSync(dir, { recursive: true });
   const validators = [];
   for (let i = 1; i <= count; i++) {
@@ -42,6 +42,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
     maxShareBps,
     rules,
     powTarget,
+    proposerSelection,
   });
   writeFileSync(join(dir, "genesis.json"), JSON.stringify(genesis, null, 2));
   validators.forEach((key, i) => {

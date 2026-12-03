@@ -190,19 +190,6 @@ export function vrfVerify(pkHex, alphaHex, proofHex) {
   return proofToHash(Gamma);
 }
 
-// Extract the Ed25519 seed from the exact PKCS#8 DER encoding emitted by node:crypto.
-export function vrfSeedFromPrivateKeyDer(privateKeyDerHex) {
-  if (typeof privateKeyDerHex !== "string" || !/^[0-9a-f]+$/i.test(privateKeyDerHex)) {
-    throw new Error("مفتاح Ed25519 الخاص غير صالح.");
-  }
-  const der = Buffer.from(privateKeyDerHex, "hex");
-  const prefix = Buffer.from("302e020100300506032b657004220420", "hex");
-  if (der.length !== prefix.length + 32 || !der.subarray(0, prefix.length).equals(prefix)) {
-    throw new Error("صيغة مفتاح Ed25519 الخاص غير مدعومة لاشتقاق VRF.");
-  }
-  return der.subarray(prefix.length).toString("hex");
-}
-
 // Public key for a secret key, as the RFC's Y = x * B encoded with point_to_string.
 export function vrfPublicKey(skHex) {
   const { x } = expandSecret(Buffer.from(skHex, "hex"));

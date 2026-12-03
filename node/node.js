@@ -597,19 +597,29 @@ function requirePeerUrl(body) {
 }
 
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
-function makeLimiter() {
+// The hard cap prevents an attacker using many source addresses from growing this map without bound.
+// When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
+export function makeLimiter() {
   const buckets = new Map();
+  const maxBuckets = 10_000;
   return (key) => {
     const now = Date.now();
-    if (buckets.size > 10_000) {
-      for (const [k, v] of buckets) if (now - v.at > 60_000) buckets.delete(k);
+    let b = buckets.get(key);
+    if (!b) {
+      if (buckets.size >= maxBuckets) {
+        for (const [k, v] of buckets) {
+          if (now - v.at > 60_000) buckets.delete(k);
+        }
+        if (buckets.size >= maxBuckets) return false;
+      }
+      b = { tokens: RATE_BURST, at: now };
+    } else {
+      b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
+      b.at = now;
     }
-    const b = buckets.get(key) ?? { tokens: RATE_BURST, at: now };
-    b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
-    b.at = now;
-    buckets.set(key, b);
     if (b.tokens < 1) return false;
     b.tokens -= 1;
+    buckets.set(key, b);
     return true;
   };
 }

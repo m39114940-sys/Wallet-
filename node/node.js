@@ -144,7 +144,7 @@ export class ChainNode {
 
   // Every state change runs through this queue, so no two handlers interleave across awaits.
   assertStorageHealthy() {
-    if (this.storageFault !== null) {
+    if (this.storageFault != null) {
       throw new ChainError("STORAGE_FAULT", "توقفت العقدة بعد فشل حفظ السلسلة؛ يلزم فحص التخزين وإعادة تشغيل العقدة.");
     }
   }

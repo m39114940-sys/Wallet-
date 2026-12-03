@@ -39,6 +39,19 @@ test("the identity file seals the private key and loads back with the right pass
   }
 });
 
+test("saving an identity refuses to overwrite an existing file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
+  try {
+    const id = await createNodeIdentity();
+    const path = join(dir, "identity.json");
+    writeFileSync(path, "preserve-existing-identity");
+    assert.throws(() => saveNodeIdentity(path, id, PASS), { code: "EEXIST" });
+    assert.equal(readFileSync(path, "utf8"), "preserve-existing-identity");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an identity file whose node ID does not match its key is refused", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
   try {

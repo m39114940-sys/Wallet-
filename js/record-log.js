@@ -41,8 +41,13 @@ function syncDirectory(path) {
 function openRegularFile(path, flags) {
   let fd;
   try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink()) throw new RecordLogError("LOG_CORRUPT", "مقطع السجل ليس ملفاً عادياً.");
     fd = openSync(path, flags | (constants.O_NOFOLLOW ?? 0));
-    if (!fstatSync(fd).isFile()) throw new RecordLogError("LOG_CORRUPT", "مقطع السجل ليس ملفاً عادياً.");
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new RecordLogError("LOG_CORRUPT", "تغير ملف مقطع السجل أثناء فتحه.");
+    }
     return fd;
   } catch (err) {
     if (fd !== undefined) closeSync(fd);

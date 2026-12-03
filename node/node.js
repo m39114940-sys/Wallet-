@@ -60,6 +60,7 @@ const RATE_BURST = 400;
 const MAX_PAGE = 200; // maximum blocks per response page
 const MAX_PAGE_BYTES = 4_000_000; // cap serialized block-page responses to bound memory and bandwidth
 const MAX_SYNC_BLOCKS = 100_000;
+const MAX_SYNC_BYTES = 64_000_000; // aggregate cap: a bounded number of blocks alone does not bound memory
 
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 
@@ -544,6 +545,7 @@ export class ChainNode {
   async sync(url) {
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
     const blocks = [];
+    let totalBytes = 0;
     for (let from = 0; ; ) {
       const res = await peerRequest({
         url,
@@ -555,6 +557,11 @@ export class ChainNode {
       if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
       const page = res.body;
       if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
+        throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
+      }
+      totalBytes += pageBytes;
       blocks.push(...page);
       if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
       if (page.length === 0) break;

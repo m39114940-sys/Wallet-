@@ -231,12 +231,26 @@ export class ChainNode {
       rmSync(tmp, { recursive: true, force: true });
       const fresh = new RecordLog(tmp);
       for (const block of this.blocks) fresh.append(block);
-      // Move the old copy aside first, so a crash never leaves the directory missing.
-      rmSync(old, { recursive: true, force: true });
+      // Validate the complete candidate before touching the currently committed log.
+      const candidate = new RecordLog(tmp);
+      if (candidate.length !== this.blocks.length) {
+        throw new Error("تعذر اعتماد سجل الكتل الجديد: عدد السجلات غير مطابق.");
+      }
+      if (existsSync(old)) {
+        throw new Error("تعذر إعادة كتابة سجل الكتل: توجد نسخة احتياطية سابقة؛ تم الحفاظ على جميع الملفات.");
+      }
       if (existsSync(dir)) renameSync(dir, old);
       renameSync(tmp, dir);
+      try {
+        this.blockLog = new RecordLog(dir);
+        if (this.blockLog.length !== this.blocks.length) {
+          throw new Error("عدد سجلات النسخة الجديدة غير مطابق.");
+        }
+      } catch (err) {
+        // Never remove the verified previous copy if the replacement cannot be reopened.
+        throw new Error(`تعذر التحقق من سجل الكتل الجديد؛ النسخة القديمة محفوظة: ${err.message}`);
+      }
       rmSync(old, { recursive: true, force: true });
-      this.blockLog = new RecordLog(dir);
     } else {
       if (this.blockLog === null) this.blockLog = new RecordLog(dir);
       for (let i = this.loggedCount; i < this.blocks.length; i++) this.blockLog.append(this.blocks[i]);

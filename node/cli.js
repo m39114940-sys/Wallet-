@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
-import { openValidatorKey } from "./keyfile.js";
+import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 
 function parseArgs(argv) {
@@ -38,10 +38,16 @@ if (!Number.isInteger(port) || !args.data || !args.genesis || !args["validator-k
 }
 
 const genesis = JSON.parse(readFileSync(args.genesis, "utf8"));
+const keyFile = JSON.parse(readFileSync(args["validator-key"], "utf8"));
+// Plaintext key files remain supported by low-level test helpers only. The node CLI is a
+// production-like entry point and must never start a validator with an unencrypted signing key.
+if (!isEncryptedKeyfile(keyFile)) {
+  fail("plaintext validator key files are not accepted by the node CLI; create an encrypted key file");
+}
 // Encrypted key files need SNN_VALIDATOR_PASSPHRASE in the environment. It is never accepted as an argument.
 let validator;
 try {
-  validator = openValidatorKey(JSON.parse(readFileSync(args["validator-key"], "utf8")), process.env.SNN_VALIDATOR_PASSPHRASE);
+  validator = openValidatorKey(keyFile, process.env.SNN_VALIDATOR_PASSPHRASE);
 } catch (err) {
   fail(`cannot open validator key: ${err.message}`);
 }

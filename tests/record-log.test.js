@@ -63,17 +63,51 @@ test("reading outside the log is refused", () => {
   }
 });
 
-test("a line cut short by a power loss is reported as corruption with a clear reason", () => {
+test("an incomplete final append is discarded on recovery without losing committed records", () => {
   const dir = tempDir();
   try {
     const log = new RecordLog(dir, { segmentRecords: 10 });
     log.append({ n: 1 });
     const path = join(dir, "seg-000001.log");
     writeFileSync(path, readFileSync(path, "utf8") + '{"seq":2,"prev":"ab');
-    assert.throws(
-      () => new RecordLog(dir, { segmentRecords: 10 }),
-      (e) => e instanceof RecordLogError && e.code === "LOG_CORRUPT" && e.message.includes("غير مكتمل"),
-    );
+    const recovered = new RecordLog(dir, { segmentRecords: 10 });
+    assert.equal(recovered.length, 1);
+    assert.deepEqual(recovered.get(1), { n: 1 });
+    assert.equal(recovered.append({ n: 2 }), 2);
+    assert.equal(new RecordLog(dir, { segmentRecords: 10 }).length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a complete JSON record without its terminating newline is treated as an uncommitted tail", () => {
+  const dir = tempDir();
+  try {
+    const log = new RecordLog(dir, { segmentRecords: 10 });
+    log.append({ n: 1 });
+    const path = join(dir, "seg-000001.log");
+    const committed = readFileSync(path, "utf8");
+    const entry = JSON.parse(committed.trim());
+    const { createHash } = await import("node:crypto");
+    void createHash;
+    writeFileSync(path, committed.trimEnd() + JSON.stringify({ ...entry, seq: 2, record: { n: 2 } }));
+    const recovered = new RecordLog(dir, { segmentRecords: 10 });
+    assert.equal(recovered.length, 1);
+    assert.equal(recovered.append({ n: 2 }), 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an interior blank line is rejected as log corruption", () => {
+  const dir = tempDir();
+  try {
+    const log = new RecordLog(dir, { segmentRecords: 10 });
+    log.append({ n: 1 });
+    log.append({ n: 2 });
+    const path = join(dir, "seg-000001.log");
+    writeFileSync(path, readFileSync(path, "utf8").replace("\\n", "\\n\\n"));
+    assert.throws(() => new RecordLog(dir, { segmentRecords: 10 }), { code: "LOG_CORRUPT" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

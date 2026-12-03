@@ -88,9 +88,7 @@ test("a complete JSON record without its terminating newline is treated as an un
     const path = join(dir, "seg-000001.log");
     const committed = readFileSync(path, "utf8");
     const entry = JSON.parse(committed.trim());
-    const { createHash } = await import("node:crypto");
-    void createHash;
-    writeFileSync(path, committed.trimEnd() + JSON.stringify({ ...entry, seq: 2, record: { n: 2 } }));
+    writeFileSync(path, committed + JSON.stringify({ ...entry, seq: 2, record: { n: 2 } }));
     const recovered = new RecordLog(dir, { segmentRecords: 10 });
     assert.equal(recovered.length, 1);
     assert.equal(recovered.append({ n: 2 }), 2);

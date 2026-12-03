@@ -715,7 +715,9 @@ export function createHttpServer(node, tlsOptions = null) {
       }
       if (req.method === "POST" && pathname === "/rpc") {
         const body = await readJson(req);
-        return sendJson(res, 200, handleRpc(node, body));
+        // JSON-RPC includes eth_sendRawTransaction and receipt-index reads; serialize the
+        // entire dispatch with block commits, sync adoption, and the native transaction routes.
+        return sendJson(res, 200, await node.run(() => handleRpc(node, body)));
       }
       if (req.method === "POST" && pathname === "/tx") {
         const body = await readJson(req);

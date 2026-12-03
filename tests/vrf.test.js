@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { vrfProve, vrfVerify, vrfPublicKey, vrfSeedFromPrivateKeyDer } from "../chain/vrf.js";
 import { proposerForVrf } from "../chain/weights.js";
+import { createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
+import { Consensus } from "../chain/consensus.js";
 
 const SK = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 const ALPHA = "af82";
@@ -130,4 +132,31 @@ test("vrf-v1 selects exactly one stake-weighted proposer and binds proofs to cha
   assert.equal(proposerForVrf(weights, height, round, chainId, chosen.pk, proof), chosen.pk);
   assert.equal(proposerForVrf(weights, height, round, "another-chain", chosen.pk, proof), null);
   assert.equal(proposerForVrf(weights, height, round, chainId, chosen.pk, proof.slice(0, -2) + "00"), null);
+});
+
+test("vrf-v1 genesis makes exactly one validator eligible in each height and round", async () => {
+  const validators = [];
+  for (let i = 0; i < 10; i++) {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const der = privateKey.export({ format: "der", type: "pkcs8" }).toString("hex");
+    const pk = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+    validators.push({ publicKey: pk, privateKeyDer: der });
+  }
+  const genesis = createGenesisConfig({
+    chainId: "snn-vrf-consensus-test",
+    timestamp: 1,
+    allocations: [],
+    validators: validators.map((v) => ({ publicKey: v.publicKey, stake: "1" })),
+    maxShareBps: 1000,
+    proposerSelection: "vrf-v1",
+  });
+  const state = genesisState(genesis);
+  const tip = genesisBlock(genesis);
+  const eligible = validators.filter((keys) => {
+    const node = { genesis, state, tip, blocks: [tip] };
+    const consensus = new Consensus({ node, keys, roundMs: 1000 });
+    consensus.ensureHeight();
+    return consensus.isProposer(0);
+  });
+  assert.equal(eligible.length, 1);
 });

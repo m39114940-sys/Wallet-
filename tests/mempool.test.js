@@ -52,3 +52,40 @@ test("SNN mempool validates sequential pending nonces without cloning the confir
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("serialized concurrent SNN submissions cannot accept the same sender nonce twice", async () => {
+  const chainId = "snn-mempool-concurrent";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const carol = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address, carol.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+
+  try {
+    await node.init();
+    const first = await signedTransfer(alice, bob.address, "1", 0);
+    const conflicting = await signedTransfer(alice, carol.address, "2", 0);
+    const results = await Promise.allSettled([
+      node.run(() => node.submitTx(first)),
+      node.run(() => node.submitTx(conflicting)),
+    ]);
+
+    assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+    const rejected = results.find((result) => result.status === "rejected");
+    assert.equal(rejected.reason.code, "NONCE_MISMATCH");
+    assert.equal(node.mempool.size, 1);
+    assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 1);
+    assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 99_000_000n);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

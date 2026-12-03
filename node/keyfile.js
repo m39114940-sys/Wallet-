@@ -117,6 +117,7 @@ export function openValidatorKey(file, passphrase) {
 // associated data, so a sealed secret cannot be moved into a file with a different label.
 export function sealSecret(secret, label, passphrase, iterations = DEFAULT_KEYFILE_ITERATIONS) {
   checkPassphrase(passphrase);
+  checkIterations(iterations);
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const key = deriveKey(passphrase, salt, iterations);

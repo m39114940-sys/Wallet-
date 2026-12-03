@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Handshake } from "../node/handshake.js";
+import { createNodeIdentity, signHello } from "../node/identity.js";
+
+const CHAIN = "snn-handshake-test";
+
+test("challenge storage is bounded and refuses capacity exhaustion without evicting live nonces", () => {
+  let now = 10_000;
+  let n = 0;
+  const handshake = new Handshake({
+    chainId: CHAIN,
+    verifierId: "v".repeat(64),
+    ttlMs: 100,
+    maxPending: 2,
+    now: () => now,
+    random: () => (++n).toString(16).padStart(64, "0"),
+  });
+  const a = handshake.challenge().nonce;
+  const b = handshake.challenge().nonce;
+  assert.equal(handshake.pending.size, 2);
+  assert.throws(() => handshake.challenge(), { code: "CHALLENGE_LIMIT" });
+  assert.ok(handshake.pending.has(a));
+  assert.ok(handshake.pending.has(b));
+  now += 101;
+  const c = handshake.challenge().nonce;
+  assert.equal(handshake.pending.size, 1);
+  assert.ok(handshake.pending.has(c));
+});
+
+test("expired challenges are pruned from the oldest prefix even after wall-clock rollback", () => {
+  let now = 1000;
+  let n = 0;
+  const handshake = new Handshake({
+    chainId: CHAIN,
+    verifierId: "v".repeat(64),
+    ttlMs: 50,
+    maxPending: 2,
+    now: () => now,
+    random: () => (++n).toString(16).padStart(64, "0"),
+  });
+  const first = handshake.challenge().nonce;
+  now = 900; // rollback must not make later expiries appear before earlier ones
+  const second = handshake.challenge().nonce;
+  assert.equal(handshake.pending.size, 2);
+  now = 1051;
+  handshake.prune();
+  assert.equal(handshake.pending.size, 0);
+  assert.equal(handshake.pending.has(first), false);
+  assert.equal(handshake.pending.has(second), false);
+});
+
+test("challenge nonce collisions cannot overwrite an outstanding challenge", () => {
+  const nonce = "a".repeat(64);
+  const handshake = new Handshake({
+    chainId: CHAIN,
+    verifierId: "v".repeat(64),
+    random: () => nonce,
+  });
+  handshake.challenge();
+  assert.throws(() => handshake.challenge(), { code: "BAD_NONCE_GENERATOR" });
+  assert.equal(handshake.pending.size, 1);
+});
+
+test("invalid challenge capacity and lifetime are rejected at construction", () => {
+  assert.throws(() => new Handshake({ chainId: CHAIN, verifierId: "v", maxPending: 0 }), TypeError);
+  assert.throws(() => new Handshake({ chainId: CHAIN, verifierId: "v", ttlMs: -1 }), TypeError);
+});
+
+test("a valid challenge proof authenticates and consumes the nonce exactly once", async () => {
+  const verifier = new Handshake({ chainId: CHAIN, verifierId: "v".repeat(64) });
+  const identity = await createNodeIdentity();
+  const { nonce } = verifier.challenge();
+  const signature = await signHello(identity, { chainId: CHAIN, verifierId: "v".repeat(64), nonce });
+  const proof = { nodeId: identity.nodeId, publicKey: identity.publicKey, nonce, signature };
+  assert.deepEqual(await verifier.verify(proof), { nodeId: identity.nodeId, publicKey: identity.publicKey });
+  await assert.rejects(verifier.verify(proof), { code: "NONCE_UNKNOWN" });
+});

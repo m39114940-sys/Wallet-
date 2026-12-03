@@ -1,12 +1,9 @@
-// SNN network node: persistent chain, mempool, gossip, sync over HTTP, and multi-validator consensus.
-// Nothing here trusts a peer: every block, proposal, vote and piece of evidence is verified before use.
-//
-// Limits (documented in docs/network.md):
-// - Plain HTTP, no authentication, no rate limiting. Suitable for local and test networks only.
-// - Validator keys are read from local JSON files in plain text. Use an OS or hardware keystore before real use.
-// - Proposer order is predictable (no VRF yet), so a known proposer can be targeted.
-// - Messages are not retransmitted. Liveness relies on round timeouts and fresh votes.
-// - Each node sends the full chain on sync. There is no pruning or snapshot.
+// SNN network node: persistent chain, mempool, gossip, bounded full-chain sync, and multi-validator consensus.
+// Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
+// The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
+// Proposer order remains predictable (VRF is deliberately not active).
+// Proposals and votes are retransmitted within a bounded recent-round window.
+// Sync still replays the full chain: byte/block caps prevent unbounded sessions, but no snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";

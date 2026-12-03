@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ChainNode } from "../node/node.js";
+import { createGenesisConfig } from "../chain/core.js";
+import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
+
+test("SNN mempool validates sequential pending nonces without cloning the confirmed ledger per transaction", async () => {
+  const chainId = "snn-mempool-incremental";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+
+  try {
+    await node.init();
+    const tx0 = await signedTransfer(alice, bob.address, "1", 0);
+    const tx1 = await signedTransfer(alice, bob.address, "2", 1);
+    const tx2 = await signedTransfer(alice, bob.address, "3", 2);
+
+    assert.equal((await node.submitTx(tx0)).status, "accepted");
+    assert.equal((await node.submitTx(tx1)).status, "accepted");
+    assert.equal(node.mempool.size, 2);
+    assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 97_000_000n);
+    assert.equal(node.mempoolState.ledger.balanceOf(bob.address), 103_000_000n);
+
+    const invalid = await signedTransfer(alice, bob.address, "1", 9);
+    await assert.rejects(node.submitTx(invalid), { code: "NONCE_MISMATCH" });
+    assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 97_000_000n);
+    assert.equal(node.mempool.size, 2);
+
+    assert.equal((await node.submitTx(tx2)).status, "accepted");
+    assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 3);
+
+    // A commit/sync invokes this rebuild path; the pending cache must remain equivalent afterwards.
+    await node.pruneMempool();
+    assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 3);
+    assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 94_000_000n);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -64,11 +64,13 @@ export class RecordLog {
     names.forEach((name, i) => {
       if (name !== segmentName(i + 1)) throw new RecordLogError("LOG_CORRUPT", "أرقام المقاطع غير متسلسلة.");
     });
-    for (const name of names) {
+    for (let segmentIndex = 0; segmentIndex < names.length; segmentIndex++) {
+      const name = names[segmentIndex];
       const path = join(this.#dir, name);
       let bytes = readFileSync(path);
       // A final line without its newline was not committed by append(); discard only that tail.
       if (bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a) {
+        if (segmentIndex !== names.length - 1) throw new RecordLogError("LOG_CORRUPT", "مقطع غير نهائي ينتهي بسطر غير مكتمل.");
         const committedLength = bytes.lastIndexOf(0x0a) + 1;
         const fd = openSync(path, "r+");
         try {
@@ -83,6 +85,9 @@ export class RecordLog {
       if (lines[lines.length - 1] === "") lines.pop();
       if (lines.some((line) => line.length === 0)) {
         throw new RecordLogError("LOG_CORRUPT", "يحتوي السجل على سطر فارغ غير صالح.");
+      }
+      if (lines.length > this.#segmentRecords || (segmentIndex < names.length - 1 && lines.length !== this.#segmentRecords)) {
+        throw new RecordLogError("LOG_CORRUPT", "حجم مقاطع السجل لا يطابق حدود التقسيم.");
       }
       for (const line of lines) this.#checkEntry(parseLine(line));
     }

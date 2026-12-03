@@ -11,7 +11,7 @@
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 const BLOCK_LOG_DIR = "blocks-log";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";

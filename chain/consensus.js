@@ -25,12 +25,10 @@ import {
   NIL,
   applyBlock,
   proposalMessage,
-  proposalMessageVrf,
   validatorWeights,
   voteMessage,
 } from "./core.js";
-import { proposerFor, proposerForVrf, hasQuorum, hasOneThird } from "./weights.js";
-import { vrfProve, vrfSeedFromPrivateKeyDer } from "./vrf.js";
+import { proposerFor, hasQuorum, hasOneThird } from "./weights.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const MAX_ROUND_AHEAD = 100;
@@ -79,19 +77,8 @@ export class Consensus {
     return this.height === this.node.tip.height + 1;
   }
 
-  proposerProof(round) {
-    if (this.node.genesis.proposerSelection !== "vrf-v1" || !this.keys) return null;
-    const seed = vrfSeedFromPrivateKeyDer(this.keys.privateKeyDer);
-    const alpha = Buffer.from(`SNN-PROPOSER-VRF-v1|${this.chainId}|${this.height}|${round}`, "utf8").toString("hex");
-    return vrfProve(seed, alpha);
-  }
-
   isProposer(round) {
-    if (this.node.genesis.proposerSelection !== "vrf-v1") {
-      return proposerFor(this.vset.weights, this.height, round) === this.keys.publicKey;
-    }
-    const proof = this.proposerProof(round);
-    return proposerForVrf(this.vset.weights, this.height, round, this.chainId, this.keys.publicKey, proof) === this.keys.publicKey;
+    return proposerFor(this.vset.weights, this.height, round) === this.keys.publicKey;
   }
 
   advance(round) {
@@ -176,12 +163,11 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
-    const vrfProof = this.node.genesis.proposerSelection === "vrf-v1" ? this.proposerProof(round) : undefined;
-    const signedMessage = vrfProof === undefined
-      ? proposalMessage(this.chainId, height, round, polkaRound, block.hash)
-      : proposalMessageVrf(this.chainId, height, round, polkaRound, block.hash, vrfProof);
-    const signature = await signText(this.keys.privateKeyDer, signedMessage);
-    const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, ...(vrfProof === undefined ? {} : { vrfProof }), signature };
+    const signature = await signText(
+      this.keys.privateKeyDer,
+      proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+    );
+    const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };
     if ((await this.onProposal(proposal)) === "new") {
       const message = { kind: "proposal", payload: proposal };
       this.outbox.set(`proposal|${round}`, { round, message });
@@ -202,17 +188,10 @@ export class Consensus {
     if (p.block === null || typeof p.block !== "object" || typeof p.block.hash !== "string") {
       throw new ChainError("BAD_BLOCK", "الكتلة المقترحة غير صالحة.");
     }
-    const vrfMode = this.node.genesis.proposerSelection === "vrf-v1";
-    if (vrfMode) {
-      if (proposerForVrf(this.vset.weights, this.height, p.round, this.chainId, p.from, p.vrfProof) !== p.from) {
-        throw new ChainError("BAD_VRF_PROPOSER", "إثبات VRF للمقترح غير صالح أو لا يطابق اختياره.");
-      }
-    } else if (p.vrfProof !== undefined || proposerFor(this.vset.weights, this.height, p.round) !== p.from) {
+    if (proposerFor(this.vset.weights, this.height, p.round) !== p.from) {
       throw new ChainError("BAD_PROPOSER", "المقترِح ليس مدقق هذه الجولة.");
     }
-    const message = vrfMode
-      ? proposalMessageVrf(this.chainId, p.height, p.round, p.polkaRound, p.block.hash, p.vrfProof)
-      : proposalMessage(this.chainId, p.height, p.round, p.polkaRound, p.block.hash);
+    const message = proposalMessage(this.chainId, p.height, p.round, p.polkaRound, p.block.hash);
     if (!(await verifyText(p.from, message, p.signature))) {
       throw new ChainError("BAD_SIGNATURE", "توقيع الاقتراح غير صحيح.");
     }

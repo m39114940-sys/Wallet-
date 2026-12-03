@@ -160,6 +160,7 @@ export class ChainNode {
   }
 
   start() {
+    this.assertStorageHealthy();
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -580,9 +581,13 @@ export class ChainNode {
   // ---------- Consensus messages from peers ----------
 
   async receiveConsensus(kind, payload, fromUrl) {
+    this.assertStorageHealthy();
     if (kind === "proposal") {
       const result = await this.consensus.onProposal(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }
@@ -597,6 +602,7 @@ export class ChainNode {
 
   // Called by the consensus engine when a block gets a quorum of precommits.
   async commitBlock(block, state) {
+    this.assertStorageHealthy();
     // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
     const candidateBlocks = [...this.blocks, block];
     try {
@@ -650,16 +656,23 @@ export class ChainNode {
 
   // Accepts a certified block that extends our tip. Certificates are checked by applyCommitted.
   async receiveBlock(block, fromUrl) {
+    this.assertStorageHealthy();
     if (block === null || typeof block !== "object" || typeof block.height !== "number") {
       throw new ChainError("BAD_BLOCK", "شكل الكتلة غير صالح.");
     }
     if (block.height <= this.tip.height) {
       if (this.blocks[block.height].hash === block.hash) return { accepted: false, reason: "known" };
-      if (fromUrl) await this.sync(fromUrl).catch(() => null);
+      if (fromUrl) await this.sync(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       return { accepted: false, reason: "conflicting block, sync requested" };
     }
     if (block.height > this.tip.height + 1) {
-      if (fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       return { accepted: false, reason: "behind, synced" };
     }
     if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {
@@ -673,6 +686,7 @@ export class ChainNode {
 
   // Downloads a peer's full chain and adopts it only if it replays from genesis and is longer than ours.
   async sync(url) {
+    this.assertStorageHealthy();
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
     const blocks = [];
     let totalBytes = 0;
@@ -728,7 +742,12 @@ export class ChainNode {
 
   async syncFromPeers() {
     for (const peer of this.peers) {
-      await this.sync(peer).catch(() => null);
+      try {
+        await this.sync(peer);
+      } catch (err) {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        // Ordinary peer/network failures must not prevent trying the remaining configured peers.
+      }
     }
   }
 }

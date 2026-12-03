@@ -114,9 +114,10 @@ test("recovery refuses an empty old log instead of treating it as a valid backup
     await node.init();
     const logDir = join(dir, "blocks-log");
     const oldDir = `${logDir}.old`;
-    const { renameSync, mkdirSync } = await import("node:fs");
+    const { renameSync, rmSync } = await import("node:fs");
     renameSync(logDir, oldDir);
-    mkdirSync(oldDir);
+    // Keep the backup directory but remove its genesis segment to model an empty backup.
+    rmSync(join(oldDir, "seg-000001.log"));
     await assert.rejects(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
     assert.equal(existsSync(oldDir), true);
     assert.equal(existsSync(logDir), false);

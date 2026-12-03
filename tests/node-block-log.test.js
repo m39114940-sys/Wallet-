@@ -51,6 +51,10 @@ test("the default json mode writes chain.json and no block log", async () => {
     await node.init();
     assert.equal(existsSync(join(dir, "chain.json")), true);
     assert.equal(existsSync(join(dir, "blocks-log")), false);
+    const reopened = new ChainNode({ dataDir: dir, genesis: g });
+    await reopened.init();
+    assert.equal(reopened.tip.hash, node.tip.hash);
+    assert.equal(reopened.blocks.length, node.blocks.length);
   });
 });
 

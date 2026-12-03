@@ -29,13 +29,13 @@ test("parseAmount rejects zero, negatives, exponents and extra decimals", () => 
   }
 });
 
-test("parseAmount bounds whole digits and input length before BigInt conversion", () => {
-  assert.equal(parseAmount("999999999999999999"), 999999999999999999000000n);
-  assert.equal(parseAmount("999999999999999999.999999"), 999999999999999999999999n);
+test("parseAmount bounds input to the ledger's 18-digit micro-unit range", () => {
+  assert.equal(parseAmount("999999999999"), 999999999999000000n);
+  assert.equal(parseAmount("999999999999.999999"), 999999999999999999n);
   for (const bad of [
-    "1000000000000000000",
+    "1000000000000",
     "1".repeat(100_000),
-    "1".repeat(19) + ".1",
+    "9999999999999.1",
   ]) {
     assert.throws(() => parseAmount(bad), (err) => err.code === "INVALID_AMOUNT");
   }

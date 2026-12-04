@@ -677,7 +677,9 @@ export class ChainNode {
       this.persist(candidateBlocks);
       this.persistConsensusTip(candidateBlocks);
     } catch (err) {
-      this.storageFault = err;
+      // persistConsensusTip() may already have captured the underlying journal I/O error.
+      // Preserve that original failure for diagnostics instead of replacing it with its wrapper.
+      if (this.storageFault === null) this.storageFault = err;
       this.stop();
       throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
     }

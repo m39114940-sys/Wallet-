@@ -503,7 +503,10 @@ test("a committed block is not published when the consensus journal update fails
     const diskError = new Error("simulated consensus journal failure");
     let chainPersisted = false;
     node.persist = () => { chainPersisted = true; };
-    node.persistConsensusTip = () => { throw diskError; };
+    // Exercise the real persistConsensusTip() error handling, not a stub of that method.
+    node.consensusSafety = {
+      markCommitted() { throw diskError; },
+    };
 
     await assert.rejects(
       () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
@@ -513,7 +516,7 @@ test("a committed block is not published when the consensus journal update fails
     assert.equal(node.blocks, originalBlocks, "the candidate chain must not be published");
     assert.equal(node.state, originalState, "the candidate state must not be published");
     assert.equal(node.tip, originalTip, "the visible tip must remain unchanged");
-    assert.equal(node.storageFault, diskError);
+    assert.equal(node.storageFault, diskError, "the original journal I/O error remains available for diagnostics");
     assert.throws(() => node.status(), { code: "STORAGE_FAULT" });
     await node.close();
   });

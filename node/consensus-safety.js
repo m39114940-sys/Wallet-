@@ -44,11 +44,16 @@ export class ConsensusSafetyStore {
 
     const parsed = JSON.parse(raw);
     if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
-        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > chainHeight || (parsed.committedHeight > 0 && typeof parsed.committedHash !== "string") || !parsed.votes || typeof parsed.votes !== "object" ||
+        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || (parsed.committedHeight > 0 && typeof parsed.committedHash !== "string") || !parsed.votes || typeof parsed.votes !== "object" ||
         (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || typeof parsed.lock.hash !== "string"))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
     this.state = parsed;
+    if (parsed.committedHeight > chainHeight) {
+      const error = new Error("السلسلة أقدم من آخر ارتفاع نهائي مسجل؛ تم إيقاف المدقق لمنع rollback.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
     if (parsed.committedHeight > 0 && blocks[parsed.committedHeight]?.hash !== parsed.committedHash) {
       const error = new Error("بصمة آخر ارتفاع نهائي في سجل أمان الإجماع لا تطابق السلسلة؛ تم إيقاف المدقق لمنع rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";

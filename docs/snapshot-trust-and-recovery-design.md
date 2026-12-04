@@ -7,7 +7,7 @@ Status: design only. No snapshot import, checkpoint acceptance, pruning, consens
 - Node startup and peer synchronization rebuild state by replaying the block sequence from the configured Genesis using `replayChain()`.
 - A committed block is accepted only after its certificate is checked against the validator state active before that block, and its state transition is applied.
 - The optional `stateRootV1` block commitment currently combines the SNN ledger root and the EVM account root.
-- The SNN ledger root commits to canonical balances and nonces. It does not commit to validator stakes or the jailed-validator set.
+- The SNN ledger root commits to canonical balances and nonces. It does not commit to validator stakes, the jailed-validator set, or the ledger transaction history. That history currently carries withdrawal IDs used for treasury-withdrawal replay protection; a snapshot must preserve/reconstruct this data and prove it against the authenticated history.
 - The EVM state currently contains account nonce and balance only. Its root is a deterministic SHA-256 hash of sorted accounts; it is explicitly not an Ethereum Merkle Patricia Trie root.
 - The current EVM slice is value-transfer-only. Contract code, contract storage, receipts and logs are not part of this account-state root.
 - `Ledger.fromSnapshot()` is a local integrity/rebuild facility: it replays the ledger transaction history and compares the resulting serialized ledger. It is not a compact, independently authenticated network checkpoint.

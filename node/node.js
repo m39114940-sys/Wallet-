@@ -237,6 +237,18 @@ export class ChainNode {
     this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks });
   }
 
+  persistConsensusTip(blocks) {
+    if (!this.consensusSafety || blocks.length < 1) return;
+    try {
+      const tip = blocks[blocks.length - 1];
+      this.consensusSafety.markCommitted(tip.height, tip.hash);
+    } catch (error) {
+      this.storageFault = error;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "تعذر تثبيت ارتفاع السلسلة في سجل أمان الإجماع؛ توقفت العقدة.");
+    }
+  }
+
   async close() {
     this.closing = true;
     this.stop();
@@ -655,6 +667,7 @@ export class ChainNode {
     // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
     const candidateBlocks = [...this.blocks, block];
     try {
+      this.persistConsensusTip(candidateBlocks);
       this.persist(candidateBlocks);
     } catch (err) {
       this.storageFault = err;
@@ -789,6 +802,7 @@ export class ChainNode {
     // Preference is decided only after the whole candidate has been validated.
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
     try {
+      this.persistConsensusTip(blocks);
       this.persist(blocks);
     } catch (err) {
       this.storageFault = err;

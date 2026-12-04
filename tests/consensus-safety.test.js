@@ -247,3 +247,20 @@ test("a directory-fsync failure after rename leaves a replayable vote intent", a
     );
   });
 });
+
+test("a failed durable height advance fail-stops the validator before consensus proceeds", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const diskError = new Error("simulated journal write failure");
+  let stopped = false;
+  const node = {
+    genesis: { chainId: "safety-height-failure", maxShareBps: 10000 },
+    tip: { height: 0 },
+    consensusSafety: { beginHeight() { throw diskError; } },
+    stop() { stopped = true; },
+  };
+  const consensus = new Consensus({ node, keys: null, roundMs: 100 });
+  assert.throws(() => consensus.ensureHeight(), { code: "STORAGE_FAULT" });
+  assert.equal(node.storageFault, diskError);
+  assert.equal(stopped, true);
+  assert.equal(consensus.height, null, "consensus must not advance after the journal write fails");
+});

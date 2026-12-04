@@ -35,6 +35,11 @@ test("record log refuses a pre-planted segment symlink when appending", () => {
     assert.throws(() => log.append({ attacker: true }));
     assert.equal(readFileSync(victim, "utf8"), "preserve-this-file");
     assert.equal(lstatSync(segment).isSymbolicLink(), true);
+    // Even after the hostile path is removed, this instance must not append after an uncertain failure.
+    rmSync(segment);
+    assert.throws(() => log.append({ n: 1 }), { code: "LOG_WRITE_FAILED" });
+    const recovered = new RecordLog(dir, { segmentRecords: 10 });
+    assert.equal(recovered.append({ n: 1 }), 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

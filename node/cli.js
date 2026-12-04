@@ -155,6 +155,11 @@ try {
     server.listen(port, host);
   });
 
+  if (shuttingDown) {
+    await closeServer();
+    await node.close();
+    return;
+  }
   await node.syncFromPeers();
   if (!shuttingDown) {
     node.start();

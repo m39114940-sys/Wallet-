@@ -80,6 +80,8 @@ test("closing a node drains queued work, releases its lock, and rejects later op
     assert.equal(completed, true);
     assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
     await assert.rejects(() => node.run(async () => "must not run"), /عقدة قيد الإغلاق أو مغلقة/);
+    assert.throws(() => node.start(), /عقدة قيد الإغلاق أو مغلقة/);
+    await assert.rejects(() => node.init(), /عقدة قيد الإغلاق أو مغلقة/);
     await node.close();
   });
 });

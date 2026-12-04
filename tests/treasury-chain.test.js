@@ -108,6 +108,18 @@ test("a valid bundle after the timelock moves funds from the treasury to the rec
   assert.equal(state.ledger.hasWithdrawal(1), true);
 });
 
+test("treasury withdrawal transaction must be bound to the active chain ID", async () => {
+  const env = await build();
+  const state = await cloneState(env.state0);
+  const tx = await withdrawal(env);
+  await assert.rejects(
+    applyUserTx(state, { ...tx, chainId: "snn-another-chain" }, env.config, 0n, tx.executeAfter),
+    { code: "TX_CHAIN_MISMATCH" },
+  );
+  assert.equal(state.ledger.balanceOf(env.treasury.address), TREASURY);
+  assert.throws(() => normalizeTx({ ...tx, chainId: undefined }), { code: "BAD_TX" });
+});
+
 test("the same withdrawal id cannot execute twice", async () => {
   const env = await build();
   const state = await cloneState(env.state0);

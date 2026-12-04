@@ -44,7 +44,7 @@ test("one process cannot acquire a data directory lock twice; distinct directori
     const first = new StorageLock(firstDir);
     const second = new StorageLock(secondDir);
     first.acquire();
-    assert.throws(() => new StorageLock(firstDir).acquire(), /قفل تخزين/);
+    assert.throws(() => new StorageLock(firstDir).acquire(), /قفل التخزين/);
     second.acquire();
     assert.equal(first.release(), true);
     assert.equal(second.release(), true);

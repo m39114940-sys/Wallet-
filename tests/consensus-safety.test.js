@@ -171,3 +171,34 @@ test("persisted polka verification requires valid unique active validator signat
     { validator: validators[2], signature: "00".repeat(64) },
   ]), { code: "BAD_POLKA" });
 });
+
+test("a restored lock with a forged polka is rejected before the validator signs or gossips a proposal", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const chainId = "safety-restored-lock";
+  let gossiped = false;
+  const consensus = new Consensus({
+    node: {
+      genesis: { chainId },
+      gossip: () => { gossiped = true; },
+    },
+    keys: { publicKey, privateKeyDer: toHex(account.privateKeyDer) },
+    roundMs: 100,
+  });
+  consensus.height = 1;
+  consensus.round = 3;
+  consensus.vset = { weights: new Map([[publicKey, 1n]]), total: 1n };
+  consensus.proposed = new Set();
+  consensus.valid = {
+    round: 2,
+    block: { height: 1, hash: "e".repeat(64), timestamp: 1, txs: [] },
+    polka: [{ validator: publicKey, signature: "00".repeat(64) }],
+  };
+
+  await assert.rejects(consensus.propose(), { code: "BAD_POLKA" });
+  assert.equal(gossiped, false, "an invalid persisted proof must not publish a proposal");
+  assert.deepEqual([...consensus.proposed], [3], "the failed round remains marked and cannot repeatedly attempt signing");
+});

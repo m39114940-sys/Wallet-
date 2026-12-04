@@ -63,6 +63,7 @@ export class StorageLock {
       throw new Error("مجلد بيانات العقدة يجب أن يكون مجلداً عادياً وليس رابطاً رمزياً.");
     }
 
+    const token = randomBytes(32).toString("hex");
     try {
       mkdirSync(this.lockDirectory, { mode: 0o700 });
     } catch (error) {
@@ -84,7 +85,7 @@ export class StorageLock {
       throw new Error("تعذر إنشاء مجلد قفل تخزين آمن.");
     }
     this.directoryIdentity = { dev: lockStat.dev, ino: lockStat.ino };
-    this.token = randomBytes(32).toString("hex");
+    this.token = token;
     const ownerPath = join(this.lockDirectory, OWNER_FILE);
     const owner = {
       version: 1,
@@ -109,13 +110,18 @@ export class StorageLock {
         offset += written;
       }
       fsyncSync(fd);
-      closeSync(fd);
+      const ownerFd = fd;
       fd = undefined;
+      closeSync(ownerFd);
       syncDirectory(this.lockDirectory);
       syncDirectory(this.dataDirectory);
       return this;
     } catch (error) {
-      if (fd !== undefined) closeSync(fd);
+      if (fd !== undefined) {
+        const ownerFd = fd;
+        fd = undefined;
+        try { closeSync(ownerFd); } catch {}
+      }
       // Only clean the directory created by this invocation. Never remove a replacement.
       try {
         const current = lstatSync(this.lockDirectory);

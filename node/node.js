@@ -112,6 +112,7 @@ export class ChainNode {
     this.closing = false;
     this.closed = false;
     this.activeSyncs = new Set();
+    this.syncTasks = new Map(); // one in-flight full-chain sync per configured peer
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -766,9 +767,20 @@ export class ChainNode {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
     }
+    // Manual and automatic triggers can overlap. Share the same in-flight operation per peer
+    // so duplicate requests cannot each download and replay a full candidate chain.
+    this.syncTasks ??= new Map(); // tolerate lightweight test/embedding instances without constructor state
+    const existing = this.syncTasks.get(url);
+    if (existing) return existing;
+    let tracked;
     const task = Promise.resolve().then(() => this.syncInternal(url));
-    this.activeSyncs.add(task);
-    return task.finally(() => this.activeSyncs.delete(task));
+    tracked = task.finally(() => {
+      this.activeSyncs.delete(tracked);
+      if (this.syncTasks.get(url) === tracked) this.syncTasks.delete(url);
+    });
+    this.activeSyncs.add(tracked);
+    this.syncTasks.set(url, tracked);
+    return tracked;
   }
 
   async syncInternal(url) {

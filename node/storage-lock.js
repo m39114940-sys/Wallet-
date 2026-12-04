@@ -7,6 +7,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   unlinkSync,
   writeSync,
@@ -55,6 +56,8 @@ export class StorageLock {
   acquire() {
     if (this.token !== null) throw new Error("قفل التخزين مملوك بالفعل لهذه العقدة.");
     mkdirSync(this.dataDirectory, { recursive: true });
+    this.dataDirectory = realpathSync(this.dataDirectory);
+    this.lockDirectory = join(this.dataDirectory, LOCK_DIRECTORY);
     const dataStat = lstatSync(this.dataDirectory);
     if (!dataStat.isDirectory() || dataStat.isSymbolicLink()) {
       throw new Error("مجلد بيانات العقدة يجب أن يكون مجلداً عادياً وليس رابطاً رمزياً.");

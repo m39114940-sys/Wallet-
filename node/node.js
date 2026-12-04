@@ -681,7 +681,7 @@ export class ChainNode {
       // Preserve that original failure for diagnostics instead of replacing it with its wrapper.
       if (this.storageFault === null) this.storageFault = err;
       this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.", { cause: this.storageFault });
+      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
     }
     this.blocks = candidateBlocks;
     this.state = state;

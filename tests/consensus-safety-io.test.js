@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, openSync, writeSync, fsyncSync, closeSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, openSync, writeSync, fsyncSync, closeSync, renameSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -26,7 +26,7 @@ test("consensus safety journal completes valid short writes", async () => {
       openSync,
       fsyncSync,
       closeSync,
-      renameSync: (from, to) => import("node:fs").then(({ renameSync }) => renameSync(from, to)),
+      renameSync,
       writeSync(fd, buffer, offset, length) {
         return writeSync(fd, buffer, offset, Math.min(length, 7));
       },
@@ -48,7 +48,7 @@ test("a zero-byte journal write preserves the prior record and removes its temp 
       openSync,
       fsyncSync,
       closeSync,
-      renameSync: (from, to) => { throw new Error("rename must not run after a zero-byte write"); },
+      renameSync() { throw new Error("rename must not run after a zero-byte write"); },
       writeSync() { return 0; },
     };
     const journal = store(dir, io);

@@ -44,7 +44,7 @@ export class ConsensusSafetyStore {
 
     const parsed = JSON.parse(raw);
     const validVoteEntries = parsed?.votes && typeof parsed.votes === "object" && !Array.isArray(parsed.votes) &&
-      Object.entries(parsed.votes).every(([key, hash]) => /^\\d+\\|(prevote|precommit)$/.test(key) &&
+      Object.entries(parsed.votes).every(([key, hash]) => /^\d+\|(prevote|precommit)$/.test(key) &&
         (hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))));
     if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
         !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 ||

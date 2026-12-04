@@ -53,6 +53,31 @@ The snapshot inventory must be derived from the actual transition functions and 
 
 Derived indexes (for example receipts) may be rebuilt from retained authenticated history, but must not be mistaken for authoritative consensus state. If an index is included in a snapshot, its consistency must be checked against the canonical source.
 
+
+## 4A. Refined inventory from current transition code
+
+The following is the current code-level inventory to carry into Phase A tests:
+
+| State | Current source / behavior | Snapshot treatment |
+|---|---|---|
+| SNN balances and account nonces | `Ledger` private maps; transfer, issue and protocol-move transitions | Must be included and recomputed |
+| Ledger transaction history | `Ledger.toJSON()`; replay validates record order/signatures and rebuilds balances/nonces | Required for safe replay unless a separately authenticated compact representation is designed |
+| Treasury withdrawal replay IDs | Stored in ledger withdrawal set and reconstructed from protocol records carrying `withdrawalId` | Must be included or provably reconstructed; omission permits replay |
+| Validator stakes | `state.stakes` map; read by validator weights and slashing | Must be included |
+| Validator jailed set | `state.jailed`; read by validator weights and evidence validation | Must be included |
+| EVM transfer accounts | `state.evm`; account nonce and balance | Must be included on chains where EVM is enabled |
+| Economics configuration | Genesis-bound rules, fee split, issuance parameters, addresses and vesting schedule | Bind exact Genesis/config hash; do not accept peer overrides |
+| Treasury authorization policy | Genesis/config-bound multisig policy and signer set | Bind exact configuration; withdrawal replay state remains dynamic state |
+| Block certificates and history | Block log; certificates are checked against validator state active before each block | Preserve authenticated checkpoint context and enough history/proofs for later verification |
+| EVM receipts index | Rebuilt from committed blocks by node receipt-index synchronization | Derived cache; rebuild or verify against authenticated blocks |
+| SNN/EVM mempools and pending evidence | Node-local pending queues, not yet committed by a block | Do not treat as canonical snapshot state; clear/revalidate after restore |
+| Consensus round caches | Proposals, votes, seen rounds and in-memory maps in the consensus engine | Ephemeral runtime state; must not be imported as canonical chain state |
+| Local anti-double-sign safety record | Local durable consensus-safety metadata, including committed height/hash | Separate local safety-critical storage, not peer-supplied snapshot payload; preserve monotonically and fail closed on corruption |
+
+This table is an initial code-path inventory, not proof that all state reads have been found. Phase A must trace every transition and every read in block validation, certificate validation, fork choice, and restart safety before a snapshot implementation is approved.
+
+Important distinction: the current composite root covers the SNN ledger root and the simple EVM account root only. It does not commit to the validator stake/jail maps, the transaction history/replay IDs, the Genesis-bound economics policy, the certificate history, or local anti-double-sign safety metadata. The latter categories need different treatment: some are consensus state, some are immutable chain configuration, some are authenticated history, and some are node-local safety metadata.
+
 ## 5. Verification and trust model
 
 A snapshot is not trusted because a peer serves it, because it is the largest, or because its claimed height is high.

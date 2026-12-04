@@ -64,6 +64,41 @@ test("a committed height marker detects rollback to an older chain", async () =>
   });
 });
 
+test("a replay-verified chain ahead of the journal is safely reconciled after a crash", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-reconcile", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+
+    const chain = [
+      { hash: "genesis" },
+      { hash: "a".repeat(64) },
+      { hash: "b".repeat(64) },
+    ];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-reconcile", validator: "validator-key" });
+    reopened.load({ chainHeight: 2, blocks: chain });
+    reopened.markCommitted(2, chain[2].hash);
+    assert.equal(reopened.state.committedHeight, 2);
+    assert.equal(reopened.state.committedHash, chain[2].hash);
+    assert.equal(reopened.state.height, 2);
+  });
+});
+
+test("a journal more than one height ahead of the replayed chain is rejected", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-ahead", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.beginHeight(2);
+    first.beginHeight(3);
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-ahead", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true }),
+      { code: "CONSENSUS_SAFETY_ROLLBACK" },
+    );
+  });
+});
+
 test("a missing journal on an existing genesis data directory is not silently recreated", async () => {
   await withDir(async (dir) => {
     const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-missing", validator: "validator-key" });

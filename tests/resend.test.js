@@ -58,3 +58,46 @@ test("messages from rounds far behind the current round are dropped from the out
   assert.equal(sent.length, before, "old-round messages are not re-sent");
   assert.equal(consensus.outbox.size, 0, "and they are removed");
 });
+
+
+test("restart resumes at the highest persisted round and restores the lock", async () => {
+  const { consensus } = await fixture();
+  consensus.node.consensusSafety = {
+    beginHeight: () => ({
+      votes: { "4|prevote": HASH },
+      lock: {
+        round: 3,
+        hash: HASH,
+        block: { height: 1, hash: HASH, txs: [] },
+        polka: [{ validator: "validator", signature: "polka-signature" }],
+      },
+    }),
+  };
+  consensus.height = null;
+  consensus.ensureHeight();
+  assert.equal(consensus.round, 4);
+  assert.deepEqual(consensus.lock, {
+    round: 3,
+    block: { height: 1, hash: HASH, txs: [] },
+  });
+  assert.deepEqual(consensus.valid, {
+    round: 3,
+    block: { height: 1, hash: HASH, txs: [] },
+    polka: [{ validator: "validator", signature: "polka-signature" }],
+  });
+});
+
+
+test("a restarted validator re-signs only its durable prior vote target", async () => {
+  const { consensus, sent } = await fixture();
+  const priorHash = "cd".repeat(32);
+  let wroteNewIntent = false;
+  consensus.node.consensusSafety = {
+    getVote: () => priorHash,
+    recordVote: () => { wroteNewIntent = true; },
+  };
+  await consensus.vote("prevote", 0, HASH);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.blockHash, priorHash);
+  assert.equal(wroteNewIntent, false);
+});

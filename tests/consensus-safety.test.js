@@ -1,0 +1,285 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConsensusSafetyStore } from "../node/consensus-safety.js";
+
+async function withDir(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "snn-consensus-safety-"));
+  try { await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("validator vote intent survives restart and permits only an identical re-sign", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-test", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.recordVote(1, 0, "prevote", "a".repeat(64));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-test", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const state = reopened.beginHeight(1);
+    assert.equal(state.votes["0|prevote"], "a".repeat(64));
+    assert.doesNotThrow(() => reopened.recordVote(1, 0, "prevote", "a".repeat(64)));
+    assert.throws(
+      () => reopened.recordVote(1, 0, "prevote", "b".repeat(64)),
+      { code: "CONSENSUS_DOUBLE_SIGN_BLOCKED" },
+    );
+  });
+});
+
+test("consensus lock survives restart", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    const block = { height: 1, hash: "c".repeat(64), txs: [] };
+    const polka = [{ validator: "validator-key", signature: "signed-polka" }];
+    first.setLock(1, 2, block, polka);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.beginHeight(1).lock, {
+      round: 2, hash: "c".repeat(64), block, polka,
+    });
+  });
+});
+
+test("a committed height marker detects rollback to an older chain", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.markCommitted(1, "d".repeat(64));
+
+    const validBlocks = [{ hash: "genesis" }, { hash: "d".repeat(64) }];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });
+    reopened.load({ chainHeight: 1, blocks: validBlocks });
+    assert.throws(
+      () => new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" }).load({ chainHeight: 0, blocks: [], allowInitialize: true }),
+      { code: "CONSENSUS_SAFETY_ROLLBACK" },
+    );
+    assert.throws(() => reopened.beginHeight(0), { code: "CONSENSUS_SAFETY_ROLLBACK" });
+  });
+});
+
+test("a replay-verified chain ahead of the journal is safely reconciled after a crash", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-reconcile", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+
+    const chain = [
+      { hash: "genesis" },
+      { hash: "a".repeat(64) },
+      { hash: "b".repeat(64) },
+    ];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-reconcile", validator: "validator-key" });
+    reopened.load({ chainHeight: 2, blocks: chain });
+    reopened.markCommitted(2, chain[2].hash);
+    assert.equal(reopened.state.committedHeight, 2);
+    assert.equal(reopened.state.committedHash, chain[2].hash);
+    assert.equal(reopened.state.height, 2);
+  });
+});
+
+test("a journal more than one height ahead of the replayed chain is rejected", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-ahead", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.beginHeight(2);
+    first.beginHeight(3);
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-ahead", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true }),
+      { code: "CONSENSUS_SAFETY_ROLLBACK" },
+    );
+  });
+});
+
+test("a missing journal on an existing genesis data directory is not silently recreated", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-missing", validator: "validator-key" });
+    assert.throws(
+      () => store.load({ chainHeight: 0, blocks: [] }),
+      { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
+    );
+  });
+});
+
+test("an existing validator chain without a journal requires explicit migration", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-migration", validator: "validator-key" });
+    assert.throws(
+      () => store.load({ chainHeight: 8, blocks: [] }),
+      { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
+    );
+  });
+});
+
+test("journal identity mismatch and symlink files are rejected", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const wrong = new ConsensusSafetyStore({ dataDir: dir, chainId: "other-chain", validator: "validator-key" });
+    assert.throws(() => wrong.load({ chainHeight: 0, blocks: [], allowInitialize: true }), /غير صالح/);
+
+    const journal = join(dir, "consensus-safety.json");
+    const real = join(dir, "real-journal.json");
+    renameSync(journal, real);
+    symlinkSync(real, journal);
+    const linked = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
+    assert.throws(() => linked.load({ chainHeight: 0, blocks: [], allowInitialize: true }), /ملف أمان الإجماع/);
+  });
+});
+
+
+test("persisted polka verification requires valid unique active validator signatures and quorum", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+  const { signText } = await import("../chain/crypto.js");
+  const { voteMessage } = await import("../chain/core.js");
+
+  const chainId = "safety-polka";
+  const height = 7;
+  const round = 2;
+  const accounts = await Promise.all([createAccount(), createAccount(), createAccount(), createAccount()]);
+  const validators = accounts.map((account) => toHex(account.publicKey));
+  const consensus = new Consensus({ node: { genesis: { chainId } }, keys: null, roundMs: 100 });
+  consensus.height = height;
+  consensus.vset = {
+    weights: new Map(validators.slice(0, 3).map((key) => [key, 1n])),
+    total: 3n,
+  };
+  const message = voteMessage(chainId, "prevote", height, round, "a".repeat(64));
+  const signatures = await Promise.all(accounts.slice(0, 3).map(async (account, index) => ({
+    validator: validators[index],
+    signature: await signText(toHex(account.privateKeyDer), message),
+  })));
+
+  await assert.doesNotReject(consensus.verifyPolka("a".repeat(64), round, signatures));
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, signatures.slice(0, 2)), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [signatures[0], signatures[0], signatures[2]]), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [
+    ...signatures.slice(0, 2),
+    { validator: validators[3], signature: signatures[2].signature },
+  ]), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [
+    ...signatures.slice(0, 2),
+    { validator: validators[2], signature: "00".repeat(64) },
+  ]), { code: "BAD_POLKA" });
+});
+
+test("a restored lock with a forged polka is rejected before the validator signs or gossips a proposal", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const chainId = "safety-restored-lock";
+  let gossiped = false;
+  const consensus = new Consensus({
+    node: {
+      genesis: { chainId },
+      gossip: () => { gossiped = true; },
+    },
+    keys: { publicKey, privateKeyDer: toHex(account.privateKeyDer) },
+    roundMs: 100,
+  });
+  consensus.height = 1;
+  consensus.round = 3;
+  consensus.vset = { weights: new Map([[publicKey, 1n]]), total: 1n };
+  consensus.proposed = new Set();
+  consensus.valid = {
+    round: 2,
+    block: { height: 1, hash: "e".repeat(64), timestamp: 1, txs: [] },
+    polka: [{ validator: publicKey, signature: "00".repeat(64) }],
+  };
+
+  await assert.rejects(consensus.propose(), { code: "BAD_POLKA" });
+  assert.equal(gossiped, false, "an invalid persisted proof must not publish a proposal");
+  assert.deepEqual([...consensus.proposed], [3], "the failed round remains marked and cannot repeatedly attempt signing");
+});
+
+test("a file-fsync failure never publishes a vote intent and restart remains safe", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync() { throw new Error("simulated file fsync failure"); },
+    };
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key", io });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => first.recordVote(1, 0, "prevote", "a".repeat(64)), /simulated file fsync failure/);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
+});
+
+test("a directory-fsync failure after rename leaves a replayable vote intent", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    let syncCount = 0;
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync(fd) {
+        syncCount++;
+        if (syncCount === 2) throw new Error("simulated directory fsync failure");
+        return fsyncSync(fd);
+      },
+    };
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key", io });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => first.recordVote(1, 0, "prevote", "b".repeat(64)), /simulated directory fsync failure/);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), "b".repeat(64));
+    assert.throws(
+      () => reopened.recordVote(1, 0, "prevote", "c".repeat(64)),
+      { code: "CONSENSUS_DOUBLE_SIGN_BLOCKED" },
+    );
+  });
+});
+
+test("a failed durable height advance fail-stops the validator before consensus proceeds", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const diskError = new Error("simulated journal write failure");
+  let stopped = false;
+  const node = {
+    genesis: { chainId: "safety-height-failure", maxShareBps: 10000 },
+    tip: { height: 0 },
+    consensusSafety: { beginHeight() { throw diskError; } },
+    stop() { stopped = true; },
+  };
+  const consensus = new Consensus({ node, keys: null, roundMs: 100 });
+  assert.throws(() => consensus.ensureHeight(), { code: "STORAGE_FAULT" });
+  assert.equal(node.storageFault, diskError);
+  assert.equal(stopped, true);
+  assert.equal(consensus.height, null, "consensus must not advance after the journal write fails");
+});
+
+test("a failed journal rename preserves the prior journal and cleans the temporary file", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const io = {
+      openSync, writeSync, closeSync, fsyncSync,
+      renameSync() { throw new Error("simulated rename failure"); },
+    };
+    const failing = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key", io });
+    failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => failing.recordVote(1, 0, "prevote", "f".repeat(64)), /simulated rename failure/);
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
+});

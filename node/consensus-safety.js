@@ -1,0 +1,185 @@
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+
+function syncDirectory(path, io) {
+  if (process.platform === "win32") return;
+  const fd = io.openSync(path, "r");
+  try { io.fsyncSync(fd); } finally { io.closeSync(fd); }
+}
+
+// Durable anti-equivocation journal. The write-ahead vote intent is flushed before a signature
+// is created, so a crash cannot erase the fact that this validator committed to a vote target.
+export class ConsensusSafetyStore {
+  constructor({ dataDir, chainId, validator, io = null }) {
+    this.path = join(dataDir, "consensus-safety.json");
+    this.chainId = chainId;
+    this.validator = validator;
+    this.state = null;
+    // Injectable only to make persistence failure paths deterministic in tests.
+    this.io = io ?? { openSync, writeSync, fsyncSync, closeSync, renameSync };
+  }
+
+  load({ chainHeight, blocks = [], allowInitialize = false }) {
+    if (!existsSync(this.path)) {
+      // A validator with an existing chain may have signed under an older, non-persistent
+      // implementation. It must be explicitly migrated by its operator, never silently reset.
+      if (!allowInitialize || chainHeight > 0) {
+        const error = new Error("لا يمكن تشغيل المدقق: سجل أمان الإجماع غير موجود لسلسلة موجودة؛ يلزم ترحيل آمن صريح.");
+        error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
+        throw error;
+      }
+      this.state = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, lock: null };
+      this.persist();
+      return;
+    }
+
+    const stat = lstatSync(this.path);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("ملف أمان الإجماع يجب أن يكون ملفاً عادياً.");
+    const fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let raw;
+    try {
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
+      raw = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+
+    const parsed = JSON.parse(raw);
+    const validVoteEntries = parsed?.votes && typeof parsed.votes === "object" && !Array.isArray(parsed.votes) &&
+      Object.entries(parsed.votes).every(([key, hash]) => /^(0|[1-9]\d*)\|(prevote|precommit)$/.test(key) && Number.isSafeInteger(Number(key.split("|")[0])) &&
+        (hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))));
+    if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
+        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > parsed.height ||
+        (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
+        !validVoteEntries ||
+        (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || parsed.lock.round < 0 ||
+          typeof parsed.lock.hash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.lock.hash) ||
+          (parsed.lock.block !== undefined && (parsed.lock.block === null || typeof parsed.lock.block !== "object" || parsed.lock.block.hash !== parsed.lock.hash)) ||
+          (parsed.lock.polka !== undefined && !Array.isArray(parsed.lock.polka))))) {
+      throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
+    }
+    this.state = parsed;
+    if (parsed.committedHeight > chainHeight) {
+      const error = new Error("السلسلة أقدم من آخر ارتفاع نهائي مسجل؛ تم إيقاف المدقق لمنع rollback.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+    if (parsed.committedHeight > 0 && blocks[parsed.committedHeight]?.hash !== parsed.committedHash) {
+      const error = new Error("بصمة آخر ارتفاع نهائي في سجل أمان الإجماع لا تطابق السلسلة؛ تم إيقاف المدقق لمنع rollback.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+    // The chain is replay-verified by ChainNode before this method is called. It may be ahead
+    // of the journal after a crash between durable chain persistence and journal reconciliation.
+    // A journal ahead by more than one height means the chain may have been rolled back.
+    if (parsed.height > chainHeight + 1) {
+      const error = new Error("حالة السلسلة أقدم من سجل أمان الإجماع؛ تم إيقاف المدقق لمنع إعادة التصويت بعد rollback.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+  }
+
+  beginHeight(height) {
+    if (!this.state) throw new Error("لم يتم تحميل سجل أمان الإجماع.");
+    if (!Number.isSafeInteger(height)) throw new Error("ارتفاع أمان الإجماع غير صالح.");
+    if (height < this.state.height) {
+      const error = new Error("رفض الرجوع إلى ارتفاع سبق تسجيل تصويتات له.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+    if (height > this.state.height) {
+      this.state = { ...this.state, height, votes: {}, lock: null };
+      this.persist();
+    }
+    return this.snapshot();
+  }
+
+  snapshot() {
+    return { height: this.state.height, votes: { ...this.state.votes }, lock: this.state.lock ? { ...this.state.lock } : null };
+  }
+
+  getVote(height, round, type) {
+    if (height !== this.state.height) return undefined;
+    return this.state.votes[`${round}|${type}`];
+  }
+
+  recordVote(height, round, type, hash) {
+    if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
+        !["prevote", "precommit"].includes(type) || typeof hash !== "string") {
+      throw new Error("نية التصويت غير صالحة أو لا تطابق الارتفاع الحالي.");
+    }
+    const key = `${round}|${type}`;
+    const prior = this.state.votes[key];
+    if (prior !== undefined && prior !== hash) {
+      const error = new Error("رفض توقيع تصويت متعارض مع سجل أمان دائم.");
+      error.code = "CONSENSUS_DOUBLE_SIGN_BLOCKED";
+      throw error;
+    }
+    if (prior === undefined) {
+      this.state.votes[key] = hash;
+      this.persist();
+    }
+  }
+
+  setLock(height, round, block, polka) {
+    const hash = block?.hash;
+    if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
+        !block || typeof block !== "object" || typeof hash !== "string" ||
+        !Array.isArray(polka)) {
+      throw new Error("قفل الإجماع أو إثبات الأغلبية غير صالح أو لا يطابق الارتفاع الحالي.");
+    }
+    if (this.state.lock && round < this.state.lock.round) return;
+    if (this.state.lock && round === this.state.lock.round) {
+      if (hash !== this.state.lock.hash) {
+        const error = new Error("رفض تغيير هدف القفل في الجولة نفسها.");
+        error.code = "CONSENSUS_LOCK_CONFLICT";
+        throw error;
+      }
+      return;
+    }
+    // Keep the block and its verified polka so a validator can safely re-propose its lock after restart.
+    this.state.lock = { round, hash, block, polka };
+    this.persist();
+  }
+
+  markCommitted(height, hash) {
+    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" ||
+        height < this.state.committedHeight ||
+        (height === this.state.committedHeight && this.state.committedHash !== null && hash !== this.state.committedHash)) {
+      const error = new Error("علامة الكتلة النهائية أقدم من سجل أمان الإجماع أو تتعارض مع بصمة نهائية سابقة.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+    if (height > this.state.height) {
+      this.state = { ...this.state, height, votes: {}, lock: null };
+    }
+    this.state.committedHeight = height;
+    this.state.committedHash = hash;
+    this.persist();
+  }
+
+  persist() {
+    const dir = dirname(this.path);
+    const tmp = join(dir, `consensus-safety.${randomUUID()}.tmp`);
+    try {
+      const fd = this.io.openSync(tmp, "wx", 0o600);
+      try {
+        const bytes = Buffer.from(JSON.stringify(this.state), "utf8");
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);
+          if (count <= 0) throw new Error("تعذرت كتابة سجل أمان الإجماع كاملاً.");
+          offset += count;
+        }
+        this.io.fsyncSync(fd);
+      } finally { this.io.closeSync(fd); }
+      this.io.renameSync(tmp, this.path);
+      syncDirectory(dir, this.io);
+    } finally {
+      // A failed write or rename must not leave abandoned temporary journals behind.
+      // Cleanup is best-effort; the canonical journal is never removed here.
+      try { unlinkSync(tmp); } catch { /* already renamed or unavailable for cleanup */ }
+    }
+  }
+}
+

@@ -58,13 +58,31 @@ export class Consensus {
   ensureHeight() {
     const height = this.node.tip.height + 1;
     if (this.height === height) return;
+    let safety = null;
+    try {
+      safety = this.node.consensusSafety?.beginHeight(height) ?? null;
+    } catch (error) {
+      // Advancing the durable anti-equivocation journal is a safety-critical write.
+      // Never keep processing network traffic after its persistence outcome is uncertain.
+      if (this.node.consensusSafety) {
+        this.node.storageFault = error;
+        this.node.stop?.();
+        throw new ChainError("STORAGE_FAULT", "تعذر تحديث سجل أمان الإجماع؛ توقفت العقدة لحماية سلامة التصويت.");
+      }
+      throw error;
+    }
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
-    this.round = 0;
+    const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];
+    // A persisted lock must be re-proposed with its polka in a later round after restart.
+    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
-    this.lock = null; // { round, block }
-    this.valid = null; // { round, block, polka } : latest polka seen, re-proposed if we propose
+    this.lock = safety?.lock ? { round: safety.lock.round, block: safety.lock.block ?? { hash: safety.lock.hash } } : null; // { round, block }
+    this.valid = safety?.lock?.block && Array.isArray(safety.lock.polka)
+      ? { round: safety.lock.round, block: safety.lock.block, polka: safety.lock.polka }
+      : null; // restore the locked value so a restarted proposer can re-propose it
+    // valid is restored from the durable lock above when available.
     this.proposals = new Map(); // round -> proposal
     this.blocks = new Map(); // blockHash -> { block, state }
     this.votes = new Map(); // `${round}|${type}` -> Map(validator -> { blockHash, signature })
@@ -154,7 +172,9 @@ export class Consensus {
     let polkaRound = -1;
     let polka = [];
     if (this.valid && this.valid.round < round) {
-      // A polka exists for a block we already accepted: re-propose it, so the lock can be released.
+      // Re-validate the persisted proof before signing or publishing a proposal after restart.
+      // The journal is local durable input, not a trust boundary.
+      await this.verifyPolka(this.valid.block.hash, this.valid.round, this.valid.polka);
       ({ block } = this.valid);
       polkaRound = this.valid.round;
       polka = this.valid.polka;
@@ -292,14 +312,30 @@ export class Consensus {
   async vote(type, round, blockHash) {
     const key = `${round}|${type}`;
     if (this.sent.has(key)) return false;
-    this.sent.add(key);
-    if (!this.keys) return true; // relays do not sign, but the step is done
+    if (!this.keys) {
+      this.sent.add(key);
+      return true; // relays do not sign, but the step is done
+    }
+    let signedHash = blockHash;
+    try {
+      // Real ChainNode validators must have a durable journal. Lightweight isolated consensus tests
+      // may use a minimal node mock without storage APIs.
+      if (this.node.storageLock && !this.node.consensusSafety) throw new Error("سجل أمان الإجماع غير مهيأ.");
+      const prior = this.node.consensusSafety?.getVote(this.height, round, type);
+      if (prior !== undefined) signedHash = prior; // replay the original target, never sign a new one
+      else this.node.consensusSafety?.recordVote(this.height, round, type, signedHash);
+    } catch (error) {
+      this.node.storageFault = error;
+      this.node.stop?.();
+      throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
+    }
     const signature = await signText(
       this.keys.privateKeyDer,
-      voteMessage(this.chainId, type, this.height, round, blockHash),
+      voteMessage(this.chainId, type, this.height, round, signedHash),
     );
-    const vote = { type, height: this.height, round, blockHash, validator: this.keys.publicKey, signature };
+    const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };
     await this.record(vote);
+    this.sent.add(key);
     const message = { kind: "vote", payload: vote };
     this.outbox.set(`vote|${round}|${type}`, { round, message });
     this.node.gossip("/consensus", message);
@@ -354,7 +390,16 @@ export class Consensus {
       } else if (polka && this.blocks.has(polka.blockHash)) {
         const { block } = this.blocks.get(polka.blockHash);
         if (!this.valid || this.valid.round < r) this.valid = { round: r, block, polka: polka.signatures };
-        if (!this.lock || this.lock.round < r) this.lock = { round: r, block };
+        if (!this.lock || this.lock.round < r) {
+          try {
+            this.node.consensusSafety?.setLock(this.height, r, block, polka.signatures);
+          } catch (error) {
+            this.node.storageFault = error;
+            this.node.stop?.();
+            throw new ChainError("STORAGE_FAULT", "تعذر حفظ قفل الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
+          }
+          this.lock = { round: r, block };
+        }
         if (await this.vote("precommit", r, polka.blockHash)) changed = true;
       }
 

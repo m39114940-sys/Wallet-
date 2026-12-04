@@ -8,6 +8,7 @@
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
+import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -171,6 +172,7 @@ export class ChainNode {
   start() {
     if (this.closing || this.closed) throw new Error("لا يمكن بدء عقدة قيد الإغلاق أو مغلقة.");
     this.assertStorageHealthy();
+    if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -202,23 +204,55 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
+        await this.initializeConsensusSafety();
         return;
       }
       if (!existsSync(chainPath)) {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
+        await this.initializeConsensusSafety({ allowInitialize: true });
         return;
       }
       const stored = JSON.parse(readRegularFile(chainPath));
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
       this.blocks = stored.blocks;
+      await this.initializeConsensusSafety();
     } catch (error) {
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
       throw error;
+    }
+  }
+
+  async initializeConsensusSafety({ allowInitialize = false } = {}) {
+    if (!this.validator) return;
+    this.consensusSafety = new ConsensusSafetyStore({
+      dataDir: this.dataDir,
+      chainId: this.genesis.chainId,
+      validator: this.validator.publicKey,
+    });
+    this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks, allowInitialize });
+    // Chain replay and certificate validation happened before this call. If a crash occurred
+    // after persisting the chain but before updating the safety journal, safely catch the
+    // journal up to the already-verified local tip before the validator starts signing again.
+    const committedHeight = this.consensusSafety.state.committedHeight;
+    if (this.tip.height > committedHeight) {
+      this.consensusSafety.markCommitted(this.tip.height, this.tip.hash);
+    }
+  }
+
+  persistConsensusTip(blocks) {
+    if (!this.consensusSafety || blocks.length < 1) return;
+    try {
+      const tip = blocks[blocks.length - 1];
+      this.consensusSafety.markCommitted(tip.height, tip.hash);
+    } catch (error) {
+      this.storageFault = error;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "تعذر تثبيت ارتفاع السلسلة في سجل أمان الإجماع؛ توقفت العقدة.");
     }
   }
 
@@ -641,6 +675,7 @@ export class ChainNode {
     const candidateBlocks = [...this.blocks, block];
     try {
       this.persist(candidateBlocks);
+      this.persistConsensusTip(candidateBlocks);
     } catch (err) {
       this.storageFault = err;
       this.stop();
@@ -775,6 +810,7 @@ export class ChainNode {
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
     try {
       this.persist(blocks);
+      this.persistConsensusTip(blocks);
     } catch (err) {
       this.storageFault = err;
       this.stop();

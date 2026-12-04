@@ -65,6 +65,25 @@ test("the default json mode writes chain.json and no block log", async () => {
   });
 });
 
+test("closing a node drains queued work, releases its lock, and rejects later operations", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    let completed = false;
+    const queued = node.run(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      completed = true;
+      return "finished";
+    });
+    await node.close();
+    assert.equal(await queued, "finished");
+    assert.equal(completed, true);
+    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
+    await assert.rejects(() => node.run(async () => "must not run"), /عقدة قيد الإغلاق أو مغلقة/);
+    await node.close();
+  });
+});
+
 test("a failed node initialization releases only its own storage lock", async () => {
   await withDir(async (dir, g) => {
     const { writeFileSync } = await import("node:fs");

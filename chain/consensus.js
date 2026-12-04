@@ -58,7 +58,19 @@ export class Consensus {
   ensureHeight() {
     const height = this.node.tip.height + 1;
     if (this.height === height) return;
-    const safety = this.node.consensusSafety?.beginHeight(height) ?? null;
+    let safety = null;
+    try {
+      safety = this.node.consensusSafety?.beginHeight(height) ?? null;
+    } catch (error) {
+      // Advancing the durable anti-equivocation journal is a safety-critical write.
+      // Never keep processing network traffic after its persistence outcome is uncertain.
+      if (this.node.consensusSafety) {
+        this.node.storageFault = error;
+        this.node.stop?.();
+        throw new ChainError("STORAGE_FAULT", "تعذر تحديث سجل أمان الإجماع؛ توقفت العقدة لحماية سلامة التصويت.");
+      }
+      throw error;
+    }
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
     const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];

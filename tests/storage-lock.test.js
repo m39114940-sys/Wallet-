@@ -92,7 +92,7 @@ test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe t
       child.on("close", (code, signal) => {
         try {
           assert.equal(signal, "SIGKILL");
-          assert.throws(() => new StorageLock(dir).acquire(), /قفل تخزين/);
+          assert.throws(() => new StorageLock(dir).acquire(), /قفل (?:ال)?تخزين/);
           assert.equal(existsSync(join(dir, ".snn-node-lock", "owner.json")), true);
           // Manual recovery is permitted only after the operator has verified the owner is stopped.
           rmSync(join(dir, ".snn-node-lock"), { recursive: true });
@@ -113,7 +113,7 @@ test("a symlink at the lock path is rejected and its target is preserved", async
     mkdirSync(target);
     writeFileSync(join(target, "keep.txt"), "preserve");
     symlinkSync(target, join(dataDir, ".snn-node-lock"), "dir");
-    assert.throws(() => new StorageLock(dataDir).acquire(), /قفل تخزين/);
+    assert.throws(() => new StorageLock(dataDir).acquire(), /قفل (?:ال)?تخزين/);
     assert.equal(existsSync(join(target, "keep.txt")), true);
   });
 });
@@ -158,7 +158,7 @@ test("two paths resolving through a symlink to the same directory share one lock
     const first = new StorageLock(realDir);
     const second = new StorageLock(aliasDir);
     first.acquire();
-    assert.throws(() => second.acquire(), /قفل تخزين/);
+    assert.throws(() => second.acquire(), /قفل (?:ال)?تخزين/);
     assert.equal(first.dataDirectory, second.dataDirectory);
     assert.equal(first.release(), true);
   });

@@ -18,7 +18,7 @@ import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINAT
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
 import { isValidAddress } from "../js/ledger.js";
-import { checkBlockLimits, BlockLimitError } from "./blocklimits.js";
+import { checkBlockLimits, validateBlockLimits, BlockLimitError } from "./blocklimits.js";
 
 export const GENESIS_PREV_HASH = "0".repeat(64);
 export const SLASH_PERCENT = 5n; // double signing burns 5% of the stake and jails the validator
@@ -149,7 +149,7 @@ export async function verifyEvidence(evRaw, chainId, state) {
 // rules: optional. Absent means the current Testnet rules, and the key is then not written at all, so
 // existing Testnet genesis hashes do not change. 'hybrid-v1' adds the proof-of-work check (see docs/hybrid-consensus.md).
 // powTarget: hex target for 'hybrid-v1' blocks. Fixed for now; difficulty retargeting is not wired in yet.
-export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, evmChainId, evmAllocations, economics }) {
+export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, evmChainId, evmAllocations, economics, blockLimits }) {
   const config = {
     chainId,
     timestamp,
@@ -167,6 +167,7 @@ export function createGenesisConfig({ chainId, timestamp, allocations, validator
   if (evmChainId !== undefined) config.evmChainId = evmChainId;
   if (evmAllocations !== undefined) config.evmAllocations = evmAllocations;
   if (economics !== undefined) config.economics = economics;
+  if (blockLimits !== undefined) config.blockLimits = blockLimits;
   return config;
 }
 
@@ -196,6 +197,14 @@ export function validateGenesis(config) {
   }
   if (!Array.isArray(config.validators) || config.validators.length === 0) throw bad("لا يوجد مدققون في التأسيس.");
   if (config.rules !== undefined && config.rules !== RULES_HYBRID) throw bad("قواعد الشبكة غير معروفة.");
+  if (config.blockLimits !== undefined) {
+    try {
+      validateBlockLimits(config.blockLimits);
+    } catch (err) {
+      if (err instanceof BlockLimitError) throw bad(`حدود الكتلة غير صالحة: ${err.message}`);
+      throw err;
+    }
+  }
   if (config.rules === RULES_HYBRID) {
     if (typeof config.powTarget !== "string" || !/^[0-9a-f]{1,64}$/.test(config.powTarget)) throw bad("هدف إثبات العمل غير صالح.");
     if (BigInt("0x" + config.powTarget) === 0n) throw bad("هدف إثبات العمل يجب ألا يكون صفراً.");

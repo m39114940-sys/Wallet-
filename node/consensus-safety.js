@@ -18,11 +18,11 @@ export class ConsensusSafetyStore {
     this.state = null;
   }
 
-  load({ chainHeight, blocks = [] }) {
+  load({ chainHeight, blocks = [], allowInitialize = false }) {
     if (!existsSync(this.path)) {
       // A validator with an existing chain may have signed under an older, non-persistent
       // implementation. It must be explicitly migrated by its operator, never silently reset.
-      if (chainHeight > 0) {
+      if (!allowInitialize || chainHeight > 0) {
         const error = new Error("لا يمكن تشغيل المدقق: سجل أمان الإجماع غير موجود لسلسلة موجودة؛ يلزم ترحيل آمن صريح.");
         error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
         throw error;

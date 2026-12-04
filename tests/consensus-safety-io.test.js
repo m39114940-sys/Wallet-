@@ -94,3 +94,69 @@ test("validator fail-stops without signing or gossiping when vote intent persist
   assert.equal(gossiped, false);
   assert.equal(consensus.sent.has("0|prevote"), false);
 });
+
+
+test("SIGKILL during journal write leaves the previous canonical record recoverable", async () => {
+  const { spawnSync } = await import("node:child_process");
+  await withDir(async (dir) => {
+    store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const child = `
+      import { openSync, writeSync, fsyncSync, closeSync, renameSync } from "node:fs";
+      import { ConsensusSafetyStore } from "./node/consensus-safety.js";
+      const journal = new ConsensusSafetyStore({
+        dataDir: ${JSON.stringify(dir)},
+        chainId: "consensus-io-test",
+        validator: "validator-key",
+        io: {
+          openSync, fsyncSync, closeSync, renameSync,
+          writeSync(fd, buffer, offset, length) {
+            const count = writeSync(fd, buffer, offset, length);
+            process.kill(process.pid, "SIGKILL");
+            return count;
+          },
+        },
+      });
+      journal.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      journal.recordVote(1, 0, "prevote", "${"d".repeat(64)}");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", child], {
+      cwd: process.cwd(), encoding: "utf8",
+    });
+    assert.equal(result.signal, "SIGKILL");
+    const reopened = store(dir);
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
+});
+
+test("SIGKILL immediately after journal rename recovers the durable vote intent", async () => {
+  const { spawnSync } = await import("node:child_process");
+  await withDir(async (dir) => {
+    store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const child = `
+      import { openSync, writeSync, fsyncSync, closeSync, renameSync } from "node:fs";
+      import { ConsensusSafetyStore } from "./node/consensus-safety.js";
+      const journal = new ConsensusSafetyStore({
+        dataDir: ${JSON.stringify(dir)},
+        chainId: "consensus-io-test",
+        validator: "validator-key",
+        io: {
+          openSync, writeSync, fsyncSync, closeSync,
+          renameSync(from, to) {
+            renameSync(from, to);
+            process.kill(process.pid, "SIGKILL");
+          },
+        },
+      });
+      journal.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      journal.recordVote(1, 0, "prevote", "${"e".repeat(64)}");
+    `;
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", child], {
+      cwd: process.cwd(), encoding: "utf8",
+    });
+    assert.equal(result.signal, "SIGKILL");
+    const reopened = store(dir);
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), "e".repeat(64));
+  });
+});

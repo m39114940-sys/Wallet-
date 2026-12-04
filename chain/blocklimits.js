@@ -15,6 +15,9 @@ export function validateBlockLimits(limits) {
   if (limits === null || typeof limits !== "object" || Array.isArray(limits)) {
     throw new BlockLimitError("BAD_LIMITS", "حدود الكتلة يجب أن تكون كائناً.");
   }
+  if (Object.keys(limits).sort().join(",") !== "maxBytes,maxTxs") {
+    throw new BlockLimitError("BAD_LIMITS", "حدود الكتلة تحتوي على حقول غير معروفة.");
+  }
   if (!isPositiveSafeInteger(limits.maxTxs)) {
     throw new BlockLimitError("BAD_LIMITS", "الحد الأقصى لعدد المعاملات يجب أن يكون عدداً صحيحاً موجباً.");
   }

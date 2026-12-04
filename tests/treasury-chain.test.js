@@ -91,7 +91,7 @@ async function withdrawal(env, { id = 1, count = 3, units = WITHDRAW, proposedAt
   const to = env.alice.address;
   const approvals = [];
   for (const s of env.set.slice(0, count)) {
-    const msg = proposalMessage({ id, to, units, executeAfter });
+    const msg = proposalMessage({ chainId: env.config.chainId, id, to, units, executeAfter });
     approvals.push({ signer: s.pub, signature: toHex(new Uint8Array(await crypto.subtle.sign("Ed25519", s.key, msg))) });
   }
   return { type: WITHDRAWAL_TYPE, id, to, units: units.toString(), proposedAt, executeAfter, approvals };

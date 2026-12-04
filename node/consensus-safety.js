@@ -51,7 +51,9 @@ export class ConsensusSafetyStore {
         (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
         !validVoteEntries ||
         (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || parsed.lock.round < 0 ||
-          typeof parsed.lock.hash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.lock.hash)))) {
+          typeof parsed.lock.hash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.lock.hash) ||
+          (parsed.lock.block !== undefined && (parsed.lock.block === null || typeof parsed.lock.block !== "object" || parsed.lock.block.hash !== parsed.lock.hash)) ||
+          (parsed.lock.polka !== undefined && !Array.isArray(parsed.lock.polka))))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
     this.state = parsed;
@@ -113,9 +115,12 @@ export class ConsensusSafetyStore {
     }
   }
 
-  setLock(height, round, hash) {
-    if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 || typeof hash !== "string") {
-      throw new Error("قفل الإجماع غير صالح أو لا يطابق الارتفاع الحالي.");
+  setLock(height, round, block, polka) {
+    const hash = block?.hash;
+    if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
+        !block || typeof block !== "object" || typeof hash !== "string" ||
+        !Array.isArray(polka)) {
+      throw new Error("قفل الإجماع أو إثبات الأغلبية غير صالح أو لا يطابق الارتفاع الحالي.");
     }
     if (this.state.lock && round < this.state.lock.round) return;
     if (this.state.lock && round === this.state.lock.round) {
@@ -126,7 +131,8 @@ export class ConsensusSafetyStore {
       }
       return;
     }
-    this.state.lock = { round, hash };
+    // Keep the block and its verified polka so a validator can safely re-propose its lock after restart.
+    this.state.lock = { round, hash, block, polka };
     this.persist();
   }
 

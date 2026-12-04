@@ -58,12 +58,13 @@ export class Consensus {
   ensureHeight() {
     const height = this.node.tip.height + 1;
     if (this.height === height) return;
+    const safety = this.node.consensusSafety?.beginHeight(height) ?? null;
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
     this.round = 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
-    this.lock = null; // { round, block }
+    this.lock = safety?.lock ? { round: safety.lock.round, block: { hash: safety.lock.hash } } : null; // { round, block }
     this.valid = null; // { round, block, polka } : latest polka seen, re-proposed if we propose
     this.proposals = new Map(); // round -> proposal
     this.blocks = new Map(); // blockHash -> { block, state }
@@ -292,8 +293,18 @@ export class Consensus {
   async vote(type, round, blockHash) {
     const key = `${round}|${type}`;
     if (this.sent.has(key)) return false;
+    if (!this.keys) {
+      this.sent.add(key);
+      return true; // relays do not sign, but the step is done
+    }
+    try {
+      // Write-ahead intent is durable before signing. On restart, only the exact same vote may be re-signed.
+      this.node.consensusSafety.recordVote(this.height, round, type, blockHash);
+    } catch (error) {
+      this.node.storageFault = error;
+      throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
+    }
     this.sent.add(key);
-    if (!this.keys) return true; // relays do not sign, but the step is done
     const signature = await signText(
       this.keys.privateKeyDer,
       voteMessage(this.chainId, type, this.height, round, blockHash),
@@ -354,7 +365,15 @@ export class Consensus {
       } else if (polka && this.blocks.has(polka.blockHash)) {
         const { block } = this.blocks.get(polka.blockHash);
         if (!this.valid || this.valid.round < r) this.valid = { round: r, block, polka: polka.signatures };
-        if (!this.lock || this.lock.round < r) this.lock = { round: r, block };
+        if (!this.lock || this.lock.round < r) {
+          try {
+            this.node.consensusSafety?.setLock(this.height, r, block.hash);
+          } catch (error) {
+            this.node.storageFault = error;
+            throw new ChainError("STORAGE_FAULT", "تعذر حفظ قفل الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
+          }
+          this.lock = { round: r, block };
+        }
         if (await this.vote("precommit", r, polka.blockHash)) changed = true;
       }
 
@@ -378,6 +397,12 @@ export class Consensus {
         ...block,
         certificate: { round: Number(round), signatures: winner.signatures },
       };
+      try {
+        this.node.consensusSafety?.markCommitted(this.height, certified.hash);
+      } catch (error) {
+        this.node.storageFault = error;
+        throw new ChainError("STORAGE_FAULT", "تعذر حفظ علامة نهائية الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
+      }
       await this.node.commitBlock(certified, state);
       this.node.gossip("/block", certified);
       return true;

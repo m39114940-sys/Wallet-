@@ -305,6 +305,7 @@ export class Consensus {
       this.node.consensusSafety?.recordVote(this.height, round, type, blockHash);
     } catch (error) {
       this.node.storageFault = error;
+      this.node.stop?.();
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
     }
     const signature = await signText(
@@ -373,6 +374,7 @@ export class Consensus {
             this.node.consensusSafety?.setLock(this.height, r, block.hash);
           } catch (error) {
             this.node.storageFault = error;
+            this.node.stop?.();
             throw new ChainError("STORAGE_FAULT", "تعذر حفظ قفل الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
           }
           this.lock = { round: r, block };

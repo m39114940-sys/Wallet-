@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -76,5 +76,12 @@ test("journal identity mismatch and symlink files are rejected", async () => {
     first.load({ chainHeight: 0, blocks: [] });
     const wrong = new ConsensusSafetyStore({ dataDir: dir, chainId: "other-chain", validator: "validator-key" });
     assert.throws(() => wrong.load({ chainHeight: 0, blocks: [] }), /غير صالح/);
+
+    const journal = join(dir, "consensus-safety.json");
+    const real = join(dir, "real-journal.json");
+    renameSync(journal, real);
+    symlinkSync(real, journal);
+    const linked = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
+    assert.throws(() => linked.load({ chainHeight: 0, blocks: [] }), /ملف أمان الإجماع/);
   });
 });

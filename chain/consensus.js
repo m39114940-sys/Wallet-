@@ -160,7 +160,9 @@ export class Consensus {
     let polkaRound = -1;
     let polka = [];
     if (this.valid && this.valid.round < round) {
-      // A polka exists for a block we already accepted: re-propose it, so the lock can be released.
+      // Re-validate the persisted proof before signing or publishing a proposal after restart.
+      // The journal is local durable input, not a trust boundary.
+      await this.verifyPolka(this.valid.block.hash, this.valid.round, this.valid.polka);
       ({ block } = this.valid);
       polkaRound = this.valid.round;
       polka = this.valid.polka;

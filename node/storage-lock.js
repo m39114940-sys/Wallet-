@@ -93,8 +93,11 @@ export class StorageLock {
     };
 
     let fd;
+    let ownerFileIdentity = null;
     try {
       fd = openSync(ownerPath, "wx", 0o600);
+      const ownerStat = fstatSync(fd);
+      ownerFileIdentity = { dev: ownerStat.dev, ino: ownerStat.ino };
       const bytes = Buffer.from(JSON.stringify(owner) + "\n", "utf8");
       let offset = 0;
       while (offset < bytes.length) {
@@ -116,8 +119,11 @@ export class StorageLock {
         if (current.isDirectory() && !current.isSymbolicLink() &&
             current.dev === this.directoryIdentity.dev && current.ino === this.directoryIdentity.ino) {
           try {
-            const existing = readOwner(ownerPath);
-            if (existing.token === this.token && existing.dataDirectory === this.dataDirectory) unlinkSync(ownerPath);
+            const ownerStat = lstatSync(ownerPath);
+            if (ownerFileIdentity !== null && ownerStat.isFile() && !ownerStat.isSymbolicLink() &&
+                ownerStat.dev === ownerFileIdentity.dev && ownerStat.ino === ownerFileIdentity.ino) {
+              unlinkSync(ownerPath);
+            }
           } catch {}
           try { rmdirSync(this.lockDirectory); } catch {}
         }

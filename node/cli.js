@@ -114,15 +114,20 @@ const node = new ChainNode({
 const server = createHttpServer(node, { key: validator.tls.key, cert: validator.tls.cert });
 let shuttingDown = false;
 let serverStartPromise = null;
+let serverClosePromise = null;
 
-async function closeServer() {
-  if (serverStartPromise) {
-    try { await serverStartPromise; } catch { return; }
-  }
-  if (!server.listening) return;
-  await new Promise((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve());
-  });
+function closeServer() {
+  if (serverClosePromise) return serverClosePromise;
+  serverClosePromise = (async () => {
+    if (serverStartPromise) {
+      try { await serverStartPromise; } catch { return; }
+    }
+    if (!server.listening) return;
+    await new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  })();
+  return serverClosePromise;
 }
 
 async function shutdown() {

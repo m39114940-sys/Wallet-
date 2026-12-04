@@ -158,12 +158,12 @@ try {
   if (shuttingDown) {
     await closeServer();
     await node.close();
-    return;
-  }
-  await node.syncFromPeers();
-  if (!shuttingDown) {
-    node.start();
-    console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
+  } else {
+    await node.syncFromPeers();
+    if (!shuttingDown) {
+      node.start();
+      console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
+    }
   }
 } catch (error) {
   console.error(JSON.stringify({ event: "startup-error", message: error.message }));

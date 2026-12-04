@@ -111,19 +111,63 @@ const node = new ChainNode({
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,
 });
-await node.init();
-for (const peer of args.peers) node.addPeer(peer);
-
 const server = createHttpServer(node, { key: validator.tls.key, cert: validator.tls.cert });
-server.listen(port, host, async () => {
-  await node.syncFromPeers();
-  node.start();
-  console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
-});
+let shuttingDown = false;
 
-const shutdown = () => {
-  node.stop();
-  server.close(() => process.exit(0));
-};
+async function closeServer() {
+  if (!server.listening) return;
+  await new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try {
+    node.stop();
+    await closeServer();
+    await node.close();
+    process.exitCode = 0;
+  } catch (error) {
+    console.error(JSON.stringify({ event: "shutdown-error", message: error.message }));
+    process.exitCode = 1;
+  }
+}
+
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+
+try {
+  await node.init();
+  for (const peer of args.peers) node.addPeer(peer);
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, host);
+  });
+
+  await node.syncFromPeers();
+  if (!shuttingDown) {
+    node.start();
+    console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
+  }
+} catch (error) {
+  console.error(JSON.stringify({ event: "startup-error", message: error.message }));
+  try { await closeServer(); } catch (closeError) {
+    console.error(JSON.stringify({ event: "server-close-error", message: closeError.message }));
+  }
+  try { await node.close(); } catch (closeError) {
+    console.error(JSON.stringify({ event: "storage-lock-release-error", message: closeError.message }));
+  }
+  process.exitCode = 1;
+}

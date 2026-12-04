@@ -65,6 +65,19 @@ test("the default json mode writes chain.json and no block log", async () => {
   });
 });
 
+test("a failed node initialization releases only its own storage lock", async () => {
+  await withDir(async (dir, g) => {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, "chain.json"), "{invalid-json");
+    const failed = new ChainNode({ dataDir: dir, genesis: g });
+    await assert.rejects(() => failed.init());
+    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
+    const retry = new ChainNode({ dataDir: dir, genesis: g });
+    await assert.rejects(() => retry.init());
+    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
+  });
+});
+
 test("default JSON startup refuses a symlinked chain.json", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });

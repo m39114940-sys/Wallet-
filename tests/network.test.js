@@ -59,6 +59,44 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
   }
 });
 
+test("sync refuses a shorter peer chain without rolling back committed local blocks", async () => {
+  const tls = createTlsIdentity("snn-sync-stale");
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const page = req.url === "/blocks?from=0&limit=200"
+      ? [{ height: 0, hash: "genesis" }]
+      : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "locally-committed" },
+  ];
+  const localState = { marker: "must-not-roll-back" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = { rules: "testnet" };
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
+    assert.equal(node.blocks, localBlocks, "a stale peer cannot replace the local committed prefix");
+    assert.equal(node.state, localState, "a stale peer cannot replace the local state");
+    assert.equal(node.blocks.at(-1).hash, "locally-committed");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("sync leaves the local chain and state untouched when a peer fails after a partial page", async () => {
   const tls = createTlsIdentity("snn-sync-interrupted");
   let requests = 0;

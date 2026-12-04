@@ -62,7 +62,8 @@ export class Consensus {
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
     const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];
-    this.round = safety ? Math.max(0, safety.lock?.round ?? 0, ...persistedRounds) : 0;
+    // A persisted lock must be re-proposed with its polka in a later round after restart.
+    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
     this.lock = safety?.lock ? { round: safety.lock.round, block: safety.lock.block ?? { hash: safety.lock.hash } } : null; // { round, block }

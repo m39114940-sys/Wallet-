@@ -39,7 +39,7 @@ test("canonical byte size is independent of object key order", () => {
 });
 
 test("invalid limits are rejected", () => {
-  for (const bad of [null, [], {}, { maxTxs: 0, maxBytes: 1 }, { maxTxs: 1.5, maxBytes: 1 }, { maxTxs: 1, maxBytes: -1 }, { maxTxs: "10", maxBytes: 1 }]) {
+  for (const bad of [null, [], {}, { maxTxs: 0, maxBytes: 1 }, { maxTxs: 1.5, maxBytes: 1 }, { maxTxs: 1, maxBytes: -1 }, { maxTxs: "10", maxBytes: 1 }, { maxTxs: 10, maxBytes: 100, extra: true }]) {
     assert.throws(() => validateBlockLimits(bad), BlockLimitError);
   }
 });

@@ -1,5 +1,6 @@
 import {
   closeSync,
+  constants,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -28,10 +29,10 @@ function readOwner(path) {
   if (!before.isFile() || before.isSymbolicLink()) {
     throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً.");
   }
-  const fd = openSync(path, 0 /* O_RDONLY; lstat/fstat protects the opened object */);
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error("تغير ملف مالك قفل التخزين أثناء قراءته.");
     }
     return JSON.parse(readFileSync(fd, "utf8"));

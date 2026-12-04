@@ -8,6 +8,7 @@
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
+import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -202,24 +203,37 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
+        await this.initializeConsensusSafety();
         return;
       }
       if (!existsSync(chainPath)) {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
+        await this.initializeConsensusSafety();
         return;
       }
       const stored = JSON.parse(readRegularFile(chainPath));
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
       this.blocks = stored.blocks;
+      await this.initializeConsensusSafety();
     } catch (error) {
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
       throw error;
     }
+  }
+
+  async initializeConsensusSafety() {
+    if (!this.validator) return;
+    this.consensusSafety = new ConsensusSafetyStore({
+      dataDir: this.dataDir,
+      chainId: this.genesis.chainId,
+      validator: this.validator.publicKey,
+    });
+    this.consensusSafety.load({ chainHeight: this.tip.height });
   }
 
   async close() {

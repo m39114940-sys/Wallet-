@@ -198,6 +198,23 @@ test("a reorg rewrite refuses to overwrite an existing backup", async () => {
   });
 });
 
+test("recovery keeps a fully verified replacement and removes the obsolete backup", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+    await node.init();
+    const logDir = join(dir, "blocks-log");
+    const oldDir = `${logDir}.old`;
+    const { renameSync } = await import("node:fs");
+    renameSync(logDir, oldDir);
+    // Model a crash after the replacement was installed but before the old backup was removed.
+    const replacement = new RecordLog(logDir);
+    replacement.append(node.blocks[0]);
+    await node.recoverBlockLog();
+    assert.equal(new RecordLog(logDir).length, 1);
+    assert.equal(existsSync(oldDir), false);
+  });
+});
+
 test("recovery restores a verified old log and preserves a corrupt replacement", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });

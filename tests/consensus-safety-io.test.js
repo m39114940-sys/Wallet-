@@ -87,6 +87,7 @@ test("validator fail-stops without signing or gossiping when vote intent persist
     roundMs: 100,
   });
   consensus.height = 1;
+  consensus.sent = new Set();
 
   await assert.rejects(consensus.vote("prevote", 0, "c".repeat(64)), { code: "STORAGE_FAULT" });
   assert.equal(node.storageFault, diskError);

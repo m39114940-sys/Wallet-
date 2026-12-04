@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync } from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -263,4 +263,23 @@ test("a failed durable height advance fail-stops the validator before consensus 
   assert.equal(node.storageFault, diskError);
   assert.equal(stopped, true);
   assert.equal(consensus.height, null, "consensus must not advance after the journal write fails");
+});
+
+test("a failed journal rename preserves the prior journal and cleans the temporary file", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const io = {
+      openSync, writeSync, closeSync, fsyncSync,
+      renameSync() { throw new Error("simulated rename failure"); },
+    };
+    const failing = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key", io });
+    failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => failing.recordVote(1, 0, "prevote", "f".repeat(64)), /simulated rename failure/);
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
 });

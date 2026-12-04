@@ -112,10 +112,16 @@ export class ConsensusSafetyStore {
       throw new Error("قفل الإجماع غير صالح أو لا يطابق الارتفاع الحالي.");
     }
     if (this.state.lock && round < this.state.lock.round) return;
-    if (!this.state.lock || round > this.state.lock.round || hash !== this.state.lock.hash) {
-      this.state.lock = { round, hash };
-      this.persist();
+    if (this.state.lock && round === this.state.lock.round) {
+      if (hash !== this.state.lock.hash) {
+        const error = new Error("رفض تغيير هدف القفل في الجولة نفسها.");
+        error.code = "CONSENSUS_LOCK_CONFLICT";
+        throw error;
+      }
+      return;
     }
+    this.state.lock = { round, hash };
+    this.persist();
   }
 
   markCommitted(height, hash) {

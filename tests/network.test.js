@@ -50,6 +50,7 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
   node.genesis = {};
   node.blocks = [{ height: 0, hash: "genesis" }];
   node.maxSyncBytes = 1_024; // lower test-only budget
+  node.activeSyncs = new Set(); // sync() tracks in-flight work; this test uses a prototype-only fixture.
   try {
     await assert.rejects(node.sync(url), { code: "SYNC_TOO_LARGE" });
     assert.equal(node.blocks.length, 1, "an over-budget candidate is never adopted");

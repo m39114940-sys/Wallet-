@@ -134,3 +134,40 @@ test("journal identity mismatch and symlink files are rejected", async () => {
     assert.throws(() => linked.load({ chainHeight: 0, blocks: [], allowInitialize: true }), /ملف أمان الإجماع/);
   });
 });
+
+
+test("persisted polka verification requires valid unique active validator signatures and quorum", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+  const { signText } = await import("../chain/crypto.js");
+  const { voteMessage } = await import("../chain/core.js");
+
+  const chainId = "safety-polka";
+  const height = 7;
+  const round = 2;
+  const accounts = await Promise.all([createAccount(), createAccount(), createAccount(), createAccount()]);
+  const validators = accounts.map((account) => toHex(account.publicKey));
+  const consensus = new Consensus({ node: { genesis: { chainId } }, keys: null, roundMs: 100 });
+  consensus.height = height;
+  consensus.vset = {
+    weights: new Map(validators.slice(0, 3).map((key) => [key, 1n])),
+    total: 3n,
+  };
+  const message = voteMessage(chainId, "prevote", height, round, "a".repeat(64));
+  const signatures = await Promise.all(accounts.slice(0, 3).map(async (account, index) => ({
+    validator: validators[index],
+    signature: await signText(toHex(account.privateKeyDer), message),
+  })));
+
+  await assert.doesNotReject(consensus.verifyPolka("a".repeat(64), round, signatures));
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, signatures.slice(0, 2)), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [signatures[0], signatures[0], signatures[2]]), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [
+    ...signatures.slice(0, 2),
+    { validator: validators[3], signature: signatures[2].signature },
+  ]), { code: "BAD_POLKA" });
+  await assert.rejects(consensus.verifyPolka("a".repeat(64), round, [
+    ...signatures.slice(0, 2),
+    { validator: validators[2], signature: "00".repeat(64) },
+  ]), { code: "BAD_POLKA" });
+});

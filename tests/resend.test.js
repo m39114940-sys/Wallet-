@@ -65,11 +65,24 @@ test("restart resumes at the highest persisted round and restores the lock", asy
   consensus.node.consensusSafety = {
     beginHeight: () => ({
       votes: { "4|prevote": HASH },
-      lock: { round: 3, hash: HASH },
+      lock: {
+        round: 3,
+        hash: HASH,
+        block: { height: 1, hash: HASH, txs: [] },
+        polka: [{ validator: "validator", signature: "polka-signature" }],
+      },
     }),
   };
   consensus.height = null;
   consensus.ensureHeight();
   assert.equal(consensus.round, 4);
-  assert.deepEqual(consensus.lock, { round: 3, block: { hash: HASH } });
+  assert.deepEqual(consensus.lock, {
+    round: 3,
+    block: { height: 1, hash: HASH, txs: [] },
+  });
+  assert.deepEqual(consensus.valid, {
+    round: 3,
+    block: { height: 1, hash: HASH, txs: [] },
+    polka: [{ validator: "validator", signature: "polka-signature" }],
+  });
 });

@@ -38,6 +38,8 @@ test("a fresh log-mode node writes genesis to blocks-log and reopens to the same
   await withDir(async (dir, g) => {
     const first = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
     await first.init();
+    const competing = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+    await assert.rejects(() => competing.init(), /قفل تخزين/);
     assert.equal(existsSync(join(dir, "blocks-log")), true);
     assert.equal(new RecordLog(join(dir, "blocks-log")).length, 1);
     await first.close();
@@ -45,6 +47,7 @@ test("a fresh log-mode node writes genesis to blocks-log and reopens to the same
     await second.init();
     assert.equal(second.tip.hash, first.tip.hash);
     assert.equal(second.blocks.length, 1);
+    await second.close();
   });
 });
 

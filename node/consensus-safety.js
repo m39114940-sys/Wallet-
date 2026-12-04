@@ -2,20 +2,22 @@ import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, open
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-function syncDirectory(path) {
+function syncDirectory(path, io) {
   if (process.platform === "win32") return;
-  const fd = openSync(path, "r");
-  try { fsyncSync(fd); } finally { closeSync(fd); }
+  const fd = io.openSync(path, "r");
+  try { io.fsyncSync(fd); } finally { io.closeSync(fd); }
 }
 
 // Durable anti-equivocation journal. The write-ahead vote intent is flushed before a signature
 // is created, so a crash cannot erase the fact that this validator committed to a vote target.
 export class ConsensusSafetyStore {
-  constructor({ dataDir, chainId, validator }) {
+  constructor({ dataDir, chainId, validator, io = null }) {
     this.path = join(dataDir, "consensus-safety.json");
     this.chainId = chainId;
     this.validator = validator;
     this.state = null;
+    // Injectable only to make persistence failure paths deterministic in tests.
+    this.io = io ?? { openSync, writeSync, fsyncSync, closeSync, renameSync };
   }
 
   load({ chainHeight, blocks = [], allowInitialize = false }) {
@@ -159,19 +161,19 @@ export class ConsensusSafetyStore {
   persist() {
     const dir = dirname(this.path);
     const tmp = join(dir, `consensus-safety.${randomUUID()}.tmp`);
-    const fd = openSync(tmp, "wx", 0o600);
+    const fd = this.io.openSync(tmp, "wx", 0o600);
     try {
       const bytes = Buffer.from(JSON.stringify(this.state), "utf8");
       let offset = 0;
       while (offset < bytes.length) {
-        const count = writeSync(fd, bytes, offset, bytes.length - offset);
+        const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);
         if (count <= 0) throw new Error("تعذرت كتابة سجل أمان الإجماع كاملاً.");
         offset += count;
       }
-      fsyncSync(fd);
-    } finally { closeSync(fd); }
-    renameSync(tmp, this.path);
-    syncDirectory(dir);
+      this.io.fsyncSync(fd);
+    } finally { this.io.closeSync(fd); }
+    this.io.renameSync(tmp, this.path);
+    syncDirectory(dir, this.io);
   }
 }
 

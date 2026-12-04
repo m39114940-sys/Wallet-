@@ -515,6 +515,7 @@ async function applyTreasuryWithdrawal(state, tx, config, height) {
   const units = BigInt(tx.units);
   try {
     await verifyWithdrawalBundle({
+      chainId: config.chainId,
       config: e.treasury,
       id: tx.id,
       to: tx.to,

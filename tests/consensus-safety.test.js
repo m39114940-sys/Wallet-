@@ -34,11 +34,15 @@ test("consensus lock survives restart", async () => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     first.beginHeight(1);
-    first.setLock(1, 2, "c".repeat(64));
+    const block = { height: 1, hash: "c".repeat(64), txs: [] };
+    const polka = [{ validator: "validator-key", signature: "signed-polka" }];
+    first.setLock(1, 2, block, polka);
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
-    assert.deepEqual(reopened.beginHeight(1).lock, { round: 2, hash: "c".repeat(64) });
+    assert.deepEqual(reopened.beginHeight(1).lock, {
+      round: 2, hash: "c".repeat(64), block, polka,
+    });
   });
 });
 

@@ -45,6 +45,7 @@ export const isWithdrawal = (tx) => tx !== null && typeof tx === "object" && tx.
 
 // Treasury withdrawal: carries the proposal and its signer approvals. Verified in applyTreasuryWithdrawal.
 function normalizeWithdrawal(tx) {
+  if (typeof tx.chainId !== "string" || tx.chainId.length === 0) throw new ChainError("BAD_TX", "معرّف شبكة سحب الخزينة مطلوب.");
   if (!Number.isSafeInteger(tx.id) || tx.id <= 0) throw new ChainError("BAD_TX", "رقم السحب غير صالح.");
   if (typeof tx.to !== "string") throw new ChainError("BAD_TX", "مستلم السحب مطلوب.");
   if (typeof tx.units !== "string" || !/^[1-9][0-9]*$/.test(tx.units)) throw new ChainError("BAD_TX", "مبلغ السحب غير صالح.");
@@ -52,6 +53,7 @@ function normalizeWithdrawal(tx) {
   if (!Array.isArray(tx.approvals)) throw new ChainError("BAD_TX", "قائمة موافقات السحب مطلوبة.");
   return {
     type: WITHDRAWAL_TYPE,
+    chainId: tx.chainId,
     id: tx.id,
     to: tx.to,
     units: tx.units,
@@ -509,6 +511,7 @@ async function settleEconomics(next, block, parent, state, config, fee) {
 // Applies an approved treasury withdrawal. Refused unless the bundle verifies, the id is new, and the
 // amount fits the treasury's spendable balance. Withdrawals pay no user fee.
 async function applyTreasuryWithdrawal(state, tx, config, height) {
+  if (tx.chainId !== config.chainId) throw new ChainError("TX_CHAIN_MISMATCH", "سحب الخزينة موقّع لشبكة مختلفة.");
   const e = config.economics;
   if (e === undefined || e.treasury === undefined) throw new ChainError("BAD_TX", "السحب من الخزينة غير مفعّل في هذه السلسلة.");
   if (state.ledger.hasWithdrawal(tx.id)) throw new ChainError("WITHDRAWAL_REPLAY", "هذا السحب نُفّذ بالفعل.");

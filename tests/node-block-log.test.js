@@ -65,6 +65,32 @@ test("the default json mode writes chain.json and no block log", async () => {
   });
 });
 
+test("closing a node waits for active peer sync before releasing the storage lock", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    let finishSync;
+    let syncFinished = false;
+    node.syncInternal = () => new Promise((resolve) => {
+      finishSync = () => {
+        syncFinished = true;
+        resolve({ adopted: false });
+      };
+    });
+    const sync = node.sync("https://peer.invalid");
+    await new Promise((resolve) => setImmediate(resolve));
+    const closing = node.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(existsSync(join(dir, ".snn-node-lock")), true);
+    assert.equal(syncFinished, false);
+    finishSync();
+    await sync;
+    await closing;
+    assert.equal(syncFinished, true);
+    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
+  });
+});
+
 test("closing a node drains queued work, releases its lock, and rejects later operations", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });

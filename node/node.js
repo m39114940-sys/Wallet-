@@ -110,6 +110,7 @@ export class ChainNode {
     this.storageLock = new StorageLock(this.dataDir);
     this.closing = false;
     this.closed = false;
+    this.activeSyncs = new Set();
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -225,6 +226,7 @@ export class ChainNode {
   async close() {
     this.closing = true;
     this.stop();
+    await Promise.allSettled([...this.activeSyncs]);
     await this.queue.catch(() => {});
     if (this.storageLock.token !== null) this.storageLock.release();
     this.closed = true;
@@ -725,7 +727,16 @@ export class ChainNode {
   }
 
   // Downloads a peer's full chain and adopts it only if it replays from genesis and is longer than ours.
-  async sync(url) {
+  sync(url) {
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
+    }
+    const task = Promise.resolve().then(() => this.syncInternal(url));
+    this.activeSyncs.add(task);
+    return task.finally(() => this.activeSyncs.delete(task));
+  }
+
+  async syncInternal(url) {
     this.assertStorageHealthy();
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
     const blocks = [];
@@ -785,6 +796,7 @@ export class ChainNode {
 
   async syncFromPeers() {
     for (const peer of this.peers) {
+      if (this.closing || this.closed) break;
       try {
         await this.sync(peer);
       } catch (err) {

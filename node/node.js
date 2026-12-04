@@ -108,6 +108,7 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
+    this.closing = false;
     this.closed = false;
     this.genesis = genesis;
     this.validator = validator;
@@ -167,6 +168,7 @@ export class ChainNode {
   }
 
   start() {
+    if (this.closing || this.closed) throw new Error("لا يمكن بدء عقدة قيد الإغلاق أو مغلقة.");
     this.assertStorageHealthy();
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
@@ -185,6 +187,7 @@ export class ChainNode {
   // ---------- Startup and persistence ----------
 
   async init() {
+    if (this.closing || this.closed) throw new Error("لا يمكن تهيئة عقدة قيد الإغلاق أو مغلقة.");
     if (this.storageLock.token !== null) throw new Error("تم تهيئة العقدة وقفل التخزين مملوك بالفعل.");
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;

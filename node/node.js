@@ -235,6 +235,13 @@ export class ChainNode {
       validator: this.validator.publicKey,
     });
     this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks, allowInitialize });
+    // Chain replay and certificate validation happened before this call. If a crash occurred
+    // after persisting the chain but before updating the safety journal, safely catch the
+    // journal up to the already-verified local tip before the validator starts signing again.
+    const committedHeight = this.consensusSafety.state.committedHeight;
+    if (this.tip.height > committedHeight) {
+      this.consensusSafety.markCommitted(this.tip.height, this.tip.hash);
+    }
   }
 
   persistConsensusTip(blocks) {
@@ -667,8 +674,8 @@ export class ChainNode {
     // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
     const candidateBlocks = [...this.blocks, block];
     try {
-      this.persistConsensusTip(candidateBlocks);
       this.persist(candidateBlocks);
+      this.persistConsensusTip(candidateBlocks);
     } catch (err) {
       this.storageFault = err;
       this.stop();
@@ -802,8 +809,8 @@ export class ChainNode {
     // Preference is decided only after the whole candidate has been validated.
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
     try {
-      this.persistConsensusTip(blocks);
       this.persist(blocks);
+      this.persistConsensusTip(blocks);
     } catch (err) {
       this.storageFault = err;
       this.stop();

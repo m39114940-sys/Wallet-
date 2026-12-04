@@ -491,3 +491,30 @@ for (const crashPoint of ["after-old-rename", "after-new-rename"]) {
     });
   });
 }
+
+
+test("a committed block is not published when the consensus journal update fails", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+    await node.init();
+    const originalBlocks = node.blocks;
+    const originalState = node.state;
+    const originalTip = node.tip;
+    const diskError = new Error("simulated consensus journal failure");
+    let chainPersisted = false;
+    node.persist = () => { chainPersisted = true; };
+    node.persistConsensusTip = () => { throw diskError; };
+
+    await assert.rejects(
+      () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
+      { code: "STORAGE_FAULT" },
+    );
+    assert.equal(chainPersisted, true, "the candidate chain was persisted before journal reconciliation");
+    assert.equal(node.blocks, originalBlocks, "the candidate chain must not be published");
+    assert.equal(node.state, originalState, "the candidate state must not be published");
+    assert.equal(node.tip, originalTip, "the visible tip must remain unchanged");
+    assert.equal(node.storageFault, diskError);
+    assert.throws(() => node.status(), { code: "STORAGE_FAULT" });
+    await node.close();
+  });
+});

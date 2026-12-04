@@ -302,11 +302,14 @@ export class Consensus {
       this.sent.add(key);
       return true; // relays do not sign, but the step is done
     }
+    let signedHash = blockHash;
     try {
       // Real ChainNode validators must have a durable journal. Lightweight isolated consensus tests
       // may use a minimal node mock without storage APIs.
       if (this.node.storageLock && !this.node.consensusSafety) throw new Error("سجل أمان الإجماع غير مهيأ.");
-      this.node.consensusSafety?.recordVote(this.height, round, type, blockHash);
+      const prior = this.node.consensusSafety?.getVote(this.height, round, type);
+      if (prior !== undefined) signedHash = prior; // replay the original target, never sign a new one
+      else this.node.consensusSafety?.recordVote(this.height, round, type, signedHash);
     } catch (error) {
       this.node.storageFault = error;
       this.node.stop?.();
@@ -314,9 +317,9 @@ export class Consensus {
     }
     const signature = await signText(
       this.keys.privateKeyDer,
-      voteMessage(this.chainId, type, this.height, round, blockHash),
+      voteMessage(this.chainId, type, this.height, round, signedHash),
     );
-    const vote = { type, height: this.height, round, blockHash, validator: this.keys.publicKey, signature };
+    const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };
     await this.record(vote);
     this.sent.add(key);
     const message = { kind: "vote", payload: vote };

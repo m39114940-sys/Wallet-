@@ -167,7 +167,6 @@ try {
 
   if (shuttingDown) {
     await closeServer();
-    await node.close();
   } else {
     await node.syncFromPeers();
     if (!shuttingDown) {

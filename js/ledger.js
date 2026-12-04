@@ -197,8 +197,9 @@ export class Ledger {
 
   // Rebuilds the ledger from its append-only log, then keeps appending to that log.
   static async fromLog(log, chainId = "snn-testnet") {
-    const transactions = [];
-    for (let i = 1; i <= log.length; i++) transactions.push(log.get(i));
+    // Read and verify the append-only log in one pass. Repeated get() calls reread
+    // the containing segment and become quadratic for large ledgers.
+    const transactions = log.readAll();
     const replayed = await Ledger.#replay(transactions, chainId);
     replayed.attachLog(log);
     return replayed;

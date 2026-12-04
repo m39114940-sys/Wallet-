@@ -97,7 +97,7 @@ export class Treasury {
   }
 
   get config() {
-    return this.#config;
+    return Object.freeze({ ...this.#config, chainId: this.#chainId });
   }
 
   get audit() {

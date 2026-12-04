@@ -62,8 +62,11 @@ export function validateTreasuryConfig(config) {
 }
 
 // The exact bytes a signer approves. Amounts are integer micro-SNN strings.
-export function proposalMessage({ id, to, units, executeAfter }) {
-  return encoder.encode(canonicalJson({ domain: DOMAIN, id, to, units: String(units), executeAfter }));
+export function proposalMessage({ chainId, id, to, units, executeAfter }) {
+  if (typeof chainId !== "string" || chainId.length === 0) {
+    fail("BAD_CHAIN_ID", "معرّف الشبكة مطلوب لتوقيع اقتراح الخزينة.");
+  }
+  return encoder.encode(canonicalJson({ domain: DOMAIN, chainId, id, to, units: String(units), executeAfter }));
 }
 
 async function verifySignature(publicKeyHex, signatureHex, message) {
@@ -80,12 +83,17 @@ async function verifySignature(publicKeyHex, signatureHex, message) {
 
 export class Treasury {
   #config;
+  #chainId;
   #proposals = new Map();
   #nextId = 1;
   #audit = [];
 
   constructor(config) {
     this.#config = validateTreasuryConfig(config);
+    if (typeof config.chainId !== "string" || config.chainId.length === 0) {
+      fail("BAD_CHAIN_ID", "معرّف الشبكة مطلوب لتهيئة الخزينة.");
+    }
+    this.#chainId = config.chainId;
   }
 
   get config() {
@@ -116,7 +124,7 @@ export class Treasury {
     if (typeof units !== "bigint" || units <= 0n) fail("BAD_PROPOSAL", "المبلغ يجب أن يكون عدداً صحيحاً موجباً.");
     const id = this.#nextId;
     const executeAfter = height + this.#config.timelockBlocks;
-    const message = proposalMessage({ id, to, units, executeAfter });
+    const message = proposalMessage({ chainId: this.#chainId, id, to, units, executeAfter });
     if (!(await verifySignature(proposer, signature, message))) fail("BAD_SIGNATURE", "توقيع الاقتراح غير صالح.");
     this.#nextId += 1;
     this.#proposals.set(id, { id, to, units, proposedAt: height, executeAfter, approvals: [proposer], executed: false });
@@ -132,7 +140,7 @@ export class Treasury {
     if (p.executed) fail("ALREADY_EXECUTED", "الاقتراح نُفّذ بالفعل.");
     if (!this.#config.signers.includes(signer)) fail("NOT_SIGNER", "الموقّع ليس من الموقّعين.");
     if (p.approvals.includes(signer)) fail("DUPLICATE_APPROVAL", "هذا الموقّع وافق على الاقتراح سابقاً.");
-    const message = proposalMessage({ id: p.id, to: p.to, units: p.units, executeAfter: p.executeAfter });
+    const message = proposalMessage({ chainId: this.#chainId, id: p.id, to: p.to, units: p.units, executeAfter: p.executeAfter });
     if (!(await verifySignature(signer, signature, message))) fail("BAD_SIGNATURE", "توقيع الموافقة غير صالح.");
     p.approvals.push(signer);
     await this.#record("approve", { id, actor: signer, height });
@@ -182,8 +190,11 @@ export function applyWithdrawal(ledger, { treasuryAddress, lockedUnits = 0n, ins
 // - the current height has reached executeAfter,
 // - at least `threshold` distinct configured signers signed the exact proposal,
 // - every signature in the bundle is valid. A bundle with an unknown or invalid signature is refused whole.
-export async function verifyWithdrawalBundle({ config, id, to, units, proposedAt, executeAfter, height, approvals }) {
+export async function verifyWithdrawalBundle({ chainId, config, id, to, units, proposedAt, executeAfter, height, approvals }) {
   const c = validateTreasuryConfig(config);
+  if (typeof chainId !== "string" || chainId.length === 0) {
+    fail("BAD_CHAIN_ID", "معرّف الشبكة مطلوب للتحقق من سحب الخزينة.");
+  }
   if (!Number.isSafeInteger(id) || id <= 0) fail("BAD_BUNDLE", "رقم الاقتراح غير صالح.");
   if (typeof to !== "string" || to.length === 0) fail("BAD_BUNDLE", "عنوان المستلم مطلوب.");
   if (typeof units !== "bigint" || units <= 0n) fail("BAD_BUNDLE", "المبلغ يجب أن يكون عدداً صحيحاً موجباً.");
@@ -191,7 +202,7 @@ export async function verifyWithdrawalBundle({ config, id, to, units, proposedAt
   if (height < executeAfter) fail("TIMELOCKED", "القفل الزمني لم ينتهِ بعد.");
   if (!Array.isArray(approvals)) fail("BAD_BUNDLE", "قائمة الموافقات مطلوبة.");
 
-  const message = proposalMessage({ id, to, units, executeAfter });
+  const message = proposalMessage({ chainId, id, to, units, executeAfter });
   const seen = new Set();
   for (const { signer, signature } of approvals) {
     if (!c.signers.includes(signer)) fail("NOT_SIGNER", "توقيع من غير الموقّعين المعتمدين.");

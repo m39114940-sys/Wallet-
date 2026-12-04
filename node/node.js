@@ -7,6 +7,7 @@
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
+import { StorageLock } from "./storage-lock.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -106,6 +107,8 @@ export class ChainNode {
     this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = dataDir;
+    this.storageLock = new StorageLock(dataDir);
+    this.closed = false;
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -179,29 +182,44 @@ export class ChainNode {
   // ---------- Startup and persistence ----------
 
   async init() {
-    mkdirSync(this.dataDir, { recursive: true });
-    const chainPath = join(this.dataDir, "chain.json");
-    if (this.storage === "log") await this.recoverBlockLog();
-    if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
-      this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
-      const blocks = [];
-      for (let i = 1; i <= this.blockLog.length; i++) blocks.push(this.blockLog.get(i));
-      this.state = await replayChain(blocks, this.genesis);
-      this.blocks = blocks;
-      this.loggedCount = blocks.length;
-      this.loggedHash = blocks[blocks.length - 1].hash;
-      return;
+    if (this.storageLock.token !== null) throw new Error("تم تهيئة العقدة وقفل التخزين مملوك بالفعل.");
+    this.storageLock.acquire();
+    try {
+      const chainPath = join(this.dataDir, "chain.json");
+      if (this.storage === "log") await this.recoverBlockLog();
+      if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
+        this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
+        const blocks = [];
+        for (let i = 1; i <= this.blockLog.length; i++) blocks.push(this.blockLog.get(i));
+        this.state = await replayChain(blocks, this.genesis);
+        this.blocks = blocks;
+        this.loggedCount = blocks.length;
+        this.loggedHash = blocks[blocks.length - 1].hash;
+        return;
+      }
+      if (!existsSync(chainPath)) {
+        this.blocks = [genesisBlock(this.genesis)];
+        this.state = genesisState(this.genesis);
+        this.persist();
+        return;
+      }
+      const stored = JSON.parse(readRegularFile(chainPath));
+      // A stored chain is accepted only if it replays from genesis with valid certificates.
+      this.state = await replayChain(stored.blocks, this.genesis);
+      this.blocks = stored.blocks;
+    } catch (error) {
+      try { this.storageLock.release(); } catch (releaseError) {
+        throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
+      }
+      throw error;
     }
-    if (!existsSync(chainPath)) {
-      this.blocks = [genesisBlock(this.genesis)];
-      this.state = genesisState(this.genesis);
-      this.persist();
-      return;
-    }
-    const stored = JSON.parse(readRegularFile(chainPath));
-    // A stored chain is accepted only if it replays from genesis with valid certificates.
-    this.state = await replayChain(stored.blocks, this.genesis);
-    this.blocks = stored.blocks;
+  }
+
+  async close() {
+    this.stop();
+    await this.queue.catch(() => {});
+    if (this.storageLock.token !== null) this.storageLock.release();
+    this.closed = true;
   }
 
   persist(blocks = this.blocks) {

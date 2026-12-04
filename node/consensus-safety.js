@@ -78,7 +78,7 @@ export class ConsensusSafetyStore {
 
   beginHeight(height) {
     if (!this.state) throw new Error("لم يتم تحميل سجل أمان الإجماع.");
-    if (!Number.isSafeInteger(height) || height < 1) throw new Error("ارتفاع أمان الإجماع غير صالح.");
+    if (!Number.isSafeInteger(height)) throw new Error("ارتفاع أمان الإجماع غير صالح.");
     if (height < this.state.height) {
       const error = new Error("رفض الرجوع إلى ارتفاع سبق تسجيل تصويتات له.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";

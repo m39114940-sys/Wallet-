@@ -148,3 +148,18 @@ test("release refuses a symlinked owner file without reading its target", async 
     assert.equal(existsSync(backupPath), true);
   });
 });
+
+test("two paths resolving through a symlink to the same directory share one lock", async () => {
+  await withDir((root) => {
+    const realDir = join(root, "real");
+    const aliasDir = join(root, "alias");
+    mkdirSync(realDir);
+    symlinkSync(realDir, aliasDir, "dir");
+    const first = new StorageLock(realDir);
+    const second = new StorageLock(aliasDir);
+    first.acquire();
+    assert.throws(() => second.acquire(), /قفل تخزين/);
+    assert.equal(first.dataDirectory, second.dataDirectory);
+    assert.equal(first.release(), true);
+  });
+});

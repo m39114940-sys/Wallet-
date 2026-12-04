@@ -212,6 +212,7 @@ test("recovery keeps a fully verified replacement and removes the obsolete backu
     await node.recoverBlockLog();
     assert.equal(new RecordLog(logDir).length, 1);
     assert.equal(existsSync(oldDir), false);
+    await node.close();
   });
 });
 

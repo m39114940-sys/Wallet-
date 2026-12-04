@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkBlockLimits, validateBlockLimits, txsByteSize, BlockLimitError } from "../chain/blocklimits.js";
+import { createGenesisConfig, validateGenesis } from "../chain/core.js";
 
 const tx = (n) => ({ type: "transfer", from: "snn1a", to: "snn1b", amount: String(n), nonce: n });
 
@@ -44,4 +45,23 @@ test("limits are validated: non-integer, zero, negative and missing values are r
 
 test("the module adopts no default limits", () => {
   assert.throws(() => validateBlockLimits(undefined), BlockLimitError);
+});
+
+
+test("Genesis builder commits valid block limits and rejects malformed limits at initialization", () => {
+  const base = {
+    chainId: "block-limits-genesis",
+    timestamp: 1,
+    allocations: [],
+    validators: [{ publicKey: "a".repeat(64), stake: "1" }],
+    maxShareBps: 10_000,
+  };
+  const valid = createGenesisConfig({ ...base, blockLimits: { maxTxs: 100, maxBytes: 1_000_000 } });
+  assert.deepEqual(valid.blockLimits, { maxTxs: 100, maxBytes: 1_000_000 });
+  assert.doesNotThrow(() => validateGenesis(valid));
+
+  for (const blockLimits of [null, {}, { maxTxs: 0, maxBytes: 1 }, { maxTxs: 1.5, maxBytes: 1 }, { maxTxs: 1, maxBytes: -1 }]) {
+    const invalid = createGenesisConfig({ ...base, blockLimits });
+    assert.throws(() => validateGenesis(invalid), { code: "BAD_GENESIS" }, JSON.stringify(blockLimits));
+  }
 });

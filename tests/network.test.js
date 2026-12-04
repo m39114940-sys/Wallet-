@@ -9,12 +9,96 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
+import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
 import { buildBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
+import { ChainNode, makeLimiter } from "../node/node.js";
+
+test("block pagination clamps hostile limits and bounds serialized page size", () => {
+  const node = Object.create(ChainNode.prototype);
+  node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));
+
+  assert.equal(node.blocksFrom(0, -1).length, 1, "negative limits cannot request almost the entire chain");
+  assert.equal(node.blocksFrom(0, 0).length, 1, "zero limits are clamped to one block");
+  assert.equal(node.blocksFrom(0, 1_000_000).length, 200, "large limits are capped");
+  assert.equal(node.blocksFrom(-10, 2)[0].height, 0, "negative offsets start at genesis");
+
+  node.blocks = Array.from({ length: 10 }, (_, height) => ({ height, payload: "x".repeat(1_000_000) }));
+  const page = node.blocksFrom(0, 200);
+  assert.ok(page.length > 0 && page.length < 10, "byte budget creates a shorter page");
+  assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= 4_000_000, "serialized page stays within byte budget");
+  assert.equal(node.blocksFrom(page.length, 200)[0].height, page.length, "the next page continues without gaps");
+});
+
+test("sync rejects an aggregate peer response larger than its memory budget", async () => {
+  const tls = createTlsIdentity("snn-sync-budget");
+  const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(payload);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = {};
+  node.blocks = [{ height: 0, hash: "genesis" }];
+  node.maxSyncBytes = 1_024; // lower test-only budget
+  node.activeSyncs = new Set(); // sync() tracks in-flight work; this test uses a prototype-only fixture.
+  try {
+    await assert.rejects(node.sync(url), { code: "SYNC_TOO_LARGE" });
+    assert.equal(node.blocks.length, 1, "an over-budget candidate is never adopted");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("rate limiter has a hard cap on tracked remote addresses", () => {
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter();
+    for (let i = 0; i < 10_000; i++) assert.equal(allow(`remote-${i}`), true);
+    assert.equal(allow("overflow-address"), false, "new addresses fail closed at capacity");
+    now += 60_001;
+    assert.equal(allow("overflow-address"), true, "expired buckets are reclaimed");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+
+test("rate limiter reclaims expired least-recently-used buckets without scanning active entries", () => {
+  const originalNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter({ maxBuckets: 2 });
+    assert.equal(allow("a"), true);
+    assert.equal(allow("b"), true);
+    now += 30_000;
+    assert.equal(allow("a"), true, "access refreshes a bucket and moves it to the newest position");
+    now += 30_001;
+    assert.equal(allow("c"), true, "the expired oldest bucket is reclaimed");
+    assert.equal(allow("d"), false, "a recently active bucket is not evicted");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("rate limiter rejects an invalid capacity", () => {
+  assert.throws(() => makeLimiter({ maxBuckets: 0 }), TypeError);
+  assert.throws(() => makeLimiter({ maxBuckets: 1.5 }), TypeError);
+});
+
+
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";
@@ -107,8 +191,8 @@ async function certifiedBlock(block, round, signers) {
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "snn-net-"));
-  alice = await makeAccount();
-  bob = await makeAccount();
+  alice = await makeAccount(CHAIN);
+  bob = await makeAccount(CHAIN);
   // Validator keys are encrypted, so every node must open its file with the passphrase.
   ({ validators } = await initNetwork(dir, CHAIN, [alice.address, bob.address], { passphrase: KEY_PASSPHRASE }));
   pins = new Set(validators.map((v) => v.tls.fingerprint));

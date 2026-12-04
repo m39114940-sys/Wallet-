@@ -12,6 +12,7 @@ import {
   voteMessage,
 } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
+import { verifyTransferSignature } from "../js/signing.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
 const CHAIN = "snn-attack";
@@ -19,9 +20,9 @@ const MAX_SHARE = 4000;
 const T0 = 1_700_000_000;
 
 async function setup(chainId = CHAIN, accounts = null) {
-  const alice = accounts?.alice ?? (await makeAccount());
-  const bob = accounts?.bob ?? (await makeAccount());
-  const mallory = accounts?.mallory ?? (await makeAccount());
+  const alice = accounts?.alice ?? (await makeAccount(chainId));
+  const bob = accounts?.bob ?? (await makeAccount(chainId));
+  const mallory = accounts?.mallory ?? (await makeAccount(chainId));
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const config = createGenesisConfig({
@@ -131,17 +132,28 @@ test("cross-chain certificates: a certificate for chain A is rejected on chain B
   await assert.rejects(applyCommitted(s.state0, certifiedOnA, s.parent, s.config), { code: "BAD_CERTIFICATE" });
 });
 
-// KNOWN GAP, pinned as current behaviour. The transfer signature does not cover a chain id, so the
-// same signed transfer is accepted on another chain with the same accounts. This test passes today and
-// must be changed when the gap is closed. Closing it changes the signed message, which the wallet app
-// also signs, so it needs a compatibility decision (see SECURITY_ARCHITECTURE.md).
-test("KNOWN GAP: a transfer signed for chain A is currently accepted on chain B with the same accounts", async () => {
+test("cross-chain transfer replay: a signature for chain A is rejected on chain B", async () => {
   const a = await setup("snn-chain-a");
   const b = await setup("snn-chain-b", a);
   const pay = await signedTransfer(a.alice, a.bob.address, "3", 0);
   const block = buildBlock({ height: 1, timestamp: T0 + 10, prevHash: b.genesis.hash, txs: [pay] });
-  const result = await applyCommitted(b.state0, await certify(block, b.keys, 0, [0, 1, 2], "snn-chain-b"), b.parent, b.config);
-  assert.equal(result.ledger.balanceOf(b.bob.address).toString(), "103000000");
+  await assert.rejects(applyCommitted(b.state0, await certify(block, b.keys, 0, [0, 1, 2], "snn-chain-b"), b.parent, b.config), { code: "BAD_TX" });
+});
+
+test("changing the chain id after signing invalidates the Ed25519 signature", async () => {
+  const a = await setup("snn-chain-a");
+  const pay = await signedTransfer(a.alice, a.bob.address, "3", 0);
+  const verdict = await verifyTransferSignature({
+    chainId: "snn-chain-b",
+    from: pay.from,
+    to: pay.to,
+    units: "3000000",
+    nonce: pay.nonce,
+    publicKey: pay.publicKey,
+    signature: pay.signature,
+  });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.code, "BAD_SIGNATURE");
 });
 
 // Partition: two validators on each side cannot reach two thirds of weight, so neither side can commit.

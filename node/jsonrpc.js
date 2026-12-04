@@ -32,18 +32,25 @@ const evmEnabled = (node) => node.genesis?.stateRootV1 === true;
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.
 const BLOCK_TAGS = ["latest", "pending"];
+const MAX_RPC_BATCH_SIZE = 100;
 
 function evmView(node, params, index) {
   const tag = params?.[index] ?? "latest";
   if (!BLOCK_TAGS.includes(tag)) throw new RpcParamError("only the latest and pending block tags are supported");
   if (tag === "latest") return node.state.evm;
+  // ChainNode maintains this shadow state incrementally as entries enter the mempool and
+  // rebuilds it after commits/adoption. Reusing it avoids cloning the full account set for
+  // every pending query. The fallback preserves compatibility with lightweight RPC adapters
+  // that expose a mempool Map but do not implement ChainNode's shadow-state cache.
+  if (node.evmMempoolState !== undefined && node.evmMempoolState !== null) return node.evmMempoolState;
+  if (!node.evmMempool || node.evmMempool.size === 0) return node.state.evm;
   const view = node.state.evm.clone();
   const chainId = evmChainIdOf(node.genesis);
   for (const entry of node.evmMempool.values()) {
     try {
       applyTransferEntry(view, entry, chainId);
     } catch {
-      // Does not apply after the entries before it. It stays in the mempool until the next commit prunes it.
+      // Ignore entries that do not apply after earlier pending entries.
     }
   }
   return view;
@@ -192,6 +199,9 @@ function handleOne(node, request) {
 export function handleRpc(node, body) {
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Empty batch");
+    if (body.length > MAX_RPC_BATCH_SIZE) {
+      return [rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Batch size exceeds the node limit")];
+    }
     return body.map((request) => handleOne(node, request));
   }
   return handleOne(node, body);

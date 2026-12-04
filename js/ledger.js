@@ -14,7 +14,7 @@ export const ADDRESS_PATTERN = /^snn1[0-9a-f]{40}$/;
 const DIGITS_PATTERN = /^(0|[1-9][0-9]{0,17})$/; // up to 18 digits, so a stored amount can never be absurdly large
 const PUBLIC_KEY_HEX = /^[0-9a-f]{64}$/;
 const SIGNATURE_HEX = /^[0-9a-f]{128}$/;
-const RECORD_FIELDS = ["height", "type", "from", "to", "amount", "nonce", "publicKey", "signature"];
+const RECORD_FIELDS = ["height", "type", "from", "to", "amount", "nonce", "publicKey", "signature", "chainId"];
 
 export class LedgerError extends Error {
   constructor(code, message) {
@@ -31,9 +31,14 @@ export function isValidAddress(address) {
 // Accepts "12", "12.5", "0.000001". Rejects negatives, exponents, and more than 6 decimals.
 export function parseAmount(input) {
   const text = String(input ?? "").trim();
-  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(text);
+  // Bound parsing work and align the accepted whole-number width with the ledger's
+  // 18-digit stored micro-unit limit. Network input must not trigger huge BigInt parsing.
+  if (text.length > 19) {
+    throw new LedgerError("INVALID_AMOUNT", "المبلغ يتجاوز الحد الأقصى المسموح به.");
+  }
+  const match = /^(\d{1,12})(?:\.(\d{1,6}))?$/.exec(text);
   if (!match) {
-    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 6 منازل عشرية.");
+    throw new LedgerError("INVALID_AMOUNT", "المبلغ يجب أن يكون رقماً موجباً بحد أقصى 12 رقماً صحيحاً و6 منازل عشرية.");
   }
   const whole = BigInt(match[1]);
   const fraction = BigInt((match[2] ?? "").padEnd(6, "0"));
@@ -63,6 +68,7 @@ function assertRecordShape(record, expectedHeight) {
   const allowed = record.type === "protocol" && Object.hasOwn(record, "withdrawalId") ? [...RECORD_FIELDS, "withdrawalId"] : RECORD_FIELDS;
   if (keys.join() !== [...allowed].sort().join()) throw corrupt("حقول السجل غير مطابقة.");
   if (record.height !== expectedHeight) throw corrupt("ترقيم المعاملات غير متسلسل.");
+  if (typeof record.chainId !== "string" || record.chainId.length === 0) throw corrupt("معرّف شبكة السجل مفقود أو غير صالح.");
   if (!DIGITS_PATTERN.test(String(record.amount)) || String(record.amount) === "0") {
     throw corrupt("مبلغ المعاملة غير صالح.");
   }
@@ -107,16 +113,18 @@ function assertRecordShape(record, expectedHeight) {
 }
 
 // Stable text form of the whole state, used to compare a stored ledger with its replayed version.
-function canonicalState({ balances, nonces, transactions }) {
+function canonicalState({ chainId, balances, nonces, transactions }) {
   const sorted = (obj) =>
     Object.keys(obj)
       .sort()
       .map((key) => [key, String(obj[key])]);
   return JSON.stringify({
+    chainId,
     balances: sorted(balances),
     nonces: sorted(nonces),
     transactions: transactions.map((tx) => [
       tx.height,
+      tx.chainId,
       tx.type,
       tx.from ?? null,
       tx.to ?? null,
@@ -130,20 +138,30 @@ function canonicalState({ balances, nonces, transactions }) {
 }
 
 export class Ledger {
+  #chainId;
   #balances = new Map();
   #nonces = new Map();
   #transactions = [];
   #faucetRecipients = new Set();
   #withdrawals = new Set(); // treasury withdrawal ids already executed; a repeat is refused
   #log = null; // optional append-only log that mirrors every record
+  #logFault = null; // a failed append may have written a partial tail; this ledger becomes read-only
   #sealed = false; // true after the first transfer or protocol move; genesis mints are refused from then on
 
+  constructor(chainId = "snn-testnet") {
+    if (typeof chainId !== "string" || chainId.length === 0) throw new LedgerError("INVALID_CHAIN_ID", "معرّف الشبكة غير صالح.");
+    this.#chainId = chainId;
+  }
+
+  get chainId() { return this.#chainId; }
+
   // Replays records from scratch, verifying each signature, nonce and record shape.
-  static async #replay(transactions) {
-    const replayed = new Ledger();
+  static async #replay(transactions, chainId) {
+    const replayed = new Ledger(chainId);
     try {
       for (const [index, record] of transactions.entries()) {
         assertRecordShape(record, index + 1);
+        if (record.chainId !== replayed.#chainId) throw corrupt("السجل يحتوي على معاملة من شبكة مختلفة.");
         if (record.type === "faucet") {
           replayed.credit(record.to, BigInt(record.amount));
         } else if (record.type === "genesis") {
@@ -165,6 +183,7 @@ export class Ledger {
             nonce: record.nonce,
             publicKey: record.publicKey,
             signature: record.signature,
+            chainId: record.chainId,
           });
         }
       }
@@ -177,16 +196,18 @@ export class Ledger {
   }
 
   // Rebuilds the ledger from its append-only log, then keeps appending to that log.
-  static async fromLog(log) {
-    const transactions = [];
-    for (let i = 1; i <= log.length; i++) transactions.push(log.get(i));
-    const replayed = await Ledger.#replay(transactions);
+  static async fromLog(log, chainId = "snn-testnet") {
+    // Read and verify the append-only log in one pass. Repeated get() calls reread
+    // the containing segment and become quadratic for large ledgers.
+    const transactions = log.readAll();
+    const replayed = await Ledger.#replay(transactions, chainId);
     replayed.attachLog(log);
     return replayed;
   }
 
   // Mirrors every new record to the log before the caller returns. A failed write must discard this ledger.
   attachLog(log) {
+    if (this.#logFault !== null) throw new LedgerError("LOG_WRITE_FAILED", "تعذر استخدام دفتر فشل حفظ سجله؛ أعد بناءه من سجل صالح.");
     if (this.#log !== null) throw new LedgerError("LOG_ALREADY_ATTACHED", "السجل مرتبط بالفعل بسجل آخر.");
     if (log.length !== this.#transactions.length) {
       throw new LedgerError("LOG_MISMATCH", "طول السجل المحفوظ لا يطابق الدفتر.");
@@ -196,10 +217,12 @@ export class Ledger {
 
   // Rebuilds the ledger by replaying every transaction, verifying each signature and nonce.
   // Throws LEDGER_CORRUPT if the stored state cannot be reproduced exactly.
-  static async fromSnapshot(snapshot) {
+  static async fromSnapshot(snapshot, expectedChainId) {
     if (!isPlainObject(snapshot) || !Array.isArray(snapshot.transactions)) {
       throw corrupt("شكل السجل غير صالح.");
     }
+    if (typeof snapshot.chainId !== "string" || snapshot.chainId.length === 0) throw corrupt("معرّف شبكة السجل مفقود أو غير صالح.");
+    if (expectedChainId !== undefined && snapshot.chainId !== expectedChainId) throw corrupt("السجل تابع لشبكة مختلفة.");
     if (!isPlainObject(snapshot.balances) || !isPlainObject(snapshot.nonces)) {
       throw corrupt("الأرصدة أو الأرقام التسلسلية غير صالحة.");
     }
@@ -210,7 +233,7 @@ export class Ledger {
       if (!isValidAddress(address) || !Number.isSafeInteger(n) || n < 0) throw corrupt("رقم تسلسلي غير صالح.");
     }
 
-    const replayed = await Ledger.#replay(snapshot.transactions);
+    const replayed = await Ledger.#replay(snapshot.transactions, snapshot.chainId);
     if (canonicalState(replayed.toJSON()) !== canonicalState(snapshot)) {
       throw corrupt("الأرصدة لا تطابق المعاملات المسجلة.");
     }
@@ -249,15 +272,17 @@ export class Ledger {
     if (this.#faucetRecipients.has(address)) {
       throw new LedgerError("FAUCET_USED", "تم استخدام صنبور الاختبار لهذه المحفظة مسبقاً.");
     }
+    const entry = this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
     this.#faucetRecipients.add(address);
-    return this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Order of checks: shape, then signature, then nonce and funds. Signature comes first so that unauthenticated
   // input learns nothing about account state. Nonce and funds are checked after the last await, so the state
   // they read is the state they change.
-  async transfer({ from, to, amount, nonce, publicKey, signature }) {
+  async transfer({ chainId, from, to, amount, nonce, publicKey, signature }) {
+    if (chainId !== this.#chainId) throw new LedgerError("CHAIN_ID_MISMATCH", "معرّف المعاملة لا يطابق شبكة هذا الدفتر.");
     if (!isValidAddress(from)) {
       throw new LedgerError("INVALID_SENDER", "عنوان المرسل غير صالح.");
     }
@@ -279,6 +304,7 @@ export class Ledger {
     }
 
     const verdict = await verifyTransferSignature({
+      chainId,
       from,
       to,
       units: units.toString(),
@@ -299,11 +325,12 @@ export class Ledger {
       throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لإتمام التحويل.");
     }
 
+    const entry = this.#record({ type: "transfer", from, to, amount: units, nonce: expected, publicKey, signature });
     this.#balances.set(from, senderBalance - units);
     this.#balances.set(to, this.balanceOf(to) + units);
     this.#nonces.set(from, expected + 1);
     this.#sealed = true;
-    return this.#record({ type: "transfer", from, to, amount: units, nonce: expected, publicKey, signature });
+    return entry;
   }
 
   // Initial supply of a new chain, minted once before any transfer or protocol move. Not available afterwards.
@@ -311,8 +338,9 @@ export class Ledger {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان التأسيس غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ التأسيس غير صالح.");
     if (this.#sealed) throw new LedgerError("LEDGER_SEALED", "لا يمكن إنشاء وحدات بعد بدء الحركة على السلسلة.");
+    const entry = this.#record({ type: "genesis", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
-    return this.#record({ type: "genesis", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Protocol move between accounts without a signature: fee, reward, issuance, or burn (to === null).
@@ -321,9 +349,10 @@ export class Ledger {
   issue(address, units) {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان الإصدار غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الإصدار يجب أن يكون أكبر من صفر.");
+    const entry = this.#record({ type: "issue", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
     this.#sealed = true;
-    return this.#record({ type: "issue", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
+    return entry;
   }
 
   // Sum of balances, leaving out the listed accounts. Used for the circulating base of the issuance cap.
@@ -346,11 +375,7 @@ export class Ledger {
     if (typeof amount !== "bigint" || amount <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الحركة يجب أن يكون أكبر من صفر.");
     const balance = this.balanceOf(from);
     if (balance < amount) throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لحركة البروتوكول.");
-    this.#balances.set(from, balance - amount);
-    if (to !== null) this.#balances.set(to, this.balanceOf(to) + amount);
-    this.#sealed = true;
-    if (withdrawalId !== undefined) this.#withdrawals.add(withdrawalId);
-    return this.#record({
+    const entry = this.#record({
       type: "protocol",
       from,
       to,
@@ -360,6 +385,11 @@ export class Ledger {
       signature: null,
       ...(withdrawalId !== undefined ? { withdrawalId } : {}),
     });
+    this.#balances.set(from, balance - amount);
+    if (to !== null) this.#balances.set(to, this.balanceOf(to) + amount);
+    this.#sealed = true;
+    if (withdrawalId !== undefined) this.#withdrawals.add(withdrawalId);
+    return entry;
   }
 
   hasWithdrawal(withdrawalId) {
@@ -367,15 +397,25 @@ export class Ledger {
   }
 
   #record(tx) {
-    const entry = { height: this.#transactions.length + 1, ...tx };
-    // The log stores plain JSON: amounts go down as decimal strings, as they are in snapshots.
-    if (this.#log !== null) this.#log.append({ ...entry, amount: String(entry.amount) });
+    const entry = { height: this.#transactions.length + 1, chainId: this.#chainId, ...tx };
+    // Persist first: if append fails (including after a partial write), no in-memory state is changed.
+    // The ledger is then poisoned because the durable outcome of that append may be uncertain.
+    if (this.#log !== null) {
+      if (this.#logFault !== null) throw new LedgerError("LOG_WRITE_FAILED", "سجل الدفتر في حالة خطأ؛ أعد بناء الدفتر من السجل قبل متابعة التغييرات.");
+      try {
+        this.#log.append({ ...entry, amount: String(entry.amount) });
+      } catch {
+        this.#logFault = true;
+        throw new LedgerError("LOG_WRITE_FAILED", "فشل حفظ سجل الدفتر؛ أوقفنا التغييرات حتى إعادة بنائه من السجل.");
+      }
+    }
     this.#transactions.push(entry);
     return { ...entry };
   }
 
   toJSON() {
     return {
+      chainId: this.#chainId,
       balances: Object.fromEntries([...this.#balances].map(([address, units]) => [address, units.toString()])),
       nonces: Object.fromEntries(this.#nonces),
       transactions: this.#transactions.map((tx) => ({ ...tx, amount: tx.amount.toString() })),

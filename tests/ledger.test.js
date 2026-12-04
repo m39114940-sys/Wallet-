@@ -29,6 +29,18 @@ test("parseAmount rejects zero, negatives, exponents and extra decimals", () => 
   }
 });
 
+test("parseAmount bounds input to the ledger's 18-digit micro-unit range", () => {
+  assert.equal(parseAmount("999999999999"), 999999999999000000n);
+  assert.equal(parseAmount("999999999999.999999"), 999999999999999999n);
+  for (const bad of [
+    "1000000000000",
+    "1".repeat(100_000),
+    "9999999999999.1",
+  ]) {
+    assert.throws(() => parseAmount(bad), (err) => err.code === "INVALID_AMOUNT");
+  }
+});
+
 test("formatAmount trims trailing zeros", () => {
   assert.equal(formatAmount(1_000_000n), "1");
   assert.equal(formatAmount(1_500_000n), "1.5");
@@ -109,6 +121,16 @@ test("a stored ledger reloads exactly when its records are intact", async () => 
   assert.equal(restored.height, 2);
 });
 
+test("snapshot chain identity is mandatory and cannot be changed during restore", async () => {
+  const ledger = new Ledger("snn-testnet");
+  ledger.genesisMint("snn1" + "a".repeat(40), 100n);
+  const snapshot = JSON.parse(JSON.stringify(ledger.toJSON()));
+  await assert.rejects(Ledger.fromSnapshot(snapshot, "snn-mainnet"), { code: "LEDGER_CORRUPT" });
+  const legacy = { ...snapshot };
+  delete legacy.chainId;
+  await assert.rejects(Ledger.fromSnapshot(legacy), { code: "LEDGER_CORRUPT" });
+});
+
 test("a snapshot keeps treasury withdrawal ids and refuses a replayed id on reload", async () => {
   const { Ledger: L } = await import("../js/ledger.js");
   const mint = "snn1" + "b".repeat(40);
@@ -143,6 +165,84 @@ test("the ledger mirrors every record to its log and rebuilds from it", async ()
     assert.equal(rebuilt.balanceOf(mint), 975n);
     assert.equal(rebuilt.balanceOf(dest), 20n);
     assert.equal(rebuilt.height, 3);
+    await assert.rejects(
+      Ledger.fromLog(new RecordLog(dir, { segmentRecords: 2 }), "snn-mainnet"),
+      { code: "LEDGER_CORRUPT" },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed append leaves ledger balances and nonces unchanged and poisons further writes", async () => {
+  const { RecordLog } = await import("../js/record-log.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "snn-ledger-write-fault-"));
+  try {
+    const alice = await makeAccount();
+    const bob = await makeAccount();
+    const ledger = new Ledger();
+    ledger.genesisMint(alice.address, 100_000_000n);
+
+    const log = new RecordLog(dir);
+    log.append(ledger.toJSON().transactions[0]);
+    ledger.attachLog(log);
+    log.append = () => { throw new Error("simulated partial disk write"); };
+
+    const transfer = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(ledger.transfer(transfer), { code: "LOG_WRITE_FAILED" });
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n);
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.nextNonce(alice.address), 0);
+    assert.equal(ledger.height, 1);
+
+    assert.throws(
+      () => ledger.protocolMove({ from: alice.address, to: bob.address, amount: 1n, withdrawalId: 1 }),
+      { code: "LOG_WRITE_FAILED" },
+    );
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n);
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.hasWithdrawal(1), false);
+    assert.equal(ledger.height, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an append that reaches the log before reporting failure is recovered exactly once", async () => {
+  const { RecordLog } = await import("../js/record-log.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "snn-ledger-uncertain-write-"));
+  try {
+    const alice = await makeAccount();
+    const bob = await makeAccount();
+    const ledger = new Ledger();
+    ledger.genesisMint(alice.address, 100_000_000n);
+
+    const log = new RecordLog(dir);
+    log.append(ledger.toJSON().transactions[0]);
+    ledger.attachLog(log);
+    const append = log.append.bind(log);
+    log.append = (entry) => {
+      append(entry);
+      throw new Error("simulated fsync failure after complete append");
+    };
+
+    const transfer = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(ledger.transfer(transfer), { code: "LOG_WRITE_FAILED" });
+    assert.equal(ledger.balanceOf(alice.address), 100_000_000n, "the uncertain ledger is not published in memory");
+    assert.equal(ledger.balanceOf(bob.address), 0n);
+    assert.equal(ledger.nextNonce(alice.address), 0);
+
+    const recovered = await Ledger.fromLog(new RecordLog(dir));
+    assert.equal(recovered.balanceOf(alice.address), 99_000_000n);
+    assert.equal(recovered.balanceOf(bob.address), 1_000_000n);
+    assert.equal(recovered.nextNonce(alice.address), 1);
+    assert.equal(recovered.height, 2, "the durable record is replayed once");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

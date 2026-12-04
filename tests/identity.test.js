@@ -2,7 +2,7 @@
 // expired nonces, wrong verifier or chain, and the full exchange over pinned HTTPS.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeIdentity, loadNodeIdentity, nodeIdOf, saveNodeIdentity, signHello } from "../node/identity.js";
@@ -34,6 +34,45 @@ test("the identity file seals the private key and loads back with the right pass
     assert.equal(loaded.nodeId, id.nodeId);
     assert.equal(loaded.privateKeyDer, id.privateKeyDer);
     assert.throws(() => loadNodeIdentity(path, "wrong passphrase"), { code: "BAD_PASSPHRASE" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("saving an identity refuses to overwrite an existing file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
+  try {
+    const id = await createNodeIdentity();
+    const path = join(dir, "identity.json");
+    writeFileSync(path, "preserve-existing-identity");
+    assert.throws(() => saveNodeIdentity(path, id, PASS), { code: "EEXIST" });
+    assert.equal(readFileSync(path, "utf8"), "preserve-existing-identity");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loading an identity refuses a symlink without reading its target", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
+  try {
+    const id = await createNodeIdentity();
+    const target = join(dir, "target.json");
+    const link = join(dir, "identity.json");
+    saveNodeIdentity(target, id, PASS);
+    symlinkSync(target, link);
+    assert.throws(() => loadNodeIdentity(link, PASS), { code: "BAD_IDENTITY" });
+    assert.equal(loadNodeIdentity(target, PASS).nodeId, id.nodeId);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loading an identity rejects files larger than the bounded startup limit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
+  try {
+    const path = join(dir, "identity.json");
+    writeFileSync(path, "x".repeat(256 * 1024 + 1));
+    assert.throws(() => loadNodeIdentity(path, PASS), { code: "BAD_IDENTITY" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

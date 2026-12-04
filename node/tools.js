@@ -3,7 +3,7 @@
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
@@ -22,8 +22,29 @@ export async function generateValidatorKey() {
 
 // passphrase: when set, every validator file is encrypted with it. When null, files are plaintext (tests only).
 // rules and powTarget are optional; both absent gives the Testnet rules.
+function assertNetworkOutputsAreNew(dir, count) {
+  const paths = [join(dir, "genesis.json"), ...Array.from({ length: count }, (_, i) => join(dir, `validator-${i + 1}.json`))];
+  for (const path of paths) {
+    try {
+      lstatSync(path); // lstat also detects dangling symlinks.
+      throw new Error(`Refusing to overwrite existing network file: ${path}`);
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+}
+
 export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget } = {}) {
   mkdirSync(dir, { recursive: true });
+  // Never replace a Genesis or validator key: doing so can silently change network identity
+  // or destroy access to an existing validator. Exclusive writes below also close the race
+  // between this preflight and file creation.
+  assertNetworkOutputsAreNew(dir, count);
+  const createdFiles = [];
+  const writeNew = (path, content) => {
+    writeFileSync(path, content, { flag: "wx", mode: 0o600 });
+    createdFiles.push(path);
+  };
   const validators = [];
   for (let i = 1; i <= count; i++) {
     const key = await generateValidatorKey();
@@ -43,12 +64,20 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
     rules,
     powTarget,
   });
-  writeFileSync(join(dir, "genesis.json"), JSON.stringify(genesis, null, 2));
-  validators.forEach((key, i) => {
-    const { fingerprint, ...tls } = key.tls; // the file keeps the key material, not the derived fingerprint
-    const file = passphrase === null ? { ...key, tls } : encryptKeyfile({ ...key, tls }, passphrase);
-    writeFileSync(join(dir, `validator-${i + 1}.json`), JSON.stringify(file, null, 2), { mode: 0o600 });
-  });
+  try {
+    validators.forEach((key, i) => {
+      const { fingerprint, ...tls } = key.tls; // the file keeps the key material, not the derived fingerprint
+      const file = passphrase === null ? { ...key, tls } : encryptKeyfile({ ...key, tls }, passphrase);
+      writeNew(join(dir, `validator-${i + 1}.json`), JSON.stringify(file, null, 2));
+    });
+    // Publish Genesis last: its presence indicates that all validator files were written.
+    writeNew(join(dir, "genesis.json"), JSON.stringify(genesis, null, 2));
+  } catch (err) {
+    for (const path of createdFiles.reverse()) {
+      try { unlinkSync(path); } catch { /* preserve the original write error */ }
+    }
+    throw err;
+  }
   return { genesis, validators };
 }
 

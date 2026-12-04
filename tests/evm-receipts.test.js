@@ -170,11 +170,16 @@ test("a restarted node answers the same receipt from its stored chain", async ()
     const first = new ChainNode({ dataDir: dir, genesis });
     await first.init();
     const hash = await sendAndCommit(first, genesis, entryFor(0), keysOut.keys);
+    await first.close();
     const again = new ChainNode({ dataDir: dir, genesis });
     await again.init();
-    const receipt = rpc(again, "eth_getTransactionReceipt", [hash]).result;
-    assert.equal(receipt.transactionHash, hash);
-    assert.equal(receipt.status, "0x1");
+    try {
+      const receipt = rpc(again, "eth_getTransactionReceipt", [hash]).result;
+      assert.equal(receipt.transactionHash, hash);
+      assert.equal(receipt.status, "0x1");
+    } finally {
+      await again.close();
+    }
   });
 });
 

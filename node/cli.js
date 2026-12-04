@@ -5,11 +5,34 @@
 //
 // Every node is a validator for now. Relay nodes need their own pinned identity, which is not built yet.
 
-import { readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
-import { openValidatorKey } from "./keyfile.js";
+import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
+
+const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
+
+// Read security-sensitive startup files without following symlinks on platforms that support
+// O_NOFOLLOW. lstat + fstat also require a regular file and bound memory use.
+function readStartupFile(path, maxBytes, label) {
+  let fd;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink()) {
+      throw new Error(`${label} must be a regular file, not a symlink`);
+    }
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > maxBytes || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error(`${label} is not a regular file or exceeds the size limit`);
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 function parseArgs(argv) {
   const args = { peers: [] };
@@ -37,11 +60,27 @@ if (!Number.isInteger(port) || !args.data || !args.genesis || !args["validator-k
   );
 }
 
-const genesis = JSON.parse(readFileSync(args.genesis, "utf8"));
+let genesis;
+let keyFile;
+try {
+  genesis = JSON.parse(readStartupFile(args.genesis, MAX_GENESIS_FILE_BYTES, "Genesis file"));
+} catch (err) {
+  fail(`cannot read Genesis file: ${err.message}`);
+}
+try {
+  keyFile = JSON.parse(readStartupFile(args["validator-key"], MAX_VALIDATOR_KEY_FILE_BYTES, "validator key file"));
+} catch (err) {
+  fail(`cannot read validator key file: ${err.message}`);
+}
+// Plaintext key files remain supported by low-level test helpers only. The node CLI is a
+// production-like entry point and must never start a validator with an unencrypted signing key.
+if (!isEncryptedKeyfile(keyFile)) {
+  fail("plaintext validator key files are not accepted by the node CLI; create an encrypted key file");
+}
 // Encrypted key files need SNN_VALIDATOR_PASSPHRASE in the environment. It is never accepted as an argument.
 let validator;
 try {
-  validator = openValidatorKey(JSON.parse(readFileSync(args["validator-key"], "utf8")), process.env.SNN_VALIDATOR_PASSPHRASE);
+  validator = openValidatorKey(keyFile, process.env.SNN_VALIDATOR_PASSPHRASE);
 } catch (err) {
   fail(`cannot open validator key: ${err.message}`);
 }
@@ -72,19 +111,76 @@ const node = new ChainNode({
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,
 });
-await node.init();
-for (const peer of args.peers) node.addPeer(peer);
-
 const server = createHttpServer(node, { key: validator.tls.key, cert: validator.tls.cert });
-server.listen(port, host, async () => {
-  await node.syncFromPeers();
-  node.start();
-  console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
-});
+let shuttingDown = false;
+let serverStartPromise = null;
+let serverClosePromise = null;
 
-const shutdown = () => {
-  node.stop();
-  server.close(() => process.exit(0));
-};
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+function closeServer() {
+  if (serverClosePromise) return serverClosePromise;
+  serverClosePromise = (async () => {
+    if (serverStartPromise) {
+      try { await serverStartPromise; } catch { return; }
+    }
+    if (!server.listening) return;
+    await new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  })();
+  return serverClosePromise;
+}
+
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try {
+    node.stop();
+    await closeServer();
+    await node.close();
+    process.exitCode = 0;
+  } catch (error) {
+    console.error(JSON.stringify({ event: "shutdown-error", message: error.message }));
+    process.exitCode = 1;
+  }
+}
+
+try {
+  await node.init();
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  for (const peer of args.peers) node.addPeer(peer);
+
+  serverStartPromise = new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, host);
+  });
+  await serverStartPromise;
+
+  if (shuttingDown) {
+    await closeServer();
+  } else {
+    await node.syncFromPeers();
+    if (!shuttingDown) {
+      node.start();
+      console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
+    }
+  }
+} catch (error) {
+  console.error(JSON.stringify({ event: "startup-error", message: error.message }));
+  try { await closeServer(); } catch (closeError) {
+    console.error(JSON.stringify({ event: "server-close-error", message: closeError.message }));
+  }
+  try { await node.close(); } catch (closeError) {
+    console.error(JSON.stringify({ event: "storage-lock-release-error", message: closeError.message }));
+  }
+  process.exitCode = 1;
+}

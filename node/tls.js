@@ -90,10 +90,15 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
       },
       (res) => {
         let data = "";
+        let dataBytes = 0;
         res.setEncoding("utf8");
         res.on("data", (chunk) => {
+          dataBytes += Buffer.byteLength(chunk, "utf8");
+          if (dataBytes > MAX_RESPONSE_BYTES) {
+            req.destroy(new ChainError("TOO_LARGE", "استجابة النظير أكبر من الحد."));
+            return;
+          }
           data += chunk;
-          if (data.length > MAX_RESPONSE_BYTES) req.destroy(new ChainError("TOO_LARGE", "استجابة النظير أكبر من الحد."));
         });
         res.on("end", () => {
           try {

@@ -38,8 +38,8 @@ function freePort() {
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "snn-lossy-"));
-  alice = await makeAccount();
-  bob = await makeAccount();
+  alice = await makeAccount("snn-lossy");
+  bob = await makeAccount("snn-lossy");
   ({ validators } = await initNetwork(dir, "snn-lossy", [alice.address], { passphrase: PASS }));
   pins = new Set(validators.map((v) => v.tls.fingerprint));
   const ports = [await freePort(), await freePort(), await freePort(), await freePort()];

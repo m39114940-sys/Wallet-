@@ -5,6 +5,7 @@ import { Treasury, TreasuryError, proposalMessage, validateTreasuryConfig } from
 
 const TO = "snn1" + "a".repeat(40);
 const UNITS = 1_000n;
+const CHAIN = "snn-treasury-unit-test";
 
 async function signers(n) {
   const out = [];
@@ -17,14 +18,14 @@ async function signers(n) {
 
 // Signs the approved message for proposal `id` with the given executeAfter.
 async function sign(signer, id, executeAfter, units = UNITS) {
-  const msg = proposalMessage({ id, to: TO, units, executeAfter });
+  const msg = proposalMessage({ chainId: CHAIN, id, to: TO, units, executeAfter });
   return toHex(new Uint8Array(await crypto.subtle.sign("Ed25519", signer.key, msg)));
 }
 
 async function setup(timelockBlocks) {
   const set = await signers(5);
   const outsider = (await signers(1))[0];
-  const treasury = new Treasury({ signers: set.map((s) => s.pub), threshold: 3, timelockBlocks });
+  const treasury = new Treasury({ chainId: CHAIN, signers: set.map((s) => s.pub), threshold: 3, timelockBlocks });
   return { set, outsider, treasury };
 }
 

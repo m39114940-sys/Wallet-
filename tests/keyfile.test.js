@@ -1,7 +1,7 @@
 // Validator key files: encryption at rest, passphrase checks, and detection of tampering.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encryptKeyfile, decryptKeyfile, openValidatorKey, isEncryptedKeyfile } from "../node/keyfile.js";
+import { encryptKeyfile, decryptKeyfile, openValidatorKey, isEncryptedKeyfile, sealSecret } from "../node/keyfile.js";
 
 const PLAIN = {
   publicKey: "ab".repeat(32),
@@ -42,6 +42,24 @@ test("iteration counts outside the accepted range are refused before any work", 
   const file = encryptKeyfile(PLAIN, PASS, FAST);
   assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, iterations: 5_000_000 } }, PASS), { code: "BAD_KEYFILE" });
   assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, iterations: 1 } }, PASS), { code: "BAD_KEYFILE" });
+});
+
+test("sealing refuses KDF iteration counts outside the supported range", () => {
+  assert.throws(() => encryptKeyfile(PLAIN, PASS, 1), { code: "BAD_KEYFILE" });
+  assert.throws(() => encryptKeyfile(PLAIN, PASS, 1_000_001), { code: "BAD_KEYFILE" });
+  assert.throws(() => sealSecret("secret", "test-label", PASS, 1), { code: "BAD_KEYFILE" });
+  assert.throws(() => sealSecret("secret", "test-label", PASS, 1_000_001), { code: "BAD_KEYFILE" });
+});
+
+test("malformed KDF and AES-GCM parameters are rejected before key derivation", () => {
+  const file = encryptKeyfile(PLAIN, PASS, FAST);
+  assert.throws(() => decryptKeyfile({ ...file, version: 99 }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, hash: "SHA-1" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, kdf: { ...file.kdf, salt: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, iv: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, tag: "00" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, data: "xyz" } }, PASS), { code: "BAD_KEYFILE" });
+  assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, name: "AES-128-GCM" } }, PASS), { code: "BAD_KEYFILE" });
 });
 
 test("empty and oversized passphrases are refused", () => {

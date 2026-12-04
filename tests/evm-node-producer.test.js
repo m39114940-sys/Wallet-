@@ -16,8 +16,8 @@ KEY1[31] = 1;
 const KEY1_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 const RECIPIENT = "0x1111111111111111111111111111111111111111";
 
-function entryFor(nonce = 0) {
-  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN });
+function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN) {
+  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to, value });
   return {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),
@@ -64,6 +64,25 @@ test("a valid EVM transfer is accepted, then included in the next block and appl
     assert.deepEqual(block.evmTxs, [entry]);
     const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
     assert.equal(next.evm.get(RECIPIENT).balance, BASE_PER_SNN);
+  });
+});
+
+test("pending EVM transfers use one shadow-state clone and enforce sequential nonces", async () => {
+  await withNode({}, async (node) => {
+    const originalClone = node.state.evm.clone.bind(node.state.evm);
+    let clones = 0;
+    node.state.evm.clone = () => {
+      clones++;
+      return originalClone();
+    };
+    await node.submitEvmTx(entryFor(0));
+    await node.submitEvmTx(entryFor(1));
+    assert.equal(clones, 1, "the confirmed EVM account set is cloned once for the mempool epoch");
+    assert.equal(node.evmMempool.size, 2);
+    const conflictingNonce = entryFor(1, "0x2222222222222222222222222222222222222222");
+    await assert.rejects(node.submitEvmTx(conflictingNonce), (err) => err.code === "BAD_EVM_TX");
+    assert.equal(node.evmMempool.size, 2, "a different transaction reusing a pending nonce is not accepted");
+    assert.equal(clones, 1, "rejected entries do not trigger another full-state clone");
   });
 });
 

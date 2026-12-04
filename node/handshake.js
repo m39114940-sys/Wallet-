@@ -16,23 +16,41 @@ export class Handshake {
   constructor({ chainId, verifierId, ttlMs = 30_000, maxPending = 10_000, now = () => Date.now(), random = () => randomBytes(32).toString("hex") }) {
     this.chainId = chainId;
     this.verifierId = verifierId;
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) throw new TypeError("ttlMs must be a positive safe integer");
+    if (!Number.isSafeInteger(maxPending) || maxPending < 1) throw new TypeError("maxPending must be a positive safe integer");
     this.ttlMs = ttlMs;
     this.maxPending = maxPending;
     this.now = now;
+    this.lastNow = 0;
     this.random = random;
     this.pending = new Map(); // nonce -> expiry time
   }
 
+  currentTime() {
+    // Keep expiry order monotonic even if the host wall clock moves backwards.
+    this.lastNow = Math.max(this.lastNow, this.now());
+    return this.lastNow;
+  }
+
   prune() {
-    const t = this.now();
-    for (const [nonce, expires] of this.pending) if (expires <= t) this.pending.delete(nonce);
+    const t = this.currentTime();
+    // Challenges are inserted with nondecreasing expiries; prune only the expired prefix.
+    // This avoids a full Map scan on every unauthenticated challenge request.
+    while (this.pending.size > 0) {
+      const oldest = this.pending.entries().next().value;
+      if (!oldest || oldest[1] > t) break;
+      this.pending.delete(oldest[0]);
+    }
   }
 
   challenge() {
     this.prune();
     if (this.pending.size >= this.maxPending) throw new ChainError("CHALLENGE_LIMIT", "عدد التحديات المعلقة بلغ الحد.");
     const nonce = this.random();
-    this.pending.set(nonce, this.now() + this.ttlMs);
+    if (typeof nonce !== "string" || !HEX64.test(nonce) || this.pending.has(nonce)) {
+      throw new ChainError("BAD_NONCE_GENERATOR", "تعذر إنشاء تحدٍ فريد وصالح.");
+    }
+    this.pending.set(nonce, this.currentTime() + this.ttlMs);
     return { nonce, expiresInMs: this.ttlMs };
   }
 
@@ -48,7 +66,7 @@ export class Handshake {
     const expires = this.pending.get(nonce);
     this.pending.delete(nonce);
     if (expires === undefined) throw new ChainError("NONCE_UNKNOWN", "التحدي غير معروف أو سبق استخدامه.");
-    if (expires <= this.now()) throw new ChainError("NONCE_EXPIRED", "انتهت صلاحية التحدي.");
+    if (expires <= this.currentTime()) throw new ChainError("NONCE_EXPIRED", "انتهت صلاحية التحدي.");
 
     if (nodeIdOf(publicKey) !== nodeId) throw new ChainError("ID_MISMATCH", "معرف العقدة لا يطابق المفتاح العام.");
     const ok = await verifyText(publicKey, helloMessage({ chainId: this.chainId, verifierId: this.verifierId, nonce, nodeId }), signature);

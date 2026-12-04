@@ -1,17 +1,16 @@
-// SNN network node: persistent chain, mempool, gossip, sync over HTTP, and multi-validator consensus.
-// Nothing here trusts a peer: every block, proposal, vote and piece of evidence is verified before use.
-//
-// Limits (documented in docs/network.md):
-// - Plain HTTP, no authentication, no rate limiting. Suitable for local and test networks only.
-// - Validator keys are read from local JSON files in plain text. Use an OS or hardware keystore before real use.
-// - Proposer order is predictable (no VRF yet), so a known proposer can be targeted.
-// - Messages are not retransmitted. Liveness relies on round timeouts and fresh votes.
-// - Each node sends the full chain on sync. There is no pruning or snapshot.
+// SNN network node: persistent chain, mempool, gossip, bounded full-chain sync, and multi-validator consensus.
+// Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
+// The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
+// Proposer order remains predictable (VRF is deliberately not active).
+// Proposals and votes are retransmitted within a bounded recent-round window.
+// Sync still replays the full chain: byte/block caps prevent unbounded sessions, but no snapshot or pruning exists.
 
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync } from "node:fs";
+import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
+import { StorageLock } from "./storage-lock.js";
 const BLOCK_LOG_DIR = "blocks-log";
-import { join } from "node:path";
+import { join, dirname, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
@@ -57,8 +56,38 @@ const TICK_MS = 50;
 const SYNC_COOLDOWN_MS = 2000; // at most one automatic sync per peer in this window
 const RATE_PER_SEC = 200; // requests per second refilled per remote address
 const RATE_BURST = 400;
-const MAX_PAGE = 200; // blocks per request, both when serving and when syncing
+const MAX_PAGE = 200; // maximum blocks per response page
+const MAX_PAGE_BYTES = 4_000_000; // cap serialized block-page responses to bound memory and bandwidth
 const MAX_SYNC_BLOCKS = 100_000;
+const MAX_SYNC_BYTES = 64_000_000; // aggregate cap: a bounded number of blocks alone does not bound memory
+
+// Persist file contents and directory-entry changes on POSIX filesystems. Windows does not
+// expose directory fsync through Node consistently; file fsync is still used there.
+function syncFile(path) {
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+function syncDirectory(path) {
+  if (process.platform === "win32") return;
+  syncFile(path);
+}
+
+function readRegularFile(path) {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.isSymbolicLink()) {
+    throw new Error("ملف السلسلة يجب أن يكون ملفاً عادياً وليس رابطاً رمزياً.");
+  }
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("ملف السلسلة ليس الملف العادي الذي تم فحصه.");
+    return readFileSync(fd, "utf8");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 
@@ -75,8 +104,13 @@ export class ChainNode {
     this.nodeIdentity = nodeIdentity; // { publicKey, privateKeyDer, nodeId }: Ed25519 identity of this node
     this.handshake = new Handshake({ chainId: genesis.chainId, verifierId: nodeIdentity?.nodeId ?? "none" });
     this.authenticatedPeers = new Map(); // nodeId -> { publicKey, at }: peers that proved their key
+    this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
-    this.dataDir = dataDir;
+    this.dataDir = resolve(dataDir);
+    this.storageLock = new StorageLock(this.dataDir);
+    this.closing = false;
+    this.closed = false;
+    this.activeSyncs = new Set();
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -86,14 +120,21 @@ export class ChainNode {
     this.blocks = [];
     this.state = null;
     this.mempool = new Map();
+    // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
+    // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
+    this.mempoolState = null;
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on stateRootV1 chains
+    this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
+    this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
     this.queue = Promise.resolve();
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
     this.lastError = null;
+    // A persistence error is fail-stop: never continue consensus with uncertain disk state.
+    this.storageFault = null;
     this.syncedAt = new Map(); // peer url -> time of the last automatic sync
     // Trust anchors: the TLS fingerprints of the genesis validators. A peer must present one of these.
     this.pins = new Set(genesis.validators.map((v) => v.tlsFingerprint).filter((f) => f !== null));
@@ -109,13 +150,27 @@ export class ChainNode {
   }
 
   // Every state change runs through this queue, so no two handlers interleave across awaits.
+  assertStorageHealthy() {
+    if (this.storageFault != null) {
+      throw new ChainError("STORAGE_FAULT", "توقفت العقدة بعد فشل حفظ السلسلة؛ يلزم فحص التخزين وإعادة تشغيل العقدة.");
+    }
+  }
+
   run(fn) {
-    const result = this.queue.then(fn);
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("لا يمكن تنفيذ عملية على عقدة قيد الإغلاق أو مغلقة."));
+    }
+    const result = this.queue.then(() => {
+      this.assertStorageHealthy();
+      return fn();
+    });
     this.queue = result.catch(() => {});
     return result;
   }
 
   start() {
+    if (this.closing || this.closed) throw new Error("لا يمكن بدء عقدة قيد الإغلاق أو مغلقة.");
+    this.assertStorageHealthy();
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -133,73 +188,170 @@ export class ChainNode {
   // ---------- Startup and persistence ----------
 
   async init() {
-    mkdirSync(this.dataDir, { recursive: true });
-    const chainPath = join(this.dataDir, "chain.json");
-    if (this.storage === "log") this.recoverBlockLog();
-    if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
-      this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
-      const blocks = [];
-      for (let i = 1; i <= this.blockLog.length; i++) blocks.push(this.blockLog.get(i));
-      this.state = await replayChain(blocks, this.genesis);
-      this.blocks = blocks;
-      this.loggedCount = blocks.length;
-      this.loggedHash = blocks[blocks.length - 1].hash;
-      return;
+    if (this.closing || this.closed) throw new Error("لا يمكن تهيئة عقدة قيد الإغلاق أو مغلقة.");
+    if (this.storageLock.token !== null) throw new Error("تم تهيئة العقدة وقفل التخزين مملوك بالفعل.");
+    this.storageLock.acquire();
+    this.dataDir = this.storageLock.dataDirectory;
+    try {
+      const chainPath = join(this.dataDir, "chain.json");
+      if (this.storage === "log") await this.recoverBlockLog();
+      if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
+        this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
+        const blocks = this.blockLog.readAll();
+        this.state = await replayChain(blocks, this.genesis);
+        this.blocks = blocks;
+        this.loggedCount = blocks.length;
+        this.loggedHash = blocks[blocks.length - 1].hash;
+        return;
+      }
+      if (!existsSync(chainPath)) {
+        this.blocks = [genesisBlock(this.genesis)];
+        this.state = genesisState(this.genesis);
+        this.persist();
+        return;
+      }
+      const stored = JSON.parse(readRegularFile(chainPath));
+      // A stored chain is accepted only if it replays from genesis with valid certificates.
+      this.state = await replayChain(stored.blocks, this.genesis);
+      this.blocks = stored.blocks;
+    } catch (error) {
+      try { this.storageLock.release(); } catch (releaseError) {
+        throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
+      }
+      throw error;
     }
-    if (!existsSync(chainPath)) {
-      this.blocks = [genesisBlock(this.genesis)];
-      this.state = genesisState(this.genesis);
-      this.persist();
-      return;
-    }
-    const stored = JSON.parse(readFileSync(chainPath, "utf8"));
-    // A stored chain is accepted only if it replays from genesis with valid certificates.
-    this.state = await replayChain(stored.blocks, this.genesis);
-    this.blocks = stored.blocks;
   }
 
-  persist() {
-    if (this.storage === "log") return this.persistLog();
+  async close() {
+    this.closing = true;
+    this.stop();
+    await Promise.allSettled([...this.activeSyncs]);
+    await this.queue.catch(() => {});
+    if (this.storageLock.token !== null) this.storageLock.release();
+    this.closed = true;
+  }
+
+  persist(blocks = this.blocks) {
+    if (this.storage === "log") return this.persistLog(blocks);
     const path = join(this.dataDir, "chain.json");
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ blocks: this.blocks }));
+    // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    const fd = openSync(tmp, "wx", 0o600);
+    try {
+      const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
+      let offset = 0;
+      while (offset < data.length) {
+        const written = writeSync(fd, data, offset, data.length - offset);
+        if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
+        offset += written;
+      }
+      // Flush the complete candidate before making it visible as the committed chain.
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(tmp, path); // atomic replace on the same filesystem
+    // Persist the rename itself so a power loss cannot roll back the directory entry.
+    syncDirectory(this.dataDir);
   }
 
-  // Finishes or discards an interrupted reorg rewrite. A complete tmp copy that was never moved in is dropped;
-  // an old copy left aside without its replacement is moved back, so the last committed log is always the one used.
-  recoverBlockLog() {
+  // Recover an interrupted reorg rewrite without discarding the only verified copy.
+  // A new directory wins only after its complete log has been verified; otherwise restore the verified old copy.
+  async recoverBlockLog() {
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const old = `${dir}.old`;
-    if (!existsSync(dir) && existsSync(old)) renameSync(old, dir);
-    else if (existsSync(old)) rmSync(old, { recursive: true, force: true });
-    rmSync(`${dir}.tmp`, { recursive: true, force: true });
+    const tmp = `${dir}.tmp`;
+    const corrupt = `${dir}.corrupt`;
+    const verify = async (path) => {
+      try {
+        const log = new RecordLog(path);
+        if (log.length < 1) return false;
+        const blocks = log.readAll();
+        await replayChain(blocks, this.genesis);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const hasDir = existsSync(dir);
+    const hasOld = existsSync(old);
+
+    if (!hasDir && hasOld) {
+      if (!(await verify(old))) throw new Error("تعذر استرداد سجل الكتل: النسخة القديمة تالفة؛ تم الحفاظ على الملفات.");
+      renameSync(old, dir);
+      syncDirectory(this.dataDir);
+    } else if (hasDir && hasOld) {
+      if (await verify(dir)) {
+        // The replacement is complete and verified; only now is the old copy safe to remove.
+        rmSync(old, { recursive: true, force: true });
+        syncDirectory(this.dataDir);
+      } else if (await verify(old)) {
+        // Preserve the damaged replacement for diagnosis instead of deleting it.
+        if (existsSync(corrupt)) throw new Error("تعذر استرداد سجل الكتل: مسار حفظ النسخة التالفة موجود مسبقاً.");
+        renameSync(dir, corrupt);
+        syncDirectory(this.dataDir);
+        renameSync(old, dir);
+        syncDirectory(this.dataDir);
+      } else {
+        throw new Error("تعذر استرداد سجل الكتل: النسختان غير صالحتين؛ تم الحفاظ على الملفات.");
+      }
+    } else if (hasDir && !(await verify(dir))) {
+      throw new Error("تعذر استرداد سجل الكتل: السجل الموجود تالف ولا توجد نسخة احتياطية صالحة.");
+    }
+
+    // A temporary candidate is never committed by the rename protocol; discard it only after recovery succeeds.
+    if (existsSync(tmp)) {
+      rmSync(tmp, { recursive: true, force: true });
+      syncDirectory(this.dataDir);
+    }
   }
 
   // Log mode: append only the blocks not yet logged. If the chain was replaced (a reorg), rewrite the whole log.
-  persistLog() {
+  persistLog(blocks = this.blocks) {
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const diverged =
-      this.loggedCount > this.blocks.length ||
-      (this.loggedCount > 0 && this.blocks[this.loggedCount - 1].hash !== this.loggedHash);
+      this.loggedCount > blocks.length ||
+      (this.loggedCount > 0 && blocks[this.loggedCount - 1]?.hash !== this.loggedHash);
     if (diverged) {
       const tmp = `${dir}.tmp`;
       const old = `${dir}.old`;
       rmSync(tmp, { recursive: true, force: true });
       const fresh = new RecordLog(tmp);
-      for (const block of this.blocks) fresh.append(block);
-      // Move the old copy aside first, so a crash never leaves the directory missing.
-      rmSync(old, { recursive: true, force: true });
-      if (existsSync(dir)) renameSync(dir, old);
+      for (const block of blocks) fresh.append(block);
+      // Validate the complete candidate before touching the currently committed log.
+      const candidate = new RecordLog(tmp);
+      if (candidate.length !== blocks.length) {
+        throw new Error("تعذر اعتماد سجل الكتل الجديد: عدد السجلات غير مطابق.");
+      }
+      if (existsSync(old)) {
+        throw new Error("تعذر إعادة كتابة سجل الكتل: توجد نسخة احتياطية سابقة؛ تم الحفاظ على جميع الملفات.");
+      }
+      if (existsSync(dir)) {
+        renameSync(dir, old);
+        syncDirectory(this.dataDir);
+      }
       renameSync(tmp, dir);
-      rmSync(old, { recursive: true, force: true });
-      this.blockLog = new RecordLog(dir);
+      syncDirectory(this.dataDir);
+      try {
+        this.blockLog = new RecordLog(dir);
+        if (this.blockLog.length !== blocks.length) {
+          throw new Error("عدد سجلات النسخة الجديدة غير مطابق.");
+        }
+      } catch (err) {
+        // Never remove the verified previous copy if the replacement cannot be reopened.
+        throw new Error(`تعذر التحقق من سجل الكتل الجديد؛ النسخة القديمة محفوظة: ${err.message}`);
+      }
+      if (existsSync(old)) {
+        rmSync(old, { recursive: true, force: true });
+        syncDirectory(this.dataDir);
+      }
     } else {
       if (this.blockLog === null) this.blockLog = new RecordLog(dir);
-      for (let i = this.loggedCount; i < this.blocks.length; i++) this.blockLog.append(this.blocks[i]);
+      for (let i = this.loggedCount; i < blocks.length; i++) this.blockLog.append(blocks[i]);
     }
-    this.loggedCount = this.blocks.length;
-    this.loggedHash = this.blocks[this.blocks.length - 1].hash;
+    this.loggedCount = blocks.length;
+    this.loggedHash = blocks[blocks.length - 1].hash;
   }
 
   get tip() {
@@ -207,6 +359,7 @@ export class ChainNode {
   }
 
   status() {
+    this.assertStorageHealthy();
     return {
       chainId: this.genesis.chainId,
       height: this.tip.height,
@@ -221,6 +374,7 @@ export class ChainNode {
   }
 
   validatorsInfo() {
+    this.assertStorageHealthy();
     return {
       validators: [...this.state.stakes].map(([publicKey, stake]) => ({
         publicKey,
@@ -231,10 +385,29 @@ export class ChainNode {
   }
 
   blocksFrom(height, limit = MAX_PAGE) {
-    return this.blocks.slice(height, height + Math.min(limit, MAX_PAGE));
+    this.assertStorageHealthy();
+    const start = Number.isInteger(height) && height >= 0 ? height : 0;
+    const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, MAX_PAGE)) : MAX_PAGE;
+    const page = [];
+    let bytes = 2; // opening and closing JSON array brackets
+    const end = Math.min(this.blocks.length, start + count);
+    for (let i = start; i < end; i++) {
+      const encoded = JSON.stringify(this.blocks[i]);
+      const nextBytes = bytes + (page.length > 0 ? 1 : 0) + Buffer.byteLength(encoded, "utf8");
+      if (nextBytes > MAX_PAGE_BYTES) {
+        if (page.length === 0) {
+          throw new ChainError("BLOCK_TOO_LARGE", "الكتلة أكبر من الحد المسموح لصفحة المزامنة.");
+        }
+        break;
+      }
+      page.push(this.blocks[i]);
+      bytes = nextBytes;
+    }
+    return page;
   }
 
   balance(address) {
+    this.assertStorageHealthy();
     return {
       address,
       units: this.state.ledger.balanceOf(address).toString(),
@@ -298,9 +471,10 @@ export class ChainNode {
     if (this.mempool.has(id)) return { txId: id, status: "known" };
     if (this.mempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
 
-    // Full check against the confirmed state. The nonce must be the sender's next confirmed nonce.
-    const trial = await cloneState(this.state);
-    await applyUserTx(trial, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
+    // Apply against a cached shadow state that already includes earlier pending transactions.
+    // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
+    if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
+    await applyUserTx(this.mempoolState, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
 
     this.mempool.set(id, tx);
     this.gossip("/tx", tx);
@@ -320,8 +494,12 @@ export class ChainNode {
     const id = evmEntryId(entry);
     if (this.evmMempool.has(id)) return { evmTxId: id, status: "known" };
     if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
+    // Clone the full EVM account set only once per mempool epoch. Applying each new entry
+    // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
+    // entries from consuming repeated O(ledger-size) clone work.
+    if (this.evmMempoolState === null) this.evmMempoolState = this.state.evm.clone();
     try {
-      applyTransferEntry(this.state.evm.clone(), entry, evmChainIdOf(this.genesis));
+      applyTransferEntry(this.evmMempoolState, entry, evmChainIdOf(this.genesis));
     } catch (err) {
       if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", err.message);
       throw err;
@@ -389,21 +567,12 @@ export class ChainNode {
     this.receiptIndex = { height, hash };
   }
 
-  // EVM entries that apply in order on the confirmed EVM state. Invalid ones are skipped, as SNN transactions are.
+  // Every EVM mempool entry has already been applied in insertion order to evmMempoolState.
+  // That shadow state is rebuilt after every commit or chain adoption, so selecting a block's
+  // entries does not need another full account-state clone or signature verification pass.
   selectEvmTxs() {
     if (this.genesis.stateRootV1 !== true || this.evmMempool.size === 0) return [];
-    const trial = this.state.evm.clone();
-    const chainId = evmChainIdOf(this.genesis);
-    const chosen = [];
-    for (const entry of this.evmMempool.values()) {
-      try {
-        applyTransferEntry(trial, entry, chainId);
-        chosen.push(entry);
-      } catch {
-        // Invalid after earlier entries in this block. It is pruned after the commit.
-      }
-    }
-    return chosen;
+    return [...this.evmMempool.values()];
   }
 
   // ---------- Evidence ----------
@@ -426,12 +595,16 @@ export class ChainNode {
   }
 
   async receiveEvidence(raw, fromUrl = null) {
+    this.assertStorageHealthy();
     const ev = normalizeEvidence(raw);
     const key = evidenceKey(ev);
-    if (this.evidence.has(key)) return { status: "known" };
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
     if (ev.height > this.tip.height + 1) throw new ChainError("BAD_EVIDENCE", "الدليل يخص ارتفاعاً مستقبلياً.");
     await verifyEvidence(ev, this.genesis.chainId, this.state);
+    // Re-check after signature verification so concurrent direct callers cannot add two proofs.
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
     this.evidence.set(key, ev);
+    this.evidenceValidators.add(ev.validator);
     this.gossip("/evidence", ev, fromUrl);
     return { status: "accepted" };
   }
@@ -439,15 +612,22 @@ export class ChainNode {
   // ---------- Consensus messages from peers ----------
 
   async receiveConsensus(kind, payload, fromUrl) {
+    this.assertStorageHealthy();
     if (kind === "proposal") {
       const result = await this.consensus.onProposal(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }
     if (kind === "vote") {
       const result = await this.consensus.onVote(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }
@@ -456,15 +636,30 @@ export class ChainNode {
 
   // Called by the consensus engine when a block gets a quorum of precommits.
   async commitBlock(block, state) {
-    this.blocks.push(block);
+    this.assertStorageHealthy();
+    // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
+    const candidateBlocks = [...this.blocks, block];
+    try {
+      this.persist(candidateBlocks);
+    } catch (err) {
+      this.storageFault = err;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
+    }
+    this.blocks = candidateBlocks;
     this.state = state;
     for (const tx of block.txs) this.mempool.delete(txId(tx));
     for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
-    for (const ev of block.evidence) this.evidence.delete(evidenceKey(ev));
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) this.evidence.delete(key);
+    for (const ev of block.evidence) {
+      this.evidence.delete(evidenceKey(ev));
+      this.evidenceValidators.delete(ev.validator);
     }
-    this.persist();
+    for (const [key, ev] of this.evidence) {
+      if (state.jailed.has(ev.validator)) {
+        this.evidence.delete(key);
+        this.evidenceValidators.delete(ev.validator);
+      }
+    }
     await this.pruneMempool();
   }
 
@@ -479,7 +674,9 @@ export class ChainNode {
         this.mempool.delete(id);
       }
     }
-    if (this.genesis.stateRootV1 === true) {
+    // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
+    this.mempoolState = trial;
+    if (this.genesis.stateRootV1 === true && this.evmMempool.size > 0) {
       const evmTrial = this.state.evm.clone();
       const chainId = evmChainIdOf(this.genesis);
       for (const [id, entry] of [...this.evmMempool]) {
@@ -489,6 +686,9 @@ export class ChainNode {
           this.evmMempool.delete(id);
         }
       }
+      this.evmMempoolState = this.evmMempool.size > 0 ? evmTrial : null;
+    } else {
+      this.evmMempoolState = null;
     }
   }
 
@@ -496,16 +696,23 @@ export class ChainNode {
 
   // Accepts a certified block that extends our tip. Certificates are checked by applyCommitted.
   async receiveBlock(block, fromUrl) {
+    this.assertStorageHealthy();
     if (block === null || typeof block !== "object" || typeof block.height !== "number") {
       throw new ChainError("BAD_BLOCK", "شكل الكتلة غير صالح.");
     }
     if (block.height <= this.tip.height) {
       if (this.blocks[block.height].hash === block.hash) return { accepted: false, reason: "known" };
-      if (fromUrl) await this.sync(fromUrl).catch(() => null);
+      if (fromUrl) await this.sync(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       return { accepted: false, reason: "conflicting block, sync requested" };
     }
     if (block.height > this.tip.height + 1) {
-      if (fromUrl) await this.syncIfDue(fromUrl).catch(() => null);
+      if (fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
       return { accepted: false, reason: "behind, synced" };
     }
     if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {
@@ -518,9 +725,20 @@ export class ChainNode {
   }
 
   // Downloads a peer's full chain and adopts it only if it replays from genesis and is longer than ours.
-  async sync(url) {
+  sync(url) {
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
+    }
+    const task = Promise.resolve().then(() => this.syncInternal(url));
+    this.activeSyncs.add(task);
+    return task.finally(() => this.activeSyncs.delete(task));
+  }
+
+  async syncInternal(url) {
+    this.assertStorageHealthy();
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
     const blocks = [];
+    let totalBytes = 0;
     for (let from = 0; ; ) {
       const res = await peerRequest({
         url,
@@ -532,9 +750,15 @@ export class ChainNode {
       if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
       const page = res.body;
       if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
+        throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
+      }
+      totalBytes += pageBytes;
       blocks.push(...page);
       if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
-      if (page.length < MAX_PAGE) break;
+      if (page.length === 0) break;
+      // A page may be shorter than MAX_PAGE because of the byte budget, not because the chain ended.
       from += page.length;
     }
     if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
@@ -549,19 +773,34 @@ export class ChainNode {
     const state = await replayChain(blocks, this.genesis);
     // Preference is decided only after the whole candidate has been validated.
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
+    try {
+      this.persist(blocks);
+    } catch (err) {
+      this.storageFault = err;
+      this.stop();
+      throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
+    }
     this.blocks = blocks;
     this.state = state;
     for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) this.evidence.delete(key);
+      if (state.jailed.has(ev.validator)) {
+        this.evidence.delete(key);
+        this.evidenceValidators.delete(ev.validator);
+      }
     }
-    this.persist();
     await this.pruneMempool();
     return { adopted: true, height: this.tip.height };
   }
 
   async syncFromPeers() {
     for (const peer of this.peers) {
-      await this.sync(peer).catch(() => null);
+      if (this.closing || this.closed) break;
+      try {
+        await this.sync(peer);
+      } catch (err) {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        // Ordinary peer/network failures must not prevent trying the remaining configured peers.
+      }
     }
   }
 }
@@ -597,19 +836,38 @@ function requirePeerUrl(body) {
 }
 
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
-function makeLimiter() {
-  const buckets = new Map();
+// The hard cap prevents an attacker using many source addresses from growing this map without bound.
+// When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
+export function makeLimiter({ maxBuckets = 10_000 } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+  const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
+  let lastNow = 0;
   return (key) => {
-    const now = Date.now();
-    if (buckets.size > 10_000) {
-      for (const [k, v] of buckets) if (now - v.at > 60_000) buckets.delete(k);
+    // Clamp clock rollback so LRU order and expiry timestamps remain consistent.
+    const now = Math.max(Date.now(), lastNow);
+    lastNow = now;
+    let b = buckets.get(key);
+    if (!b) {
+      // Only the oldest entry can be expired: every access moves its bucket to the end.
+      // This makes reclamation amortized O(number of removed buckets), not a full-map scan
+      // for every new address when the table is full.
+      while (buckets.size >= maxBuckets) {
+        const oldest = buckets.entries().next().value;
+        if (!oldest || now - oldest[1].at <= 60_000) return false;
+        buckets.delete(oldest[0]);
+      }
+      b = { tokens: RATE_BURST, at: now };
+    } else {
+      b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
+      b.at = now;
+      buckets.delete(key); // move active bucket to the most-recently-used end
     }
-    const b = buckets.get(key) ?? { tokens: RATE_BURST, at: now };
-    b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
-    b.at = now;
-    buckets.set(key, b);
-    if (b.tokens < 1) return false;
+    if (b.tokens < 1) {
+      buckets.set(key, b);
+      return false;
+    }
     b.tokens -= 1;
+    buckets.set(key, b);
     return true;
   };
 }
@@ -646,8 +904,19 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         const peer = await node.handshake.verify(await readJson(req));
+        if (fingerprint !== null) {
+          node.authenticatedPeerCertificates ??= new Map();
+          const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);
+          if (boundNodeId !== undefined && boundNodeId !== peer.nodeId) {
+            throw new ChainError("PEER_IDENTITY_CONFLICT", "شهادة TLS موثقة مرتبطة مسبقاً بهوية عقدة أخرى.");
+          }
+          if (boundNodeId === undefined && node.authenticatedPeerCertificates.size >= MAX_AUTHENTICATED_PEERS) {
+            throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد شهادات النظراء الموثقة الحد المسموح.");
+          }
+          node.authenticatedPeerCertificates.set(fingerprint, peer.nodeId);
+        }
         if (!node.authenticatedPeers.has(peer.nodeId) && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
-          node.authenticatedPeers.delete(node.authenticatedPeers.keys().next().value);
+          throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد النظراء الموثقين الحد المسموح.");
         }
         node.authenticatedPeers.set(peer.nodeId, { publicKey: peer.publicKey, at: Date.now() });
         return sendJson(res, 200, { authenticated: peer.nodeId });
@@ -663,7 +932,9 @@ export function createHttpServer(node, tlsOptions = null) {
       }
       if (req.method === "POST" && pathname === "/rpc") {
         const body = await readJson(req);
-        return sendJson(res, 200, handleRpc(node, body));
+        // JSON-RPC includes eth_sendRawTransaction and receipt-index reads; serialize the
+        // entire dispatch with block commits, sync adoption, and the native transaction routes.
+        return sendJson(res, 200, await node.run(() => handleRpc(node, body)));
       }
       if (req.method === "POST" && pathname === "/tx") {
         const body = await readJson(req);
@@ -693,8 +964,10 @@ export function createHttpServer(node, tlsOptions = null) {
       return sendJson(res, 404, { error: "not found" });
     } catch (err) {
       const known = err instanceof LedgerError || err instanceof ChainError;
-      if (known && fingerprint !== null) guard.recordBad(fingerprint, err.code);
-      return sendJson(res, known ? 400 : 500, {
+      const storageFault = err?.code === "STORAGE_FAULT";
+      // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
+      if (known && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
+      return sendJson(res, storageFault ? 503 : known ? 400 : 500, {
         error: known ? err.message : "internal error",
         code: known ? err.code : "INTERNAL",
       });

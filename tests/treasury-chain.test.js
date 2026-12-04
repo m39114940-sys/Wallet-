@@ -91,10 +91,10 @@ async function withdrawal(env, { id = 1, count = 3, units = WITHDRAW, proposedAt
   const to = env.alice.address;
   const approvals = [];
   for (const s of env.set.slice(0, count)) {
-    const msg = proposalMessage({ id, to, units, executeAfter });
+    const msg = proposalMessage({ chainId: env.config.chainId, id, to, units, executeAfter });
     approvals.push({ signer: s.pub, signature: toHex(new Uint8Array(await crypto.subtle.sign("Ed25519", s.key, msg))) });
   }
-  return { type: WITHDRAWAL_TYPE, id, to, units: units.toString(), proposedAt, executeAfter, approvals };
+  return { type: WITHDRAWAL_TYPE, chainId: env.config.chainId, id, to, units: units.toString(), proposedAt, executeAfter, approvals };
 }
 
 test("a valid bundle after the timelock moves funds from the treasury to the recipient, with no fee", async () => {
@@ -106,6 +106,18 @@ test("a valid bundle after the timelock moves funds from the treasury to the rec
   assert.equal(state.ledger.balanceOf(env.treasury.address), TREASURY - WITHDRAW);
   assert.equal(state.ledger.balanceOf(env.fee.address), 0n, "withdrawals pay no user fee");
   assert.equal(state.ledger.hasWithdrawal(1), true);
+});
+
+test("treasury withdrawal transaction must be bound to the active chain ID", async () => {
+  const env = await build();
+  const state = await cloneState(env.state0);
+  const tx = await withdrawal(env);
+  await assert.rejects(
+    applyUserTx(state, { ...tx, chainId: "snn-another-chain" }, env.config, 0n, tx.executeAfter),
+    { code: "TX_CHAIN_MISMATCH" },
+  );
+  assert.equal(state.ledger.balanceOf(env.treasury.address), TREASURY);
+  assert.throws(() => normalizeTx({ ...tx, chainId: undefined }), { code: "BAD_TX" });
 });
 
 test("the same withdrawal id cannot execute twice", async () => {

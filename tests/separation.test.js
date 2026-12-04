@@ -28,8 +28,8 @@ test("Mainnet and Testnet with the same validators and accounts have different g
 });
 
 test("a Testnet chain is refused when replayed under Mainnet rules", async () => {
-  const alice = await makeAccount();
-  const bob = await makeAccount();
+  const alice = await makeAccount("snn-testnet");
+  const bob = await makeAccount("snn-testnet");
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const testnet = await config("snn-testnet", keys, [alice.address, bob.address]);

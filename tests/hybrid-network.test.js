@@ -50,8 +50,8 @@ function freePort() {
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "snn-hybrid-"));
-  alice = await makeAccount();
-  bob = await makeAccount();
+  alice = await makeAccount(HYBRID_CHAIN);
+  bob = await makeAccount(HYBRID_CHAIN);
   ({ validators } = await initNetwork(dir, HYBRID_CHAIN, [alice.address, bob.address], { passphrase: PASS, rules: "hybrid-v1", powTarget: EASY_TARGET }));
   pins = new Set(validators.map((v) => v.tls.fingerprint));
   const ports = [await freePort(), await freePort(), await freePort(), await freePort()];

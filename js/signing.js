@@ -4,7 +4,7 @@
 const subtle = globalThis.crypto.subtle;
 const encoder = new TextEncoder();
 const ADDRESS_DOMAIN = "SNN-ADDR-v2";
-const TX_DOMAIN = "SNN-TX-v1";
+const TX_DOMAIN = "SNN-TX-v2";
 
 export const PUBLIC_KEY_BYTES = 32;
 export const PKCS8_PRIVATE_KEY_BYTES = 48; // Ed25519 PKCS#8 DER for a 32-byte seed
@@ -65,8 +65,9 @@ export async function keyMatchesPublicKey(signingKey, publicKey) {
 }
 
 // Every field the signature covers. Amounts are integer micro-SNN strings, never decimals.
-export function transferMessage({ from, to, units, nonce }) {
-  return encoder.encode([TX_DOMAIN, from, to, String(units), String(nonce)].join("|"));
+export function transferMessage({ chainId, from, to, units, nonce }) {
+  if (typeof chainId !== "string" || chainId.length === 0) throw new Error("معرّف الشبكة مطلوب لتوقيع التحويل.");
+  return encoder.encode([TX_DOMAIN, chainId, from, to, String(units), String(nonce)].join("|"));
 }
 
 export async function signTransfer(signingKey, fields) {
@@ -74,7 +75,7 @@ export async function signTransfer(signingKey, fields) {
 }
 
 // Checks that the public key belongs to the claimed sender, then that the signature matches the exact fields.
-export async function verifyTransferSignature({ from, to, units, nonce, publicKey, signature }) {
+export async function verifyTransferSignature({ chainId, from, to, units, nonce, publicKey, signature }) {
   let pub;
   let sig;
   try {
@@ -90,7 +91,7 @@ export async function verifyTransferSignature({ from, to, units, nonce, publicKe
     return { ok: false, code: "UNAUTHORIZED", message: "المفتاح العام لا يطابق عنوان المرسل." };
   }
   const key = await subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
-  const valid = await subtle.verify("Ed25519", key, sig, transferMessage({ from, to, units, nonce }));
+  const valid = await subtle.verify("Ed25519", key, sig, transferMessage({ chainId, from, to, units, nonce }));
   return valid
     ? { ok: true }
     : { ok: false, code: "BAD_SIGNATURE", message: "التوقيع لا يطابق بيانات التحويل." };

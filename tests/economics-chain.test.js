@@ -24,13 +24,13 @@ const unlocked = { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "
 const locked = { cliffBlocks: FOREVER, cliffReleaseBps: "0", durationBlocks: "0" };
 
 async function setup({ economics = true, feeOverrides = {}, withGenesis = true } = {}) {
-  const alice = await makeAccount();
-  const bob = await makeAccount();
-  const fee = await makeAccount();
-  const treasury = await makeAccount();
-  const pool = await makeAccount();
-  const founder = await makeAccount();
-  const ops = await makeAccount();
+  const alice = await makeAccount(CHAIN);
+  const bob = await makeAccount(CHAIN);
+  const fee = await makeAccount(CHAIN);
+  const treasury = await makeAccount(CHAIN);
+  const pool = await makeAccount(CHAIN);
+  const founder = await makeAccount(CHAIN);
+  const ops = await makeAccount(CHAIN);
   const keys = [];
   for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const genesisAllocations = [

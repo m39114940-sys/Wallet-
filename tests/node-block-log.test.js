@@ -40,6 +40,7 @@ test("a fresh log-mode node writes genesis to blocks-log and reopens to the same
     await first.init();
     assert.equal(existsSync(join(dir, "blocks-log")), true);
     assert.equal(new RecordLog(join(dir, "blocks-log")).length, 1);
+    await first.close();
     const second = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
     await second.init();
     assert.equal(second.tip.hash, first.tip.hash);
@@ -53,6 +54,7 @@ test("the default json mode writes chain.json and no block log", async () => {
     await node.init();
     assert.equal(existsSync(join(dir, "chain.json")), true);
     assert.equal(existsSync(join(dir, "blocks-log")), false);
+    await node.close();
     const reopened = new ChainNode({ dataDir: dir, genesis: g });
     await reopened.init();
     assert.equal(reopened.tip.hash, node.tip.hash);
@@ -64,6 +66,7 @@ test("default JSON startup refuses a symlinked chain.json", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });
     await node.init();
+    await node.close();
     const { renameSync, symlinkSync, readFileSync, lstatSync } = await import("node:fs");
     const chainPath = join(dir, "chain.json");
     const victim = join(dir, "preserved-chain.json");
@@ -87,6 +90,7 @@ test("default JSON persistence does not follow a pre-planted predictable temp sy
     writeFileSync(victim, "preserve-this-file");
     symlinkSync(victim, planted);
     node.persist();
+    await node.close();
     assert.equal(readFileSync(victim, "utf8"), "preserve-this-file");
     assert.equal(lstatSync(planted).isSymbolicLink(), true);
     const reopened = new ChainNode({ dataDir: dir, genesis: g });
@@ -99,6 +103,7 @@ test("an existing json chain migrates to the log on the next persist", async () 
   await withDir(async (dir, g) => {
     const legacy = new ChainNode({ dataDir: dir, genesis: g });
     await legacy.init();
+    await legacy.close();
     const migrating = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
     await migrating.init();
     migrating.persist();

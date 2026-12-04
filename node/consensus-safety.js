@@ -43,9 +43,15 @@ export class ConsensusSafetyStore {
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);
+    const validVoteEntries = parsed?.votes && typeof parsed.votes === "object" && !Array.isArray(parsed.votes) &&
+      Object.entries(parsed.votes).every(([key, hash]) => /^\\d+\\|(prevote|precommit)$/.test(key) &&
+        (hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))));
     if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
-        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || (parsed.committedHeight > 0 && typeof parsed.committedHash !== "string") || !parsed.votes || typeof parsed.votes !== "object" ||
-        (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || typeof parsed.lock.hash !== "string"))) {
+        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 ||
+        (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
+        !validVoteEntries ||
+        (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || parsed.lock.round < 0 ||
+          typeof parsed.lock.hash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.lock.hash)))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
     this.state = parsed;

@@ -155,6 +155,9 @@ export class ChainNode {
   }
 
   run(fn) {
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("لا يمكن تنفيذ عملية على عقدة قيد الإغلاق أو مغلقة."));
+    }
     const result = this.queue.then(() => {
       this.assertStorageHealthy();
       return fn();
@@ -217,6 +220,7 @@ export class ChainNode {
   }
 
   async close() {
+    this.closing = true;
     this.stop();
     await this.queue.catch(() => {});
     if (this.storageLock.token !== null) this.storageLock.release();

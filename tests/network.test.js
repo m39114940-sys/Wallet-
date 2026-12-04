@@ -59,6 +59,46 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
   }
 });
 
+test("sync leaves the local chain and state untouched when a peer fails after a partial page", async () => {
+  const tls = createTlsIdentity("snn-sync-interrupted");
+  let requests = 0;
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    requests++;
+    if (req.url === "/blocks?from=0&limit=200") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ height: 1, hash: "unverified-candidate" }]));
+      return;
+    }
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "simulated peer interruption" }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [{ height: 0, hash: "genesis" }];
+  const localState = { marker: "unchanged" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = {};
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "SYNC_FAILED" });
+    assert.equal(requests, 2, "sync requested the next page and observed the peer failure");
+    assert.equal(node.blocks, localBlocks, "the local block array is not replaced by a partial response");
+    assert.equal(node.state, localState, "the local state is not replaced by a partial response");
+    assert.deepEqual(node.blocks, [{ height: 0, hash: "genesis" }]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("rate limiter has a hard cap on tracked remote addresses", () => {
   const originalNow = Date.now;
   let now = 1_000_000;

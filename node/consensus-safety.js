@@ -97,6 +97,11 @@ export class ConsensusSafetyStore {
     return { height: this.state.height, votes: { ...this.state.votes }, lock: this.state.lock ? { ...this.state.lock } : null };
   }
 
+  getVote(height, round, type) {
+    if (height !== this.state.height) return undefined;
+    return this.state.votes[`${round}|${type}`];
+  }
+
   recordVote(height, round, type, hash) {
     if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
         !["prevote", "precommit"].includes(type) || typeof hash !== "string") {

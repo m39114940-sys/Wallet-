@@ -65,8 +65,11 @@ export class Consensus {
     this.round = safety ? Math.max(0, safety.lock?.round ?? 0, ...persistedRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
-    this.lock = safety?.lock ? { round: safety.lock.round, block: { hash: safety.lock.hash } } : null; // { round, block }
-    this.valid = null; // { round, block, polka } : latest polka seen, re-proposed if we propose
+    this.lock = safety?.lock ? { round: safety.lock.round, block: safety.lock.block ?? { hash: safety.lock.hash } } : null; // { round, block }
+    this.valid = safety?.lock?.block && Array.isArray(safety.lock.polka)
+      ? { round: safety.lock.round, block: safety.lock.block, polka: safety.lock.polka }
+      : null; // restore the locked value so a restarted proposer can re-propose it
+    // valid is restored from the durable lock above when available.
     this.proposals = new Map(); // round -> proposal
     this.blocks = new Map(); // blockHash -> { block, state }
     this.votes = new Map(); // `${round}|${type}` -> Map(validator -> { blockHash, signature })
@@ -371,7 +374,7 @@ export class Consensus {
         if (!this.valid || this.valid.round < r) this.valid = { round: r, block, polka: polka.signatures };
         if (!this.lock || this.lock.round < r) {
           try {
-            this.node.consensusSafety?.setLock(this.height, r, block.hash);
+            this.node.consensusSafety?.setLock(this.height, r, block, polka.signatures);
           } catch (error) {
             this.node.storageFault = error;
             this.node.stop?.();

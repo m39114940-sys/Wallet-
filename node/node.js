@@ -197,8 +197,7 @@ export class ChainNode {
       if (this.storage === "log") await this.recoverBlockLog();
       if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
         this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
-        const blocks = [];
-        for (let i = 1; i <= this.blockLog.length; i++) blocks.push(this.blockLog.get(i));
+        const blocks = this.blockLog.readAll();
         this.state = await replayChain(blocks, this.genesis);
         this.blocks = blocks;
         this.loggedCount = blocks.length;
@@ -267,8 +266,7 @@ export class ChainNode {
       try {
         const log = new RecordLog(path);
         if (log.length < 1) return false;
-        const blocks = [];
-        for (let i = 1; i <= log.length; i++) blocks.push(log.get(i));
+        const blocks = log.readAll();
         await replayChain(blocks, this.genesis);
         return true;
       } catch {

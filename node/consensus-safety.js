@@ -18,7 +18,7 @@ export class ConsensusSafetyStore {
     this.state = null;
   }
 
-  load({ chainHeight }) {
+  load({ chainHeight, blocks = [] }) {
     if (!existsSync(this.path)) {
       // A validator with an existing chain may have signed under an older, non-persistent
       // implementation. It must be explicitly migrated by its operator, never silently reset.
@@ -49,7 +49,7 @@ export class ConsensusSafetyStore {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
     this.state = parsed;
-    if (parsed.committedHeight > 0 && arguments[0].blocks?.[parsed.committedHeight]?.hash !== parsed.committedHash) {
+    if (parsed.committedHeight > 0 && blocks[parsed.committedHeight]?.hash !== parsed.committedHash) {
       const error = new Error("بصمة آخر ارتفاع نهائي في سجل أمان الإجماع لا تطابق السلسلة؛ تم إيقاف المدقق لمنع rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
@@ -114,8 +114,13 @@ export class ConsensusSafetyStore {
   }
 
   markCommitted(height, hash) {
-    if (height !== this.state.height || !Number.isSafeInteger(height) || typeof hash !== "string") {
-      throw new Error("علامة الكتلة النهائية لا تطابق ارتفاع سجل أمان الإجماع.");
+    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string") {
+      const error = new Error("علامة الكتلة النهائية أقدم من سجل أمان الإجماع أو غير صالحة.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
+    if (height > this.state.height) {
+      this.state = { ...this.state, height, votes: {}, lock: null };
     }
     this.state.committedHeight = height;
     this.state.committedHash = hash;

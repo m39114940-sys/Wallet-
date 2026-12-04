@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -201,4 +201,47 @@ test("a restored lock with a forged polka is rejected before the validator signs
   await assert.rejects(consensus.propose(), { code: "BAD_POLKA" });
   assert.equal(gossiped, false, "an invalid persisted proof must not publish a proposal");
   assert.deepEqual([...consensus.proposed], [3], "the failed round remains marked and cannot repeatedly attempt signing");
+});
+
+test("a file-fsync failure never publishes a vote intent and restart remains safe", async () => {
+  await withDir(async (dir) => {
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync() { throw new Error("simulated file fsync failure"); },
+    };
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key", io });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    assert.throws(() => first.recordVote(1, 0, "prevote", "a".repeat(64)), /simulated file fsync failure/);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
+});
+
+test("a directory-fsync failure after rename leaves a replayable vote intent", async () => {
+  await withDir(async (dir) => {
+    let syncCount = 0;
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync(fd) {
+        syncCount++;
+        if (syncCount === 2) throw new Error("simulated directory fsync failure");
+        return fsyncSync(fd);
+      },
+    };
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key", io });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    assert.throws(() => first.recordVote(1, 0, "prevote", "b".repeat(64)), /simulated directory fsync failure/);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.getVote(1, 0, "prevote"), "b".repeat(64));
+    assert.throws(
+      () => reopened.recordVote(1, 0, "prevote", "c".repeat(64)),
+      { code: "CONSENSUS_DOUBLE_SIGN_BLOCKED" },
+    );
+  });
 });

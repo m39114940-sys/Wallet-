@@ -83,6 +83,20 @@ test("a removed or reordered line breaks the hash chain", () => {
   }
 });
 
+test("readAll reads every segment and rechecks the complete hash chain", () => {
+  const dir = tempDir();
+  try {
+    const log = new RecordLog(dir, { segmentRecords: 2 });
+    for (let i = 1; i <= 5; i++) log.append({ n: i });
+    assert.deepEqual(log.readAll(), [{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }]);
+    const path = join(dir, "seg-000002.log");
+    writeFileSync(path, readFileSync(path, "utf8").replace('"n":3', '"n":99'));
+    assert.throws(() => log.readAll(), { code: "LOG_CORRUPT" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("reading outside the log is refused", () => {
   const dir = tempDir();
   try {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -127,5 +127,24 @@ test("release refuses to remove a lock whose owner token no longer matches", asy
     }));
     assert.throws(() => lock.release(), /ملكية قفل التخزين/);
     assert.equal(existsSync(join(dir, ".snn-node-lock", "owner.json")), true);
+  });
+});
+
+test("release refuses a symlinked owner file without reading its target", async () => {
+  await withDir((root) => {
+    const dataDir = join(root, "data");
+    const lock = new StorageLock(dataDir);
+    lock.acquire();
+    const ownerPath = join(dataDir, ".snn-node-lock", "owner.json");
+    const backupPath = join(dataDir, "owner-backup.json");
+    const victimPath = join(root, "victim.json");
+    renameSync(ownerPath, backupPath);
+    writeFileSync(victimPath, JSON.stringify({
+      version: 1, token: lock.token, dataDirectory: dataDir,
+    }));
+    symlinkSync(victimPath, ownerPath);
+    assert.throws(() => lock.release(), /ليس ملفاً عادياً/);
+    assert.equal(existsSync(victimPath), true);
+    assert.equal(existsSync(backupPath), true);
   });
 });

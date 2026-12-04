@@ -4,19 +4,19 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { StorageLock } from "../node/storage-lock.js";
 
 const modulePath = fileURLToPath(new URL("../node/storage-lock.js", import.meta.url));
 
-function withDir(fn) {
+async function withDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-storage-lock-"));
-  try { return fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  try { return await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 function runChild(dataDir, mode = "hold") {
   const source = `
-    import { StorageLock } from ${JSON.stringify(new URL("../node/storage-lock.js", import.meta.url).href)};
+    import { StorageLock } from ${JSON.stringify(pathToFileURL(modulePath).href)};
     const lock = new StorageLock(process.argv[1]);
     try {
       lock.acquire();
@@ -37,8 +37,8 @@ function runChild(dataDir, mode = "hold") {
   });
 }
 
-test("one process cannot acquire a data directory lock twice; distinct directories remain independent", () => {
-  withDir((root) => {
+test("one process cannot acquire a data directory lock twice; distinct directories remain independent", async () => {
+  await withDir((root) => {
     const firstDir = join(root, "first");
     const secondDir = join(root, "second");
     const first = new StorageLock(firstDir);
@@ -54,8 +54,7 @@ test("one process cannot acquire a data directory lock twice; distinct directori
 });
 
 test("two independent Node.js processes racing for one directory have exactly one owner", async () => {
-  await new Promise((resolve, reject) => {
-    withDir((dir) => {
+  await withDir((dir) => new Promise((resolve, reject) => {
       const children = [runChild(dir), runChild(dir)];
       const output = [];
       for (const child of children) {
@@ -76,13 +75,11 @@ test("two independent Node.js processes racing for one directory have exactly on
           }
         });
       }
-    });
-  });
+    }));
 });
 
 test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe to remove", async () => {
-  await new Promise((resolve, reject) => {
-    withDir((dir) => {
+  await withDir((dir) => new Promise((resolve, reject) => {
       const child = runChild(dir, "wait");
       let stdout = "";
       child.stdout.setEncoding("utf8").on("data", (chunk) => {
@@ -105,12 +102,11 @@ test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe t
           resolve();
         } catch (error) { reject(error); }
       });
-    });
-  });
+    }));
 });
 
-test("a symlink at the lock path is rejected and its target is preserved", () => {
-  withDir((root) => {
+test("a symlink at the lock path is rejected and its target is preserved", async () => {
+  await withDir((root) => {
     const dataDir = join(root, "data");
     const target = join(root, "target");
     mkdirSync(dataDir);
@@ -122,8 +118,8 @@ test("a symlink at the lock path is rejected and its target is preserved", () =>
   });
 });
 
-test("release refuses to remove a lock whose owner token no longer matches", () => {
-  withDir((dir) => {
+test("release refuses to remove a lock whose owner token no longer matches", async () => {
+  await withDir((dir) => {
     const lock = new StorageLock(dir);
     lock.acquire();
     writeFileSync(join(dir, ".snn-node-lock", "owner.json"), JSON.stringify({

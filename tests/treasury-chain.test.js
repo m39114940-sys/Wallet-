@@ -94,7 +94,7 @@ async function withdrawal(env, { id = 1, count = 3, units = WITHDRAW, proposedAt
     const msg = proposalMessage({ chainId: env.config.chainId, id, to, units, executeAfter });
     approvals.push({ signer: s.pub, signature: toHex(new Uint8Array(await crypto.subtle.sign("Ed25519", s.key, msg))) });
   }
-  return { type: WITHDRAWAL_TYPE, id, to, units: units.toString(), proposedAt, executeAfter, approvals };
+  return { type: WITHDRAWAL_TYPE, chainId: env.config.chainId, id, to, units: units.toString(), proposedAt, executeAfter, approvals };
 }
 
 test("a valid bundle after the timelock moves funds from the treasury to the recipient, with no fee", async () => {

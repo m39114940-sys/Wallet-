@@ -75,6 +75,7 @@ export class RecordLog {
   #segmentRecords;
   #count = 0;
   #lastHash = GENESIS_PREV;
+  #fault = null; // An uncertain write requires reopening and verification before further appends.
 
   // Opens the log and verifies every existing entry. Throws LOG_CORRUPT on any mismatch.
   constructor(dir, { segmentRecords = LOG_SEGMENT_RECORDS } = {}) {
@@ -153,27 +154,37 @@ export class RecordLog {
 
   // Appends one record and flushes it to disk before returning its sequence number.
   append(record) {
+    if (this.#fault !== null) {
+      throw new RecordLogError("LOG_WRITE_FAILED", "السجل في حالة كتابة غير مؤكدة؛ أعد فتحه للتحقق والاسترداد قبل المتابعة.");
+    }
     const seq = this.#count + 1;
     const hash = hashOf(seq, this.#lastHash, record);
     const entry = { seq, prev: this.#lastHash, record, hash };
     const index = Math.floor((seq - 1) / this.#segmentRecords) + 1;
     const path = join(this.#dir, segmentName(index));
     const newSegment = !existsSync(path);
-    const fd = openSegmentForAppend(path);
+    let fd;
     try {
-      const data = Buffer.from(JSON.stringify(entry) + "\n", "utf8");
+      fd = openSegmentForAppend(path);
+      const data = Buffer.from(JSON.stringify(entry) + "\\n", "utf8");
       let offset = 0;
       while (offset < data.length) {
         const written = writeSync(fd, data, offset, data.length - offset);
-        if (written <= 0) throw new RecordLogError("LOG_WRITE_FAILED", "تعذرت كتابة سجل كامل.");
+        if (written <= 0) throw new Error("تعذرت كتابة سجل كامل.");
         offset += written;
       }
       fsyncSync(fd);
-    } finally {
       closeSync(fd);
+      fd = undefined;
+      // fsync the directory entry when a segment is first created, after its contents are flushed.
+      if (newSegment) syncDirectory(this.#dir);
+    } catch (err) {
+      this.#fault = err;
+      if (fd !== undefined) {
+        try { closeSync(fd); } catch { /* Keep the original write failure. */ }
+      }
+      throw new RecordLogError("LOG_WRITE_FAILED", "فشلت كتابة السجل أو مزامنته؛ أعد فتحه للتحقق والاسترداد قبل المتابعة.");
     }
-    // fsync the directory entry when a segment is first created, after its contents are flushed.
-    if (newSegment) syncDirectory(this.#dir);
     this.#count = seq;
     this.#lastHash = hash;
     return seq;

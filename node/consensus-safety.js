@@ -1,4 +1,4 @@
-import { constants, closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -27,7 +27,7 @@ export class ConsensusSafetyStore {
         error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
         throw error;
       }
-      this.state = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, votes: {}, lock: null };
+      this.state = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, lock: null };
       this.persist();
       return;
     }
@@ -37,18 +37,23 @@ export class ConsensusSafetyStore {
     const fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let raw;
     try {
-      const opened = (awaitlessFstat(fd));
+      const opened = fstatSync(fd);
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
       raw = readFileSync(fd, "utf8");
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);
     if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
-        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !parsed.votes || typeof parsed.votes !== "object" ||
+        !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > chainHeight || (parsed.committedHeight > 0 && typeof parsed.committedHash !== "string") || !parsed.votes || typeof parsed.votes !== "object" ||
         (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || typeof parsed.lock.hash !== "string"))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
     this.state = parsed;
+    if (parsed.committedHeight > 0 && arguments[0].blocks?.[parsed.committedHeight]?.hash !== parsed.committedHash) {
+      const error = new Error("بصمة آخر ارتفاع نهائي في سجل أمان الإجماع لا تطابق السلسلة؛ تم إيقاف المدقق لمنع rollback.");
+      error.code = "CONSENSUS_SAFETY_ROLLBACK";
+      throw error;
+    }
     if (parsed.height < chainHeight + 1) {
       // The journal may lag by one height after a committed block and crash; beginHeight advances it.
       if (parsed.height !== chainHeight) throw new Error("سجل أمان الإجماع أقدم من حالة السلسلة بشكل غير آمن.");
@@ -108,6 +113,15 @@ export class ConsensusSafetyStore {
     }
   }
 
+  markCommitted(height, hash) {
+    if (height !== this.state.height || !Number.isSafeInteger(height) || typeof hash !== "string") {
+      throw new Error("علامة الكتلة النهائية لا تطابق ارتفاع سجل أمان الإجماع.");
+    }
+    this.state.committedHeight = height;
+    this.state.committedHash = hash;
+    this.persist();
+  }
+
   persist() {
     const dir = dirname(this.path);
     const tmp = join(dir, `consensus-safety.${randomUUID()}.tmp`);
@@ -127,5 +141,3 @@ export class ConsensusSafetyStore {
   }
 }
 
-// Kept separate to make the descriptor identity check explicit and testable.
-import { fstatSync as awaitlessFstat } from "node:fs";

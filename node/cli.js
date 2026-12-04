@@ -135,11 +135,10 @@ async function shutdown() {
   }
 }
 
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
-
 try {
   await node.init();
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
   for (const peer of args.peers) node.addPeer(peer);
 
   await new Promise((resolve, reject) => {

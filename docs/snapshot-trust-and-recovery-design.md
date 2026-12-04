@@ -1,0 +1,115 @@
+# Snapshot trust and recovery design
+
+Status: design only. No snapshot import, checkpoint acceptance, pruning, consensus change, or Genesis change is enabled by this document.
+
+## 1. Current implementation: verified facts
+
+- Node startup and peer synchronization rebuild state by replaying the block sequence from the configured Genesis using `replayChain()`.
+- A committed block is accepted only after its certificate is checked against the validator state active before that block, and its state transition is applied.
+- The optional `stateRootV1` block commitment currently combines the SNN ledger root and the EVM account root.
+- The SNN ledger root commits to canonical balances and nonces. It does not commit to validator stakes or the jailed-validator set.
+- The EVM state currently contains account nonce and balance only. Its root is a deterministic SHA-256 hash of sorted accounts; it is explicitly not an Ethereum Merkle Patricia Trie root.
+- The current EVM slice is value-transfer-only. Contract code, contract storage, receipts and logs are not part of this account-state root.
+- `Ledger.fromSnapshot()` is a local integrity/rebuild facility: it replays the ledger transaction history and compares the resulting serialized ledger. It is not a compact, independently authenticated network checkpoint.
+- The block log is append-only and hash-linked, but startup still replays all blocks and verifies certificates.
+
+## 2. Critical trust gap
+
+The existing `stateRootV1` must not be treated as a complete snapshot commitment.
+
+In particular, validator stake and jail status affect validator weights and certificate verification, but are absent from the current composite state root. A future snapshot format that restores only the current ledger/EVM root could therefore restore balances while silently restoring an incorrect validator state.
+
+The current root also must not be described as a complete Ethereum state root or as proof of contract execution state. Its scope is narrower by design.
+
+**Gate:** no peer-provided snapshot may be accepted as authoritative, and no historical block pruning may be enabled, until a versioned commitment covers every consensus-critical state component and is anchored to a verifiable finalized checkpoint.
+
+## 3. Required snapshot envelope
+
+A future format should be versioned and strictly schema-validated. At minimum it should bind:
+
+- protocol/snapshot format version;
+- chain ID and exact Genesis hash;
+- checkpoint height, block hash, parent hash and timestamp;
+- checkpoint certificate and the validator-set context needed to verify it;
+- the full committed state payload and its canonical state root;
+- explicit component roots and schema versions;
+- block-history anchor and the range of history retained after the checkpoint;
+- deterministic serialization rules and integer/string encodings;
+- declared byte length, chunk count and cryptographic chunk/Merkle commitments.
+
+Unknown fields, duplicate keys, non-canonical encodings, unsupported versions, mismatched chain identity, invalid lengths and missing mandatory components must be rejected.
+
+## 4. Consensus-critical state inventory
+
+The snapshot inventory must be derived from the actual transition functions and include, where enabled:
+
+- SNN balances, account nonces and all ledger replay-protection data;
+- validator public keys, stake values and jailed/slashed status;
+- any future validator-set transition state and evidence/slashing state that affects later transitions;
+- EVM accounts and, if introduced, contract code, storage, and all execution state;
+- treasury configuration-derived state and withdrawal replay protection;
+- economic pool, fee, issuance and vesting state;
+- any other state read by block validation, certificate validation, fork choice or future transition rules.
+
+Derived indexes (for example receipts) may be rebuilt from retained authenticated history, but must not be mistaken for authoritative consensus state. If an index is included in a snapshot, its consistency must be checked against the canonical source.
+
+## 5. Verification and trust model
+
+A snapshot is not trusted because a peer serves it, because it is the largest, or because its claimed height is high.
+
+Before activation, the protocol must specify:
+
+1. How the checkpoint is proven to be finalized under the chain's actual consensus rules.
+2. How the certificate is checked against the correct validator set and chain identity.
+3. How the checkpoint hash is linked to the retained block-history anchor.
+4. How every component is recomputed and compared with the checkpoint's committed state root.
+5. How independent peers, bounded downloads and retries reduce withholding/equivocation risk.
+6. How a node falls back to full replay when the checkpoint or snapshot cannot be verified.
+
+A checkpoint signature alone is not a substitute for validating the correct validator set. A peer-supplied state root without a consensus-authenticated checkpoint is not a trust anchor.
+
+## 6. Download and installation safety
+
+- Fetch in bounded chunks with strict per-chunk and total byte limits.
+- Verify chunk hashes and the complete snapshot commitment before decoding or installing.
+- Apply strict limits to nesting, object counts, string lengths and numeric ranges.
+- Stage data in a separate temporary location; never expose partially imported state.
+- Verify the staged state and checkpoint before an atomic switch.
+- Preserve the previous verified state until the new state is durably installed.
+- On crash or disk error, recover either the complete old state or the complete verified new state; never continue signing with ambiguous storage.
+- Keep archive nodes that retain and serve complete history. Pruning nodes must be a separately specified role with explicit retention and recovery policy.
+
+## 7. Implementation sequence and release gates
+
+### Phase A — inventory and tests
+Map every state read and written by block validation, certificate verification, fork choice, economics and EVM execution. Add tests proving that every consensus-critical mutation changes the proposed full-state commitment.
+
+### Phase B — new commitment version
+Design a new domain-separated, versioned state commitment that includes all consensus-critical state. Do not silently change the meaning of `stateRootV1`; any new commitment version requires an explicit protocol/Genesis activation decision and compatibility analysis.
+
+### Phase C — local export/import only
+Implement deterministic local export/import with strict validation, atomic installation and adversarial tests. Do not accept network snapshots or prune history in this phase.
+
+### Phase D — authenticated checkpoint sync
+Only after checkpoint finality, validator-set proof, history anchoring, peer diversity and fallback are specified and tested, add opt-in snapshot download and verification.
+
+### Phase E — pruning proposal
+Treat pruning as a separate owner-approved protocol and operational decision. Preserve archive history, define retention windows and recovery/bootstrap guarantees, and test rollback, interrupted installation and malicious snapshots.
+
+## 8. Mandatory adversarial tests
+
+- wrong chain ID or Genesis hash;
+- checkpoint height/hash/parent mismatch;
+- invalid, stale or wrong-validator-set certificate;
+- modified balances, nonces, stake, jailed status or replay-protection data;
+- omitted or duplicated state components;
+- altered chunk, chunk order, length, Merkle root or canonical encoding;
+- oversized, deeply nested or malformed payloads;
+- stale checkpoint replay and conflicting checkpoints;
+- peer withholding, inconsistent responses and fallback to another peer/full replay;
+- crash at every installation boundary and disk-full/write/fsync failures;
+- import followed by replay of subsequent blocks produces exactly the same state and roots as a full replay from Genesis.
+
+## 9. Explicit non-goals
+
+This design does not enable snapshot sync, trust-on-first-use checkpoints, state pruning, validator-set changes, a new consensus rule, EVM contract storage, or a new cryptographic primitive. It does not change Testnet or Mainnet configuration. All such changes require separate implementation review and explicit activation approval.

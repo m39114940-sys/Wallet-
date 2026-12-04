@@ -172,6 +172,7 @@ export class ChainNode {
   start() {
     if (this.closing || this.closed) throw new Error("لا يمكن بدء عقدة قيد الإغلاق أو مغلقة.");
     this.assertStorageHealthy();
+    if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -233,7 +234,7 @@ export class ChainNode {
       chainId: this.genesis.chainId,
       validator: this.validator.publicKey,
     });
-    this.consensusSafety.load({ chainHeight: this.tip.height });
+    this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks });
   }
 
   async close() {

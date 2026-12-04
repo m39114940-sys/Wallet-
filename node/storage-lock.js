@@ -144,9 +144,9 @@ export class StorageLock {
       }
       unlinkSync(ownerPath);
       rmdirSync(this.lockDirectory);
-      syncDirectory(this.dataDirectory);
       this.token = null;
       this.directoryIdentity = null;
+      syncDirectory(this.dataDirectory);
       return true;
     } catch (error) {
       // Retain ownership metadata on failure so an operator can diagnose it; do not delete by PID/age.

@@ -34,6 +34,35 @@ test("block pagination clamps hostile limits and bounds serialized page size", (
   assert.equal(node.blocksFrom(page.length, 200)[0].height, page.length, "the next page continues without gaps");
 });
 
+test("concurrent sync requests to one peer share a single in-flight operation", async () => {
+  const node = Object.create(ChainNode.prototype);
+  node.closing = false;
+  node.closed = false;
+  node.activeSyncs = new Set();
+  node.syncTasks = new Map();
+  let calls = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  node.syncInternal = async (url) => {
+    calls++;
+    assert.equal(url, "https://peer.example");
+    await gate;
+    return { adopted: false, height: 7 };
+  };
+
+  const first = node.sync("https://peer.example");
+  const second = node.sync("https://peer.example");
+  assert.strictEqual(second, first, "same-peer callers receive the same promise");
+  await Promise.resolve();
+  assert.equal(calls, 1, "only one download/replay operation starts");
+  assert.equal(node.activeSyncs.size, 1);
+
+  release();
+  assert.deepEqual(await first, { adopted: false, height: 7 });
+  assert.equal(node.activeSyncs.size, 0);
+  assert.equal(node.syncTasks.size, 0);
+});
+
 test("sync rejects an aggregate peer response larger than its memory budget", async () => {
   const tls = createTlsIdentity("snn-sync-budget");
   const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);

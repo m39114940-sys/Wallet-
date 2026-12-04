@@ -205,13 +205,14 @@ test("a restored lock with a forged polka is rejected before the validator signs
 
 test("a file-fsync failure never publishes a vote intent and restart remains safe", async () => {
   await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     const io = {
       openSync, writeSync, closeSync, renameSync,
       fsyncSync() { throw new Error("simulated file fsync failure"); },
     };
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
-    first.beginHeight(1);
     assert.throws(() => first.recordVote(1, 0, "prevote", "a".repeat(64)), /simulated file fsync failure/);
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
@@ -222,6 +223,8 @@ test("a file-fsync failure never publishes a vote intent and restart remains saf
 
 test("a directory-fsync failure after rename leaves a replayable vote intent", async () => {
   await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     let syncCount = 0;
     const io = {
       openSync, writeSync, closeSync, renameSync,
@@ -233,7 +236,6 @@ test("a directory-fsync failure after rename leaves a replayable vote intent", a
     };
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
-    first.beginHeight(1);
     assert.throws(() => first.recordVote(1, 0, "prevote", "b".repeat(64)), /simulated directory fsync failure/);
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });

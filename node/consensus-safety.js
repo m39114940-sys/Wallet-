@@ -131,8 +131,10 @@ export class ConsensusSafetyStore {
   }
 
   markCommitted(height, hash) {
-    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string") {
-      const error = new Error("علامة الكتلة النهائية أقدم من سجل أمان الإجماع أو غير صالحة.");
+    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" ||
+        height < this.state.committedHeight ||
+        (height === this.state.committedHeight && this.state.committedHash !== null && hash !== this.state.committedHash)) {
+      const error = new Error("علامة الكتلة النهائية أقدم من سجل أمان الإجماع أو تتعارض مع بصمة نهائية سابقة.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
     }

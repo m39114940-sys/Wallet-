@@ -166,7 +166,7 @@ export class RecordLog {
     let fd;
     try {
       fd = openSegmentForAppend(path);
-      const data = Buffer.from(JSON.stringify(entry) + "\\n", "utf8");
+      const data = Buffer.from(JSON.stringify(entry) + "\n", "utf8");
       let offset = 0;
       while (offset < data.length) {
         const written = writeSync(fd, data, offset, data.length - offset);

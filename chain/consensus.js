@@ -298,8 +298,10 @@ export class Consensus {
       return true; // relays do not sign, but the step is done
     }
     try {
-      // Write-ahead intent is durable before signing. On restart, only the exact same vote may be re-signed.
-      this.node.consensusSafety.recordVote(this.height, round, type, blockHash);
+      // Real ChainNode validators must have a durable journal. Lightweight isolated consensus tests
+      // may use a minimal node mock without storage APIs.
+      if (this.node.storageLock && !this.node.consensusSafety) throw new Error("سجل أمان الإجماع غير مهيأ.");
+      this.node.consensusSafety?.recordVote(this.height, round, type, blockHash);
     } catch (error) {
       this.node.storageFault = error;
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");

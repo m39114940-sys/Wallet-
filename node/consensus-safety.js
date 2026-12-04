@@ -1,4 +1,4 @@
-import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -161,19 +161,25 @@ export class ConsensusSafetyStore {
   persist() {
     const dir = dirname(this.path);
     const tmp = join(dir, `consensus-safety.${randomUUID()}.tmp`);
-    const fd = this.io.openSync(tmp, "wx", 0o600);
     try {
-      const bytes = Buffer.from(JSON.stringify(this.state), "utf8");
-      let offset = 0;
-      while (offset < bytes.length) {
-        const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);
-        if (count <= 0) throw new Error("تعذرت كتابة سجل أمان الإجماع كاملاً.");
-        offset += count;
-      }
-      this.io.fsyncSync(fd);
-    } finally { this.io.closeSync(fd); }
-    this.io.renameSync(tmp, this.path);
-    syncDirectory(dir, this.io);
+      const fd = this.io.openSync(tmp, "wx", 0o600);
+      try {
+        const bytes = Buffer.from(JSON.stringify(this.state), "utf8");
+        let offset = 0;
+        while (offset < bytes.length) {
+          const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);
+          if (count <= 0) throw new Error("تعذرت كتابة سجل أمان الإجماع كاملاً.");
+          offset += count;
+        }
+        this.io.fsyncSync(fd);
+      } finally { this.io.closeSync(fd); }
+      this.io.renameSync(tmp, this.path);
+      syncDirectory(dir, this.io);
+    } finally {
+      // A failed write or rename must not leave abandoned temporary journals behind.
+      // Cleanup is best-effort; the canonical journal is never removed here.
+      try { unlinkSync(tmp); } catch { /* already renamed or unavailable for cleanup */ }
+    }
   }
 }
 

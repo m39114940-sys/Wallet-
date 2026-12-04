@@ -86,3 +86,18 @@ test("restart resumes at the highest persisted round and restores the lock", asy
     polka: [{ validator: "validator", signature: "polka-signature" }],
   });
 });
+
+
+test("a restarted validator re-signs only its durable prior vote target", async () => {
+  const { consensus, sent } = await fixture();
+  const priorHash = "cd".repeat(32);
+  let wroteNewIntent = false;
+  consensus.node.consensusSafety = {
+    getVote: () => priorHash,
+    recordVote: () => { wroteNewIntent = true; },
+  };
+  await consensus.vote("prevote", 0, HASH);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.blockHash, priorHash);
+  assert.equal(wroteNewIntent, false);
+});

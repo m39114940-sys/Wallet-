@@ -211,7 +211,7 @@ export class ChainNode {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
-        await this.initializeConsensusSafety();
+        await this.initializeConsensusSafety({ allowInitialize: true });
         return;
       }
       const stored = JSON.parse(readRegularFile(chainPath));
@@ -227,14 +227,14 @@ export class ChainNode {
     }
   }
 
-  async initializeConsensusSafety() {
+  async initializeConsensusSafety({ allowInitialize = false } = {}) {
     if (!this.validator) return;
     this.consensusSafety = new ConsensusSafetyStore({
       dataDir: this.dataDir,
       chainId: this.genesis.chainId,
       validator: this.validator.publicKey,
     });
-    this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks });
+    this.consensusSafety.load({ chainHeight: this.tip.height, blocks: this.blocks, allowInitialize });
   }
 
   persistConsensusTip(blocks) {

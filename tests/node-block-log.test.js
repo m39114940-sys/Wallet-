@@ -429,3 +429,65 @@ test("a failed block persistence leaves the published chain unchanged and fail-s
     });
   }
 });
+
+
+for (const crashPoint of ["after-old-rename", "after-new-rename"]) {
+  test(`a SIGKILL during block-log rewrite recovers safely (${crashPoint})`, async () => {
+    await withDir(async (dir, g) => {
+      const { writeFileSync, rmSync: removeSync } = await import("node:fs");
+      const { spawnSync } = await import("node:child_process");
+      const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+      await node.init();
+      const expectedTip = node.tip.hash;
+      await node.close();
+
+      const genesisPath = join(dir, "test-genesis.json");
+      writeFileSync(genesisPath, JSON.stringify(g));
+      const nodeModuleUrl = new URL("../node/node.js", import.meta.url).href;
+      const childScript = `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        import { join } from "node:path";
+        const dataDir = process.argv[1];
+        const genesisPath = process.argv[2];
+        const crashPoint = process.argv[3];
+        const originalRename = fs.renameSync;
+        fs.renameSync = (from, to, ...args) => {
+          const result = originalRename(from, to, ...args);
+          const oldMoved = from === join(dataDir, "blocks-log") && to === join(dataDir, "blocks-log.old");
+          const newInstalled = from === join(dataDir, "blocks-log.tmp") && to === join(dataDir, "blocks-log");
+          if ((crashPoint === "after-old-rename" && oldMoved) ||
+              (crashPoint === "after-new-rename" && newInstalled)) {
+            process.kill(process.pid, "SIGKILL");
+          }
+          return result;
+        };
+        syncBuiltinESMExports();
+        const { ChainNode } = await import(${JSON.stringify(nodeModuleUrl)});
+        const genesis = JSON.parse(fs.readFileSync(genesisPath, "utf8"));
+        const node = new ChainNode({ dataDir, genesis, storage: "log" });
+        await node.init();
+        node.loggedHash = "force-rewrite-for-crash-test";
+        node.persistLog(node.blocks);
+        process.exit(23);
+      `;
+      const child = spawnSync(process.execPath, ["--input-type=module", "-e", childScript, dir, genesisPath, crashPoint], {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        stdio: "ignore",
+      });
+      assert.equal(child.signal, "SIGKILL", `child did not stop at the requested crash point (status=${child.status})`);
+
+      // The child is confirmed dead. Remove only this test's orphaned lock so recovery can run.
+      removeSync(join(dir, ".snn-node-lock"), { recursive: true, force: true });
+      const recovered = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+      await recovered.init();
+      assert.equal(recovered.tip.hash, expectedTip);
+      assert.equal(recovered.blocks.length, 1);
+      assert.equal(existsSync(join(dir, "blocks-log.old")), false);
+      assert.equal(existsSync(join(dir, "blocks-log.tmp")), false);
+      assert.equal(existsSync(join(dir, "blocks-log.corrupt")), false);
+      await recovered.close();
+    });
+  });
+}

@@ -179,6 +179,44 @@ export class RecordLog {
     return seq;
   }
 
+  // Read all records in one pass; calling get() in a loop rereads the entire segment each time.
+  readAll() {
+    const records = [];
+    let expectedSeq = 1;
+    let previousHash = GENESIS_PREV;
+    const names = this.#segments();
+    for (let segmentIndex = 0; segmentIndex < names.length; segmentIndex++) {
+      const path = join(this.#dir, names[segmentIndex]);
+      const fd = openRegularFile(path, constants.O_RDONLY);
+      let content;
+      try { content = readFileSync(fd, "utf8"); } finally { closeSync(fd); }
+      if (content.length > 0 && !content.endsWith("\n")) {
+        throw new RecordLogError("LOG_CORRUPT", "مقطع السجل تغير وأصبح ينتهي بسطر غير مكتمل.");
+      }
+      const lines = content.split("\n");
+      if (lines[lines.length - 1] === "") lines.pop();
+      if (lines.some((line) => line.length === 0)) {
+        throw new RecordLogError("LOG_CORRUPT", "يحتوي السجل على سطر فارغ غير صالح.");
+      }
+      if (lines.length > this.#segmentRecords || (segmentIndex < names.length - 1 && lines.length !== this.#segmentRecords)) {
+        throw new RecordLogError("LOG_CORRUPT", "حجم مقاطع السجل لا يطابق حدود التقسيم.");
+      }
+      for (const line of lines) {
+        const entry = parseLine(line);
+        if (entry.seq !== expectedSeq || entry.prev !== previousHash || entry.hash !== hashOf(entry.seq, entry.prev, entry.record)) {
+          throw new RecordLogError("LOG_CORRUPT", `سلسلة السجل غير صالحة عند ${expectedSeq}.`);
+        }
+        records.push(entry.record);
+        previousHash = entry.hash;
+        expectedSeq++;
+      }
+    }
+    if (records.length !== this.#count) {
+      throw new RecordLogError("LOG_CORRUPT", "تغير عدد سجلات الملف بعد فتحه.");
+    }
+    return records;
+  }
+
   // Reads one record by sequence number, after re-checking its entry hash.
   get(seq) {
     if (!Number.isSafeInteger(seq) || seq < 1 || seq > this.#count) {

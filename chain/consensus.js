@@ -399,12 +399,6 @@ export class Consensus {
         ...block,
         certificate: { round: Number(round), signatures: winner.signatures },
       };
-      try {
-        this.node.consensusSafety?.markCommitted(this.height, certified.hash);
-      } catch (error) {
-        this.node.storageFault = error;
-        throw new ChainError("STORAGE_FAULT", "تعذر حفظ علامة نهائية الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
-      }
       await this.node.commitBlock(certified, state);
       this.node.gossip("/block", certified);
       return true;

@@ -58,3 +58,18 @@ test("messages from rounds far behind the current round are dropped from the out
   assert.equal(sent.length, before, "old-round messages are not re-sent");
   assert.equal(consensus.outbox.size, 0, "and they are removed");
 });
+
+
+test("restart resumes at the highest persisted round and restores the lock", async () => {
+  const { consensus } = await fixture();
+  consensus.node.consensusSafety = {
+    beginHeight: () => ({
+      votes: { "4|prevote": HASH },
+      lock: { round: 3, hash: HASH },
+    }),
+  };
+  consensus.height = null;
+  consensus.ensureHeight();
+  assert.equal(consensus.round, 4);
+  assert.deepEqual(consensus.lock, { round: 3, block: { hash: HASH } });
+});

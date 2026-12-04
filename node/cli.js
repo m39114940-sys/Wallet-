@@ -113,8 +113,12 @@ const node = new ChainNode({
 });
 const server = createHttpServer(node, { key: validator.tls.key, cert: validator.tls.cert });
 let shuttingDown = false;
+let serverStartPromise = null;
 
 async function closeServer() {
+  if (serverStartPromise) {
+    try { await serverStartPromise; } catch { return; }
+  }
   if (!server.listening) return;
   await new Promise((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
@@ -141,7 +145,7 @@ try {
   process.on("SIGINT", shutdown);
   for (const peer of args.peers) node.addPeer(peer);
 
-  await new Promise((resolve, reject) => {
+  serverStartPromise = new Promise((resolve, reject) => {
     const onError = (error) => {
       server.off("listening", onListening);
       reject(error);
@@ -154,6 +158,7 @@ try {
     server.once("listening", onListening);
     server.listen(port, host);
   });
+  await serverStartPromise;
 
   if (shuttingDown) {
     await closeServer();

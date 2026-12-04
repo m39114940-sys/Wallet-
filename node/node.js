@@ -9,7 +9,7 @@ import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, e
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 const BLOCK_LOG_DIR = "blocks-log";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
@@ -106,8 +106,8 @@ export class ChainNode {
     this.authenticatedPeers = new Map(); // nodeId -> { publicKey, at }: peers that proved their key
     this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
-    this.dataDir = dataDir;
-    this.storageLock = new StorageLock(dataDir);
+    this.dataDir = resolve(dataDir);
+    this.storageLock = new StorageLock(this.dataDir);
     this.closed = false;
     this.genesis = genesis;
     this.validator = validator;

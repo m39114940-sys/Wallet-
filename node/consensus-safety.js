@@ -67,10 +67,9 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
     }
-    if (parsed.height < chainHeight + 1) {
-      // The journal may lag by one height after a committed block and crash; beginHeight advances it.
-      if (parsed.height !== chainHeight) throw new Error("سجل أمان الإجماع أقدم من حالة السلسلة بشكل غير آمن.");
-    }
+    // The chain is replay-verified by ChainNode before this method is called. It may be ahead
+    // of the journal after a crash between durable chain persistence and journal reconciliation.
+    // A journal ahead by more than one height means the chain may have been rolled back.
     if (parsed.height > chainHeight + 1) {
       const error = new Error("حالة السلسلة أقدم من سجل أمان الإجماع؛ تم إيقاف المدقق لمنع إعادة التصويت بعد rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";

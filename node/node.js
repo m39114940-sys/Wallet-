@@ -769,6 +769,7 @@ export class ChainNode {
     }
     // Manual and automatic triggers can overlap. Share the same in-flight operation per peer
     // so duplicate requests cannot each download and replay a full candidate chain.
+    this.syncTasks ??= new Map(); // tolerate lightweight test/embedding instances without constructor state
     const existing = this.syncTasks.get(url);
     if (existing) return existing;
     let tracked;

@@ -184,6 +184,7 @@ export class ChainNode {
   async init() {
     if (this.storageLock.token !== null) throw new Error("تم تهيئة العقدة وقفل التخزين مملوك بالفعل.");
     this.storageLock.acquire();
+    this.dataDir = this.storageLock.dataDirectory;
     try {
       const chainPath = join(this.dataDir, "chain.json");
       if (this.storage === "log") await this.recoverBlockLog();

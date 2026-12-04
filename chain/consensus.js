@@ -61,7 +61,8 @@ export class Consensus {
     const safety = this.node.consensusSafety?.beginHeight(height) ?? null;
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
-    this.round = 0;
+    const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];
+    this.round = safety ? Math.max(0, safety.lock?.round ?? 0, ...persistedRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
     this.lock = safety?.lock ? { round: safety.lock.round, block: { hash: safety.lock.hash } } : null; // { round, block }

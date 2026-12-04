@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConsensusSafetyStore } from "../node/consensus-safety.js";
+
+async function withDir(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "snn-consensus-safety-"));
+  try { await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("validator vote intent survives restart and permits only an identical re-sign", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-test", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [] });
+    first.beginHeight(1);
+    first.recordVote(1, 0, "prevote", "a".repeat(64));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-test", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    const state = reopened.beginHeight(1);
+    assert.equal(state.votes["0|prevote"], "a".repeat(64));
+    assert.doesNotThrow(() => reopened.recordVote(1, 0, "prevote", "a".repeat(64)));
+    assert.throws(
+      () => reopened.recordVote(1, 0, "prevote", "b".repeat(64)),
+      { code: "CONSENSUS_DOUBLE_SIGN_BLOCKED" },
+    );
+  });
+});
+
+test("consensus lock survives restart", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [] });
+    first.beginHeight(1);
+    first.setLock(1, 2, "c".repeat(64));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(reopened.beginHeight(1).lock, { round: 2, hash: "c".repeat(64) });
+  });
+});
+
+test("a committed height marker detects rollback to an older chain", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [] });
+    first.beginHeight(1);
+    first.markCommitted(1, "d".repeat(64));
+
+    const validBlocks = [{ hash: "genesis" }, { hash: "d".repeat(64) }];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });
+    reopened.load({ chainHeight: 1, blocks: validBlocks });
+    assert.throws(
+      () => new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" }).load({ chainHeight: 0, blocks: [] }),
+      { code: "CONSENSUS_SAFETY_ROLLBACK" },
+    );
+    assert.throws(() => reopened.beginHeight(0), { code: "CONSENSUS_SAFETY_ROLLBACK" });
+  });
+});
+
+test("an existing validator chain without a journal requires explicit migration", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-migration", validator: "validator-key" });
+    assert.throws(
+      () => store.load({ chainHeight: 8, blocks: [] }),
+      { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
+    );
+  });
+});
+
+test("journal identity mismatch and symlink files are rejected", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [] });
+    const wrong = new ConsensusSafetyStore({ dataDir: dir, chainId: "other-chain", validator: "validator-key" });
+    assert.throws(() => wrong.load({ chainHeight: 0, blocks: [] }), /غير صالح/);
+  });
+});

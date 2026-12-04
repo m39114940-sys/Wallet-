@@ -306,13 +306,13 @@ export class Consensus {
       this.node.storageFault = error;
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
     }
-    this.sent.add(key);
     const signature = await signText(
       this.keys.privateKeyDer,
       voteMessage(this.chainId, type, this.height, round, blockHash),
     );
     const vote = { type, height: this.height, round, blockHash, validator: this.keys.publicKey, signature };
     await this.record(vote);
+    this.sent.add(key);
     const message = { kind: "vote", payload: vote };
     this.outbox.set(`vote|${round}|${type}`, { round, message });
     this.node.gossip("/consensus", message);

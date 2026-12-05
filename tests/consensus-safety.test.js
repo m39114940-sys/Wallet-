@@ -283,3 +283,26 @@ test("a failed journal rename preserves the prior journal and cleans the tempora
     assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
   });
 });
+
+
+test("safety journal rejects malformed vote and committed hashes before persistence", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-hash-format", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+
+    assert.throws(() => store.recordVote(1, 0, "prevote", "not-a-hash"), /نية التصويت غير صالحة/);
+    assert.throws(() => store.markCommitted(1, "not-a-hash"), { code: "CONSENSUS_SAFETY_ROLLBACK" });
+    assert.equal(store.getVote(1, 0, "prevote"), undefined);
+    assert.equal(store.state.committedHeight, 0);
+
+    store.recordVote(1, 0, "prevote", "nil");
+    store.recordVote(1, 0, "precommit", "a".repeat(64));
+    store.markCommitted(1, "b".repeat(64));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-hash-format", validator: "validator-key" });
+    reopened.load({ chainHeight: 1, blocks: [{ hash: "genesis" }, { hash: "b".repeat(64) }] });
+    assert.equal(reopened.getVote(1, 0, "prevote"), "nil");
+    assert.equal(reopened.getVote(1, 0, "precommit"), "a".repeat(64));
+  });
+});

@@ -11,6 +11,7 @@ import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
+import { normalizeUrl } from "./peerbook.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
@@ -37,12 +38,22 @@ function readStartupFile(path, maxBytes, label) {
 
 function parseArgs(argv) {
   const args = { peers: [] };
-  for (let i = 0; i < argv.length; i += 2) {
+  const valueOptions = new Set([
+    "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
+    "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self",
+  ]);
+  for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
-    const value = argv[i + 1];
-    if (value === undefined) throw new Error(`missing value for ${key}`);
-    if (key === "--peer") args.peers.push(value);
-    else args[key.replace(/^--/, "")] = value;
+    if (!valueOptions.has(key)) throw new Error(`unknown option: ${key}`);
+    const value = argv[++i];
+    if (value === undefined || value.startsWith("--")) throw new Error(`missing value for ${key}`);
+    if (key === "--peer") {
+      args.peers.push(value);
+      continue;
+    }
+    const name = key.slice(2);
+    if (Object.hasOwn(args, name)) throw new Error(`duplicate option: ${key}`);
+    args[name] = value;
   }
   return args;
 }
@@ -57,8 +68,8 @@ const mode = args.mode ?? "validator";
 if (mode !== "validator" && mode !== "relay") fail("--mode must be validator or relay");
 const host = args.host ?? "127.0.0.1";
 const port = Number(args.port);
-if (!Number.isInteger(port) || port < 0 || port > 65535 || !args.data || !args.genesis) {
-  fail("required: --port <n> --data <dir> --genesis <file> [--mode validator|relay]");
+if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
+  fail("required: --port <n> (1-65535) --data <dir> --genesis <file> [--mode validator|relay]");
 }
 
 let genesis;
@@ -115,8 +126,11 @@ if (args.identity && !nodeIdentity) {
     fail(`cannot open node identity: ${err.message}`);
   }
 }
-for (const peer of args.peers) {
-  if (!peer.startsWith("https://")) fail(`peer must use https: ${peer}`);
+try {
+  args.peers = args.peers.map(normalizeUrl);
+  if (args.self) args.self = normalizeUrl(args.self);
+} catch {
+  fail("peer and self URLs must be valid HTTPS URLs without credentials, query strings, or fragments");
 }
 // --store json (default, chain.json) or log (append-only blocks-log/). Existing nodes keep json unless started with --store log.
 const storage = args.store ?? "json";
@@ -139,7 +153,7 @@ const node = new ChainNode({
   nodeIdentity,
   lossRate,
   trustedNodes,
-  selfUrl: args.self ?? `https://${host}:${port}`,
+  selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,

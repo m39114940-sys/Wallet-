@@ -137,3 +137,24 @@ test("gossip adds learned candidates, and candidates are admitted only if truste
     stranger.server.close();
   }
 });
+
+
+test("a trusted TLS certificate cannot be paired with another trusted node identity", async () => {
+  const { server, identity: serverId, tls, url, client } = await startServer();
+  try {
+    const me = await createNodeIdentity();
+    const other = await createNodeIdentity();
+    const otherTls = createTlsIdentity("snn-connect-other");
+    // Both fingerprints are pinned, but each node ID is deliberately paired with the other certificate.
+    const trusted = new Map([
+      [serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: otherTls.fingerprint }],
+      [other.nodeId, { publicKey: other.publicKey, tlsFingerprint: tls.fingerprint }],
+    ]);
+    const d = dialer(me, client, trusted);
+    await assert.rejects(ChainNode.prototype.connectPeer.call(d, url), /do not match the operator trust entry/);
+    assert.equal(d.peerBook.isActive(url), false);
+    assert.equal(d.peers.size, 0);
+  } finally {
+    server.close();
+  }
+});

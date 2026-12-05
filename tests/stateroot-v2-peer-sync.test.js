@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { ChainNode, createHttpServer } from "../node/node.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
 import { createTlsIdentity } from "../node/tls.js";
-import { applyCommitted, createGenesisConfig, voteMessage } from "../chain/core.js";
+import { applyCommitted, attachStateRoot, buildBlock, createGenesisConfig, voteMessage, withWork } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 
@@ -47,6 +47,21 @@ async function certify(block, keys, chainId) {
     });
   }
   return { ...block, certificate: { round: 0, signatures } };
+}
+
+
+async function commitEmptyAt(node, keys, genesis, timestamp) {
+  const proposed = buildBlock({
+    height: node.tip.height + 1,
+    timestamp,
+    prevHash: node.tip.hash,
+    txs: [],
+  });
+  const sealed = await attachStateRoot(node.state, proposed, node.tip, genesis, node.blocks);
+  const mined = withWork(sealed, genesis, node.tip);
+  const block = await certify(mined, keys, genesis.chainId);
+  const next = await applyCommitted(node.state, block, node.tip, genesis, node.blocks);
+  await node.commitBlock(block, next);
 }
 
 async function appendEmptyBlocks(node, keys, genesis, count) {
@@ -223,5 +238,51 @@ test("three V2 nodes converge after syncing from different starting heights", as
     if (server) await new Promise((resolve) => server.close(resolve));
     await Promise.all(nodes.map((node) => node.close()));
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("V2 peer sync refuses a longer fork that rewrites a locally committed block", async () => {
+  const dirA = mkdtempSync(join(tmpdir(), "snn-v2-fork-peer-"));
+  const dirB = mkdtempSync(join(tmpdir(), "snn-v2-fork-local-"));
+  let nodeA;
+  let nodeB;
+  let server;
+  try {
+    const { genesis, keys, tls } = await setup();
+    nodeA = new ChainNode({ dataDir: dirA, genesis });
+    nodeB = new ChainNode({
+      dataDir: dirB,
+      genesis,
+      tlsIdentity: { key: tls.key, cert: tls.cert },
+    });
+    await nodeA.init();
+    await nodeB.init();
+
+    // Both histories share Genesis but deliberately commit different valid height-1 blocks.
+    await commitEmptyAt(nodeB, keys, genesis, T0 + 1);
+    await commitEmptyAt(nodeA, keys, genesis, T0 + 2);
+    await commitEmptyAt(nodeA, keys, genesis, T0 + 3);
+
+    server = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const peerUrl = `https://127.0.0.1:${server.address().port}`;
+    nodeB.allowed.add(peerUrl);
+    nodeB.pins = new Set([tls.fingerprint]);
+
+    const localBlocks = nodeB.blocks;
+    const localState = nodeB.state;
+    const localHash = nodeB.tip.hash;
+    await assert.rejects(nodeB.sync(peerUrl), { code: "REORG_BELOW_COMMITTED" });
+    assert.equal(nodeB.blocks, localBlocks, "a conflicting peer cannot replace the committed local history");
+    assert.equal(nodeB.state, localState, "a conflicting peer cannot replace the local state");
+    assert.equal(nodeB.tip.height, 1);
+    assert.equal(nodeB.tip.hash, localHash);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (nodeA) await nodeA.close();
+    if (nodeB) await nodeB.close();
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
   }
 });

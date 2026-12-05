@@ -105,7 +105,8 @@ export class ConsensusSafetyStore {
 
   recordVote(height, round, type, hash) {
     if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
-        !["prevote", "precommit"].includes(type) || typeof hash !== "string") {
+        !["prevote", "precommit"].includes(type) ||
+        !(hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)))) {
       throw new Error("نية التصويت غير صالحة أو لا تطابق الارتفاع الحالي.");
     }
     const key = `${round}|${type}`;
@@ -143,7 +144,7 @@ export class ConsensusSafetyStore {
   }
 
   markCommitted(height, hash) {
-    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" ||
+    if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
         height < this.state.committedHeight ||
         (height === this.state.committedHeight && this.state.committedHash !== null && hash !== this.state.committedHash)) {
       const error = new Error("علامة الكتلة النهائية أقدم من سجل أمان الإجماع أو تتعارض مع بصمة نهائية سابقة.");

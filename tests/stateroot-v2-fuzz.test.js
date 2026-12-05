@@ -64,7 +64,7 @@ test("V2 composite root changes for independently mutated faucet, stake, jail, a
   const noFaucetMarker = new Ledger("snn-v2-fuzz");
   noFaucetMarker.genesisMint(ADDRESS(1), TESTNET_FAUCET_UNITS);
   assert.equal(baseLedger.balanceOf(ADDRESS(1)), noFaucetMarker.balanceOf(ADDRESS(1)));
-  assert.equal(baseLedger.nonceOf(ADDRESS(1)), noFaucetMarker.nonceOf(ADDRESS(1)));
+  assert.deepEqual(baseLedger.toJSON().nonces, noFaucetMarker.toJSON().nonces);
   const stakes = new Map([[KEY(1), 100n], [KEY(2), 200n]]);
   const base = compositeStateRootV2(baseLedger, stakes, new Set(), EVM);
 

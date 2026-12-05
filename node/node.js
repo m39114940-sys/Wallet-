@@ -242,7 +242,18 @@ export class ChainNode {
     // journal up to the already-verified local tip before the validator starts signing again.
     const committedHeight = this.consensusSafety.state.committedHeight;
     if (this.tip.height > committedHeight) {
-      this.consensusSafety.markCommitted(this.tip.height, this.tip.hash);
+      this.consensusSafety.markCommitted(this.tip.height, this.tip.hash, this.blocks);
+    }
+  }
+
+  assertConsensusChainCompatible(blocks) {
+    if (!this.consensusSafety) return;
+    try {
+      this.consensusSafety.assertCanCommitChain(blocks);
+    } catch (error) {
+      this.storageFault = error;
+      this.stop();
+      throw new ChainError("CONSENSUS_LOCK_CONFLICT", "تعارضت السلسلة المستلمة مع قفل إجماع دائم؛ أوقفت العقدة نفسها.");
     }
   }
 
@@ -250,7 +261,7 @@ export class ChainNode {
     if (!this.consensusSafety || blocks.length < 1) return;
     try {
       const tip = blocks[blocks.length - 1];
-      this.consensusSafety.markCommitted(tip.height, tip.hash);
+      this.consensusSafety.markCommitted(tip.height, tip.hash, blocks);
     } catch (error) {
       this.storageFault = error;
       this.stop();
@@ -675,6 +686,7 @@ export class ChainNode {
     this.assertStorageHealthy();
     // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
     const candidateBlocks = [...this.blocks, block];
+    this.assertConsensusChainCompatible(candidateBlocks);
     try {
       this.persist(candidateBlocks);
       this.persistConsensusTip(candidateBlocks);
@@ -823,6 +835,7 @@ export class ChainNode {
     const state = await replayChain(blocks, this.genesis);
     // Preference is decided only after the whole candidate has been validated.
     if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
+    this.assertConsensusChainCompatible(blocks);
     try {
       this.persist(blocks);
       this.persistConsensusTip(blocks);

@@ -1,8 +1,15 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
 import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
+import {
+  deriveLedgerKey,
+  sealLedgerSnapshot,
+  openLedgerEnvelope,
+  SEALED_LEDGER_FORMAT,
+} from "./ledger-seal.js";
 
 const LEDGER_KEY = "snn.demo.ledger.v2";
+const LEDGER_SEALED_FLAG = "snn.demo.ledger.sealed.v1"; // once set, a plaintext ledger is never accepted again
 const KEYSTORE_KEY = "snn.demo.keystore.v2";
 const MIN_PASSPHRASE_LENGTH = 10;
 const TESTNET_CHAIN_ID = "snn-testnet";
@@ -48,20 +55,38 @@ function removeStorage(key) {
 }
 
 // Loads and fully verifies the stored ledger. A tampered ledger throws and is never silently replaced.
-async function loadLedger() {
+// The stored ledger is sealed with the session's ledger key. A plaintext ledger is accepted only before
+// the first seal (legacy data), and never after the sealed flag is set.
+async function loadLedger(ledgerKey, address) {
   const raw = readStorage(LEDGER_KEY);
   if (!raw) return new Ledger(TESTNET_CHAIN_ID);
-  let snapshot;
+  let stored;
   try {
-    snapshot = JSON.parse(raw);
+    stored = JSON.parse(raw);
   } catch {
     throw new LedgerError("LEDGER_CORRUPT", "سجل المحفظة تالف.");
   }
-  return Ledger.fromSnapshot(snapshot, TESTNET_CHAIN_ID);
+  if (stored?.format === SEALED_LEDGER_FORMAT) {
+    let json;
+    try {
+      json = await openLedgerEnvelope(ledgerKey, stored, { chainId: TESTNET_CHAIN_ID, address });
+    } catch {
+      throw new LedgerError("LEDGER_CORRUPT", "سجل المحفظة تالف أو تم تعديله، أو كلمة المرور غير صحيحة.");
+    }
+    return Ledger.fromSnapshot(JSON.parse(json), TESTNET_CHAIN_ID);
+  }
+  if (readStorage(LEDGER_SEALED_FLAG)) {
+    throw new LedgerError("LEDGER_CORRUPT", "سجل المحفظة تالف أو تم تعديله.");
+  }
+  return Ledger.fromSnapshot(stored, TESTNET_CHAIN_ID);
 }
 
-function saveLedger() {
-  return writeStorage(LEDGER_KEY, JSON.stringify(ledger));
+// Seals the ledger with a fresh IV and stores it. Returns false if the browser refuses storage.
+async function saveLedger(ledgerKey, address) {
+  const envelope = await sealLedgerSnapshot(ledgerKey, JSON.stringify(ledger), { chainId: TESTNET_CHAIN_ID, address });
+  if (!writeStorage(LEDGER_KEY, JSON.stringify(envelope))) return false;
+  writeStorage(LEDGER_SEALED_FLAG, "1");
+  return true;
 }
 
 // ---------- UI helpers ----------
@@ -168,6 +193,7 @@ function resetWallet() {
   if (!window.confirm("سيتم حذف المحفظة وكل سجلها من هذا المتصفح. هل أنت متأكد؟")) return;
   removeStorage(KEYSTORE_KEY);
   removeStorage(LEDGER_KEY);
+  removeStorage(LEDGER_SEALED_FLAG);
   ledger = new Ledger(TESTNET_CHAIN_ID);
   start();
   toast("تم حذف المحفظة من هذا المتصفح", "ok");
@@ -197,7 +223,7 @@ async function reviewSend(form) {
   }
 
   try {
-    ledger = await loadLedger();
+    ledger = await loadLedger(session.ledgerKey, session.address);
   } catch (err) {
     return setMessage(form, err.message);
   }
@@ -220,7 +246,7 @@ async function executeSend(form) {
   confirmButton.disabled = true;
 
   try {
-    ledger = await loadLedger();
+    ledger = await loadLedger(session.ledgerKey, session.address);
     const units = parseAmount(amount);
     const nonce = ledger.nextNonce(session.address);
     const signature = await signTransfer(session.signingKey, {
@@ -239,7 +265,7 @@ async function executeSend(form) {
       publicKey: session.publicKey,
       signature,
     });
-    const saved = saveLedger();
+    const saved = await saveLedger(session.ledgerKey, session.address);
     cancelPendingSend();
     form.reset();
     setMessage(form);
@@ -290,15 +316,17 @@ $("#create-form").addEventListener("submit", async (event) => {
     const { keystore, privateKeyDer } = await createKeystore(passphrase);
     const signingKey = await importSigningKey(privateKeyDer);
     privateKeyDer.fill(0);
+    const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
-    ledger = await loadLedger().catch(() => new Ledger());
+    // An existing ledger that cannot be opened is reported, never overwritten.
+    ledger = await loadLedger(ledgerKey, keystore.address);
     ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
-    saveLedger();
+    await saveLedger(ledgerKey, keystore.address);
 
-    session = { address: keystore.address, signingKey, publicKey: keystore.publicKey };
+    session = { address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey };
     form.reset();
     setMessage(form);
     showDashboard();
@@ -331,11 +359,17 @@ $("#restore-form").addEventListener("submit", async (event) => {
     await assertEd25519Support();
     const keystore = parseKeystoreFile(await file.text());
     const unlocked = await unlockKeystore(keystore, passphrase);
-    ledger = await loadLedger();
+    const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
+    ledger = await loadLedger(ledgerKey, unlocked.address);
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
-    session = { address: unlocked.address, signingKey: unlocked.signingKey, publicKey: toHex(unlocked.publicKey) };
+    session = {
+      address: unlocked.address,
+      signingKey: unlocked.signingKey,
+      publicKey: toHex(unlocked.publicKey),
+      ledgerKey,
+    };
     form.reset();
     setMessage(form);
     showDashboard();
@@ -358,8 +392,14 @@ $("#unlock-form").addEventListener("submit", async (event) => {
     await assertEd25519Support();
     const keystore = parseKeystoreFile(readStorage(KEYSTORE_KEY) ?? "");
     const unlocked = await unlockKeystore(keystore, passphrase);
-    ledger = await loadLedger();
-    session = { address: unlocked.address, signingKey: unlocked.signingKey, publicKey: toHex(unlocked.publicKey) };
+    const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
+    ledger = await loadLedger(ledgerKey, unlocked.address);
+    session = {
+      address: unlocked.address,
+      signingKey: unlocked.signingKey,
+      publicKey: toHex(unlocked.publicKey),
+      ledgerKey,
+    };
     form.reset();
     setMessage(form);
     showDashboard();
@@ -449,7 +489,7 @@ $("#reset-locked").addEventListener("click", resetWallet);
 window.addEventListener("storage", async (event) => {
   if (event.key === LEDGER_KEY && session) {
     try {
-      ledger = await loadLedger();
+      ledger = await loadLedger(session.ledgerKey, session.address);
       renderDashboard();
     } catch (err) {
       toast(err.message, "error");

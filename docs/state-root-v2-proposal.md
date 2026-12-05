@@ -96,3 +96,14 @@ Implementation and activation are separate. The isolated implementation branch n
 - independent security review.
 
 Until those gates pass, V1 remains unchanged and Mainnet remains disabled.
+
+## 8. Durable validator-lock handling during sync and recovery
+
+A replay-verified peer chain is not sufficient by itself to demonstrate that a validator may discard a conflicting local consensus lock. The block commit certificate contains precommit signatures, but this protocol's block format does not carry the higher-round prevote polka needed to prove the unlock transition.
+
+Accordingly, before persisting a locally committed or peer-synchronized candidate chain, a validator compares the candidate block at its durable lock height with the locked block hash:
+- If the hashes match, normal commit/reconciliation may continue.
+- If the candidate contains a different block at that height, the validator fails closed before writing the candidate chain or advancing the safety journal.
+- The operator must not delete or reset the safety journal to bypass this condition. Recovery requires a separately reviewed procedure that establishes the valid consensus history and preserves anti-equivocation guarantees.
+
+This is a conservative safety/liveness trade-off: a validator may stop when it cannot prove a safe unlock from the available certificate data. It must not silently abandon the lock merely to follow a peer's certified chain.

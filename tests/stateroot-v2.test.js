@@ -14,8 +14,7 @@ const OTHER_EVM = "0x" + "d".repeat(64);
 function ledgerWithWithdrawal(id) {
   const ledger = new Ledger("snn-v2-test");
   ledger.genesisMint(A, 10_000n);
-  if (reverse) ledger.genesisMint(B, 20_000n);
-  else ledger.genesisMint(B, 20_000n);
+  ledger.genesisMint(B, 20_000n);
   ledger.protocolMove({ from: A, to: B, amount: 1n, withdrawalId: id });
   return ledger;
 }
@@ -40,8 +39,8 @@ test("V2 ledger root commits to account nonces even when balances return to thei
   const moved = new Ledger(chainId);
   moved.genesisMint(alice.address, 10_000n);
   moved.genesisMint(bob.address, 20_000n);
-  await moved.transfer(await signedTransfer(alice, bob.address, "1", 0));
-  await moved.transfer(await signedTransfer(bob, alice.address, "1", 0));
+  await moved.transfer(await signedTransfer(alice, bob.address, "0.000001", 0));
+  await moved.transfer(await signedTransfer(bob, alice.address, "0.000001", 0));
   assert.equal(moved.balanceOf(alice.address), baseline.balanceOf(alice.address));
   assert.equal(moved.balanceOf(bob.address), baseline.balanceOf(bob.address));
   assert.notEqual(ledgerRootV2(moved), ledgerRootV2(baseline));

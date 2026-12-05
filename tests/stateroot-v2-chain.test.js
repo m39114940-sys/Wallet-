@@ -225,7 +225,7 @@ test("V2 block commitment tracks real validator slashing and jailed status", asy
   assert.equal(secondState.jailed.has(offender.publicKey), true);
   assert.equal(
     secondState.stakes.get(offender.publicKey),
-    DEFAULT_STAKE - (DEFAULT_STAKE * 5n) / 100n,
+    BigInt(DEFAULT_STAKE) - (BigInt(DEFAULT_STAKE) * 5n) / 100n,
   );
   assert.equal(
     compositeStateRootV2(

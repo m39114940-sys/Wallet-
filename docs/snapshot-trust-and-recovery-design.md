@@ -138,3 +138,43 @@ Treat pruning as a separate owner-approved protocol and operational decision. Pr
 ## 9. Explicit non-goals
 
 This design does not enable snapshot sync, trust-on-first-use checkpoints, state pruning, validator-set changes, a new consensus rule, EVM contract storage, or a new cryptographic primitive. It does not change Testnet or Mainnet configuration. All such changes require separate implementation review and explicit activation approval.
+
+## 4B. Phase A transition-path audit (main at 56f4d1e)
+
+This section records the transition paths inspected in `chain/core.js`, `chain/stateroot.js`, `js/ledger.js`, `evm/state.js`, `econ/rules.js`, and `econ/treasury.js`. It refines the inventory; it does not authorize a protocol change.
+
+### State reads and writes by transition
+
+| Path | State read | State written | Commitment / recovery implication |
+|---|---|---|---|
+| Genesis construction | Exact Genesis config | Initial ledger allocations/mints, validator stakes, empty jailed set, optional EVM allocations | Genesis block hash commits to the canonical full Genesis config through its Merkle-root field. Restore must require the exact configured Genesis, not peer-supplied economics or validator settings. |
+| Evidence in `applyBlockBody` | Active stake and jailed status; evidence signatures and prior validator membership | Stake reduced by `SLASH_PERCENT`; validator added to `jailed` | Evidence bytes are committed by `evidenceRoot`, then by block hash. Resulting stake/jail state is reconstructed by replay, but neither map is included in `stateRootV1`. |
+| SNN user transfer | Chain ID, sender signature, nonce, balance; vesting lock when economics is enabled | Balances, sender nonce, transaction history | Transaction is committed by block `merkleRoot` and block hash. Ledger balances/nonces are in `ledgerRoot`; history is not in that component root. |
+| Treasury withdrawal | Genesis treasury policy, chain ID, timelock, signer approvals, withdrawal ID, spendable treasury balance, prior withdrawal set | Treasury-to-recipient protocol move; withdrawal ID added to replay set | Withdrawal transaction is in block `merkleRoot`; the ledger protocol record carries `withdrawalId` and replay reconstructs it. The withdrawal set itself is not in `stateRootV1`. |
+| Fee and issuance settlement | Parent block fullness, configured fee/issuance parameters, prior certificate signers, active validator weights, vesting schedule, pool and circulating balances | Fee transfers, validator rewards, treasury share, burn, pool drawdown or new issuance | Resulting SNN balances are committed by the ledger root. The economics policy is immutable Genesis-derived configuration; the snapshot must bind the exact Genesis hash. |
+| EVM transfer | EVM chain ID, account nonce/balance and signed transfer fields | EVM sender/recipient balances and sender nonce | EVM account root is included in `stateRootV1`; only the current transfer account model is covered, not contract code/storage or receipts. |
+| Certificate verification | Parent-state validator stakes and jailed set; signatures and quorum | No chain-state write | Certificate is checked against the validator set active before the block. Snapshot verification needs the correct checkpoint validator context, not merely a certificate blob. |
+
+### Exact scope of current commitments
+
+- `ledgerRoot()` hashes only canonical SNN balances and nonces.
+- `compositeStateRoot()` hashes the ledger root and the EVM account root.
+- `blockHashOf()` commits to the SNN transaction Merkle root, evidence root, optional EVM transaction list, optional work proof fields, and optional state root.
+- A block certificate signs the block hash. `applyCommitted()` verifies that certificate against the parent state before applying the block.
+- Therefore, a complete replay from the exact Genesis and authenticated, sequential certified block history reconstructs the stake/jail and withdrawal replay state. The narrower `stateRootV1` is not, by itself, a standalone commitment to all of that state and cannot authenticate a compact snapshot without additional checkpoint/history proofs.
+
+This distinction is important: do not claim that transaction or evidence contents are uncommitted by the chain. They are committed through the block Merkle roots and block hash. The gap is that the current *state root alone* does not commit to all resulting consensus state, and a compact snapshot cannot safely discard the history needed to reconstruct or authenticate omitted components.
+
+### Phase A audit result and remaining work
+
+Inspected transition paths confirm the following mandatory components for any future complete state commitment:
+
+1. SNN balances and nonces.
+2. Validator stake values and jailed status after evidence/slashing.
+3. EVM account nonce/balance state when enabled.
+4. Withdrawal replay-protection IDs, or a separately authenticated canonical representation that proves the same set.
+5. Any additional mutable field later introduced that is read by block validation, certificate validation, fork choice, or transition execution.
+
+Genesis-derived economics, vesting, treasury policy, chain ID, and validator initial configuration should be bound by the exact Genesis hash rather than redundantly accepted from a snapshot peer. Block history and certificates remain the authentication path for checkpoint finality and replay unless a separately specified proof system replaces them.
+
+Phase A is not complete merely because these paths were inspected. Remaining tasks are to enumerate every state read in fork-choice/recovery and local signing safety, build focused regression tests that demonstrate the current V1 scope without changing V1 semantics, and independently review the resulting test coverage before proposing V2.

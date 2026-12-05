@@ -8,9 +8,11 @@ import { createAccount, toHex } from "../js/signing.js";
 import { signText, verifyText } from "../chain/crypto.js";
 import { ChainError } from "../chain/core.js";
 import { sealSecret, openSecret } from "./keyfile.js";
+import { fingerprintOfPem } from "./tls.js";
 
 export const IDENTITY_FORMAT = "snn-node-identity";
 const LABEL = "snn-node-identity-v1";
+const tlsLabel = (publicKey, cert, fingerprint) => `${LABEL}|tls|${publicKey}|${fingerprint}|${cert}`;
 const MAX_IDENTITY_FILE_BYTES = 256 * 1024;
 
 // Identity files contain sealed private-key material. Bound reads and refuse symlinks before parsing.
@@ -41,12 +43,24 @@ export async function createNodeIdentity() {
 
 // Writes the identity file. The private key is sealed; the public parts are readable.
 export function saveNodeIdentity(path, identity, passphrase) {
+  const hasTls = identity.tls !== undefined && identity.tls !== null;
+  if (hasTls && (
+    typeof identity.tls.key !== "string" ||
+    typeof identity.tls.cert !== "string" ||
+    typeof identity.tls.fingerprint !== "string" ||
+    fingerprintOfPem(identity.tls.cert) !== identity.tls.fingerprint
+  )) throw new ChainError("BAD_IDENTITY", "هوية TLS المرفقة بملف العقدة غير صالحة.");
   const file = {
     format: IDENTITY_FORMAT,
     version: 1,
     nodeId: identity.nodeId,
     publicKey: identity.publicKey,
-    sealed: sealSecret(identity.privateKeyDer, `${LABEL}|${identity.publicKey}`, passphrase),
+    ...(hasTls ? { tls: { cert: identity.tls.cert, fingerprint: identity.tls.fingerprint } } : {}),
+    sealed: sealSecret(
+      hasTls ? JSON.stringify({ privateKeyDer: identity.privateKeyDer, tlsKey: identity.tls.key }) : identity.privateKeyDer,
+      hasTls ? tlsLabel(identity.publicKey, identity.tls.cert, identity.tls.fingerprint) : `${LABEL}|${identity.publicKey}`,
+      passphrase,
+    ),
   };
   // Refuse to replace an existing identity or follow a pre-created symlink: doing so can
   // silently rotate the node ID and permanently orphan its authenticated peer relationships.
@@ -67,9 +81,33 @@ export function loadNodeIdentity(path, passphrase) {
       typeof file.nodeId !== "string" || !/^[0-9a-f]{64}$/.test(file.nodeId)) {
     throw new ChainError("BAD_IDENTITY", "ملف الهوية لا يطابق الصيغة المطلوبة.");
   }
-  const privateKeyDer = openSecret(file.sealed, `${LABEL}|${file.publicKey}`, passphrase);
+  let privateKeyDer;
+  let tls = null;
+  if (file.tls !== undefined) {
+    if (file.tls === null || typeof file.tls !== "object" ||
+        typeof file.tls.cert !== "string" || typeof file.tls.fingerprint !== "string" ||
+        !/^[0-9a-f]{64}$/.test(file.tls.fingerprint) ||
+        fingerprintOfPem(file.tls.cert) !== file.tls.fingerprint) {
+      throw new ChainError("BAD_IDENTITY", "شهادة TLS أو بصمتها في ملف الهوية غير صالحة.");
+    }
+    let secret;
+    try {
+      secret = JSON.parse(openSecret(file.sealed, tlsLabel(file.publicKey, file.tls.cert, file.tls.fingerprint), passphrase));
+    } catch (err) {
+      if (err instanceof ChainError) throw err;
+      throw new ChainError("BAD_IDENTITY", "المفتاح السري لملف هوية العقدة غير صالح.");
+    }
+    if (typeof secret?.privateKeyDer !== "string" || typeof secret?.tlsKey !== "string") {
+      throw new ChainError("BAD_IDENTITY", "المفاتيح السرية في ملف هوية العقدة غير مكتملة.");
+    }
+    privateKeyDer = secret.privateKeyDer;
+    tls = { key: secret.tlsKey, cert: file.tls.cert, fingerprint: file.tls.fingerprint };
+  } else {
+    // Backward compatibility with identity files created before relay TLS credentials were supported.
+    privateKeyDer = openSecret(file.sealed, `${LABEL}|${file.publicKey}`, passphrase);
+  }
   if (nodeIdOf(file.publicKey) !== file.nodeId) throw new ChainError("BAD_IDENTITY", "معرف العقدة لا يطابق المفتاح العام.");
-  return { publicKey: file.publicKey, privateKeyDer, nodeId: file.nodeId };
+  return { publicKey: file.publicKey, privateKeyDer, nodeId: file.nodeId, ...(tls ? { tls } : {}) };
 }
 
 // The message a node signs to prove it holds its key. It binds the chain, the verifier, the nonce

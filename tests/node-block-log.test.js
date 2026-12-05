@@ -522,3 +522,19 @@ test("a committed block is not published when the consensus journal update fails
     await node.close();
   });
 });
+
+
+test("a node cannot start after initialization fails because its validator safety journal is missing", async () => {
+  await withDir(async (dir, g) => {
+    const existing = new ChainNode({ dataDir: dir, genesis: g });
+    await existing.init();
+    await existing.close();
+
+    const validator = await generateValidatorKey();
+    const node = new ChainNode({ dataDir: dir, genesis: g, validator });
+    await assert.rejects(() => node.init(), { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" });
+    assert.equal(node.initialized, false);
+    assert.throws(() => node.start(), /قبل اكتمال التهيئة بنجاح/);
+    await node.close();
+  });
+});

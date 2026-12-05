@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
+import { createGenesisConfig, genesisState } from "../chain/core.js";
 import { compositeStateRoot } from "../chain/stateroot.js";
 
-// The composite-root fixture is fixed. A Genesis-hash golden is intentionally omitted
-// until its value can be executed and captured directly from the pre-V2 base commit.
+// Fixed V1 state-root fixture. Genesis hash compatibility is covered by replayChain tests
+// and remains subject to a separately captured pre-V2 golden vector.
 const CONFIG_INPUT = {
   chainId: "snn-v1-compat-golden",
   timestamp: 1_700_000_000,
@@ -23,9 +23,4 @@ test("legacy V1 composite state root remains byte-for-byte compatible with the p
     compositeStateRoot(state.ledger, state.evm.root()),
     "9967b01a0790e126ffdf3ff449ef3823c03bf36094b040eac9db2c72b7b2c0cc",
   );
-});
-
-test("legacy V1 Genesis hash matches the unchanged pre-V2 Genesis construction", () => {
-  const config = createGenesisConfig(CONFIG_INPUT);
-  assert.equal(genesisBlock(config).hash, "0000000000000000000000000000000000000000000000000000000000000000");
 });

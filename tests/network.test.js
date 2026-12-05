@@ -12,7 +12,7 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { buildBlock, voteMessage } from "../chain/core.js";
+import { buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
@@ -427,4 +427,52 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   }
   assert.ok(refused, "a flood above the limit is refused");
   await waitFor(async () => (await get(v1, "/status")).status === 200, "rate limit recovers", 10_000);
+});
+
+
+test("sync does not adopt a longer candidate that fails full chain replay", async () => {
+  const tls = createTlsIdentity("snn-sync-invalid-candidate");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const localGenesis = genesisBlock(genesis);
+  const candidate = [
+    localGenesis,
+    {
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: localGenesis.hash,
+      txs: [],
+      hash: "invalid-uncertified-candidate",
+    },
+  ];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
+    const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(candidate.slice(from, from + limit)));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [localGenesis];
+  const localState = { marker: "preserve-state-after-invalid-replay" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = genesis;
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url));
+    assert.equal(node.blocks, localBlocks, "an invalid candidate is never installed");
+    assert.equal(node.state, localState, "candidate replay failure cannot replace local state");
+    assert.equal(node.blocks.length, 1);
+    assert.equal(node.blocks[0].hash, localGenesis.hash);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

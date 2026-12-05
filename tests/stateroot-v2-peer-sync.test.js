@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import https from "node:https";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,6 +49,15 @@ async function certify(block, keys, chainId) {
   return { ...block, certificate: { round: 0, signatures } };
 }
 
+async function appendEmptyBlocks(node, keys, genesis, count) {
+  for (let i = 0; i < count; i++) {
+    const proposed = await node.assemble([]);
+    const block = await certify(proposed, keys, genesis.chainId);
+    const next = await applyCommitted(node.state, block, node.tip, genesis, node.blocks);
+    await node.commitBlock(block, next);
+  }
+}
+
 test("V2 peer sync adopts a multi-block certified chain and reconstructs the identical composite root", async () => {
   const dirA = mkdtempSync(join(tmpdir(), "snn-v2-sync-a-"));
   const dirB = mkdtempSync(join(tmpdir(), "snn-v2-sync-b-"));
@@ -64,14 +74,7 @@ test("V2 peer sync adopts a multi-block certified chain and reconstructs the ide
     });
     await nodeA.init();
     await nodeB.init();
-
-    // Build a short committed history so sync must replay more than one V2 state transition.
-    for (let i = 0; i < 3; i++) {
-      const proposed = await nodeA.assemble([]);
-      const block = await certify(proposed, keys, genesis.chainId);
-      const next = await applyCommitted(nodeA.state, block, nodeA.tip, genesis, nodeA.blocks);
-      await nodeA.commitBlock(block, next);
-    }
+    await appendEmptyBlocks(nodeA, keys, genesis, 3);
 
     server = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -93,6 +96,77 @@ test("V2 peer sync adopts a multi-block certified chain and reconstructs the ide
     );
     assert.equal(rootB, rootA);
     assert.equal(rootB, nodeB.tip.stateRoot);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (nodeA) await nodeA.close();
+    if (nodeB) await nodeB.close();
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
+test("V2 peer sync preserves local state after a mid-sync peer failure and succeeds on retry", async () => {
+  const dirA = mkdtempSync(join(tmpdir(), "snn-v2-interrupted-a-"));
+  const dirB = mkdtempSync(join(tmpdir(), "snn-v2-interrupted-b-"));
+  let nodeA;
+  let nodeB;
+  let server;
+  try {
+    const { genesis, keys, tls } = await setup();
+    nodeA = new ChainNode({ dataDir: dirA, genesis });
+    nodeB = new ChainNode({ dataDir: dirB, genesis });
+    await nodeA.init();
+    await nodeB.init();
+    await appendEmptyBlocks(nodeA, keys, genesis, 3);
+
+    let interruptSecondPage = true;
+    server = https.createServer(
+      { key: tls.key, cert: tls.cert, requestCert: true, rejectUnauthorized: false },
+      (req, res) => {
+        const url = new URL(req.url, "https://peer.invalid");
+        if (url.pathname !== "/blocks") {
+          res.writeHead(404).end();
+          return;
+        }
+        const from = Number(url.searchParams.get("from") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 200);
+        if (from > 0 && interruptSecondPage) {
+          res.writeHead(503, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "simulated peer interruption" }));
+          return;
+        }
+        const page = nodeA.blocksFrom(from, limit);
+        const body = JSON.stringify(page);
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(body),
+        });
+        res.end(body);
+      },
+    );
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const peerUrl = `https://127.0.0.1:${server.address().port}`;
+    nodeB.allowed.add(peerUrl);
+    nodeB.pins = new Set([tls.fingerprint]);
+
+    const originalBlocks = nodeB.blocks;
+    const originalState = nodeB.state;
+    await assert.rejects(nodeB.sync(peerUrl), { code: "SYNC_FAILED" });
+    assert.equal(nodeB.blocks, originalBlocks, "failed sync cannot replace the local block array");
+    assert.equal(nodeB.state, originalState, "failed sync cannot publish a partial replayed state");
+    assert.equal(nodeB.tip.height, 0, "the local tip remains at genesis after interruption");
+
+    interruptSecondPage = false;
+    const retried = await nodeB.sync(peerUrl);
+    assert.equal(retried.adopted, true);
+    assert.equal(nodeB.tip.height, 3);
+    assert.equal(nodeB.tip.hash, nodeA.tip.hash);
+    assert.equal(nodeB.tip.stateRoot, nodeA.tip.stateRoot);
+    assert.equal(
+      compositeStateRootV2(nodeB.state.ledger, nodeB.state.stakes, nodeB.state.jailed, nodeB.state.evm.root()),
+      nodeA.tip.stateRoot,
+      "the retried peer sync reconstructs the certified V2 root",
+    );
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (nodeA) await nodeA.close();

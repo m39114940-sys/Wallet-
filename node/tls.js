@@ -74,9 +74,8 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
   }
 
   return new Promise((resolve, reject) => {
-    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
     // The peer SPKI fingerprint is checked on secureConnect before req.end sends any request bytes.
-    const req = https.request(
+    const req = https.request( // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
       {
         hostname: target.hostname,
         port: target.port,

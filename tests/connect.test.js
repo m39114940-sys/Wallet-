@@ -41,7 +41,7 @@ function dialer(identity, client, trusted) {
     tlsIdentity: { key: client.key, cert: client.cert },
     pins: new Set([...trusted.values()].map((e) => e.tlsFingerprint)),
     peers: new Set(),
-    peerBook: new PeerBook({ trusted: new Map([...trusted].map(([id, e]) => [id, e.publicKey])) }),
+    peerBook: new PeerBook({ trusted }),
   };
 }
 

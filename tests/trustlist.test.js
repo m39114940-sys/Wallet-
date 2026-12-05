@@ -1,7 +1,10 @@
 // Operator trust list: entries bind a node identity to its TLS fingerprint and are validated strictly.
 import { test } from "node:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
-import { parseTrustList, TrustListError, MAX_TRUST_ENTRIES } from "../node/trustlist.js";
+import { parseTrustList, loadTrustList, TrustListError, MAX_TRUST_ENTRIES, MAX_TRUST_FILE_BYTES } from "../node/trustlist.js";
 import { createNodeIdentity } from "../node/identity.js";
 
 const FP = "ab".repeat(32);
@@ -40,4 +43,30 @@ test("duplicate entries and oversized lists are refused", async () => {
   assert.throws(() => parseTrustList([entry, entry]), { code: "DUPLICATE" });
   assert.throws(() => parseTrustList(new Array(MAX_TRUST_ENTRIES + 1).fill(entry)), { code: "TOO_LONG" });
   assert.throws(() => parseTrustList({}), TrustListError);
+});
+
+
+test("loading a trust list refuses oversized files before parsing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
+  try {
+    const path = join(dir, "trust.json");
+    writeFileSync(path, " ".repeat(MAX_TRUST_FILE_BYTES + 1));
+    assert.throws(() => loadTrustList(path), { code: "BAD_FILE" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loading a trust list refuses symlinks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
+  try {
+    const target = join(dir, "target.json");
+    const link = join(dir, "trust.json");
+    writeFileSync(target, "[]");
+    symlinkSync(target, link);
+    assert.throws(() => loadTrustList(link), { code: "BAD_FILE" });
+    assert.deepEqual([...loadTrustList(target).keys()], []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

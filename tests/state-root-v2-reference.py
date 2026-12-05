@@ -14,6 +14,26 @@ def canonical_json(value):
 def sha256_json(value):
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
+def ledger_payload(balances, nonces, withdrawals, faucet_recipients):
+    """Mirror the protocol's explicit array ordering, independently of JS."""
+    return {
+        "domain": "snn-ledger-v2",
+        "balances": sorted([[address, units] for address, units in balances.items()]),
+        "nonces": sorted([[address, nonce] for address, nonce in nonces.items()]),
+        "withdrawals": [str(item) for item in sorted(set(withdrawals))],
+        "faucetRecipients": sorted(set(faucet_recipients)),
+    }
+
+
+def validator_payload(validators):
+    return {
+        "domain": "snn-validators-v2",
+        "validators": sorted(
+            [[public_key, stake, jailed] for public_key, stake, jailed in validators],
+            key=lambda item: item[0],
+        ),
+    }
+
 
 def main():
     empty_ledger = {
@@ -65,6 +85,21 @@ def main():
     assert sample_ledger_root == "e6bbb21fe0881eb59c3f0fc4f5e1c4063579c36711a9aa44cda612d221ff777f"
     assert sample_validator_root == "1944df0f6ece57642af334d6d44fb4779cd0deee89f98784fe87a890cc7cbf30"
     assert sample_state_root == "0a516cc84416928eeaebb60e5e452f55d96ac05260134a7c405871acff822795"
+
+    # Independently rebuild the same commitment from deliberately reversed insertion
+    # order and duplicate replay markers. Canonical roots must not depend on map order.
+    reordered_ledger = ledger_payload(
+        {address_b: "20000", address_a: "10000"},
+        {address_b: 0, address_a: 1},
+        [12, 7, 12],
+        [address_b, address_b],
+    )
+    reordered_validators = validator_payload([
+        (validator_b, "250", True),
+        (validator_a, "100", False),
+    ])
+    assert sha256_json(reordered_ledger) == sample_ledger_root
+    assert sha256_json(reordered_validators) == sample_validator_root
 
     # Fixed Unicode and escaping vector: UTF-8 bytes, ECMAScript-compatible JSON output.
     assert sha256_json({"z": "é", "a": r'line\nquote"'}) == (

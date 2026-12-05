@@ -33,7 +33,7 @@ jobs:
       - name: Install Semgrep CLI
         run: python -m pip install --disable-pip-version-check semgrep
       - name: Scan JavaScript and repository security patterns
-        run: semgrep scan --config p/security-audit --config p/javascript --sarif --output semgrep.sarif .
+        run: semgrep scan --error --config p/security-audit --config p/javascript --sarif --output semgrep.sarif .
       - name: Emit findings for security triage
         if: always()
         run: |

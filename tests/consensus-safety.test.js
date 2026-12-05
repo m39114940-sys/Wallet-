@@ -46,6 +46,42 @@ test("consensus lock survives restart", async () => {
   });
 });
 
+test("durable lock snapshots are isolated from caller-owned nested mutations", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-aliases", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const block = { height: 1, hash: "a".repeat(64), txs: [{ from: "alice", to: "bob", amount: "5" }] };
+    const polka = [{ validator: "validator-key", signature: "verified-polka" }];
+    store.setLock(1, 0, block, polka);
+
+    block.txs[0].amount = "999";
+    block.txs.push({ from: "mallory", to: "eve", amount: "1" });
+    polka[0].signature = "forged";
+    polka.push({ validator: "attacker", signature: "forged" });
+
+    assert.equal(store.state.lock.block.txs[0].amount, "5");
+    assert.equal(store.state.lock.block.txs.length, 1);
+    assert.equal(store.state.lock.polka[0].signature, "verified-polka");
+    assert.equal(store.state.lock.polka.length, 1);
+
+    const snapshot = store.snapshot();
+    snapshot.lock.block.txs[0].amount = "snapshot-tamper";
+    snapshot.lock.polka[0].signature = "snapshot-forgery";
+    snapshot.lock.block.txs.push({ from: "mallory", to: "eve", amount: "2" });
+    snapshot.lock.polka.push({ validator: "attacker", signature: "forged" });
+
+    assert.equal(store.state.lock.block.txs[0].amount, "5");
+    assert.equal(store.state.lock.block.txs.length, 1);
+    assert.equal(store.state.lock.polka[0].signature, "verified-polka");
+    assert.equal(store.state.lock.polka.length, 1);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-aliases", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.state.lock.block.txs[0].amount, "5");
+    assert.equal(reopened.state.lock.polka[0].signature, "verified-polka");
+  });
+});
+
 test("a synced commit cannot overwrite a conflicting durable lock at the same height", async () => {
   await withDir(async (dir) => {
     const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-sync-lock", validator: "validator-key" });

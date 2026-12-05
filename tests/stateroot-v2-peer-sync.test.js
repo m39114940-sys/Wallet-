@@ -211,9 +211,17 @@ test("V2 validator fails closed before persisting a peer chain that conflicts wi
     await nodeB.init();
 
     const lockedHash = "a".repeat(64);
-    nodeB.consensusSafety.setLock(1, 0, { height: 1, hash: lockedHash, txs: [] }, [
-      { validator: keys[3].publicKey, signature: "already-verified-by-consensus" },
-    ]);
+    const polka = [];
+    for (const key of keys.slice(1, 4)) {
+      polka.push({
+        validator: key.publicKey,
+        signature: await signText(
+          key.privateKeyDer,
+          voteMessage(genesis.chainId, "prevote", 1, 0, lockedHash),
+        ),
+      });
+    }
+    nodeB.consensusSafety.setLock(1, 0, { height: 1, hash: lockedHash, txs: [] }, polka);
     await nodeB.close();
     nodeB = new ChainNode({
       dataDir: dirB,

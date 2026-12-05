@@ -63,7 +63,9 @@ function fail(message) {
   process.exit(2);
 }
 
-const args = parseArgs(process.argv.slice(2));
+let args;
+try { args = parseArgs(process.argv.slice(2)); }
+catch (error) { fail(error.message); }
 const mode = args.mode ?? "validator";
 if (mode !== "validator" && mode !== "relay") fail("--mode must be validator or relay");
 const host = args.host ?? "127.0.0.1";

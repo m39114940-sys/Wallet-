@@ -1173,6 +1173,10 @@ export function createHttpServer(node, tlsOptions = null) {
         node.authenticatedPeers.set(peer.nodeId, { publicKey: peer.publicKey, at: Date.now() });
         return sendJson(res, 200, { authenticated: peer.nodeId });
       }
+      if (req.method === "GET" && pathname === "/status") {
+        const status = node.status();
+        return sendJson(res, 200, { chainId: status.chainId, height: status.height, tipHash: status.tipHash });
+      }
       if (req.method === "GET" && pathname === "/validators") return sendJson(res, 200, node.validatorsInfo());
       if (req.method === "GET" && pathname === "/peers") {
         const peers = [...(node.selfUrl ? [node.selfUrl] : []), ...(node.peerBook?.activeUrls() ?? [])];

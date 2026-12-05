@@ -12,11 +12,12 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { buildBlock, voteMessage } from "../chain/core.js";
+import { buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
+import { RecordLog } from "../js/record-log.js";
 
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
@@ -474,3 +475,201 @@ test("sync rejects a longer peer fork that rewrites the local committed prefix",
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+
+
+
+test("sync does not adopt a longer candidate that fails full chain replay", async () => {
+  const tls = createTlsIdentity("snn-sync-invalid-candidate");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const localGenesis = genesisBlock(genesis);
+  const candidate = [
+    localGenesis,
+    {
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: localGenesis.hash,
+      txs: [],
+      hash: "invalid-uncertified-candidate",
+    },
+  ];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
+    const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(candidate.slice(from, from + limit)));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [localGenesis];
+  const localState = { marker: "preserve-state-after-invalid-replay" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = genesis;
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url));
+    assert.equal(node.blocks, localBlocks, "an invalid candidate is never installed");
+    assert.equal(node.state, localState, "candidate replay failure cannot replace local state");
+    assert.equal(node.blocks.length, 1);
+    assert.equal(node.blocks[0].hash, localGenesis.hash);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+
+test("sync fail-stops without publishing a valid candidate when local persistence fails", async () => {
+  const tls = createTlsIdentity("snn-sync-persist-failure");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const block = await certifiedBlock(
+    buildBlock({
+      height: 1,
+      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+      prevHash: genesisBlock_.hash,
+      txs: [],
+    }),
+    0,
+    [1, 2, 3],
+  );
+  const candidate = [genesisBlock_, block];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [genesisBlock_];
+  const localState = { marker: "must-remain-identical" };
+  const persistenceError = new Error("simulated chain fsync failure");
+  let stopped = false;
+  const node = Object.create(ChainNode.prototype);
+  Object.assign(node, {
+    allowed: new Set([url]),
+    pins: new Set([tls.fingerprint]),
+    tlsIdentity: null,
+    genesis,
+    blocks: localBlocks,
+    state: localState,
+    storageFault: null,
+    maxSyncBytes: 1_024 * 1_024,
+    activeSyncs: new Set(),
+    closing: false,
+    closed: false,
+    persist() { throw persistenceError; },
+    stop() { stopped = true; },
+  });
+  try {
+    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
+    assert.equal(node.blocks, localBlocks, "the candidate block array is never published");
+    assert.equal(node.state, localState, "the replayed candidate state is never published");
+    assert.equal(node.storageFault, persistenceError, "the original persistence error remains available");
+    assert.equal(stopped, true, "the node stops after uncertain durable storage");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+
+
+async function verifySyncCrashRecovery(storage) {
+  const tls = createTlsIdentity(`snn-sync-journal-crash-${storage}`);
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const block = await certifiedBlock(
+    buildBlock({
+      height: 1,
+      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+      prevHash: genesisBlock_.hash,
+      txs: [],
+    }),
+    0,
+    [1, 2, 3],
+  );
+  const candidate = [genesisBlock_, block];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const dataDir = join(dir, `sync-journal-crash-${storage}`);
+  const journalError = new Error("simulated crash before consensus journal update");
+  let node = new ChainNode({
+    dataDir,
+    genesis,
+    validator: validators[0],
+    tlsIdentity: null,
+    storage,
+  });
+  let restarted = null;
+
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const originalBlocks = node.blocks;
+    const originalState = node.state;
+    node.consensusSafety.markCommitted = () => { throw journalError; };
+
+    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
+    assert.equal(node.blocks, originalBlocks, "the in-memory chain is not published after journal failure");
+    assert.equal(node.state, originalState, "the in-memory state is not published after journal failure");
+    assert.equal(node.storageFault, journalError, "the underlying journal error is retained");
+
+    if (storage === "json") {
+      const durable = JSON.parse(readFileSync(join(dataDir, "chain.json"), "utf8")).blocks;
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate chain reached the real chain.json file first");
+      assert.equal(durable.at(-1).height, 1);
+    } else {
+      const durable = new RecordLog(join(dataDir, "blocks-log")).readAll();
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate block reached the real append-only log first");
+      assert.equal(durable.at(-1).height, 1);
+    }
+
+    // Closing releases the real storage lock. A fresh ChainNode then reads the durable chain,
+    // replays and verifies the candidate from Genesis, and reconciles the stale journal.
+    await node.close();
+    node = null;
+    restarted = new ChainNode({
+      dataDir,
+      genesis,
+      validator: validators[0],
+      tlsIdentity: null,
+      storage,
+    });
+    await restarted.init();
+
+    assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");
+    assert.equal(restarted.tip.hash, block.hash);
+    assert.equal(restarted.consensusSafety.state.committedHeight, 1,
+      "the real startup path reconciled the journal only after replay verification");
+    assert.equal(restarted.consensusSafety.state.committedHash, block.hash);
+  } finally {
+    if (node) await node.close();
+    if (restarted) await restarted.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("sync crash recovery uses real ChainNode startup replay (JSON storage)", async () => {
+  await verifySyncCrashRecovery("json");
+});
+
+test("sync crash recovery uses real ChainNode startup replay (append-only log storage)", async () => {
+  await verifySyncCrashRecovery("log");
+});
+

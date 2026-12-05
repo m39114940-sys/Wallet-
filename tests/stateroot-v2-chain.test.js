@@ -261,7 +261,9 @@ test("V2 restart refuses a persisted block whose committed state root was altere
 
     const chainPath = join(dir, "chain.json");
     const stored = JSON.parse(readFileSync(chainPath, "utf8"));
-    stored.blocks[1].stateRoot = "0x" + "f".repeat(64);
+    const altered = { ...stored.blocks[1], stateRoot: "0x" + "f".repeat(64) };
+    altered.hash = blockHashOf(altered);
+    stored.blocks[1] = await certify(altered, s.keys, s.config.chainId);
     writeFileSync(chainPath, JSON.stringify(stored));
     const corruptedBytes = readFileSync(chainPath);
 

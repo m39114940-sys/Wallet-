@@ -84,7 +84,7 @@ test("V2 peer sync adopts a multi-block certified chain and reconstructs the ide
 
     const result = await nodeB.sync(peerUrl);
     assert.equal(result.adopted, true);
-    assert.equal(nodeB.tip.height, 201);
+    assert.equal(nodeB.tip.height, 3);
     assert.equal(nodeB.tip.hash, nodeA.tip.hash);
     assert.equal(nodeB.tip.stateRoot, nodeA.tip.stateRoot);
 
@@ -159,7 +159,7 @@ test("V2 peer sync preserves local state after a mid-sync peer failure and succe
     interruptSecondPage = false;
     const retried = await nodeB.sync(peerUrl);
     assert.equal(retried.adopted, true);
-    assert.equal(nodeB.tip.height, 3);
+    assert.equal(nodeB.tip.height, 201);
     assert.equal(nodeB.tip.hash, nodeA.tip.hash);
     assert.equal(nodeB.tip.stateRoot, nodeA.tip.stateRoot);
     assert.equal(

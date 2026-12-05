@@ -1,9 +1,9 @@
-// SNN network node: persistent chain, mempool, gossip, bounded full-chain sync, and multi-validator consensus.
+// SNN network node: persistent chain, mempool, gossip, bounded anchored incremental sync, and multi-validator consensus.
 // Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
 // The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
 // Proposer order remains predictable (VRF is deliberately not active).
 // Proposals and votes are retransmitted within a bounded recent-round window.
-// Sync still replays the full chain: byte/block caps prevent unbounded sessions, but no snapshot or pruning exists.
+// Sync downloads only the suffix after a matching local tip hash, then replays the full candidate from genesis; no snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";

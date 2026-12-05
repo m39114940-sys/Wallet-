@@ -49,7 +49,7 @@ before(async () => {
     const args = [CLI, "--port", String(ports[i]), "--data", join(dir, `n${i + 1}`), "--genesis", join(dir, "genesis.json"),
       "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", "300", "--loss-rate", LOSS];
     for (const p of peers) args.push("--peer", p);
-    procs.push(spawn(process.execPath, args, { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: PASS } }));
+    procs.push(spawn(process.execPath, args, { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: PASS, SNN_ALLOW_TEST_FAULTS: "1" } }));
   }
   globalThis.urls = urls;
   await new Promise((r) => setTimeout(r, 4000)); // let the nodes start listening

@@ -39,7 +39,7 @@ function readRegularFile(path, maxBytes, label) {
 
 function parseArgs(argv) {
   const args = { peers: [] };
-  const valueOptions = new Set(["--port", "--host", "--data", "--genesis", "--identity", "--trust", "--tls-key", "--tls-cert", "--peer", "--store"]);
+  const valueOptions = new Set(["--port", "--host", "--data", "--genesis", "--identity", "--trust", "--tls-key", "--tls-cert", "--peer", "--store", "--self"]);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
     if (!valueOptions.has(key)) throw new Error(`unknown option: ${key}`);
@@ -71,6 +71,7 @@ for (const name of ["data", "genesis", "identity", "trust", "tls-key", "tls-cert
 }
 if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port must be an integer between 1 and 65535");
 if (args.peers.some((peer) => !peer.startsWith("https://"))) fail("every --peer must use https://");
+if (args.self && !args.self.startsWith("https://")) fail("--self must use https://");
 const storage = args.store ?? "json";
 if (storage !== "json" && storage !== "log") fail("--store must be json or log");
 
@@ -98,7 +99,7 @@ const node = new ChainNode({
   tlsIdentity,
   nodeIdentity,
   trustedNodes,
-  selfUrl: `https://${host.includes(":") ? `[${host}]` : host}:${port}`,
+  selfUrl: args.self ?? `https://${host.includes(":") ? `[${host}]` : host}:${port}`,
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,
 });

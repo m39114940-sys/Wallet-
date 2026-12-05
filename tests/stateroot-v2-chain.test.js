@@ -171,3 +171,75 @@ test("V2 node restart replays and preserves the committed state root", async () 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("V2 block commitment tracks real validator slashing and jailed status", async () => {
+  const s = await setup();
+  const firstProposal = buildBlock({
+    height: 1,
+    timestamp: T0 + 1,
+    prevHash: s.genesis.hash,
+    txs: [],
+  });
+  const firstSealed = await attachStateRoot(s.state, firstProposal, s.genesis, s.config);
+  const firstMined = withWork(firstSealed, s.config, s.genesis);
+  const firstBlock = await certify(firstMined, s.keys, s.config.chainId);
+  const firstState = await applyCommitted(s.state, firstBlock, s.genesis, s.config);
+
+  const offender = s.keys[0];
+  const conflictingHash = "a".repeat(64);
+  const evidence = {
+    type: "prevote",
+    validator: offender.publicKey,
+    height: 1,
+    round: 0,
+    blockA: firstBlock.hash,
+    signatureA: await signText(
+      offender.privateKeyDer,
+      voteMessage(s.config.chainId, "prevote", 1, 0, firstBlock.hash),
+    ),
+    blockB: conflictingHash,
+    signatureB: await signText(
+      offender.privateKeyDer,
+      voteMessage(s.config.chainId, "prevote", 1, 0, conflictingHash),
+    ),
+  };
+  const secondProposal = buildBlock({
+    height: 2,
+    timestamp: T0 + 2,
+    prevHash: firstBlock.hash,
+    txs: [],
+    evidence: [evidence],
+  });
+  const secondSealed = await attachStateRoot(firstState, secondProposal, firstBlock, s.config, [s.genesis, firstBlock]);
+  const secondMined = withWork(secondSealed, s.config, firstBlock, [s.genesis, firstBlock]);
+  const secondBlock = await certify(secondMined, s.keys, s.config.chainId);
+  const secondState = await applyCommitted(
+    firstState,
+    secondBlock,
+    firstBlock,
+    s.config,
+    [s.genesis, firstBlock],
+  );
+
+  assert.equal(secondState.jailed.has(offender.publicKey), true);
+  assert.equal(
+    secondState.stakes.get(offender.publicKey),
+    DEFAULT_STAKE - (DEFAULT_STAKE * 5n) / 100n,
+  );
+  assert.equal(
+    compositeStateRootV2(
+      secondState.ledger,
+      secondState.stakes,
+      secondState.jailed,
+      secondState.evm.root(),
+    ),
+    secondBlock.stateRoot,
+    "the committed V2 root includes the actual slashed stake and jailed flag",
+  );
+  const replayed = await replayChain([s.genesis, firstBlock, secondBlock], s.config);
+  assert.equal(
+    compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
+    secondBlock.stateRoot,
+  );
+});

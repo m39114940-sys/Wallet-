@@ -257,6 +257,7 @@ test("a file-fsync failure never publishes a vote intent and restart remains saf
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.throws(() => first.recordVote(1, 0, "prevote", "a".repeat(64)), /simulated file fsync failure/);
+    assert.equal(first.getVote(1, 0, "prevote"), undefined, "failed file fsync must not publish an in-memory vote intent");
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -280,6 +281,7 @@ test("a directory-fsync failure after rename leaves a replayable vote intent", a
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.throws(() => first.recordVote(1, 0, "prevote", "b".repeat(64)), /simulated directory fsync failure/);
+    assert.equal(first.getVote(1, 0, "prevote"), undefined, "failed directory fsync must not publish uncertain state in memory");
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -418,4 +420,62 @@ test("a restored valid lock is re-proposed with its verified polka after restart
   assert.equal(proposed.polkaRound, 0);
   assert.deepEqual(proposed.polka, polka);
   assert.equal(proposed.round, 1);
+});
+
+
+test("failed journal mutations leave the in-memory snapshot unchanged", async () => {
+  const cases = [
+    {
+      name: "height advance",
+      prepare: (store) => store.beginHeight(2),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "vote intent",
+      prepare: (store) => store.recordVote(1, 0, "prevote", "a".repeat(64)),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "consensus lock",
+      prepare: (store) => store.setLock(1, 0, { height: 1, hash: "b".repeat(64), txs: [] }, []),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "commit marker",
+      prepare: (store) => store.markCommitted(1, "c".repeat(64)),
+      setup: (store) => store.beginHeight(1),
+    },
+  ];
+
+  for (const scenario of cases) {
+    await withDir(async (dir) => {
+      const original = new ConsensusSafetyStore({ dataDir: dir, chainId: `atomic-${scenario.name}`, validator: "validator-key" });
+      original.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      scenario.setup(original);
+
+      const io = {
+        openSync, writeSync, closeSync, renameSync,
+        fsyncSync() { throw new Error("simulated atomic-state fsync failure"); },
+      };
+      const failing = new ConsensusSafetyStore({
+        dataDir: dir,
+        chainId: `atomic-${scenario.name}`,
+        validator: "validator-key",
+        io,
+      });
+      failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      const before = structuredClone(failing.state);
+
+      assert.throws(() => scenario.prepare(failing), /simulated atomic-state fsync failure/, scenario.name);
+      assert.deepEqual(failing.state, before, `${scenario.name}: failed persistence must not mutate the live snapshot`);
+
+      const reopened = new ConsensusSafetyStore({
+        dataDir: dir,
+        chainId: `atomic-${scenario.name}`,
+        validator: "validator-key",
+      });
+      reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      assert.deepEqual(reopened.state, before, `${scenario.name}: failed file fsync must preserve the prior journal`);
+    });
+  }
 });

@@ -78,6 +78,8 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
     }
+    // Startup reconciliation must not bless a replay-valid chain that conflicts with a durable lock.
+    this.assertCanCommitChain(blocks);
   }
 
   beginHeight(height) {

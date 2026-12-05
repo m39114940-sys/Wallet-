@@ -16,9 +16,9 @@ import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
 import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
+import { normalizeUrl } from "./peerbook.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
-const MAX_CONFIG_FILE_BYTES = 1024 * 1024;
 const MAX_PEM_FILE_BYTES = 256 * 1024;
 
 function readRegularFile(path, maxBytes, label) {
@@ -70,8 +70,12 @@ for (const name of ["data", "genesis", "identity", "trust", "tls-key", "tls-cert
   if (!args[name]) fail(`required: --port <n> --data <dir> --genesis <file> --identity <file> --trust <file> --tls-key <file> --tls-cert <file> [--peer <https-url>]...`);
 }
 if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port must be an integer between 1 and 65535");
-if (args.peers.some((peer) => !peer.startsWith("https://"))) fail("every --peer must use https://");
-if (args.self && !args.self.startsWith("https://")) fail("--self must use https://");
+try {
+  args.peers = args.peers.map(normalizeUrl);
+  if (args.self) args.self = normalizeUrl(args.self);
+} catch {
+  fail("peer and self URLs must be valid HTTPS URLs without credentials, query strings, or fragments");
+}
 const storage = args.store ?? "json";
 if (storage !== "json" && storage !== "log") fail("--store must be json or log");
 

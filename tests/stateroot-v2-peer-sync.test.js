@@ -349,3 +349,60 @@ test("V2 peer sync refuses a longer fork that rewrites a locally committed block
     rmSync(dirB, { recursive: true, force: true });
   }
 });
+
+
+test("V2 validator refuses a locally committed block that conflicts with its durable lock before persistence", async () => {
+  const { genesis, keys } = await setup();
+  const lockedHash = "a".repeat(64);
+  const polka = [];
+  for (const key of keys.slice(1, 4)) {
+    polka.push({
+      validator: key.publicKey,
+      signature: await signText(
+        key.privateKeyDer,
+        voteMessage(genesis.chainId, "prevote", 1, 0, lockedHash),
+      ),
+    });
+  }
+
+  for (const storage of ["json", "log"]) {
+    const dir = mkdtempSync(join(tmpdir(), `snn-v2-local-lock-${storage}-`));
+    let node;
+    try {
+      node = new ChainNode({ dataDir: dir, genesis, validator: keys[3], storage });
+      await node.init();
+      node.consensusSafety.setLock(1, 0, { height: 1, hash: lockedHash, txs: [] }, polka);
+
+      const competing = new ChainNode({ dataDir: mkdtempSync(join(tmpdir(), "snn-v2-local-candidate-")), genesis });
+      try {
+        await competing.init();
+        await commitEmptyAt(competing, keys, genesis, T0 + 1);
+        const localBlocks = node.blocks;
+        const localState = node.state;
+        const conflictingBlock = competing.tip;
+        const conflictingState = competing.state;
+
+        await assert.rejects(
+          node.commitBlock(conflictingBlock, conflictingState),
+          { code: "CONSENSUS_LOCK_CONFLICT" },
+        );
+        assert.equal(node.blocks, localBlocks, `${storage}: local block array is unchanged`);
+        assert.equal(node.state, localState, `${storage}: in-memory state is unchanged`);
+        assert.equal(node.tip.height, 0, `${storage}: committed tip remains at Genesis`);
+        assert.notEqual(node.storageFault, null, `${storage}: validator enters fail-stop state`);
+      } finally {
+        await competing.close();
+        rmSync(competing.dataDir, { recursive: true, force: true });
+      }
+
+      await node.close();
+      node = new ChainNode({ dataDir: dir, genesis, validator: keys[3], storage });
+      await node.init();
+      assert.equal(node.tip.height, 0, `${storage}: conflicting block was not persisted`);
+      assert.equal(node.consensusSafety.state.lock.hash, lockedHash, `${storage}: durable lock survives restart`);
+    } finally {
+      if (node) await node.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});

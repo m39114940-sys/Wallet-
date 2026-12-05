@@ -36,7 +36,7 @@ export function ledgerRootV2(ledger) {
       return [address, nonce];
     });
   const withdrawals = [...new Set(snapshot.transactions
-    .filter((tx) => tx.withdrawalId !== undefined)
+    .filter((tx) => tx.type === "protocol" && tx.withdrawalId !== undefined)
     .map((tx) => tx.withdrawalId))]
     .sort((a, b) => a - b)
     .map((id) => {
@@ -45,7 +45,14 @@ export function ledgerRootV2(ledger) {
       }
       return String(id);
     });
-  return hashCanonical({ domain: LEDGER_ROOT_V2_DOMAIN, balances, nonces, withdrawals });
+  const faucetRecipients = [...new Set(snapshot.transactions
+    .filter((tx) => tx.type === "faucet")
+    .map((tx) => tx.to))]
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (faucetRecipients.some((address) => !isValidAddress(address))) {
+    throw Object.assign(new Error("V2 ledger contains an invalid faucet replay marker"), { code: "BAD_V2_LEDGER" });
+  }
+  return hashCanonical({ domain: LEDGER_ROOT_V2_DOMAIN, balances, nonces, withdrawals, faucetRecipients });
 }
 
 export function validatorRootV2(stakes, jailed) {

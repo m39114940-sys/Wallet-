@@ -67,7 +67,12 @@ test("concurrent sync requests to one peer share a single in-flight operation", 
 test("sync rejects an aggregate peer response larger than its memory budget", async () => {
   const tls = createTlsIdentity("snn-sync-budget");
   const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
-  const server = https.createServer({ key: tls.key, cert: tls.cert }, (_req, res) => {
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
     res.end(payload);
   });
@@ -92,6 +97,11 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
 test("sync refuses a shorter peer chain without rolling back committed local blocks", async () => {
   const tls = createTlsIdentity("snn-sync-stale");
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const page = req.url === "/blocks?from=0&limit=200"
       ? [{ height: 0, hash: "genesis" }]
       : [];
@@ -131,6 +141,11 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
   const tls = createTlsIdentity("snn-sync-interrupted");
   let requests = 0;
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     requests++;
     if (req.url === "/blocks?from=0&limit=200") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -441,6 +456,11 @@ test("sync rejects a longer peer fork that rewrites the local committed prefix",
     { height: 4, hash: "peer-extension-4" },
   ];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
     const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
     res.writeHead(200, { "content-type": "application/json" });
@@ -494,6 +514,11 @@ test("sync does not adopt a longer candidate that fails full chain replay", asyn
     },
   ];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
     const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
     res.writeHead(200, { "content-type": "application/json" });
@@ -607,6 +632,11 @@ async function verifySyncCrashRecovery(storage) {
   );
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));

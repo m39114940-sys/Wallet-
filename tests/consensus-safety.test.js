@@ -125,6 +125,33 @@ test("a longer synced chain is checked against the lock height before advancing 
   });
 });
 
+test("startup rejects a replayed chain that conflicts with a durable lock", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    const locked = { height: 1, hash: "a".repeat(64), txs: [] };
+    first.setLock(1, 2, locked, [{ validator: "validator-key", signature: "verified-polka" }]);
+
+    const conflicting = [
+      { hash: "genesis" },
+      { height: 1, hash: "b".repeat(64) },
+      { height: 2, hash: "c".repeat(64) },
+    ];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 2, blocks: conflicting }),
+      { code: "CONSENSUS_LOCK_CONFLICT" },
+    );
+
+    const matching = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    assert.doesNotThrow(() => matching.load({
+      chainHeight: 2,
+      blocks: [{ hash: "genesis" }, locked, { height: 2, hash: "c".repeat(64) }],
+    }));
+  });
+});
+
 test("a committed height marker detects rollback to an older chain", async () => {
   await withDir(async (dir) => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });

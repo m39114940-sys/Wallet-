@@ -156,7 +156,11 @@ export class ChainNode {
   // A peer is active only after a pinned TLS connection and a successful identity challenge.
   async connectPeer(url) {
     if (!this.nodeIdentity) throw new Error("connectPeer needs a node identity");
-    const { peerId } = await introduce({ url, identity: this.nodeIdentity, chainId: this.genesis.chainId, pins: this.pins, tlsIdentity: this.tlsIdentity });
+    const { peerId, peerPublicKey, peerFingerprint } = await introduce({ url, identity: this.nodeIdentity, chainId: this.genesis.chainId, pins: this.pins, tlsIdentity: this.tlsIdentity });
+    const trusted = this.trustedNodes.get(peerId);
+    if (!trusted || trusted.publicKey !== peerPublicKey || trusted.tlsFingerprint !== peerFingerprint) {
+      throw new Error("peer identity and TLS certificate do not match the operator trust entry");
+    }
     this.peerBook.admit(url, peerId);
     this.peers.add(this.peerBook.normalize(url));
     return peerId;

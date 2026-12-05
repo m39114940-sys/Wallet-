@@ -324,3 +324,43 @@ test("a lock with a malformed block hash is rejected before it is persisted", as
     assert.equal(reopened.beginHeight(1).lock, null);
   });
 });
+
+
+test("a restored valid lock is re-proposed after restart even when the mempool is empty", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+  const { proposerFor } = await import("../chain/weights.js");
+
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  let proposed = 0;
+  const node = {
+    genesis: { chainId: "safety-restored-valid", maxShareBps: 10_000 },
+    tip: { height: 0 },
+    hasPendingWork: () => false,
+    gossip: () => {},
+  };
+  const consensus = new Consensus({
+    node,
+    keys: { publicKey, privateKeyDer: toHex(account.privateKeyDer) },
+    roundMs: 60_000,
+  });
+  consensus.height = 1;
+  consensus.round = 1;
+  consensus.roundStarted = Date.now();
+  consensus.vset = { weights: new Map([[publicKey, 1n]]), total: 1n };
+  consensus.proposed = new Set();
+  consensus.votes = new Map();
+  consensus.proposals = new Map();
+  consensus.outbox = new Map();
+  consensus.valid = {
+    round: 0,
+    block: { height: 1, hash: "a".repeat(64), timestamp: 1, txs: [] },
+    polka: [{ validator: publicKey, signature: "persisted-and-verified-by-propose" }],
+  };
+  assert.equal(proposerFor(consensus.vset.weights, consensus.height, consensus.round), publicKey);
+  consensus.propose = async () => { proposed++; };
+
+  await consensus.tick();
+  assert.equal(proposed, 1, "a valid locked value must be proposed without relying on volatile mempool state");
+});

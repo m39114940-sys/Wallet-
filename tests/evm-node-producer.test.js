@@ -29,7 +29,7 @@ function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN) {
   };
 }
 
-async function withNode({ stateRoot = true }, fn) {
+async function withNode({ stateRoot = true, stateRootVersion = 1 }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-evm-node-"));
   try {
     const keys = [];
@@ -43,7 +43,7 @@ async function withNode({ stateRoot = true }, fn) {
       rules: "hybrid-v1",
       powTarget: "0000" + "f".repeat(60),
       ...(stateRoot
-        ? { stateRootV1: true, evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() } }
+        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() } }
         : {}),
     });
     const node = new ChainNode({ dataDir: dir, genesis });
@@ -62,6 +62,18 @@ test("a valid EVM transfer is accepted, then included in the next block and appl
     assert.equal(node.evmMempool.size, 1);
     const block = await node.assemble([]);
     assert.deepEqual(block.evmTxs, [entry]);
+    const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    assert.equal(next.evm.get(RECIPIENT).balance, BASE_PER_SNN);
+  });
+});
+
+test("a V2 node accepts EVM transfers and commits the complete V2 state root", async () => {
+  await withNode({ stateRootVersion: 2 }, async (node, genesis) => {
+    const entry = entryFor(0);
+    assert.equal((await node.submitEvmTx(entry)).status, "accepted");
+    const block = await node.assemble([]);
+    assert.deepEqual(block.evmTxs, [entry]);
+    assert.equal(typeof block.stateRoot, "string");
     const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
     assert.equal(next.evm.get(RECIPIENT).balance, BASE_PER_SNN);
   });

@@ -10,6 +10,7 @@ import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, parseAmount, formatAmount } 
 import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf } from "./weights.js";
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
+import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { EvmAccounts } from "../evm/state.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { EVM_CHAIN_IDS } from "../evm/params.js";
@@ -153,7 +154,7 @@ export async function verifyEvidence(evRaw, chainId, state) {
 // rules: optional. Absent means the current Testnet rules, and the key is then not written at all, so
 // existing Testnet genesis hashes do not change. 'hybrid-v1' adds the proof-of-work check (see docs/hybrid-consensus.md).
 // powTarget: hex target for 'hybrid-v1' blocks. Fixed for now; difficulty retargeting is not wired in yet.
-export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, evmChainId, evmAllocations, economics, blockLimits }) {
+export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, stateRootVersion, evmChainId, evmAllocations, economics, blockLimits }) {
   const config = {
     chainId,
     timestamp,
@@ -168,6 +169,7 @@ export function createGenesisConfig({ chainId, timestamp, allocations, validator
   if (powRetargetWindow !== undefined) config.powRetargetWindow = powRetargetWindow;
   if (powBlockTimeMs !== undefined) config.powBlockTimeMs = powBlockTimeMs;
   if (stateRootV1 !== undefined) config.stateRootV1 = stateRootV1;
+  if (stateRootVersion !== undefined) config.stateRootVersion = stateRootVersion;
   if (evmChainId !== undefined) config.evmChainId = evmChainId;
   if (evmAllocations !== undefined) config.evmAllocations = evmAllocations;
   if (economics !== undefined) config.economics = economics;
@@ -225,9 +227,14 @@ export function validateGenesis(config) {
       throw bad("جذر الحالة يتطلب قواعد hybrid-v1 ويُفعَّل بالقيمة true فقط.");
     }
   }
+  if (config.stateRootVersion !== undefined) {
+    if (config.stateRootVersion !== 2 || config.stateRootV1 !== undefined || config.rules !== RULES_HYBRID) {
+      throw bad("إصدار جذر الحالة يجب أن يكون 2 حصراً، دون اختيار V1، وعلى قواعد hybrid-v1.");
+    }
+  }
   const evmConfigured = config.evmChainId !== undefined || config.evmAllocations !== undefined;
-  if (evmConfigured && config.stateRootV1 !== true) {
-    throw bad("إعدادات EVM تتطلب جذر الحالة (stateRootV1) على سلسلة جديدة.");
+  if (evmConfigured && !hasStateRoot(config)) {
+    throw bad("إعدادات EVM تتطلب إصداراً صالحاً لجذر الحالة على سلسلة جديدة.");
   }
   if (config.evmChainId !== undefined && (!Number.isSafeInteger(config.evmChainId) || config.evmChainId <= 0)) {
     throw bad("معرّف سلسلة EVM غير صالح.");
@@ -240,7 +247,7 @@ export function validateGenesis(config) {
     }
   }
   if (config.economics !== undefined) {
-    if (config.stateRootV1 !== true) throw bad("الاقتصاد يتطلب جذر الحالة (stateRootV1) على سلسلة جديدة.");
+    if (!hasStateRoot(config)) throw bad("الاقتصاد يتطلب إصداراً صالحاً لجذر الحالة على سلسلة جديدة.");
     if (config.allocations.length !== 0) throw bad("سلسلة الاقتصاد لا تستخدم صنبور التأسيس (allocations يجب أن تكون فارغة).");
     validateEconomics(config.economics, bad, config);
   }
@@ -282,8 +289,8 @@ export function genesisState(config) {
   }
   const stakes = new Map(config.validators.map((v) => [v.publicKey, BigInt(v.stake)]));
   const state = { ledger, stakes, jailed: new Set() };
-  // EVM accounts exist only on chains with stateRootV1. Their genesis funding is separate from the SNN allocations.
-  if (config.stateRootV1 === true) state.evm = EvmAccounts.fromAllocations(config.evmAllocations ?? {});
+  // EVM accounts exist only on chains with an explicit state-root version. Their genesis funding is separate from SNN allocations.
+  if (hasStateRoot(config)) state.evm = EvmAccounts.fromAllocations(config.evmAllocations ?? {});
   if (config.economics !== undefined) {
     // The whole supply is minted once at genesis, per allocation. Locks apply afterwards, by vesting rule.
     for (const a of config.economics.genesisAllocations) ledger.genesisMint(a.address, BigInt(a.units));
@@ -292,6 +299,9 @@ export function genesisState(config) {
 }
 
 // ---------- State and validator set ----------
+
+// State roots and EVM accounts are opt-in per Genesis. V1 remains the default for existing chains.
+export const hasStateRoot = (config) => config?.stateRootV1 === true || config?.stateRootVersion === 2;
 
 // ---------- Economics: fees, validator shares and issuance (only on chains whose genesis names `economics`) ----------
 // Values are strings in genesis so the config stays canonical JSON. Rules are in econ/rules.js.
@@ -721,9 +731,17 @@ export async function applyBlock(state, block, parent, config, chain = null) {
 
 // Chains with stateRootV1 require a root equal to the state reached after this block.
 // Other chains refuse blocks that carry one, so the current Testnet is unaffected.
+export function stateRootOf(state, config) {
+  if (config.stateRootVersion === 2) {
+    return compositeStateRootV2(state.ledger, state.stakes, state.jailed, state.evm.root());
+  }
+  if (config.stateRootV1 === true) return compositeStateRoot(state.ledger, state.evm.root());
+  throw new ChainError("BAD_STATE_ROOT", "إصدار جذر الحالة غير مفعّل.");
+}
+
 export function checkStateRoot(next, block, config) {
-  if (config.stateRootV1 === true) {
-    if (block.stateRoot !== compositeStateRoot(next.ledger, next.evm.root())) {
+  if (hasStateRoot(config)) {
+    if (block.stateRoot !== stateRootOf(next, config)) {
       throw new ChainError("BAD_STATE_ROOT", "جذر الحالة لا يطابق الحالة الناتجة.");
     }
   } else if (block.stateRoot !== undefined) {
@@ -734,10 +752,10 @@ export function checkStateRoot(next, block, config) {
 // Producer side: applies the block, records the resulting state root, and recomputes the hash.
 // Call this before withWork, because work and certificates cover the hash.
 export async function attachStateRoot(state, block, parent, config, chain = null) {
-  if (config.stateRootV1 !== true) return block;
+  if (!hasStateRoot(config)) return block;
   // Work is attached after this call, so the proof-of-work check is skipped here. applyBlock checks it later.
   const next = await applyBlockBody(state, block, parent, config, chain, false);
-  const out = { ...block, stateRoot: compositeStateRoot(next.ledger, next.evm.root()) };
+  const out = { ...block, stateRoot: stateRootOf(next, config) };
   out.hash = blockHashOf(out);
   return out;
 }
@@ -802,7 +820,7 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
   if (config.economics !== undefined) await settleEconomics(next, block, parent, state, config, fee);
 
   if (block.evmTxs !== undefined) {
-    if (config.stateRootV1 !== true) throw new ChainError("BAD_EVM_TX", "معاملات EVM غير مسموحة في هذه السلسلة.");
+    if (!hasStateRoot(config)) throw new ChainError("BAD_EVM_TX", "معاملات EVM غير مسموحة في هذه السلسلة.");
     if (!Array.isArray(block.evmTxs)) throw new ChainError("BAD_EVM_TX", "حقل معاملات EVM يجب أن يكون قائمة.");
     // Testnet default when the genesis names no EVM chain id. The id is part of every signature, so a transfer
     // signed for another chain cannot be replayed here.

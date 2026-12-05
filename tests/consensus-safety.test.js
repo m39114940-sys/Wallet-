@@ -46,6 +46,49 @@ test("consensus lock survives restart", async () => {
   });
 });
 
+test("a synced commit cannot overwrite a conflicting durable lock at the same height", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-sync-lock", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    const locked = { height: 1, hash: "a".repeat(64), txs: [] };
+    store.setLock(1, 0, locked, [{ validator: "validator-key", signature: "verified-polka" }]);
+
+    const conflicting = [{ hash: "genesis" }, { height: 1, hash: "b".repeat(64) }];
+    assert.throws(() => store.assertCanCommitChain(conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, conflicting[1].hash, conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.equal(store.state.committedHeight, 0);
+    assert.equal(store.state.lock.hash, locked.hash);
+
+    const matching = [{ hash: "genesis" }, locked];
+    store.assertCanCommitChain(matching);
+    store.markCommitted(1, locked.hash, matching);
+    assert.equal(store.state.committedHeight, 1);
+    assert.equal(store.state.committedHash, locked.hash);
+  });
+});
+
+test("a longer synced chain is checked against the lock height before advancing the journal", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-sync-lock-ahead", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    store.setLock(1, 0, { height: 1, hash: "a".repeat(64), txs: [] }, [{ validator: "validator-key", signature: "verified-polka" }]);
+
+    const conflictingLongerChain = [
+      { hash: "genesis" },
+      { height: 1, hash: "b".repeat(64) },
+      { height: 2, hash: "c".repeat(64) },
+    ];
+    assert.throws(() => store.markCommitted(2, conflictingLongerChain[2].hash, conflictingLongerChain), {
+      code: "CONSENSUS_LOCK_CONFLICT",
+    });
+    assert.equal(store.state.height, 1);
+    assert.equal(store.state.lock.hash, "a".repeat(64));
+    assert.equal(store.state.committedHeight, 0);
+  });
+});
+
 test("a committed height marker detects rollback to an older chain", async () => {
   await withDir(async (dir) => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rollback", validator: "validator-key" });
@@ -323,4 +366,56 @@ test("a lock with a malformed block hash is rejected before it is persisted", as
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.equal(reopened.beginHeight(1).lock, null);
   });
+});
+
+
+test("a restored valid lock is re-proposed with its verified polka after restart and an empty mempool", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const { signText } = await import("../chain/crypto.js");
+  const { voteMessage } = await import("../chain/core.js");
+  const { createAccount, toHex } = await import("../js/signing.js");
+  const { proposerFor } = await import("../chain/weights.js");
+
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "safety-restored-valid";
+  const block = { height: 1, hash: "a".repeat(64), timestamp: 1, txs: [] };
+  const polka = [{
+    validator: publicKey,
+    signature: await signText(privateKeyDer, voteMessage(chainId, "prevote", 1, 0, block.hash)),
+  }];
+  let proposed = null;
+  const node = {
+    genesis: { chainId, maxShareBps: 10_000 },
+    tip: { height: 0 },
+    state: { stakes: new Map([[publicKey, 1n]]), jailed: new Set() },
+    consensusSafety: {
+      beginHeight(height) {
+        assert.equal(height, 1);
+        return { votes: {}, lock: { round: 0, hash: block.hash, block, polka } };
+      },
+    },
+    hasPendingWork: () => false,
+    gossip: () => {},
+  };
+  const consensus = new Consensus({
+    node,
+    keys: { publicKey, privateKeyDer },
+    roundMs: 60_000,
+  });
+  consensus.onProposal = async (proposal) => {
+    proposed = proposal;
+    return "new";
+  };
+  consensus.step = async () => {};
+
+  assert.equal(proposerFor(new Map([[publicKey, 1n]]), 1, 1), publicKey);
+  await consensus.tick();
+
+  assert.ok(proposed, "restored locked value should be proposed despite an empty mempool");
+  assert.equal(proposed.block.hash, block.hash);
+  assert.equal(proposed.polkaRound, 0);
+  assert.deepEqual(proposed.polka, polka);
+  assert.equal(proposed.round, 1);
 });

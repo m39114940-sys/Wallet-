@@ -143,7 +143,23 @@ export class ConsensusSafetyStore {
     this.persist();
   }
 
-  markCommitted(height, hash) {
+  // A replay-verified candidate must not overwrite a durable lock at the same height.
+  // A commit certificate alone does not carry the higher-round prevote polka needed to
+  // demonstrate that this validator could safely unlock a conflicting value.
+  assertCanCommitChain(blocks) {
+    if (!this.state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
+    const lock = this.state.lock;
+    if (!lock) return;
+    const committedAtLockHeight = blocks[this.state.height];
+    if (committedAtLockHeight && committedAtLockHeight.hash !== lock.hash) {
+      const error = new Error("رفض اعتماد سلسلة تتعارض مع قفل إجماع دائم؛ يلزم إثبات فك القفل أو تدخل تشغيلي آمن.");
+      error.code = "CONSENSUS_LOCK_CONFLICT";
+      throw error;
+    }
+  }
+
+  markCommitted(height, hash, blocks = null) {
+    if (blocks !== null) this.assertCanCommitChain(blocks);
     if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
         height < this.state.committedHeight ||
         (height === this.state.committedHeight && this.state.committedHash !== null && hash !== this.state.committedHash)) {

@@ -178,3 +178,21 @@ Inspected transition paths confirm the following mandatory components for any fu
 Genesis-derived economics, vesting, treasury policy, chain ID, and validator initial configuration should be bound by the exact Genesis hash rather than redundantly accepted from a snapshot peer. Block history and certificates remain the authentication path for checkpoint finality and replay unless a separately specified proof system replaces them.
 
 Phase A is not complete merely because these paths were inspected. Remaining tasks are to enumerate every state read in fork-choice/recovery and local signing safety, build focused regression tests that demonstrate the current V1 scope without changing V1 semantics, and independently review the resulting test coverage before proposing V2.
+
+## 4C. Fork-choice, restart, and local signing-safety audit
+
+Additional inspection of `chain/forkchoice.js`, `chain/consensus.js`, `node/consensus-safety.js`, and `ChainNode.init()` confirms three separate trust domains:
+
+1. **Chain history and fork choice.** Startup and peer synchronization replay candidate block history from the configured Genesis and validate each commit certificate. Fork choice refuses a candidate that changes the local committed prefix; on hybrid chains it then compares cumulative work among candidates preserving that prefix. A longer or heavier peer chain is not sufficient if it rewrites the committed prefix. The current sync path is full-history validation, not checkpoint bootstrap.
+2. **Consensus round state.** Proposals, votes, seen-round tracking, outboxes, and per-height caches are runtime state. They are rebuilt or reset as the chain tip changes. A persisted lock is restored only from the local safety journal and its polka is re-verified before reuse.
+3. **Validator-local safety journal.** `consensus-safety.json` binds chain ID and validator identity, persists vote intent before signing, stores locks/polka and the committed height/hash, and rejects rollback or identity mismatch. Startup validates the chain first, then reconciles the journal to the verified local tip. This journal is not chain-wide consensus state and must never be overwritten by a peer snapshot.
+
+### Consequence for a future checkpoint
+
+A checkpoint at height N cannot be accepted merely because it has a block hash, a certificate, or a high cumulative-work claim. The verifier must establish the validator set that was active before N, validate the certificate and the chain-specific finality rules, authenticate the state payload, and preserve the node's local anti-double-sign journal independently. The existing implementation does not yet provide a compact proof that replaces full replay from Genesis.
+
+The audit therefore keeps two distinct requirements:
+- **Network checkpoint trust:** consensus-authenticated finality, validator-set context, complete state commitment, and a verifiable history anchor.
+- **Local validator rollback safety:** preserve and monotonically reconcile the validator's own durable safety journal; peer data must never reset or lower it.
+
+This inspection documents current behavior only. It does not implement checkpoint sync, alter fork choice, or relax full-history replay.

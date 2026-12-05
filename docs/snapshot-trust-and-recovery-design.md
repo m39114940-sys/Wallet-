@@ -196,3 +196,44 @@ The audit therefore keeps two distinct requirements:
 - **Local validator rollback safety:** preserve and monotonically reconcile the validator's own durable safety journal; peer data must never reset or lower it.
 
 This inspection documents current behavior only. It does not implement checkpoint sync, alter fork choice, or relax full-history replay.
+
+## 5. Draft stateRootV2 commitment shape (design only; not protocol-approved)
+
+The audit supports a versioned, domain-separated commitment over the *minimal canonical state that can affect future validation and transitions*. It should not blindly hash every historical or operational record.
+
+### Proposed component inventory
+
+| Component | Canonical content | Why it is included |
+|---|---|---|
+| SNN ledger | Sorted account address, balance, and nonce tuples | Current spend authorization and balance state |
+| Validator set state | Sorted public key and stake tuples, plus sorted jailed public keys | Certificate weights, validator eligibility, and slashing outcome |
+| Withdrawal replay state | Sorted canonical withdrawal IDs (or a rigorously specified authenticated accumulator with equivalent membership semantics) | Prevents replay of an already executed treasury withdrawal |
+| EVM account state | Existing deterministic EVM account root, when enabled | EVM transfer balances and nonces |
+| Chain domain | State-root version, chain ID, and configured Genesis hash | Prevents cross-chain and cross-version root reuse |
+
+Genesis-derived economics, vesting, treasury signer policy, validator initial configuration, and chain rules should be bound by the exact Genesis hash. They should not be accepted as independent peer-controlled snapshot fields.
+
+Historical transaction bodies and block certificates remain necessary to authenticate the checkpoint and reconstruct omitted derived indexes unless a separately reviewed proof format replaces full replay. They are not automatically part of the minimal state payload merely because they are needed for replay. Mempools, pending evidence, receipt indexes, consensus caches, and the local anti-double-sign journal remain outside the network state root; the local journal must remain independently durable.
+
+### Proposed deterministic construction
+
+1. Define a strict schema for every component, including integer ranges, lowercase fixed-width keys/hashes, and explicit empty-set encodings.
+2. Sort every map/set by bytewise canonical key order; encode all large integers as canonical unsigned decimal strings or fixed-width big-endian integers. Never rely on JavaScript object insertion order or floating-point numbers.
+3. Hash each component with a distinct domain tag and schema version (for example, separate tags for ledger, validator state, withdrawal replay state, and EVM state).
+4. Combine component hashes in a fixed, versioned order under a separate top-level domain tag that includes chain ID and Genesis hash.
+5. Reject duplicate keys, duplicate withdrawal IDs, non-canonical encodings, out-of-range values, unknown mandatory fields, and mismatched chain/version identifiers before comparing the root.
+6. Keep V1 verification behavior unchanged. V2 activation must be an explicit protocol-version/Genesis decision with a defined activation height and migration/replay rules; never infer activation from the presence of a field.
+
+This is a proposal for review, not a final serialization specification. Before implementation, the design must answer whether withdrawal replay IDs are bounded, how their accumulator evolves without false negatives, and how a checkpoint proves the validator set active immediately before its certified block. A plain hash of an unbounded set may be correct but expensive; a Merkleized set or authenticated accumulator requires its own membership, non-membership, update, and canonical-proof specification.
+
+### Mandatory V2 acceptance gates
+
+- Independent implementation reproduces identical roots from equivalent states created in different insertion orders.
+- Mutating any single consensus-critical component changes the root.
+- Equivalent states with different historical transaction ordering produce the same root when their canonical future-transition state is identical.
+- Wrong chain ID, Genesis hash, version, duplicate entries, malformed integers, and non-canonical encodings are rejected.
+- Slashing, jail/unjail policy (if later introduced), treasury withdrawal replay, SNN transfers, fee settlement, issuance, and EVM transfers each have transition-to-root tests.
+- Snapshot restore from an authenticated checkpoint matches a full Genesis replay byte-for-byte at the canonical state layer.
+- Cross-version, rollback, truncation, omission, and malicious-peer tests pass before any activation proposal.
+
+No V2 code, protocol activation, Genesis edit, state pruning, or snapshot import is included in this PR.

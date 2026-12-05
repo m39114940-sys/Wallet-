@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
@@ -17,7 +17,6 @@ import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
-import { ConsensusSafetyStore } from "../node/consensus-safety.js";
 
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
@@ -169,7 +168,7 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
 
 
 
-test("sync crash after durable chain write is reconciled from the verified chain on restart", async () => {
+test("sync crash after durable chain write is reconciled by real ChainNode startup replay", async () => {
   const tls = createTlsIdentity("snn-sync-journal-crash");
   const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
   const genesisBlock_ = genesisBlock(genesis);
@@ -191,61 +190,53 @@ test("sync crash after durable chain write is reconciled from the verified chain
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
-  const journalDir = join(dir, "sync-journal-crash");
-  mkdirSync(journalDir, { recursive: true });
-  const initialJournal = new ConsensusSafetyStore({
-    dataDir: journalDir,
-    chainId: genesis.chainId,
-    validator: validators[0].publicKey,
-  });
-  initialJournal.load({ chainHeight: 0, blocks: [genesisBlock_], allowInitialize: true });
-  const originalMarkCommitted = initialJournal.markCommitted.bind(initialJournal);
+  const dataDir = join(dir, "sync-journal-crash");
   const journalError = new Error("simulated crash before consensus journal update");
-  initialJournal.markCommitted = () => { throw journalError; };
-
-  const localBlocks = [genesisBlock_];
-  const localState = { marker: "pre-sync-state" };
-  let durableBlocks = localBlocks;
-  let stopped = false;
-  const node = Object.create(ChainNode.prototype);
-  Object.assign(node, {
-    allowed: new Set([url]),
-    pins: new Set([tls.fingerprint]),
-    tlsIdentity: null,
+  let node = new ChainNode({
+    dataDir,
     genesis,
-    blocks: localBlocks,
-    state: localState,
-    storageFault: null,
-    maxSyncBytes: 1_024 * 1_024,
-    activeSyncs: new Set(),
-    closing: false,
-    closed: false,
-    persist(blocks) { durableBlocks = blocks; },
-    consensusSafety: initialJournal,
-    stop() { stopped = true; },
+    validator: validators[0],
+    tlsIdentity: null,
   });
-  try {
-    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
-    assert.equal(durableBlocks.at(-1).hash, block.hash, "the candidate chain reached durable storage first");
-    assert.equal(node.blocks, localBlocks, "the in-memory chain was not published after journal failure");
-    assert.equal(node.state, localState, "the in-memory state was not published after journal failure");
-    assert.equal(node.storageFault, journalError, "the underlying journal error is retained");
-    assert.equal(stopped, true, "the node fail-stops after the journal write fails");
+  let restarted = null;
 
-    // Simulate restart: replay has verified the durable candidate, then startup catches
-    // the stale safety journal up to the verified tip before the validator can sign again.
-    const recovered = new ConsensusSafetyStore({
-      dataDir: journalDir,
-      chainId: genesis.chainId,
-      validator: validators[0].publicKey,
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const originalBlocks = node.blocks;
+    const originalState = node.state;
+    node.consensusSafety.markCommitted = () => { throw journalError; };
+
+    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
+    assert.equal(node.blocks, originalBlocks, "the in-memory chain is not published after journal failure");
+    assert.equal(node.state, originalState, "the in-memory state is not published after journal failure");
+    assert.equal(node.storageFault, journalError, "the underlying journal error is retained");
+
+    const durable = JSON.parse(readFileSync(join(dataDir, "chain.json"), "utf8")).blocks;
+    assert.equal(durable.at(-1).hash, block.hash, "the candidate chain reached the real chain.json file first");
+    assert.equal(durable.at(-1).height, 1);
+
+    // Closing releases the real storage lock. A fresh ChainNode then loads chain.json,
+    // replays and verifies the candidate from Genesis, and reconciles the stale journal.
+    await node.close();
+    node = null;
+    restarted = new ChainNode({
+      dataDir,
+      genesis,
+      validator: validators[0],
+      tlsIdentity: null,
     });
-    recovered.load({ chainHeight: durableBlocks.length - 1, blocks: durableBlocks });
-    assert.equal(recovered.state.committedHeight, 0, "the journal remained at its pre-crash checkpoint");
-    recovered.markCommitted(durableBlocks.at(-1).height, durableBlocks.at(-1).hash);
-    assert.equal(recovered.state.committedHeight, 1);
-    assert.equal(recovered.state.committedHash, block.hash);
+    await restarted.init();
+
+    assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");
+    assert.equal(restarted.tip.hash, block.hash);
+    assert.equal(restarted.consensusSafety.state.committedHeight, 1,
+      "the real startup path reconciled the journal only after replay verification");
+    assert.equal(restarted.consensusSafety.state.committedHash, block.hash);
   } finally {
-    initialJournal.markCommitted = originalMarkCommitted;
+    if (node) await node.close();
+    if (restarted) await restarted.close();
     await new Promise((resolve) => server.close(resolve));
   }
 });

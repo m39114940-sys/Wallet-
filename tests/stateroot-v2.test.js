@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Ledger } from "../js/ledger.js";
+import { EvmAccounts } from "../evm/state.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { compositeStateRootV2, ledgerRootV2, validatorRootV2 } from "../chain/stateroot-v2.js";
 
@@ -18,6 +19,20 @@ function ledgerWithWithdrawal(id) {
   ledger.protocolMove({ from: A, to: B, amount: 1n, withdrawalId: id });
   return ledger;
 }
+
+test("V2 empty-state roots match fixed canonical SHA-256 vectors", () => {
+  const emptyLedger = new Ledger("snn-v2-empty");
+  const emptyValidators = new Map();
+  const emptyJailed = new Set();
+  const emptyEvmRoot = new EvmAccounts().root();
+  assert.equal(ledgerRootV2(emptyLedger), "c746969e5c4e99c05d21ba4c8fa411beb14be40b456e2806686364c32a608591");
+  assert.equal(validatorRootV2(emptyValidators, emptyJailed), "b04152d10d23a89fd34831bb09fd306c9b5bf080358b3fa0aa6fe8828c7b9f05");
+  assert.equal(emptyEvmRoot, "0xa5c38c36e22792f128306cf42641a0c4252f5fe66624f4f4111a5505831642c8");
+  assert.equal(
+    compositeStateRootV2(emptyLedger, emptyValidators, emptyJailed, emptyEvmRoot),
+    "d66321ade0582d8b66f02c0b4b26ced83218c162721474057decf38998f19831",
+  );
+});
 
 test("V2 ledger root is independent of account insertion order", () => {
   const first = new Ledger("snn-v2-test");

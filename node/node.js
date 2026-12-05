@@ -1,4 +1,4 @@
-// SNN network node: persistent chain, mempool, gossip, bounded full-chain sync, and multi-validator consensus.
+// SNN network node: persistent chain, mempool, gossip, bounded incremental sync with legacy fallback, and multi-validator consensus.
 // Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
 // The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
 // Proposer order remains predictable (VRF is deliberately not active).

@@ -46,6 +46,42 @@ test("consensus lock survives restart", async () => {
   });
 });
 
+test("durable lock snapshots are isolated from caller-owned nested mutations", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-aliases", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const block = { height: 1, hash: "a".repeat(64), txs: [{ from: "alice", to: "bob", amount: "5" }] };
+    const polka = [{ validator: "validator-key", signature: "verified-polka" }];
+    store.setLock(1, 0, block, polka);
+
+    block.txs[0].amount = "999";
+    block.txs.push({ from: "mallory", to: "eve", amount: "1" });
+    polka[0].signature = "forged";
+    polka.push({ validator: "attacker", signature: "forged" });
+
+    assert.equal(store.state.lock.block.txs[0].amount, "5");
+    assert.equal(store.state.lock.block.txs.length, 1);
+    assert.equal(store.state.lock.polka[0].signature, "verified-polka");
+    assert.equal(store.state.lock.polka.length, 1);
+
+    const snapshot = store.snapshot();
+    snapshot.lock.block.txs[0].amount = "snapshot-tamper";
+    snapshot.lock.polka[0].signature = "snapshot-forgery";
+    snapshot.lock.block.txs.push({ from: "mallory", to: "eve", amount: "2" });
+    snapshot.lock.polka.push({ validator: "attacker", signature: "forged" });
+
+    assert.equal(store.state.lock.block.txs[0].amount, "5");
+    assert.equal(store.state.lock.block.txs.length, 1);
+    assert.equal(store.state.lock.polka[0].signature, "verified-polka");
+    assert.equal(store.state.lock.polka.length, 1);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-aliases", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.state.lock.block.txs[0].amount, "5");
+    assert.equal(reopened.state.lock.polka[0].signature, "verified-polka");
+  });
+});
+
 test("a synced commit cannot overwrite a conflicting durable lock at the same height", async () => {
   await withDir(async (dir) => {
     const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-sync-lock", validator: "validator-key" });
@@ -56,6 +92,9 @@ test("a synced commit cannot overwrite a conflicting durable lock at the same he
 
     const conflicting = [{ hash: "genesis" }, { height: 1, hash: "b".repeat(64) }];
     assert.throws(() => store.assertCanCommitChain(conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, locked.hash), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, locked.hash, []), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, locked.hash, [{ hash: "genesis" }]), { code: "CONSENSUS_LOCK_CONFLICT" });
     assert.throws(() => store.markCommitted(1, conflicting[1].hash, conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
     assert.equal(store.state.committedHeight, 0);
     assert.equal(store.state.lock.hash, locked.hash);
@@ -86,6 +125,34 @@ test("a longer synced chain is checked against the lock height before advancing 
     assert.equal(store.state.height, 1);
     assert.equal(store.state.lock.hash, "a".repeat(64));
     assert.equal(store.state.committedHeight, 0);
+  });
+});
+
+test("startup rejects a replayed chain that conflicts with a durable lock", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    const locked = { height: 1, hash: "a".repeat(64), txs: [] };
+    first.setLock(1, 2, locked, [{ validator: "validator-key", signature: "verified-polka" }]);
+
+    const conflicting = [
+      { hash: "genesis" },
+      { height: 1, hash: "b".repeat(64) },
+      { height: 2, hash: "c".repeat(64) },
+    ];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 2, blocks: conflicting }),
+      { code: "CONSENSUS_LOCK_CONFLICT" },
+    );
+    assert.equal(reopened.state, null, "a rejected startup journal must not be published to the store");
+
+    const matching = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
+    assert.doesNotThrow(() => matching.load({
+      chainHeight: 2,
+      blocks: [{ hash: "genesis" }, locked, { height: 2, hash: "c".repeat(64) }],
+    }));
   });
 });
 
@@ -257,6 +324,7 @@ test("a file-fsync failure never publishes a vote intent and restart remains saf
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.throws(() => first.recordVote(1, 0, "prevote", "a".repeat(64)), /simulated file fsync failure/);
+    assert.equal(first.getVote(1, 0, "prevote"), undefined, "failed file fsync must not publish an in-memory vote intent");
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-file", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -280,6 +348,7 @@ test("a directory-fsync failure after rename leaves a replayable vote intent", a
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key", io });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.throws(() => first.recordVote(1, 0, "prevote", "b".repeat(64)), /simulated directory fsync failure/);
+    assert.equal(first.getVote(1, 0, "prevote"), undefined, "failed directory fsync must not publish uncertain state in memory");
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -418,4 +487,62 @@ test("a restored valid lock is re-proposed with its verified polka after restart
   assert.equal(proposed.polkaRound, 0);
   assert.deepEqual(proposed.polka, polka);
   assert.equal(proposed.round, 1);
+});
+
+
+test("failed journal mutations leave the in-memory snapshot unchanged", async () => {
+  const cases = [
+    {
+      name: "height advance",
+      prepare: (store) => store.beginHeight(2),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "vote intent",
+      prepare: (store) => store.recordVote(1, 0, "prevote", "a".repeat(64)),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "consensus lock",
+      prepare: (store) => store.setLock(1, 0, { height: 1, hash: "b".repeat(64), txs: [] }, []),
+      setup: (store) => store.beginHeight(1),
+    },
+    {
+      name: "commit marker",
+      prepare: (store) => store.markCommitted(1, "c".repeat(64)),
+      setup: (store) => store.beginHeight(1),
+    },
+  ];
+
+  for (const scenario of cases) {
+    await withDir(async (dir) => {
+      const original = new ConsensusSafetyStore({ dataDir: dir, chainId: `atomic-${scenario.name}`, validator: "validator-key" });
+      original.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      scenario.setup(original);
+
+      const io = {
+        openSync, writeSync, closeSync, renameSync,
+        fsyncSync() { throw new Error("simulated atomic-state fsync failure"); },
+      };
+      const failing = new ConsensusSafetyStore({
+        dataDir: dir,
+        chainId: `atomic-${scenario.name}`,
+        validator: "validator-key",
+        io,
+      });
+      failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      const before = structuredClone(failing.state);
+
+      assert.throws(() => scenario.prepare(failing), /simulated atomic-state fsync failure/, scenario.name);
+      assert.deepEqual(failing.state, before, `${scenario.name}: failed persistence must not mutate the live snapshot`);
+
+      const reopened = new ConsensusSafetyStore({
+        dataDir: dir,
+        chainId: `atomic-${scenario.name}`,
+        validator: "validator-key",
+      });
+      reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+      assert.deepEqual(reopened.state, before, `${scenario.name}: failed file fsync must preserve the prior journal`);
+    });
+  }
 });

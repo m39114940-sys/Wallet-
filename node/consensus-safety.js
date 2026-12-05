@@ -29,8 +29,9 @@ export class ConsensusSafetyStore {
         error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
         throw error;
       }
-      this.state = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, lock: null };
-      this.persist();
+      const initialState = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, lock: null };
+      this.persist(initialState);
+      this.state = initialState;
       return;
     }
 
@@ -58,7 +59,6 @@ export class ConsensusSafetyStore {
           (parsed.lock.polka !== undefined && !Array.isArray(parsed.lock.polka))))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
-    this.state = parsed;
     if (parsed.committedHeight > chainHeight) {
       const error = new Error("السلسلة أقدم من آخر ارتفاع نهائي مسجل؛ تم إيقاف المدقق لمنع rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
@@ -77,6 +77,10 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
     }
+    // Startup reconciliation must not bless a replay-valid chain that conflicts with a durable lock.
+    this.assertCanCommitChain(blocks, parsed);
+    // Publish the parsed journal only after every startup reconciliation check succeeds.
+    this.state = parsed;
   }
 
   beginHeight(height) {
@@ -88,14 +92,19 @@ export class ConsensusSafetyStore {
       throw error;
     }
     if (height > this.state.height) {
-      this.state = { ...this.state, height, votes: {}, lock: null };
-      this.persist();
+      const nextState = { ...this.state, height, votes: {}, lock: null };
+      this.persist(nextState);
+      this.state = nextState;
     }
     return this.snapshot();
   }
 
   snapshot() {
-    return { height: this.state.height, votes: { ...this.state.votes }, lock: this.state.lock ? { ...this.state.lock } : null };
+    return {
+      height: this.state.height,
+      votes: { ...this.state.votes },
+      lock: this.state.lock ? structuredClone(this.state.lock) : null,
+    };
   }
 
   getVote(height, round, type) {
@@ -117,8 +126,9 @@ export class ConsensusSafetyStore {
       throw error;
     }
     if (prior === undefined) {
-      this.state.votes[key] = hash;
-      this.persist();
+      const nextState = { ...this.state, votes: { ...this.state.votes, [key]: hash } };
+      this.persist(nextState);
+      this.state = nextState;
     }
   }
 
@@ -139,18 +149,20 @@ export class ConsensusSafetyStore {
       return;
     }
     // Keep the block and its verified polka so a validator can safely re-propose its lock after restart.
-    this.state.lock = { round, hash, block, polka };
-    this.persist();
+    // Detach nested caller-owned objects before persisting and publishing the lock.
+    const nextState = { ...this.state, lock: { round, hash, block: structuredClone(block), polka: structuredClone(polka) } };
+    this.persist(nextState);
+    this.state = nextState;
   }
 
   // A replay-verified candidate must not overwrite a durable lock at the same height.
   // A commit certificate alone does not carry the higher-round prevote polka needed to
   // demonstrate that this validator could safely unlock a conflicting value.
-  assertCanCommitChain(blocks) {
-    if (!this.state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
-    const lock = this.state.lock;
+  assertCanCommitChain(blocks, state = this.state) {
+    if (!state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
+    const lock = state.lock;
     if (!lock) return;
-    const committedAtLockHeight = blocks[this.state.height];
+    const committedAtLockHeight = blocks[state.height];
     if (committedAtLockHeight && committedAtLockHeight.hash !== lock.hash) {
       const error = new Error("رفض اعتماد سلسلة تتعارض مع قفل إجماع دائم؛ يلزم إثبات فك القفل أو تدخل تشغيلي آمن.");
       error.code = "CONSENSUS_LOCK_CONFLICT";
@@ -159,6 +171,14 @@ export class ConsensusSafetyStore {
   }
 
   markCommitted(height, hash, blocks = null) {
+    if (this.state?.lock) {
+      const lockedBlock = Array.isArray(blocks) ? blocks[this.state.height] : null;
+      if (!lockedBlock || lockedBlock.hash !== this.state.lock.hash) {
+        const error = new Error("لا يمكن اعتماد ارتفاع مع وجود قفل دائم دون سلسلة تثبت تضمين الكتلة المقفلة.");
+        error.code = "CONSENSUS_LOCK_CONFLICT";
+        throw error;
+      }
+    }
     if (blocks !== null) this.assertCanCommitChain(blocks);
     if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
         height < this.state.committedHeight ||
@@ -167,21 +187,23 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
     }
-    if (height > this.state.height) {
-      this.state = { ...this.state, height, votes: {}, lock: null };
+    let nextState = this.state;
+    if (height > nextState.height) {
+      nextState = { ...nextState, height, votes: {}, lock: null };
     }
-    this.state.committedHeight = height;
-    this.state.committedHash = hash;
-    this.persist();
+    nextState = { ...nextState, committedHeight: height, committedHash: hash };
+    this.persist(nextState);
+    this.state = nextState;
   }
 
-  persist() {
+  persist(state = this.state) {
+    if (state === null) throw new Error("لم يتم تحميل سجل أمان الإجماع.");
     const dir = dirname(this.path);
     const tmp = join(dir, `consensus-safety.${randomUUID()}.tmp`);
     try {
       const fd = this.io.openSync(tmp, "wx", 0o600);
       try {
-        const bytes = Buffer.from(JSON.stringify(this.state), "utf8");
+        const bytes = Buffer.from(JSON.stringify(state), "utf8");
         let offset = 0;
         while (offset < bytes.length) {
           const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);

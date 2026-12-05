@@ -623,13 +623,11 @@ test("sync fail-stops without publishing a valid candidate when local persistenc
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
     if (req.url === "/status") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: block.hash }));
+      res.writeHead(404);
+      res.end();
       return;
     }
-    const page = req.url === "/blocks?from=0&limit=1"
-      ? [genesisBlock_]
-      : req.url === "/blocks?from=1&limit=200" ? [block] : [];
+    const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
   });

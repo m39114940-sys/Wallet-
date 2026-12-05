@@ -87,9 +87,10 @@ This choice reuses a function already used by block and transaction commitments,
 
 ## 7. Release gates
 
-Implementation and activation are separate. Runtime implementation may proceed only on an isolated branch and only with V1 behavior unchanged. Activation requires:
+Implementation and activation are separate. The isolated implementation branch now includes opt-in `stateRootVersion: 2` Genesis selection, V2 root attachment and validation, and EVM node/RPC gating. Existing V1 chains remain unchanged; no current network has selected V2. Activation requires:
 - a reviewed protocol specification and fixed test vectors;
-- unit, replay, sync, restart, and multi-node determinism tests;
+- unit tests for Genesis selection, block-root attachment/rejection, EVM node/RPC behavior, replay markers, and canonical vectors;
+- full-chain replay, sync, restart, and multi-node determinism tests for V2;
 - compatibility tests proving V1 history is unchanged;
 - successful CI on the implementation PR;
 - independent security review.

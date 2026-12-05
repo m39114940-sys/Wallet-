@@ -1,6 +1,6 @@
 // Ethereum-style JSON-RPC. It reads node.genesis, node.tip, node.state and node.evmMempool.
 // The only write is eth_sendRawTransaction, which adds a checked entry to the EVM mempool through node.addEvmEntry.
-// EVM methods answer only on chains with stateRootV1, so the current Testnet keeps its behaviour.
+// EVM methods answer only on chains with an explicitly selected state-root version.
 // Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
 // Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
@@ -9,7 +9,7 @@ import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { evmChainIdOf } from "../chain/core.js";
+import { evmChainIdOf, hasStateRoot } from "../chain/core.js";
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
@@ -27,7 +27,7 @@ class RpcTxError extends Error {}
 
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
-const evmEnabled = (node) => node.genesis?.stateRootV1 === true || node.genesis?.stateRootVersion === 2;
+const evmEnabled = (node) => hasStateRoot(node.genesis);
 
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.

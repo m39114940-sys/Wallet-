@@ -181,3 +181,29 @@ test("one maintenance round never attempts more than four outbound dials", async
   await ChainNode.prototype.maintainPeers.call(node);
   assert.equal(attempted.length, 4);
 });
+
+
+test("peer dial rotation eventually attempts every trusted peer and does not starve learned candidates", async () => {
+  const trusted = new Map(Array.from({ length: 10 }, (_, i) => [
+    `node-${i}`,
+    { publicKey: "a".repeat(64), tlsFingerprint: "b".repeat(64), url: `https://peer-${i}.example` },
+  ]));
+  const book = new PeerBook({ trusted });
+  book.learn(["https://learned.example"]);
+  const attempted = [];
+  const node = {
+    dialing: false,
+    closing: false,
+    closed: false,
+    trustedNodes: trusted,
+    peerBook: book,
+    dialCursor: 0,
+    connectPeer: async (url) => { attempted.push(url); },
+    peers: new Set(),
+    pins: new Set(),
+    tlsIdentity: null,
+  };
+  for (let i = 0; i < 3; i += 1) await ChainNode.prototype.maintainPeers.call(node);
+  assert.equal(new Set(attempted).size, 11);
+  assert.ok(attempted.includes("https://learned.example"));
+});

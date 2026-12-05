@@ -97,7 +97,11 @@ export class ConsensusSafetyStore {
   }
 
   snapshot() {
-    return { height: this.state.height, votes: { ...this.state.votes }, lock: this.state.lock ? { ...this.state.lock } : null };
+    return {
+      height: this.state.height,
+      votes: { ...this.state.votes },
+      lock: this.state.lock ? structuredClone(this.state.lock) : null,
+    };
   }
 
   getVote(height, round, type) {
@@ -142,7 +146,8 @@ export class ConsensusSafetyStore {
       return;
     }
     // Keep the block and its verified polka so a validator can safely re-propose its lock after restart.
-    const nextState = { ...this.state, lock: { round, hash, block, polka } };
+    // Detach nested caller-owned objects before persisting and publishing the lock.
+    const nextState = { ...this.state, lock: { round, hash, block: structuredClone(block), polka: structuredClone(polka) } };
     this.persist(nextState);
     this.state = nextState;
   }

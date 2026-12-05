@@ -1,0 +1,63 @@
+name: Semgrep Security Scan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep SAST
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep CLI
+        run: python -m pip install --disable-pip-version-check semgrep
+      - name: Scan JavaScript and repository security patterns
+        run: semgrep scan --error --config p/security-audit --config p/javascript --sarif --output semgrep.sarif .
+      - name: Emit findings for security triage
+        if: always()
+        run: |
+          semgrep scan --config p/security-audit --config p/javascript --json --output semgrep.json .
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("semgrep.json").read_text())
+          findings = report.get("results", [])
+          print(f"SEMGREP_FINDING_COUNT={len(findings)}")
+          for item in findings:
+              extra = item.get("extra", {})
+              metadata = extra.get("metadata", {})
+              severity = metadata.get("impact") or metadata.get("severity") or extra.get("severity") or "UNKNOWN"
+              path = item.get("path", "?")
+              line = item.get("start", {}).get("line", "?")
+              rule = item.get("check_id", "?")
+              message = " ".join(extra.get("message", "").split())
+              print(f"FINDING | {severity} | {rule} | {path}:{line} | {message}")
+          PY
+      - name: Upload Semgrep SARIF
+        if: always() && hashFiles('semgrep.sarif') != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep

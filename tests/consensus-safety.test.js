@@ -146,6 +146,7 @@ test("startup rejects a replayed chain that conflicts with a durable lock", asyn
       () => reopened.load({ chainHeight: 2, blocks: conflicting }),
       { code: "CONSENSUS_LOCK_CONFLICT" },
     );
+    assert.equal(reopened.state, null, "a rejected startup journal must not be published to the store");
 
     const matching = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-startup-lock-conflict", validator: "validator-key" });
     assert.doesNotThrow(() => matching.load({

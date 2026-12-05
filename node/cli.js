@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Starts one validator node. Example (validator 1 of a 4-validator network):
+// Starts a validator or a standalone relay. Validator example (validator 1 of a 4-validator network):
 //   node node/cli.js --port 8001 --data ./data/1 --genesis ./net/genesis.json \
 //     --validator-key ./net/validator-1.json --peer https://127.0.0.1:8002 --round-ms 1000
 //
-// Every node is a validator for now. Relay nodes need their own pinned identity, which is not built yet.
+// Relay mode verifies and forwards certified chain data without validator signing keys.
 
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
@@ -94,7 +94,6 @@ if (mode === "validator") {
     fail("TLS certificate does not match the fingerprint in the genesis");
   }
   tlsIdentity = { key: validator.tls.key, cert: validator.tls.cert };
-  if (args["validator-key"] && args["relay-key"]) fail("validator and relay key options cannot be combined");
 } else {
   if (args["validator-key"]) fail("relay mode must not receive a validator key");
   if (!args.identity || !args.trust) fail("relay mode requires --identity and --trust");

@@ -306,3 +306,21 @@ test("safety journal rejects malformed vote and committed hashes before persiste
     assert.equal(reopened.getVote(1, 0, "precommit"), "a".repeat(64));
   });
 });
+
+test("a lock with a malformed block hash is rejected before it is persisted", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-hash", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    const polka = [{ validator: "validator-key", signature: "signed-polka" }];
+    for (const hash of ["not-hex", "C".repeat(64), "a".repeat(63), "a".repeat(65)]) {
+      const block = { height: 1, hash, txs: [] };
+      assert.throws(() => store.setLock(1, 2, block, polka), /قفل الإجماع/);
+    }
+    assert.equal(store.state.lock, null);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-hash", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.equal(reopened.beginHeight(1).lock, null);
+  });
+});

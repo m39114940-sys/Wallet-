@@ -96,6 +96,9 @@ for (const peer of args.peers) {
 // --store json (default, chain.json) or log (append-only blocks-log/). Existing nodes keep json unless started with --store log.
 const storage = args.store ?? "json";
 if (storage !== "json" && storage !== "log") fail("--store must be json or log");
+const lossRate = Number(args["loss-rate"] ?? 0);
+if (!Number.isFinite(lossRate) || lossRate < 0 || lossRate > 1) fail("--loss-rate must be between 0 and 1");
+if (lossRate > 0 && process.env.SNN_ALLOW_TEST_FAULTS !== "1") fail("--loss-rate is test-only; set SNN_ALLOW_TEST_FAULTS=1 to use it");
 
 const node = new ChainNode({
   dataDir: args.data,
@@ -104,8 +107,9 @@ const node = new ChainNode({
   tlsIdentity: { key: validator.tls.key, cert: validator.tls.cert },
   // Optional Ed25519 node identity, sealed with SNN_IDENTITY_PASSPHRASE.
   nodeIdentity: args.identity ? loadNodeIdentity(args.identity, process.env.SNN_IDENTITY_PASSPHRASE) : null,
-  // --loss-rate is for tests only: it drops that fraction of outbound peer messages.
-  lossRate: Number(args["loss-rate"] ?? 0),
+  // --loss-rate is test-only fault injection: it drops that fraction of outbound peer messages.
+  // It is refused unless SNN_ALLOW_TEST_FAULTS=1 is set, so a production node cannot drop traffic by accident.
+  lossRate,
   selfUrl: args.self ?? `https://${host}:${port}`,
   roundMs: Number(args["round-ms"] ?? 1000),
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),

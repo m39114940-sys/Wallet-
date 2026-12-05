@@ -125,7 +125,7 @@ export class ConsensusSafetyStore {
   setLock(height, round, block, polka) {
     const hash = block?.hash;
     if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
-        !block || typeof block !== "object" || typeof hash !== "string" ||
+        !block || typeof block !== "object" || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
         !Array.isArray(polka)) {
       throw new Error("قفل الإجماع أو إثبات الأغلبية غير صالح أو لا يطابق الارتفاع الحالي.");
     }

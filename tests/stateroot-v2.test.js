@@ -36,8 +36,8 @@ test("V2 empty-state roots match fixed canonical SHA-256 vectors", () => {
 });
 
 test("canonical JSON uses stable key order, ECMAScript escaping, and UTF-8 hashing", () => {
-  const encoded = canonicalJson({ z: "é", a: "line\\nquote\"" });
-  assert.equal(encoded, "{\\"a\\":\\"line\\\\nquote\\\\\\"\\",\\"z\\":\\"é\\"}");
+  const encoded = canonicalJson({ z: "é", a: "line\nquote\"" });
+  assert.equal(encoded, JSON.stringify({ a: "line\nquote\"", z: "é" }));
   assert.equal(sha256Hex(encoded), "6cb1733bb1b7423b523846d2347e8e9d62eacb4bab474e4d14b6f7d57814ec0d");
 });
 

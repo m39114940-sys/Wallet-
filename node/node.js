@@ -527,7 +527,8 @@ export class ChainNode {
   }
 
   isAllowedPeer(url) {
-    return this.allowed.has(url) || (this.peerBook?.isActive(url) ?? false);
+    if (this.allowed.has(url)) return true;
+    try { return this.peerBook?.isActive(url) ?? false; } catch { return false; }
   }
 
   // Every peer request is HTTPS and pinned to the validator fingerprints of the genesis configuration.

@@ -71,7 +71,7 @@ if (mode !== "validator" && mode !== "relay") fail("--mode must be validator or 
 const host = args.host ?? "127.0.0.1";
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
-  fail("required: --port <n> (1-65535) --data <dir> --genesis <file> [--mode validator|relay]");
+  fail("--port must be an integer between 1 and 65535; --data and --genesis are required");
 }
 
 let genesis;

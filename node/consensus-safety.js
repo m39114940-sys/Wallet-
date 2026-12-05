@@ -170,10 +170,13 @@ export class ConsensusSafetyStore {
   }
 
   markCommitted(height, hash, blocks = null) {
-    if (this.state?.lock && blocks === null) {
-      const error = new Error("لا يمكن اعتماد ارتفاع مع وجود قفل دائم دون تمرير السلسلة للتحقق من توافقها.");
-      error.code = "CONSENSUS_LOCK_CONFLICT";
-      throw error;
+    if (this.state?.lock) {
+      const lockedBlock = Array.isArray(blocks) ? blocks[this.state.height] : null;
+      if (!lockedBlock || lockedBlock.hash !== this.state.lock.hash) {
+        const error = new Error("لا يمكن اعتماد ارتفاع مع وجود قفل دائم دون سلسلة تثبت تضمين الكتلة المقفلة.");
+        error.code = "CONSENSUS_LOCK_CONFLICT";
+        throw error;
+      }
     }
     if (blocks !== null) this.assertCanCommitChain(blocks);
     if (!Number.isSafeInteger(height) || height < this.state.height || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||

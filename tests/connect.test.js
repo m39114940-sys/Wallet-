@@ -151,10 +151,33 @@ test("a trusted TLS certificate cannot be paired with another trusted node ident
       [other.nodeId, { publicKey: other.publicKey, tlsFingerprint: tls.fingerprint }],
     ]);
     const d = dialer(me, client, trusted);
-    await assert.rejects(ChainNode.prototype.connectPeer.call(d, url), /do not match the operator trust entry/);
+    await assert.rejects(ChainNode.prototype.connectPeer.call(d, url), /TLS certificate does not match the operator trust entry/);
     assert.equal(d.peerBook.isActive(url), false);
     assert.equal(d.peers.size, 0);
   } finally {
     server.close();
   }
+});
+
+
+test("one maintenance round never attempts more than four outbound dials", async () => {
+  const trusted = new Map(Array.from({ length: 10 }, (_, i) => [
+    `node-${i}`,
+    { publicKey: "a".repeat(64), tlsFingerprint: "b".repeat(64), url: `https://peer-${i}.example` },
+  ]));
+  const book = new PeerBook({ trusted });
+  const attempted = [];
+  const node = {
+    dialing: false,
+    closing: false,
+    closed: false,
+    trustedNodes: trusted,
+    peerBook: book,
+    connectPeer: async (url) => { attempted.push(url); },
+    peers: new Set(),
+    pins: new Set(),
+    tlsIdentity: null,
+  };
+  await ChainNode.prototype.maintainPeers.call(node);
+  assert.equal(attempted.length, 4);
 });

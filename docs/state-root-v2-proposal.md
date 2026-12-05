@@ -35,7 +35,7 @@ V2 commits to these named components:
   
 No generic `protocolRoot` is included in V2. A future mutable subsystem must be added as a named component in a later version; do not hash Genesis configuration twice.
 
-Candidate composition:
+Normative V2 composition:
 ```text
 ledgerRootV2    = SHA256(UTF8(canonicalJson({domain:"snn-ledger-v2",balances,nonces,withdrawals,faucetRecipients})))
 validatorRootV2 = SHA256(UTF8(canonicalJson({domain:"snn-validators-v2",validators})))

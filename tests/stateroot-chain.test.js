@@ -14,7 +14,7 @@ import {
   validateGenesis,
   withWork,
 } from "../chain/core.js";
-import { EMPTY_EVM_ROOT } from "../chain/stateroot.js";
+import { EMPTY_EVM_ROOT, compositeStateRoot } from "../chain/stateroot.js";
 import { EvmAccounts } from "../evm/state.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
@@ -101,4 +101,17 @@ test("attachStateRoot leaves blocks unchanged on a chain without stateRootV1", a
   const out = await attachStateRoot(s.state0, block, s.genesis, s.config);
   assert.equal(out.stateRoot, undefined);
   assert.equal(out.hash, block.hash);
+});
+
+test("stateRootV1 scope: validator stake and jail mutations do not change the current root", async () => {
+  const s = await setup();
+  const validator = s.config.validators[0].publicKey;
+  const before = compositeStateRoot(s.state0.ledger, s.state0.evm.root());
+
+  // Explicitly documents the V1 limitation; it does not endorse omitting these fields from V2.
+  s.state0.stakes.set(validator, s.state0.stakes.get(validator) + 1n);
+  s.state0.jailed.add(validator);
+
+  const after = compositeStateRoot(s.state0.ledger, s.state0.evm.root());
+  assert.equal(after, before);
 });

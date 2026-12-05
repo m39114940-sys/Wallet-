@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync } from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -281,5 +281,38 @@ test("a failed journal rename preserves the prior journal and cleans the tempora
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-rename-failure", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.equal(reopened.getVote(1, 0, "prevote"), undefined);
+  });
+});
+
+test("a committed-height hash mismatch rejects a different replayed checkpoint", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-checkpoint-hash", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.markCommitted(1, "a".repeat(64));
+
+    const conflictingBlocks = [{ hash: "genesis" }, { hash: "b".repeat(64) }];
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-checkpoint-hash", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 1, blocks: conflictingBlocks }),
+      { code: "CONSENSUS_SAFETY_ROLLBACK" },
+    );
+  });
+});
+
+test("a journal whose committed height exceeds its signing height is rejected as corrupt", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-corrupt-height", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.markCommitted(1, "c".repeat(64));
+
+    const journal = join(dir, "consensus-safety.json");
+    const parsed = JSON.parse(await import("node:fs").then((fs) => fs.readFileSync(journal, "utf8")));
+    parsed.height = 0;
+    writeFileSync(journal, JSON.stringify(parsed));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-corrupt-height", validator: "validator-key" });
+    assert.throws(() => reopened.load({ chainHeight: 1, blocks: [{ hash: "genesis" }, { hash: "c".repeat(64) }] }), /غير صالح/);
   });
 });

@@ -3,6 +3,7 @@
 // passphrase and is never sent to another node.
 
 import { createHash } from "node:crypto";
+import { createSecureContext } from "node:tls";
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, verifyText } from "../chain/crypto.js";
@@ -50,6 +51,10 @@ export function saveNodeIdentity(path, identity, passphrase) {
     typeof identity.tls.fingerprint !== "string" ||
     fingerprintOfPem(identity.tls.cert) !== identity.tls.fingerprint
   )) throw new ChainError("BAD_IDENTITY", "هوية TLS المرفقة بملف العقدة غير صالحة.");
+  if (hasTls) {
+    try { createSecureContext({ key: identity.tls.key, cert: identity.tls.cert }); }
+    catch { throw new ChainError("BAD_IDENTITY", "مفتاح TLS الخاص لا يطابق الشهادة المرفقة."); }
+  }
   const file = {
     format: IDENTITY_FORMAT,
     version: 1,
@@ -93,12 +98,13 @@ export function loadNodeIdentity(path, passphrase) {
     let secret;
     try {
       secret = JSON.parse(openSecret(file.sealed, tlsLabel(file.publicKey, file.tls.cert, file.tls.fingerprint), passphrase));
+      if (typeof secret?.privateKeyDer !== "string" || typeof secret?.tlsKey !== "string") {
+        throw new Error("missing sealed key material");
+      }
+      createSecureContext({ key: secret.tlsKey, cert: file.tls.cert });
     } catch (err) {
       if (err instanceof ChainError) throw err;
-      throw new ChainError("BAD_IDENTITY", "المفتاح السري لملف هوية العقدة غير صالح.");
-    }
-    if (typeof secret?.privateKeyDer !== "string" || typeof secret?.tlsKey !== "string") {
-      throw new ChainError("BAD_IDENTITY", "المفاتيح السرية في ملف هوية العقدة غير مكتملة.");
+      throw new ChainError("BAD_IDENTITY", "المفتاح السري لملف هوية العقدة غير صالح أو لا يطابق شهادة TLS.");
     }
     privateKeyDer = secret.privateKeyDer;
     tls = { key: secret.tlsKey, cert: file.tls.cert, fingerprint: file.tls.fingerprint };

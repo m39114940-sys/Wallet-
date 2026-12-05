@@ -175,3 +175,53 @@ test("V2 peer sync preserves local state after a mid-sync peer failure and succe
     rmSync(dirB, { recursive: true, force: true });
   }
 });
+
+
+test("three V2 nodes converge after syncing from different starting heights", async () => {
+  const dirs = [0, 1, 2].map((i) => mkdtempSync(join(tmpdir(), `snn-v2-converge-${i}-`)));
+  const nodes = [];
+  let server;
+  try {
+    const { genesis, keys, tls } = await setup();
+    const tlsIdentity = { key: tls.key, cert: tls.cert };
+    const nodeA = new ChainNode({ dataDir: dirs[0], genesis });
+    const nodeB = new ChainNode({ dataDir: dirs[1], genesis, tlsIdentity });
+    const nodeC = new ChainNode({ dataDir: dirs[2], genesis, tlsIdentity });
+    nodes.push(nodeA, nodeB, nodeC);
+    await Promise.all(nodes.map((node) => node.init()));
+
+    await appendEmptyBlocks(nodeA, keys, genesis, 2);
+    server = createHttpServer(nodeA, tlsIdentity);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const peerUrl = `https://127.0.0.1:${server.address().port}`;
+    for (const node of [nodeB, nodeC]) {
+      node.allowed.add(peerUrl);
+      node.pins = new Set([tls.fingerprint]);
+    }
+
+    const firstSync = await nodeB.sync(peerUrl);
+    assert.equal(firstSync.adopted, true);
+    assert.equal(nodeB.tip.height, 2);
+    assert.equal(nodeC.tip.height, 0, "the third node intentionally remains behind");
+
+    await appendEmptyBlocks(nodeA, keys, genesis, 2);
+    const [catchUpB, firstSyncC] = await Promise.all([
+      nodeB.sync(peerUrl),
+      nodeC.sync(peerUrl),
+    ]);
+    assert.equal(catchUpB.adopted, true);
+    assert.equal(firstSyncC.adopted, true);
+    assert.deepEqual(nodes.map((node) => node.tip.height), [4, 4, 4]);
+
+    const roots = nodes.map((node) =>
+      compositeStateRootV2(node.state.ledger, node.state.stakes, node.state.jailed, node.state.evm.root()),
+    );
+    assert.equal(new Set(roots).size, 1, "all three independently replayed nodes converge to one V2 root");
+    assert.equal(roots[0], nodeA.tip.stateRoot);
+    assert.deepEqual(nodes.map((node) => node.tip.hash), [nodeA.tip.hash, nodeA.tip.hash, nodeA.tip.hash]);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await Promise.all(nodes.map((node) => node.close()));
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});

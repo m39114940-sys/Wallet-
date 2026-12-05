@@ -85,7 +85,7 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         ...TLS_VERSION_OPTIONS,
         ...(identity ? { key: identity.key, cert: identity.cert } : {}),
         // Verification is done by the pin below, not by a certificate authority.
-        rejectUnauthorized: false,
+        rejectUnauthorized: false, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- SPKI pin is checked on secureConnect before req.end sends request bytes
         timeout: timeoutMs,
       },
       (res) => {

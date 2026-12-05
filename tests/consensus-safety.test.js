@@ -326,41 +326,53 @@ test("a lock with a malformed block hash is rejected before it is persisted", as
 });
 
 
-test("a restored valid lock is re-proposed after restart even when the mempool is empty", async () => {
+test("a restored valid lock is re-proposed with its verified polka after restart and an empty mempool", async () => {
   const { Consensus } = await import("../chain/consensus.js");
+  const { signText } = await import("../chain/crypto.js");
+  const { voteMessage } = await import("../chain/core.js");
   const { createAccount, toHex } = await import("../js/signing.js");
   const { proposerFor } = await import("../chain/weights.js");
 
   const account = await createAccount();
   const publicKey = toHex(account.publicKey);
-  let proposed = 0;
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "safety-restored-valid";
+  const block = { height: 1, hash: "a".repeat(64), timestamp: 1, txs: [] };
+  const polka = [{
+    validator: publicKey,
+    signature: await signText(privateKeyDer, voteMessage(chainId, "prevote", 1, 0, block.hash)),
+  }];
+  let proposed = null;
   const node = {
-    genesis: { chainId: "safety-restored-valid", maxShareBps: 10_000 },
+    genesis: { chainId, maxShareBps: 10_000 },
     tip: { height: 0 },
+    state: { stakes: new Map([[publicKey, 1n]]), jailed: new Set() },
+    consensusSafety: {
+      beginHeight(height) {
+        assert.equal(height, 1);
+        return { votes: {}, lock: { round: 0, hash: block.hash, block, polka } };
+      },
+    },
     hasPendingWork: () => false,
     gossip: () => {},
   };
   const consensus = new Consensus({
     node,
-    keys: { publicKey, privateKeyDer: toHex(account.privateKeyDer) },
+    keys: { publicKey, privateKeyDer },
     roundMs: 60_000,
   });
-  consensus.height = 1;
-  consensus.round = 1;
-  consensus.roundStarted = Date.now();
-  consensus.vset = { weights: new Map([[publicKey, 1n]]), total: 1n };
-  consensus.proposed = new Set();
-  consensus.votes = new Map();
-  consensus.proposals = new Map();
-  consensus.outbox = new Map();
-  consensus.valid = {
-    round: 0,
-    block: { height: 1, hash: "a".repeat(64), timestamp: 1, txs: [] },
-    polka: [{ validator: publicKey, signature: "persisted-and-verified-by-propose" }],
+  consensus.onProposal = async (proposal) => {
+    proposed = proposal;
+    return "new";
   };
-  assert.equal(proposerFor(consensus.vset.weights, consensus.height, consensus.round), publicKey);
-  consensus.propose = async () => { proposed++; };
+  consensus.step = async () => {};
 
+  assert.equal(proposerFor(new Map([[publicKey, 1n]]), 1, 1), publicKey);
   await consensus.tick();
-  assert.equal(proposed, 1, "a valid locked value must be proposed without relying on volatile mempool state");
+
+  assert.ok(proposed, "restored locked value should be proposed despite an empty mempool");
+  assert.equal(proposed.block.hash, block.hash);
+  assert.equal(proposed.polkaRound, 0);
+  assert.deepEqual(proposed.polka, polka);
+  assert.equal(proposed.round, 1);
 });

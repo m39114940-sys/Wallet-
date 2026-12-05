@@ -74,16 +74,16 @@ This choice reuses a function already used by block and transaction commitments,
 1. Changing one SNN balance or nonce changes the V2 root.
 2. Changing an executed withdrawal ID changes the V2 root.
 3. A faucet replay marker changes the V2 root even when balances are identical to a genesis-minted state.
-3. Changing one validator stake changes the V2 root.
-4. Changing jailed status changes the V2 root.
-5. Changing EVM nonce or balance changes the V2 root.
-6. Insertion order does not change each component root.
-7. Independent nodes compute the same root after replaying the same certified history.
-8. A block with a wrong, missing, or malformed V2 root is rejected before state publication.
-9. Sync and restart preserve the same root.
-10. Existing V1 Genesis and historical blocks replay unchanged.
-11. Unknown or unsupported root versions fail closed.
-12. Fixed canonical byte/hash vectors are checked, including empty state and non-ASCII string escaping at the generic encoding boundary.
+4. Changing one validator stake changes the V2 root.
+5. Changing jailed status changes the V2 root.
+6. Changing EVM nonce or balance changes the V2 root.
+7. Insertion order does not change each component root.
+8. Independent nodes compute the same root after replaying the same certified history.
+9. A block with a wrong, missing, or malformed V2 root is rejected before state publication.
+10. Sync and restart preserve the same root.
+11. Existing V1 Genesis and historical blocks replay unchanged.
+12. Unknown or unsupported root versions fail closed.
+13. Fixed canonical byte/hash vectors are checked, including empty state and non-ASCII string escaping at the generic encoding boundary.
 
 ## 7. Release gates
 

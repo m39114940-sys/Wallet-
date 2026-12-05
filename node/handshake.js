@@ -95,5 +95,5 @@ export async function introduce({ url, identity, chainId, pins, tlsIdentity = nu
     identity: tlsIdentity,
   });
   if (res.status !== 200 || res.body?.authenticated !== identity.nodeId) throw new ChainError("HELLO_REJECTED", "رفض النظير الإثبات.");
-  return { peerId: verifierId };
+  return { peerId: verifierId, peerPublicKey: info.body.publicKey, peerFingerprint: info.peerFingerprint };
 }

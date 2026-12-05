@@ -52,14 +52,14 @@ openssl x509 -in ./relay-tls-cert.pem -pubkey -noout | \\
 
 ```bash
 SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/relay-cli.js \\
-  --port 8100 --host 0.0.0.0 --data ./relay-data \\
+  --port 8100 --host 0.0.0.0 --self https://relay.example:8100 --data ./relay-data \\
   --genesis ./net/genesis.json \\
   --identity ./relay-identity.json --trust ./relay-trust.json \\
   --tls-key ./relay-tls-key.pem --tls-cert ./relay-tls-cert.pem \\
   --peer https://validator.example:8001 --store log
 ```
 
-الخيارات المطلوبة: --port و--data و--genesis و--identity و--trust و--tls-key و--tls-cert. يمكن تكرار --peer. يقبل --store json أو --store log. عند التشغيل يحمّل Relay السلسلة ويعيد التحقق منها، ثم يحاول المزامنة من النظراء المحددين، وبعدها يبدأ خدمة HTTPS.
+الخيارات المطلوبة: --port و--data و--genesis و--identity و--trust و--tls-key و--tls-cert. يمكن تكرار --peer. استخدم --self للإعلان عن عنوان HTTPS العام عندما يكون --host هو 0.0.0.0 أو عنوان ربط محلي. يقبل --store json أو --store log. عند التشغيل يحمّل Relay السلسلة ويعيد التحقق منها، ثم يحاول المزامنة من النظراء المحددين، وبعدها يبدأ خدمة HTTPS.
 
 لا يوجد خيار --validator-key عمدًا. يمرر البرنامج validator: null إلى ChainNode، ولذلك لا يفتح مفاتيح مدققين ولا يشارك في الإجماع. يظل Relay خاضعًا لقواعد TLS المثبتة وقوائم الثقة وحدود HTTP والمزامنة نفسها التي تطبقها العقد.
 

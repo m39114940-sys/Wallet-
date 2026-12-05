@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Ledger } from "../js/ledger.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
 import { compositeStateRootV2, ledgerRootV2, validatorRootV2 } from "../chain/stateroot-v2.js";
 
 const A = "snn1" + "a".repeat(40);
@@ -10,7 +11,7 @@ const V2 = "2".repeat(64);
 const EVM = "0x" + "c".repeat(64);
 const OTHER_EVM = "0x" + "d".repeat(64);
 
-function ledgerWithWithdrawal(id, reverse = false) {
+function ledgerWithWithdrawal(id) {
   const ledger = new Ledger("snn-v2-test");
   ledger.genesisMint(A, 10_000n);
   if (reverse) ledger.genesisMint(B, 20_000n);
@@ -27,6 +28,23 @@ test("V2 ledger root is independent of account insertion order", () => {
   second.genesisMint(B, 20_000n);
   second.genesisMint(A, 10_000n);
   assert.equal(ledgerRootV2(first), ledgerRootV2(second));
+});
+
+test("V2 ledger root commits to account nonces even when balances return to their initial values", async () => {
+  const chainId = "snn-v2-nonce-test";
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const baseline = new Ledger(chainId);
+  baseline.genesisMint(alice.address, 10_000n);
+  baseline.genesisMint(bob.address, 20_000n);
+  const moved = new Ledger(chainId);
+  moved.genesisMint(alice.address, 10_000n);
+  moved.genesisMint(bob.address, 20_000n);
+  await moved.transfer(await signedTransfer(alice, bob.address, "1", 0));
+  await moved.transfer(await signedTransfer(bob, alice.address, "1", 0));
+  assert.equal(moved.balanceOf(alice.address), baseline.balanceOf(alice.address));
+  assert.equal(moved.balanceOf(bob.address), baseline.balanceOf(bob.address));
+  assert.notEqual(ledgerRootV2(moved), ledgerRootV2(baseline));
 });
 
 test("V2 ledger root commits to executed withdrawal replay markers", () => {

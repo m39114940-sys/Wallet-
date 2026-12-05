@@ -112,6 +112,8 @@ export class ChainNode {
     this.storageLock = new StorageLock(this.dataDir);
     this.closing = false;
     this.closed = false;
+    // A node may start serving or signing only after init() has fully succeeded.
+    this.initialized = false;
     this.activeSyncs = new Set();
     this.syncTasks = new Map(); // one in-flight full-chain sync per configured peer
     this.genesis = genesis;
@@ -173,6 +175,7 @@ export class ChainNode {
 
   start() {
     if (this.closing || this.closed) throw new Error("لا يمكن بدء عقدة قيد الإغلاق أو مغلقة.");
+    if (!this.initialized) throw new Error("لا يمكن تشغيل العقدة قبل اكتمال التهيئة بنجاح.");
     this.assertStorageHealthy();
     if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
     this.timer = setInterval(() => {
@@ -207,6 +210,7 @@ export class ChainNode {
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
         await this.initializeConsensusSafety();
+        this.initialized = true;
         return;
       }
       if (!existsSync(chainPath)) {
@@ -214,6 +218,7 @@ export class ChainNode {
         this.state = genesisState(this.genesis);
         this.persist();
         await this.initializeConsensusSafety({ allowInitialize: true });
+        this.initialized = true;
         return;
       }
       const stored = JSON.parse(readRegularFile(chainPath));
@@ -221,7 +226,10 @@ export class ChainNode {
       this.state = await replayChain(stored.blocks, this.genesis);
       this.blocks = stored.blocks;
       await this.initializeConsensusSafety();
+      this.initialized = true;
     } catch (error) {
+      this.initialized = false;
+      this.consensusSafety = null;
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
@@ -275,6 +283,7 @@ export class ChainNode {
     await Promise.allSettled([...this.activeSyncs]);
     await this.queue.catch(() => {});
     if (this.storageLock.token !== null) this.storageLock.release();
+    this.initialized = false;
     this.closed = true;
   }
 

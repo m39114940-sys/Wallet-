@@ -1052,6 +1052,8 @@ export function createHttpServer(node, tlsOptions = null) {
   // Mutual TLS: the server asks for a client certificate, and drops any connection whose
   // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
   const server = https.createServer(
+    // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
+    // codeql[js/disabling-certificate-validation]
     { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are pinned in secureConnection before HTTP handling
     handler,
   );

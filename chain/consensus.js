@@ -16,7 +16,7 @@
 //
 // Liveness: a silent proposer causes a timeout, and the next round selects another proposer.
 // The chain halts (it does not finalize unsafely) when too much weight is silent.
-// Proposals are made only when there is pending work, so idle chains do not grow.
+// New proposals are made only when there is pending work; a previously locked valid block is always re-proposed after restart.
 
 import { signText, verifyText } from "./crypto.js";
 import {
@@ -130,7 +130,9 @@ export class Consensus {
   async tick() {
     this.ensureHeight();
     if (this.keys && !this.proposed.has(this.round) && this.isProposer(this.round)) {
-      if (this.node.hasPendingWork()) await this.propose();
+      // A restored valid value must be re-proposed even when the mempool is empty: its transactions
+      // may have been lost from volatile memory during restart, but its verified polka is durable.
+      if (this.valid || this.node.hasPendingWork()) await this.propose();
     }
     await this.step();
     if (this.isCurrent() && Date.now() - this.roundStarted >= this.roundMs) await this.timeout();

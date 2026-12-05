@@ -173,20 +173,23 @@ export class ChainNode {
     if (this.dialing || this.closing || this.closed) return;
     this.dialing = true;
     try {
-      // Bound all outbound dials together, including operator-configured trusted peers.
-      // Otherwise a large trust list could turn one maintenance round into hundreds of serial timeouts.
-      let dials = 0;
-      for (const entry of this.trustedNodes.values()) {
-        if (dials >= DIALS_PER_ROUND) break;
-        if (!entry.url || this.peerBook.isActive(entry.url)) continue;
-        dials += 1;
-        await this.connectPeer(entry.url).catch(() => null);
-      }
-      for (const url of this.peerBook.candidateUrls()) {
-        if (dials >= DIALS_PER_ROUND) break;
-        if (this.peerBook.isActive(url)) continue;
-        dials += 1;
-        await this.connectPeer(url).catch(() => this.peerBook.reject(url));
+      // Rotate across trusted and learned addresses together. A fixed-order list would
+      // permanently starve later peers (and all learned candidates) when early peers stay offline.
+      const candidates = new Set(this.peerBook.candidateUrls());
+      const targets = [...new Set([
+        ...[...this.trustedNodes.values()].map((entry) => entry.url).filter(Boolean),
+        ...candidates,
+      ])].filter((url) => !this.peerBook.isActive(url));
+      if (targets.length > 0) {
+        const start = (this.dialCursor ?? 0) % targets.length;
+        const attempts = Math.min(DIALS_PER_ROUND, targets.length);
+        for (let i = 0; i < attempts; i += 1) {
+          const url = targets[(start + i) % targets.length];
+          await this.connectPeer(url).catch(() => {
+            if (candidates.has(url)) this.peerBook.reject(url);
+          });
+        }
+        this.dialCursor = (start + attempts) % targets.length;
       }
       for (const url of this.peerBook.activeUrls()) {
         const res = await peerRequest({ url, path: "/peers", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS }).catch(() => null);

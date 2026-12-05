@@ -2,11 +2,15 @@ name: Semgrep Security Scan
 
 on:
   push:
-    branches: [main, "security/**"]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "41 4 * * 1"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

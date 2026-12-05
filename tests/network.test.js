@@ -17,6 +17,7 @@ import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
+import { RecordLog } from "../js/record-log.js";
 
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
@@ -168,8 +169,8 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
 
 
 
-test("sync crash after durable chain write is reconciled by real ChainNode startup replay", async () => {
-  const tls = createTlsIdentity("snn-sync-journal-crash");
+async function verifySyncCrashRecovery(storage) {
+  const tls = createTlsIdentity(`snn-sync-journal-crash-${storage}`);
   const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
   const genesisBlock_ = genesisBlock(genesis);
   const block = await certifiedBlock(
@@ -190,13 +191,14 @@ test("sync crash after durable chain write is reconciled by real ChainNode start
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
-  const dataDir = join(dir, "sync-journal-crash");
+  const dataDir = join(dir, `sync-journal-crash-${storage}`);
   const journalError = new Error("simulated crash before consensus journal update");
   let node = new ChainNode({
     dataDir,
     genesis,
     validator: validators[0],
     tlsIdentity: null,
+    storage,
   });
   let restarted = null;
 
@@ -213,11 +215,17 @@ test("sync crash after durable chain write is reconciled by real ChainNode start
     assert.equal(node.state, originalState, "the in-memory state is not published after journal failure");
     assert.equal(node.storageFault, journalError, "the underlying journal error is retained");
 
-    const durable = JSON.parse(readFileSync(join(dataDir, "chain.json"), "utf8")).blocks;
-    assert.equal(durable.at(-1).hash, block.hash, "the candidate chain reached the real chain.json file first");
-    assert.equal(durable.at(-1).height, 1);
+    if (storage === "json") {
+      const durable = JSON.parse(readFileSync(join(dataDir, "chain.json"), "utf8")).blocks;
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate chain reached the real chain.json file first");
+      assert.equal(durable.at(-1).height, 1);
+    } else {
+      const durable = new RecordLog(join(dataDir, "blocks-log")).readAll();
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate block reached the real append-only log first");
+      assert.equal(durable.at(-1).height, 1);
+    }
 
-    // Closing releases the real storage lock. A fresh ChainNode then loads chain.json,
+    // Closing releases the real storage lock. A fresh ChainNode then reads the durable chain,
     // replays and verifies the candidate from Genesis, and reconciles the stale journal.
     await node.close();
     node = null;
@@ -226,6 +234,7 @@ test("sync crash after durable chain write is reconciled by real ChainNode start
       genesis,
       validator: validators[0],
       tlsIdentity: null,
+      storage,
     });
     await restarted.init();
 
@@ -239,6 +248,14 @@ test("sync crash after durable chain write is reconciled by real ChainNode start
     if (restarted) await restarted.close();
     await new Promise((resolve) => server.close(resolve));
   }
+}
+
+test("sync crash recovery uses real ChainNode startup replay (JSON storage)", async () => {
+  await verifySyncCrashRecovery("json");
+});
+
+test("sync crash recovery uses real ChainNode startup replay (append-only log storage)", async () => {
+  await verifySyncCrashRecovery("log");
 });
 
 test("rate limiter has a hard cap on tracked remote addresses", () => {

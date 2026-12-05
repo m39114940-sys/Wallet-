@@ -2,8 +2,6 @@
 """Independent Python reference vectors for the SmartNode V2 state commitment.
 
 This intentionally does not import or execute the JavaScript implementation.
-The fixtures use the normative V2 field names, sorted arrays, decimal strings,
-UTF-8 canonical JSON, and SHA-256 composition.
 """
 import hashlib
 import json
@@ -36,7 +34,6 @@ def main():
         "validators": empty_validator_root,
         "evm": empty_evm,
     })
-
     assert empty_ledger_root == "f52466f90e43a56f861b91ffdac64da40aab175783255f1d6bc8b02dfe6707fe"
     assert empty_validator_root == "b04152d10d23a89fd34831bb09fd306c9b5bf080358b3fa0aa6fe8828c7b9f05"
     assert empty_state_root == "ef1b3b124934e78b1c1989805cc3109b5705ab81954523fa4692cec1adf41bba"
@@ -54,10 +51,7 @@ def main():
     }
     sample_validators = {
         "domain": "snn-validators-v2",
-        "validators": [
-            [validator_a, "100", False],
-            [validator_b, "250", True],
-        ],
+        "validators": [[validator_a, "100", False], [validator_b, "250", True]],
     }
     sample_evm = "0x" + "c" * 64
     sample_ledger_root = sha256_json(sample_ledger)
@@ -68,16 +62,15 @@ def main():
         "validators": sample_validator_root,
         "evm": sample_evm,
     })
-
     assert sample_ledger_root == "e6bbb21fe0881eb59c3f0fc4f5e1c4063579c36711a9aa44cda612d221ff777f"
     assert sample_validator_root == "1944df0f6ece57642af334d6d44fb4779cd0deee89f98784fe87a890cc7cbf30"
     assert sample_state_root == "0a516cc84416928eeaebb60e5e452f55d96ac05260134a7c405871acff822795"
 
-    # Explicit Unicode/escaping check: JSON text is UTF-8, not ASCII-escaped.
-    assert canonical_json({"z": "é", "a": "line\\nquote\\""}).encode("utf-8") == (
-        b'{"a":"line\\\\nquote\\\\"","z":"\\xc3\\xa9"}'
+    # Fixed Unicode and escaping vector: UTF-8 bytes, ECMAScript-compatible JSON output.
+    assert sha256_json({"z": "é", "a": r'line\nquote"'}) == (
+        "12049690ce8362fa977f2d9e9de2383f16061c194e6c0f036b69536735bafe40"
     )
-    print("Python V2 reference vectors: 2/2 passed")
+    print("Python V2 reference vectors: passed")
 
 
 if __name__ == "__main__":

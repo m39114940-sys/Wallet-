@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
@@ -242,4 +242,35 @@ test("V2 block commitment tracks real validator slashing and jailed status", asy
     compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
     secondBlock.stateRoot,
   );
+});
+
+
+test("V2 restart refuses a persisted block whose committed state root was altered and preserves evidence", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-state-root-v2-corrupt-restart-"));
+  let node;
+  try {
+    const s = await setup();
+    node = new ChainNode({ dataDir: dir, genesis: s.config });
+    await node.init();
+    const proposed = await node.assemble([]);
+    const block = await certify(proposed, s.keys, s.config.chainId);
+    const nextState = await applyCommitted(node.state, block, node.tip, s.config, node.blocks);
+    await node.commitBlock(block, nextState);
+    await node.close();
+    node = null;
+
+    const chainPath = join(dir, "chain.json");
+    const stored = JSON.parse(readFileSync(chainPath, "utf8"));
+    stored.blocks[1].stateRoot = "0x" + "f".repeat(64);
+    writeFileSync(chainPath, JSON.stringify(stored));
+    const corruptedBytes = readFileSync(chainPath);
+
+    const reopened = new ChainNode({ dataDir: dir, genesis: s.config });
+    await assert.rejects(reopened.init(), (err) => err.code === "BAD_STATE_ROOT");
+    assert.deepEqual(readFileSync(chainPath), corruptedBytes, "startup must not overwrite corrupted evidence");
+    await reopened.close();
+  } finally {
+    if (node) await node.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

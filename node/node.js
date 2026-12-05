@@ -1054,7 +1054,7 @@ export function createHttpServer(node, tlsOptions = null) {
   const server = https.createServer(
     // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
     // codeql[js/disabling-certificate-validation]
-    { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are pinned in secureConnection before HTTP handling
+    { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // lgtm[js/disabling-certificate-validation] nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
     handler,
   );
   server.prependListener("secureConnection", (socket) => {

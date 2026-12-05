@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Ledger, TESTNET_FAUCET_UNITS } from "../js/ledger.js";
 import { EvmAccounts } from "../evm/state.js";
+import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { compositeStateRootV2, ledgerRootV2, validatorRootV2 } from "../chain/stateroot-v2.js";
 
@@ -32,6 +33,20 @@ test("V2 empty-state roots match fixed canonical SHA-256 vectors", () => {
     compositeStateRootV2(emptyLedger, emptyValidators, emptyJailed, emptyEvmRoot),
     "ef1b3b124934e78b1c1989805cc3109b5705ab81954523fa4692cec1adf41bba",
   );
+});
+
+test("canonical JSON uses stable key order, ECMAScript escaping, and UTF-8 hashing", () => {
+  const encoded = canonicalJson({ z: "é", a: "line\\nquote\"" });
+  assert.equal(encoded, "{\\"a\\":\\"line\\\\nquote\\\\\\"\\",\\"z\\":\\"é\\"}");
+  assert.equal(sha256Hex(encoded), "6cb1733bb1b7423b523846d2347e8e9d62eacb4bab474e4d14b6f7d57814ec0d");
+});
+
+test("V2 ledger root changes when a balance changes", () => {
+  const first = new Ledger("snn-v2-test");
+  first.genesisMint(A, 10_000n);
+  const second = new Ledger("snn-v2-test");
+  second.genesisMint(A, 10_001n);
+  assert.notEqual(ledgerRootV2(first), ledgerRootV2(second));
 });
 
 test("V2 ledger root is independent of account insertion order", () => {

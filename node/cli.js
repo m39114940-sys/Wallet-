@@ -3,7 +3,7 @@
 //   node node/cli.js --port 8001 --data ./data/1 --genesis ./net/genesis.json \
 //     --validator-key ./net/validator-1.json --peer https://127.0.0.1:8002 --round-ms 1000
 //
-// Every node is a validator for now. Relay nodes need their own pinned identity, which is not built yet.
+// Validator process. Non-validator relay processes use node/relay-cli.js and never load validator keys.
 
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";

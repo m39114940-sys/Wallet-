@@ -21,11 +21,11 @@ SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/tools.js identity ./rel
 أنشئ شهادة TLS ذاتية التوقيع. يجب أن تُوزّع بصمتها على المشغلين الذين سيضيفون هذا الـRelay إلى قوائم الثقة:
 
 ```bash
-openssl req -x509 -newkey ed25519 -nodes \\
-  -keyout ./relay-tls-key.pem -out ./relay-tls-cert.pem \\
+openssl req -x509 -newkey ed25519 -nodes \
+  -keyout ./relay-tls-key.pem -out ./relay-tls-cert.pem \
   -days 365 -subj '/CN=snn-relay'
 # The network pins SHA-256(SPKI), not the certificate-file fingerprint.
-openssl x509 -in ./relay-tls-cert.pem -pubkey -noout | \\
+openssl x509 -in ./relay-tls-cert.pem -pubkey -noout | \
   openssl pkey -pubin -outform DER | openssl dgst -sha256
 ```
 
@@ -51,11 +51,11 @@ openssl x509 -in ./relay-tls-cert.pem -pubkey -noout | \\
 ## التشغيل
 
 ```bash
-SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/relay-cli.js \\
-  --port 8100 --host 0.0.0.0 --self https://relay.example:8100 --data ./relay-data \\
-  --genesis ./net/genesis.json \\
-  --identity ./relay-identity.json --trust ./relay-trust.json \\
-  --tls-key ./relay-tls-key.pem --tls-cert ./relay-tls-cert.pem \\
+SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/relay-cli.js \
+  --port 8100 --host 0.0.0.0 --self https://relay.example:8100 --data ./relay-data \
+  --genesis ./net/genesis.json \
+  --identity ./relay-identity.json --trust ./relay-trust.json \
+  --tls-key ./relay-tls-key.pem --tls-cert ./relay-tls-cert.pem \
   --peer https://validator.example:8001 --store log
 ```
 

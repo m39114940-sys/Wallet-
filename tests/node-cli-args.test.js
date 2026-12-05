@@ -1,0 +1,22 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
+
+function runCli(args) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 5000 });
+}
+
+test("node CLI rejects unknown options instead of silently ignoring them", () => {
+  const result = runCli(["--mdoe", "relay"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unknown option: --mdoe/);
+});
+
+test("node CLI rejects port zero because the advertised peer URL must be reachable", () => {
+  const result = runCli(["--port", "0", "--data", "./unused", "--genesis", "./missing-genesis.json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--port must be an integer between 1 and 65535/);
+});

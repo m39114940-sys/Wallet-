@@ -61,12 +61,14 @@ test("V2 roots remain invariant across deterministic randomized insertion orders
 test("V2 composite root changes for independently mutated faucet, stake, jail, and EVM components", () => {
   const baseLedger = new Ledger("snn-v2-fuzz");
   baseLedger.credit(ADDRESS(1), TESTNET_FAUCET_UNITS);
-  const changedFaucet = new Ledger("snn-v2-fuzz");
-  changedFaucet.credit(ADDRESS(2), TESTNET_FAUCET_UNITS);
+  const noFaucetMarker = new Ledger("snn-v2-fuzz");
+  noFaucetMarker.genesisMint(ADDRESS(1), TESTNET_FAUCET_UNITS);
+  assert.equal(baseLedger.balanceOf(ADDRESS(1)), noFaucetMarker.balanceOf(ADDRESS(1)));
+  assert.equal(baseLedger.nonceOf(ADDRESS(1)), noFaucetMarker.nonceOf(ADDRESS(1)));
   const stakes = new Map([[KEY(1), 100n], [KEY(2), 200n]]);
   const base = compositeStateRootV2(baseLedger, stakes, new Set(), EVM);
 
-  assert.notEqual(compositeStateRootV2(changedFaucet, stakes, new Set(), EVM), base);
+  assert.notEqual(compositeStateRootV2(noFaucetMarker, stakes, new Set(), EVM), base);
   assert.notEqual(compositeStateRootV2(baseLedger, new Map([[KEY(1), 101n], [KEY(2), 200n]]), new Set(), EVM), base);
   assert.notEqual(compositeStateRootV2(baseLedger, stakes, new Set([KEY(1)]), EVM), base);
   assert.notEqual(compositeStateRootV2(baseLedger, stakes, new Set(), new EvmAccounts().root()), base);

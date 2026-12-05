@@ -192,6 +192,51 @@ test("V2 peer sync preserves local state after a mid-sync peer failure and succe
 });
 
 
+test("V2 validator fails closed before persisting a peer chain that conflicts with its durable lock", async () => {
+  const dirA = mkdtempSync(join(tmpdir(), "snn-v2-lock-peer-"));
+  const dirB = mkdtempSync(join(tmpdir(), "snn-v2-lock-local-"));
+  let nodeA;
+  let nodeB;
+  let server;
+  try {
+    const { genesis, keys, tls } = await setup();
+    nodeA = new ChainNode({ dataDir: dirA, genesis });
+    nodeB = new ChainNode({
+      dataDir: dirB,
+      genesis,
+      validator: keys[3],
+      tlsIdentity: { key: tls.key, cert: tls.cert },
+    });
+    await nodeA.init();
+    await nodeB.init();
+
+    const lockedHash = "a".repeat(64);
+    nodeB.consensusSafety.setLock(1, 0, { height: 1, hash: lockedHash, txs: [] }, [
+      { validator: keys[3].publicKey, signature: "already-verified-by-consensus" },
+    ]);
+    await commitEmptyAt(nodeA, keys, genesis, T0 + 1);
+
+    server = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const peerUrl = `https://127.0.0.1:${server.address().port}`;
+    nodeB.allowed.add(peerUrl);
+    nodeB.pins = new Set([tls.fingerprint]);
+
+    const localBlocks = nodeB.blocks;
+    await assert.rejects(nodeB.sync(peerUrl), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.equal(nodeB.blocks, localBlocks, "the conflicting candidate is rejected before chain persistence");
+    assert.equal(nodeB.tip.height, 0);
+    assert.equal(nodeB.consensusSafety.state.lock.hash, lockedHash);
+    assert.notEqual(nodeB.storageFault, null, "the validator enters fail-stop state");
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (nodeA) await nodeA.close();
+    if (nodeB) await nodeB.close();
+    rmSync(dirA, { recursive: true, force: true });
+    rmSync(dirB, { recursive: true, force: true });
+  }
+});
+
 test("three V2 nodes converge after syncing from different starting heights", async () => {
   const dirs = [0, 1, 2].map((i) => mkdtempSync(join(tmpdir(), `snn-v2-converge-${i}-`)));
   const nodes = [];

@@ -5,12 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode, createHttpServer } from "../node/node.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
-import { createTlsIdentity, peerRequest } from "../node/tls.js";
-import {
-  applyCommitted,
-  createGenesisConfig,
-  voteMessage,
-} from "../chain/core.js";
+import { createTlsIdentity } from "../node/tls.js";
+import { applyCommitted, createGenesisConfig, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 
@@ -52,7 +48,7 @@ async function certify(block, keys, chainId) {
   return { ...block, certificate: { round: 0, signatures } };
 }
 
-test("V2 peer sync adopts a certified chain and reconstructs the identical composite root", async () => {
+test("V2 peer sync adopts a multi-block certified chain and reconstructs the identical composite root", async () => {
   const dirA = mkdtempSync(join(tmpdir(), "snn-v2-sync-a-"));
   const dirB = mkdtempSync(join(tmpdir(), "snn-v2-sync-b-"));
   let nodeA;
@@ -69,10 +65,13 @@ test("V2 peer sync adopts a certified chain and reconstructs the identical compo
     await nodeA.init();
     await nodeB.init();
 
-    const proposed = await nodeA.assemble([]);
-    const block = await certify(proposed, keys, genesis.chainId);
-    const next = await applyCommitted(nodeA.state, block, nodeA.tip, genesis, nodeA.blocks);
-    await nodeA.commitBlock(block, next);
+    // Build a short committed history so sync must replay more than one V2 state transition.
+    for (let i = 0; i < 3; i++) {
+      const proposed = await nodeA.assemble([]);
+      const block = await certify(proposed, keys, genesis.chainId);
+      const next = await applyCommitted(nodeA.state, block, nodeA.tip, genesis, nodeA.blocks);
+      await nodeA.commitBlock(block, next);
+    }
 
     server = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -82,7 +81,7 @@ test("V2 peer sync adopts a certified chain and reconstructs the identical compo
 
     const result = await nodeB.sync(peerUrl);
     assert.equal(result.adopted, true);
-    assert.equal(nodeB.tip.height, 1);
+    assert.equal(nodeB.tip.height, 3);
     assert.equal(nodeB.tip.hash, nodeA.tip.hash);
     assert.equal(nodeB.tip.stateRoot, nodeA.tip.stateRoot);
 

@@ -1,3 +1,33 @@
+# Current verified status — 2026-12-05
+
+> This section supersedes the historical branch/status snapshot below. The remaining sections record an earlier audit baseline and must not be read as the current implementation state.
+
+## Current facts on `main`
+
+- **Chain-bound SNN transfers:** transfer signatures now include the chain ID in the signed message. Cross-chain replay is rejected by `tests/separation.test.js`; the older “transfer signature omits chainId” finding below is closed by the current implementation.
+- **Hybrid fork choice:** `hybrid-v1` validates proof of work and compares cumulative work among fully validated candidate chains, while refusing candidates that rewrite the local committed prefix. Testnet retains its existing non-PoW rules. Validators still mine their own proposals; a separate miner role/interface is not implemented.
+- **State commitments:** opt-in `stateRootVersion: 2` commits to SNN balances/nonces, withdrawal and faucet replay markers, validator stake/jail state, and the current EVM account root. V2 is selected only by a new Genesis; V1 and existing Testnet remain unchanged. The EVM root is not an Ethereum MPT root and does not cover contract code/storage.
+- **VRF:** an RFC 9381 TAI implementation and reference-vector tests exist, but VRF is not wired into consensus proposer selection. The current JavaScript BigInt secret-key arithmetic is variable-time, so this implementation is not approved for production leader election.
+- **Economics:** rule/treasury code and tests exist for explicitly configured chains, but Mainnet distribution, validator operating-cost assumptions, final fee/issuance policy, and Mainnet Genesis are not approved or configured.
+- **Network bootstrap:** validator-to-validator HTTPS/TLS 1.3 with pinned SPKI identities and trusted-node configuration exists. Open peer discovery/seed-node bootstrap and permissionless relay operation are not implemented.
+- **Wallet integration:** the browser wallet remains a local prototype and is not connected to the Node network or a public RPC endpoint.
+- **Operations:** node data locking, durable anti-double-sign safety journal, bounded full-chain sync, and restart/replay protections exist. There is no authenticated snapshot sync or pruning; the sync path is capped and full-history replay remains required. There is no HSM-backed key storage.
+- **Release evidence:** on main commit `d21eedf352c416143a8f79d88a6978da8404f5ee`, the full suite passed **520/520**, CodeQL passed, Semgrep reported **0 findings**, and OSV passed. These CI results are not a substitute for an independent protocol/security audit or public multi-machine network testing.
+
+## Remaining launch blockers
+
+1. Independent security/protocol review, including consensus, cryptographic implementation, storage recovery, and the TLS pinning trust model.
+2. Production-safe VRF/unique-leader protocol or a formally accepted alternative proposer policy.
+3. Approved Mainnet economics, token distribution, validator cost model, treasury governance, and exact Genesis.
+4. Public multi-machine/network-partition testing, bootstrap/seed strategy, monitoring, incident response, backup and recovery procedures.
+5. Wallet-to-node integration with a reviewed authenticated RPC trust model.
+6. A decision on relay participation, snapshot/checkpoint sync, chain retention, and scale limits.
+7. HSM/OS-backed validator key protection and an explicit licensing decision.
+
+No Mainnet activation, existing Testnet migration, real-funds operation, or unapproved economic/Genesis change is authorized by this status note.
+
+---
+
 # تقرير فحص المستودع قبل مرحلة Hybrid PoW + PoS
 
 الفرع: `hybrid-mainnet-foundation` (من `security-hardening` عند `c9ceb5d`).

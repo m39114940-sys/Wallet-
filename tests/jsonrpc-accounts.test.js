@@ -28,9 +28,9 @@ function entryFor(nonce) {
 }
 
 // Only the fields the RPC layer reads: genesis, state, mempool and tip.
-function fakeNode({ stateRootV1 = true, allocations = {}, mempool = [] } = {}) {
+function fakeNode({ stateRootV1 = true, stateRootVersion, allocations = {}, mempool = [] } = {}) {
   return {
-    genesis: { stateRootV1, evmChainId: Number(EVM_CHAIN_IDS.testnet) },
+    genesis: { stateRootV1, ...(stateRootVersion !== undefined ? { stateRootVersion } : {}), evmChainId: Number(EVM_CHAIN_IDS.testnet) },
     tip: { height: 0 },
     state: { evm: EvmAccounts.fromAllocations(allocations) },
     evmMempool: new Map(mempool.map((e) => [evmEntryId(e), e])),
@@ -98,7 +98,16 @@ test("the pending view never changes the node's own state", () => {
   assert.equal(node.state.evm.root(), before);
 });
 
-test("the account methods are refused on a chain without stateRootV1", () => {
+test("the account methods are available on an explicitly versioned V2 chain", () => {
+  const node = fakeNode({
+    stateRootV1: false,
+    stateRootVersion: 2,
+    allocations: { [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() },
+  });
+  assert.equal(rpc(node, "eth_getBalance", [KEY1_ADDRESS]).result, hex(10n * BASE_PER_SNN));
+});
+
+test("the account methods are refused on a chain without stateRootV1 or V2", () => {
   const node = fakeNode({ stateRootV1: false });
   assert.equal(rpc(node, "eth_getBalance", [KEY1_ADDRESS]).error.code, RPC_ERRORS.EVM_DISABLED);
   assert.equal(rpc(node, "eth_getTransactionCount", [KEY1_ADDRESS]).error.code, RPC_ERRORS.EVM_DISABLED);

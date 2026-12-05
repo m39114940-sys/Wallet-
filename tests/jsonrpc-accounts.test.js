@@ -14,8 +14,8 @@ const KEY1_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 const RECIPIENT = "0x1111111111111111111111111111111111111111";
 const FEE = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
 
-function entryFor(nonce) {
-  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN });
+function entryFor(nonce, chainId = Number(EVM_CHAIN_IDS.testnet)) {
+  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId });
   return {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),
@@ -27,13 +27,26 @@ function entryFor(nonce) {
   };
 }
 
+function rawTxFor(chainId) {
+  const tx = signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId });
+  return "0x" + Buffer.from(tx.serialize()).toString("hex");
+}
+
 // Only the fields the RPC layer reads: genesis, state, mempool and tip.
-function fakeNode({ stateRootV1 = true, stateRootVersion, allocations = {}, mempool = [] } = {}) {
+function fakeNode({
+  stateRootV1 = true,
+  stateRootVersion,
+  chainId = Number(EVM_CHAIN_IDS.testnet),
+  allocations = {},
+  mempool = [],
+} = {}) {
   return {
-    genesis: { stateRootV1, ...(stateRootVersion !== undefined ? { stateRootVersion } : {}), evmChainId: Number(EVM_CHAIN_IDS.testnet) },
+    genesis: { stateRootV1, ...(stateRootVersion !== undefined ? { stateRootVersion } : {}), evmChainId: chainId },
     tip: { height: 0 },
     state: { evm: EvmAccounts.fromAllocations(allocations) },
     evmMempool: new Map(mempool.map((e) => [evmEntryId(e), e])),
+    submitted: [],
+    addEvmEntry(entry) { this.submitted.push(entry); },
   };
 }
 
@@ -111,4 +124,19 @@ test("the account methods are refused on a chain without stateRootV1 or V2", () 
   const node = fakeNode({ stateRootV1: false });
   assert.equal(rpc(node, "eth_getBalance", [KEY1_ADDRESS]).error.code, RPC_ERRORS.EVM_DISABLED);
   assert.equal(rpc(node, "eth_getTransactionCount", [KEY1_ADDRESS]).error.code, RPC_ERRORS.EVM_DISABLED);
+});
+
+test("JSON-RPC reports the configured EVM chain ID and decodes raw transactions for that chain", () => {
+  const customChainId = 31_337;
+  const node = fakeNode({ stateRootV1: false, stateRootVersion: 2, chainId: customChainId });
+  assert.equal(rpc(node, "net_version", []).result, String(customChainId));
+  assert.equal(rpc(node, "eth_chainId", []).result, hex(customChainId));
+
+  const accepted = rpc(node, "eth_sendRawTransaction", [rawTxFor(customChainId)]);
+  assert.equal(typeof accepted.result, "string");
+  assert.equal(node.submitted.length, 1);
+
+  const wrongChain = rpc(node, "eth_sendRawTransaction", [rawTxFor(Number(EVM_CHAIN_IDS.testnet))]);
+  assert.equal(wrongChain.error.code, RPC_ERRORS.INVALID_PARAMS);
+  assert.equal(node.submitted.length, 1, "a transaction signed for another chain never reaches the node");
 });

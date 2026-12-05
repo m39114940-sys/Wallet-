@@ -1,10 +1,11 @@
 // Operator trust list: non-validator nodes that may join the peer set.
 // Each entry binds a node identity to its TLS certificate fingerprint. Nothing from the network edits this list.
-import { readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { nodeIdOf } from "./identity.js";
 import { normalizeUrl } from "./peerbook.js";
 
 export const MAX_TRUST_ENTRIES = 256;
+const MAX_TRUST_FILE_BYTES = 256 * 1024;
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX_KEY = /^[0-9a-f]{64,128}$/;
 
@@ -36,5 +37,21 @@ export function parseTrustList(entries) {
 }
 
 export function loadTrustList(path) {
-  return parseTrustList(JSON.parse(readFileSync(path, "utf8")));
+  let fd;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink()) throw new Error("trust list must be a regular file");
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > MAX_TRUST_FILE_BYTES ||
+        opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("trust list is invalid, replaced, or too large");
+    }
+    return parseTrustList(JSON.parse(readFileSync(fd, "utf8")));
+  } catch (err) {
+    if (err instanceof TrustListError) throw err;
+    throw new TrustListError("BAD_FILE", "تعذر قراءة قائمة الثقة بأمان أو أنها ليست JSON صالحاً.");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
 }

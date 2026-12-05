@@ -505,6 +505,7 @@ test("a committed block is not published when the consensus journal update fails
     node.persist = () => { chainPersisted = true; };
     // Exercise the real persistConsensusTip() error handling, not a stub of that method.
     node.consensusSafety = {
+      assertCanCommitChain() {},
       markCommitted() { throw diskError; },
     };
 

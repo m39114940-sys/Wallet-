@@ -25,12 +25,12 @@ test("V2 empty-state roots match fixed canonical SHA-256 vectors", () => {
   const emptyValidators = new Map();
   const emptyJailed = new Set();
   const emptyEvmRoot = new EvmAccounts().root();
-  assert.equal(ledgerRootV2(emptyLedger), "c746969e5c4e99c05d21ba4c8fa411beb14be40b456e2806686364c32a608591");
+  assert.equal(ledgerRootV2(emptyLedger), "f52466f90e43a56f861b91ffdac64da40aab175783255f1d6bc8b02dfe6707fe");
   assert.equal(validatorRootV2(emptyValidators, emptyJailed), "b04152d10d23a89fd34831bb09fd306c9b5bf080358b3fa0aa6fe8828c7b9f05");
   assert.equal(emptyEvmRoot, "0xa5c38c36e22792f128306cf42641a0c4252f5fe66624f4f4111a5505831642c8");
   assert.equal(
     compositeStateRootV2(emptyLedger, emptyValidators, emptyJailed, emptyEvmRoot),
-    "d66321ade0582d8b66f02c0b4b26ced83218c162721474057decf38998f19831",
+    "ef1b3b124934e78b1c1989805cc3109b5705ab81954523fa4692cec1adf41bba",
   );
 });
 

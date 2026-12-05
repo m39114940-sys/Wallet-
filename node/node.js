@@ -38,6 +38,7 @@ import {
   evidenceKey,
   genesisBlock,
   genesisState,
+  hasStateRoot,
   normalizeEvidence,
   normalizeTx,
   replayChain,
@@ -125,7 +126,7 @@ export class ChainNode {
     // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
     // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
     this.mempoolState = null;
-    this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on stateRootV1 chains
+    this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on state-root-enabled chains
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
@@ -516,14 +517,14 @@ export class ChainNode {
     return { txId: id, status: "accepted" };
   }
 
-  // Signed EVM transfers. Accepted only on stateRootV1 chains, and checked against the confirmed EVM state first.
+  // Signed EVM transfers. Accepted only on state-root-enabled chains, and checked against the confirmed EVM state first.
   // Synchronous: every check is in memory, and the JSON-RPC layer answers in the same call.
   async submitEvmTx(raw) {
     return this.addEvmEntry(raw);
   }
 
   addEvmEntry(raw) {
-    if (this.genesis.stateRootV1 !== true) throw new ChainError("EVM_DISABLED", "معاملات EVM غير مفعّلة على هذه السلسلة.");
+    if (!hasStateRoot(this.genesis)) throw new ChainError("EVM_DISABLED", "معاملات EVM غير مفعّلة على هذه السلسلة.");
     checkEvmEntryShape(raw);
     const entry = { ...raw };
     const id = evmEntryId(entry);
@@ -571,8 +572,8 @@ export class ChainNode {
       // Omitted when empty, so blocks without EVM entries keep exactly the bytes they had before.
       ...(evmTxs.length > 0 ? { evmTxs } : {}),
     });
-    // Chains with stateRootV1 record the resulting state root before work is mined, since work covers the hash.
-    const sealed = this.genesis.stateRootV1 === true
+    // Chains with state-root-enabled chains record the resulting state root before work is mined, since work covers the hash.
+    const sealed = hasStateRoot(this.genesis)
       ? await attachStateRoot(this.state, block, this.tip, this.genesis, this.blocks)
       : block;
     // Under hybrid rules every block carries proof of work. Mining happens here, on the node that proposes.
@@ -606,7 +607,7 @@ export class ChainNode {
   // That shadow state is rebuilt after every commit or chain adoption, so selecting a block's
   // entries does not need another full account-state clone or signature verification pass.
   selectEvmTxs() {
-    if (this.genesis.stateRootV1 !== true || this.evmMempool.size === 0) return [];
+    if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return [];
     return [...this.evmMempool.values()];
   }
 
@@ -714,7 +715,7 @@ export class ChainNode {
     }
     // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
     this.mempoolState = trial;
-    if (this.genesis.stateRootV1 === true && this.evmMempool.size > 0) {
+    if (hasStateRoot(this.genesis) && this.evmMempool.size > 0) {
       const evmTrial = this.state.evm.clone();
       const chainId = evmChainIdOf(this.genesis);
       for (const [id, entry] of [...this.evmMempool]) {

@@ -84,7 +84,7 @@ test("V2 peer sync adopts a multi-block certified chain and reconstructs the ide
 
     const result = await nodeB.sync(peerUrl);
     assert.equal(result.adopted, true);
-    assert.equal(nodeB.tip.height, 3);
+    assert.equal(nodeB.tip.height, 201);
     assert.equal(nodeB.tip.hash, nodeA.tip.hash);
     assert.equal(nodeB.tip.stateRoot, nodeA.tip.stateRoot);
 
@@ -117,7 +117,7 @@ test("V2 peer sync preserves local state after a mid-sync peer failure and succe
     nodeB = new ChainNode({ dataDir: dirB, genesis });
     await nodeA.init();
     await nodeB.init();
-    await appendEmptyBlocks(nodeA, keys, genesis, 3);
+    await appendEmptyBlocks(nodeA, keys, genesis, 201);
 
     let interruptSecondPage = true;
     server = https.createServer(
@@ -130,7 +130,7 @@ test("V2 peer sync preserves local state after a mid-sync peer failure and succe
         }
         const from = Number(url.searchParams.get("from") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? 200);
-        if (from > 0 && interruptSecondPage) {
+        if (from >= 200 && interruptSecondPage) {
           res.writeHead(503, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: "simulated peer interruption" }));
           return;

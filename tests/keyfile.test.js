@@ -1,7 +1,7 @@
 // Validator key files: encryption at rest, passphrase checks, and detection of tampering.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { encryptKeyfile, decryptKeyfile, openValidatorKey, isEncryptedKeyfile, sealSecret } from "../node/keyfile.js";
+import { encryptKeyfile, decryptKeyfile, openValidatorKey, isEncryptedKeyfile, sealSecret, openSecret } from "../node/keyfile.js";
 
 const PLAIN = {
   publicKey: "ab".repeat(32),
@@ -60,6 +60,16 @@ test("malformed KDF and AES-GCM parameters are rejected before key derivation", 
   assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, tag: "00" } }, PASS), { code: "BAD_KEYFILE" });
   assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, data: "xyz" } }, PASS), { code: "BAD_KEYFILE" });
   assert.throws(() => decryptKeyfile({ ...file, cipher: { ...file.cipher, name: "AES-128-GCM" } }, PASS), { code: "BAD_KEYFILE" });
+});
+
+test("sealed secrets round-trip with a full 128-bit AES-GCM authentication tag", () => {
+  const sealed = sealSecret("sensitive value", "test-label", PASS, FAST);
+  assert.equal(sealed.cipher.tag.length, 32, "GCM tag is exactly 16 bytes");
+  assert.equal(openSecret(sealed, "test-label", PASS), "sensitive value");
+  const tampered = { ...sealed, cipher: { ...sealed.cipher, tag: (sealed.cipher.tag[0] === "0" ? "1" : "0") + sealed.cipher.tag.slice(1) } };
+  assert.throws(() => openSecret(tampered, "test-label", PASS), { code: "BAD_PASSPHRASE" });
+  const shortTag = { ...sealed, cipher: { ...sealed.cipher, tag: sealed.cipher.tag.slice(0, 24) } };
+  assert.throws(() => openSecret(shortTag, "test-label", PASS), { code: "BAD_KEYFILE" });
 });
 
 test("empty and oversized passphrases are refused", () => {

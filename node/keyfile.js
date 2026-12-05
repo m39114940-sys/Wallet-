@@ -93,7 +93,7 @@ export function decryptKeyfile(file, passphrase) {
   const key = deriveKey(passphrase, Buffer.from(kdf.salt, "hex"), kdf.iterations);
   let secret;
   try {
-    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(cipher.iv, "hex"));
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(cipher.iv, "hex"), { authTagLength: 16 });
     decipher.setAAD(aad(file.publicKey, file.tls.cert));
     decipher.setAuthTag(Buffer.from(cipher.tag, "hex"));
     secret = JSON.parse(Buffer.concat([decipher.update(Buffer.from(cipher.data, "hex")), decipher.final()]).toString("utf8"));

@@ -93,6 +93,8 @@ test("a synced commit cannot overwrite a conflicting durable lock at the same he
     const conflicting = [{ hash: "genesis" }, { height: 1, hash: "b".repeat(64) }];
     assert.throws(() => store.assertCanCommitChain(conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
     assert.throws(() => store.markCommitted(1, locked.hash), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, locked.hash, []), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.throws(() => store.markCommitted(1, locked.hash, [{ hash: "genesis" }]), { code: "CONSENSUS_LOCK_CONFLICT" });
     assert.throws(() => store.markCommitted(1, conflicting[1].hash, conflicting), { code: "CONSENSUS_LOCK_CONFLICT" });
     assert.equal(store.state.committedHeight, 0);
     assert.equal(store.state.lock.hash, locked.hash);

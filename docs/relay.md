@@ -21,10 +21,12 @@ SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/tools.js identity ./rel
 أنشئ شهادة TLS ذاتية التوقيع. يجب أن تُوزّع بصمتها على المشغلين الذين سيضيفون هذا الـRelay إلى قوائم الثقة:
 
 ```bash
-openssl req -x509 -newkey rsa:3072 -nodes \\
+openssl req -x509 -newkey ed25519 -nodes \\
   -keyout ./relay-tls-key.pem -out ./relay-tls-cert.pem \\
   -days 365 -subj '/CN=snn-relay'
-openssl x509 -in ./relay-tls-cert.pem -noout -fingerprint -sha256
+# The network pins SHA-256(SPKI), not the certificate-file fingerprint.
+openssl x509 -in ./relay-tls-cert.pem -pubkey -noout | \\
+  openssl pkey -pubin -outform DER | openssl dgst -sha256
 ```
 
 احمِ ملفات الهوية ومفتاح TLS بصلاحيات مقيدة، ولا تضع عبارة المرور في سجل الأوامر أو ملفات عامة.

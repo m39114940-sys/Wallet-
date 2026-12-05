@@ -59,7 +59,6 @@ export class ConsensusSafetyStore {
           (parsed.lock.polka !== undefined && !Array.isArray(parsed.lock.polka))))) {
       throw new Error("ملف أمان الإجماع غير صالح أو لا يطابق هوية السلسلة والمدقق.");
     }
-    this.state = parsed;
     if (parsed.committedHeight > chainHeight) {
       const error = new Error("السلسلة أقدم من آخر ارتفاع نهائي مسجل؛ تم إيقاف المدقق لمنع rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
@@ -79,7 +78,9 @@ export class ConsensusSafetyStore {
       throw error;
     }
     // Startup reconciliation must not bless a replay-valid chain that conflicts with a durable lock.
-    this.assertCanCommitChain(blocks);
+    this.assertCanCommitChain(blocks, parsed);
+    // Publish the parsed journal only after every startup reconciliation check succeeds.
+    this.state = parsed;
   }
 
   beginHeight(height) {
@@ -157,11 +158,11 @@ export class ConsensusSafetyStore {
   // A replay-verified candidate must not overwrite a durable lock at the same height.
   // A commit certificate alone does not carry the higher-round prevote polka needed to
   // demonstrate that this validator could safely unlock a conflicting value.
-  assertCanCommitChain(blocks) {
-    if (!this.state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
-    const lock = this.state.lock;
+  assertCanCommitChain(blocks, state = this.state) {
+    if (!state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
+    const lock = state.lock;
     if (!lock) return;
-    const committedAtLockHeight = blocks[this.state.height];
+    const committedAtLockHeight = blocks[state.height];
     if (committedAtLockHeight && committedAtLockHeight.hash !== lock.hash) {
       const error = new Error("رفض اعتماد سلسلة تتعارض مع قفل إجماع دائم؛ يلزم إثبات فك القفل أو تدخل تشغيلي آمن.");
       error.code = "CONSENSUS_LOCK_CONFLICT";

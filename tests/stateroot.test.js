@@ -47,3 +47,23 @@ test("composite root refuses a malformed EVM root", () => {
     assert.throws(() => compositeStateRoot(ledger, bad), (err) => err.code === "BAD_EVM_ROOT");
   }
 });
+
+test("stateRootV1 scope: withdrawal replay IDs are not part of the ledger root", () => {
+  const first = new Ledger("snn-withdrawal-root-scope");
+  first.credit(A, TESTNET_FAUCET_UNITS);
+  first.protocolMove({ from: A, to: B, amount: 1n, withdrawalId: 11 });
+
+  const second = new Ledger("snn-withdrawal-root-scope");
+  second.credit(A, TESTNET_FAUCET_UNITS);
+  second.protocolMove({ from: A, to: B, amount: 1n, withdrawalId: 12 });
+
+  assert.equal(first.balanceOf(A), second.balanceOf(A));
+  assert.equal(first.balanceOf(B), second.balanceOf(B));
+  assert.equal(first.hasWithdrawal(11), true);
+  assert.equal(first.hasWithdrawal(12), false);
+  assert.equal(second.hasWithdrawal(12), true);
+  assert.equal(second.hasWithdrawal(11), false);
+
+  // The root is intentionally the current V1 balance/nonce commitment only.
+  assert.equal(ledgerRoot(first), ledgerRoot(second));
+});

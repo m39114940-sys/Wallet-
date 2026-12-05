@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Ledger } from "../js/ledger.js";
+import { Ledger, TESTNET_FAUCET_UNITS } from "../js/ledger.js";
 import { EvmAccounts } from "../evm/state.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { compositeStateRootV2, ledgerRootV2, validatorRootV2 } from "../chain/stateroot-v2.js";
@@ -59,6 +59,15 @@ test("V2 ledger root commits to account nonces even when balances return to thei
   assert.equal(moved.balanceOf(alice.address), baseline.balanceOf(alice.address));
   assert.equal(moved.balanceOf(bob.address), baseline.balanceOf(bob.address));
   assert.notEqual(ledgerRootV2(moved), ledgerRootV2(baseline));
+});
+
+test("V2 ledger root commits to faucet replay markers independently of balances", () => {
+  const faucet = new Ledger("snn-v2-test");
+  faucet.credit(A, TESTNET_FAUCET_UNITS);
+  const minted = new Ledger("snn-v2-test");
+  minted.genesisMint(A, TESTNET_FAUCET_UNITS);
+  assert.equal(faucet.balanceOf(A), minted.balanceOf(A));
+  assert.notEqual(ledgerRootV2(faucet), ledgerRootV2(minted));
 });
 
 test("V2 ledger root commits to executed withdrawal replay markers", () => {

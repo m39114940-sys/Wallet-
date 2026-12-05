@@ -19,6 +19,8 @@ import { Handshake } from "./handshake.js";
 import { RULES_HYBRID, withWork } from "../chain/core.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
+import { PeerBook } from "./peerbook.js";
+import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
 
@@ -55,6 +57,9 @@ const MAX_BODY_BYTES = 1_000_000;
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
 const TICK_MS = 50;
+const DIAL_INTERVAL_MS = 10_000;
+const DIALS_PER_ROUND = 4;
+const MAX_PEER_LIST = 50;
 const SYNC_COOLDOWN_MS = 2000; // at most one automatic sync per peer in this window
 const RATE_PER_SEC = 200; // requests per second refilled per remote address
 const RATE_BURST = 400;
@@ -96,7 +101,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json" }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json" }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.storage = storage;
     this.blockLog = null; // RecordLog of blocks, opened in log mode
@@ -143,6 +148,40 @@ export class ChainNode {
     this.syncedAt = new Map(); // peer url -> time of the last automatic sync
     // Trust anchors: the TLS fingerprints of the genesis validators. A peer must present one of these.
     this.pins = new Set(genesis.validators.map((v) => v.tlsFingerprint).filter((f) => f !== null));
+    this.trustedNodes = trustedNodes;
+    for (const entry of trustedNodes.values()) this.pins.add(entry.tlsFingerprint);
+    this.peerBook = new PeerBook({ trusted: new Map([...trustedNodes].map(([id, entry]) => [id, entry.publicKey])), selfUrl });
+  }
+
+  // A peer is active only after a pinned TLS connection and a successful identity challenge.
+  async connectPeer(url) {
+    if (!this.nodeIdentity) throw new Error("connectPeer needs a node identity");
+    const { peerId } = await introduce({ url, identity: this.nodeIdentity, chainId: this.genesis.chainId, pins: this.pins, tlsIdentity: this.tlsIdentity });
+    this.peerBook.admit(url, peerId);
+    this.peers.add(this.peerBook.normalize(url));
+    return peerId;
+  }
+
+  async maintainPeers() {
+    if (this.dialing || this.closing || this.closed) return;
+    this.dialing = true;
+    try {
+      for (const entry of this.trustedNodes.values()) {
+        if (!entry.url || this.peerBook.isActive(entry.url)) continue;
+        await this.connectPeer(entry.url).catch(() => null);
+      }
+      for (const url of this.peerBook.candidateUrls().slice(0, DIALS_PER_ROUND)) {
+        if (this.peerBook.isActive(url)) continue;
+        await this.connectPeer(url).catch(() => this.peerBook.reject(url));
+      }
+      for (const url of this.peerBook.activeUrls()) {
+        const res = await peerRequest({ url, path: "/peers", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS }).catch(() => null);
+        if (res?.status === 200 && Array.isArray(res.body?.peers)) {
+          this.peerBook.setSelf(this.selfUrl);
+          this.peerBook.learn(res.body.peers.slice(0, MAX_PEER_LIST));
+        }
+      }
+    } finally { this.dialing = false; }
   }
 
   // Automatic syncs (triggered by a message from the future) are rate limited per peer.
@@ -178,6 +217,7 @@ export class ChainNode {
     if (!this.initialized) throw new Error("لا يمكن تشغيل العقدة قبل اكتمال التهيئة بنجاح.");
     this.assertStorageHealthy();
     if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
+    this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -188,6 +228,8 @@ export class ChainNode {
   }
 
   stop() {
+    if (this.dialTimer) clearInterval(this.dialTimer);
+    this.dialTimer = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
@@ -997,6 +1039,10 @@ export function createHttpServer(node, tlsOptions = null) {
         return sendJson(res, 200, { authenticated: peer.nodeId });
       }
       if (req.method === "GET" && pathname === "/validators") return sendJson(res, 200, node.validatorsInfo());
+      if (req.method === "GET" && pathname === "/peers") {
+        const peers = [...(node.selfUrl ? [node.selfUrl] : []), ...(node.peerBook?.activeUrls() ?? [])];
+        return sendJson(res, 200, { peers: peers.slice(0, MAX_PEER_LIST) });
+      }
       if (req.method === "GET" && pathname === "/blocks") {
         const from = Number(url.searchParams.get("from") ?? 0);
         const limit = Number(url.searchParams.get("limit") ?? MAX_PAGE);

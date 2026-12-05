@@ -29,7 +29,7 @@ A future state commitment should:
 ## 3. V2 component model
 
 V2 commits to these named components:
-- `ledgerRootV2`: SNN balances, nonces, and executed treasury withdrawal IDs. Ledger transaction history remains committed by block transaction/evidence commitments and replay; it is not duplicated wholesale in this component.
+- `ledgerRootV2`: SNN balances, nonces, executed treasury withdrawal IDs, and Testnet faucet recipient replay markers. Ledger transaction history remains committed by block transaction/evidence commitments and replay; it is not duplicated wholesale in this component.
 - `validatorRootV2`: every validator public key, exact stake, and jailed status.
 - `evmRoot`: the existing EVM account commitment for the transfer-only feature set enabled by this version. It is not an Ethereum MPT root.
   
@@ -37,14 +37,14 @@ No generic `protocolRoot` is included in V2. A future mutable subsystem must be 
 
 Candidate composition:
 ```text
-ledgerRootV2    = SHA256(UTF8(canonicalJson({domain:"snn-ledger-v2",balances,nonces,withdrawals})))
+ledgerRootV2    = SHA256(UTF8(canonicalJson({domain:"snn-ledger-v2",balances,nonces,withdrawals,faucetRecipients})))
 validatorRootV2 = SHA256(UTF8(canonicalJson({domain:"snn-validators-v2",validators})))
 stateRootV2     = SHA256(UTF8(canonicalJson({domain:"snn-state-v2",ledger:ledgerRootV2,validators:validatorRootV2,evm:evmRoot})))
 ```
 
 Validator entries are arrays `[publicKey, stakeDecimalString, jailedBoolean]`, sorted by public-key byte value (lowercase hex lexical order). A jailed validator remains present. Stake is a canonical unsigned base-10 integer string: no sign and no leading zero except the value `"0"`.
 
-Balances are represented as sorted `[address, unitsDecimalString]` pairs; nonces as sorted `[address, nonceSafeInteger]` pairs; withdrawals as sorted unique positive safe-integer decimal strings. The withdrawal set is extracted from protocol ledger records carrying `withdrawalId`. Addresses and public keys must already be canonical lowercase encodings validated by their owning subsystem.
+Balances are represented as sorted `[address, unitsDecimalString]` pairs; nonces as sorted `[address, nonceSafeInteger]` pairs; withdrawals as sorted unique positive safe-integer decimal strings; faucet recipients as sorted unique canonical addresses extracted from faucet records. The withdrawal set is extracted from protocol ledger records carrying `withdrawalId`. Addresses and public keys must already be canonical lowercase encodings validated by their owning subsystem.
 
 ## 4. Canonical encoding decision (frozen for V2)
 
@@ -73,6 +73,7 @@ This choice reuses a function already used by block and transaction commitments,
 
 1. Changing one SNN balance or nonce changes the V2 root.
 2. Changing an executed withdrawal ID changes the V2 root.
+3. A faucet replay marker changes the V2 root even when balances are identical to a genesis-minted state.
 3. Changing one validator stake changes the V2 root.
 4. Changing jailed status changes the V2 root.
 5. Changing EVM nonce or balance changes the V2 root.

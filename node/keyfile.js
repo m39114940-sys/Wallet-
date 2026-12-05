@@ -136,7 +136,7 @@ export function openSecret(sealed, label, passphrase) {
   validateSealedParts(kdf, cipher);
   try {
     const key = deriveKey(passphrase, Buffer.from(kdf.salt, "hex"), kdf.iterations);
-    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(cipher.iv, "hex"));
+    const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(cipher.iv, "hex"), { authTagLength: 16 });
     decipher.setAAD(Buffer.from(label, "utf8"));
     decipher.setAuthTag(Buffer.from(cipher.tag, "hex"));
     return Buffer.concat([decipher.update(Buffer.from(cipher.data, "hex")), decipher.final()]).toString("utf8");

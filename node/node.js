@@ -19,7 +19,7 @@ import { Handshake } from "./handshake.js";
 import { RULES_HYBRID, withWork } from "../chain/core.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
-import { PeerBook } from "./peerbook.js";
+import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
@@ -150,16 +150,19 @@ export class ChainNode {
     this.pins = new Set(genesis.validators.map((v) => v.tlsFingerprint).filter((f) => f !== null));
     this.trustedNodes = trustedNodes;
     for (const entry of trustedNodes.values()) this.pins.add(entry.tlsFingerprint);
-    this.peerBook = new PeerBook({ trusted: new Map([...trustedNodes].map(([id, entry]) => [id, entry.publicKey])), selfUrl });
+    this.peerBook = new PeerBook({ trusted: new Map(trustedNodes), selfUrl });
   }
 
   // A peer is active only after a pinned TLS connection and a successful identity challenge.
   async connectPeer(url) {
     if (!this.nodeIdentity) throw new Error("connectPeer needs a node identity");
     const { peerId, peerPublicKey, peerFingerprint } = await introduce({ url, identity: this.nodeIdentity, chainId: this.genesis.chainId, pins: this.pins, tlsIdentity: this.tlsIdentity });
-    const trusted = this.trustedNodes.get(peerId);
-    if (!trusted || trusted.publicKey !== peerPublicKey || trusted.tlsFingerprint !== peerFingerprint) {
-      throw new Error("peer identity and TLS certificate do not match the operator trust entry");
+    const trusted = this.peerBook.trusted.get(peerId);
+    if (!trusted) throw new PeerBookError("UNTRUSTED_NODE", "node identity is not in the trust list");
+    const expectedPublicKey = typeof trusted === "string" ? trusted : trusted.publicKey;
+    if (expectedPublicKey !== peerPublicKey) throw new PeerBookError("ID_MISMATCH", "peer public key does not match the operator trust entry");
+    if (typeof trusted !== "string" && trusted.tlsFingerprint !== peerFingerprint) {
+      throw new PeerBookError("TLS_PIN_MISMATCH", "peer TLS certificate does not match the operator trust entry");
     }
     this.peerBook.admit(url, peerId);
     this.peers.add(this.peerBook.normalize(url));

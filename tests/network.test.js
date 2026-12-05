@@ -67,9 +67,12 @@ test("concurrent sync requests to one peer share a single in-flight operation", 
 test("sync rejects an aggregate peer response larger than its memory budget", async () => {
   const tls = createTlsIdentity("snn-sync-budget");
   const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
-  const server = https.createServer({ key: tls.key, cert: tls.cert }, (_req, res) => {
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const page = req.url === "/blocks?from=0&limit=1"
+      ? [{ height: 0, hash: "genesis" }]
+      : JSON.parse(payload);
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(payload);
+    res.end(JSON.stringify(page));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
@@ -92,8 +95,8 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
 test("sync refuses a shorter peer chain without rolling back committed local blocks", async () => {
   const tls = createTlsIdentity("snn-sync-stale");
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
-    const page = req.url === "/blocks?from=0&limit=200"
-      ? [{ height: 0, hash: "genesis" }]
+    const page = req.url === "/blocks?from=1&limit=1"
+      ? []
       : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
@@ -118,7 +121,7 @@ test("sync refuses a shorter peer chain without rolling back committed local blo
   node.closing = false;
   node.closed = false;
   try {
-    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
+    assert.deepEqual(await node.sync(url), { adopted: false, height: 1 });
     assert.equal(node.blocks, localBlocks, "a stale peer cannot replace the local committed prefix");
     assert.equal(node.state, localState, "a stale peer cannot replace the local state");
     assert.equal(node.blocks.at(-1).hash, "locally-committed");
@@ -132,9 +135,9 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
   let requests = 0;
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
     requests++;
-    if (req.url === "/blocks?from=0&limit=200") {
+    if (req.url === "/blocks?from=0&limit=1") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify([{ height: 1, hash: "unverified-candidate" }]));
+      res.end(JSON.stringify([{ height: 0, hash: "genesis" }]));
       return;
     }
     res.writeHead(503, { "content-type": "application/json" });

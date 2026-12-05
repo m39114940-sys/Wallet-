@@ -244,3 +244,40 @@ test("a peer on another chain is refused during introduction", async () => {
     server.close();
   }
 });
+
+
+test("a relay identity seals its TLS private key and restores a matching certificate fingerprint", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-relay-id-"));
+  try {
+    const identity = await createNodeIdentity();
+    const tls = createTlsIdentity("snn-relay-identity-test");
+    const path = join(dir, "relay-identity.json");
+    saveNodeIdentity(path, { ...identity, tls }, PASS);
+    const serialized = readFileSync(path, "utf8");
+    assert.equal(serialized.includes(identity.privateKeyDer), false);
+    assert.equal(serialized.includes(tls.key), false);
+    const loaded = loadNodeIdentity(path, PASS);
+    assert.equal(loaded.nodeId, identity.nodeId);
+    assert.equal(loaded.tls.cert, tls.cert);
+    assert.equal(loaded.tls.key, tls.key);
+    assert.equal(loaded.tls.fingerprint, tls.fingerprint);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a relay identity refuses a changed TLS fingerprint", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-relay-id-"));
+  try {
+    const identity = await createNodeIdentity();
+    const tls = createTlsIdentity("snn-relay-identity-tamper");
+    const path = join(dir, "relay-identity.json");
+    saveNodeIdentity(path, { ...identity, tls }, PASS);
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    file.tls.fingerprint = "ab".repeat(32);
+    writeFileSync(path, JSON.stringify(file));
+    assert.throws(() => loadNodeIdentity(path, PASS), { code: "BAD_IDENTITY" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

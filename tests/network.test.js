@@ -428,3 +428,49 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   assert.ok(refused, "a flood above the limit is refused");
   await waitFor(async () => (await get(v1, "/status")).status === 200, "rate limit recovers", 10_000);
 });
+
+
+test("sync rejects a longer peer fork that rewrites the local committed prefix", async () => {
+  const tls = createTlsIdentity("snn-sync-long-fork");
+  const fork = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "peer-conflicting-block" },
+    { height: 2, hash: "peer-extension-2" },
+    { height: 3, hash: "peer-extension-3" },
+    { height: 4, hash: "peer-extension-4" },
+  ];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
+    const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(fork.slice(from, from + limit)));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "locally-committed" },
+    { height: 2, hash: "local-extension" },
+  ];
+  const localState = { marker: "preserve-local-committed-state" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = { rules: "testnet" };
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
+    assert.equal(node.blocks, localBlocks, "a longer peer fork cannot replace the local committed chain");
+    assert.equal(node.state, localState, "a longer peer fork cannot replace the local state");
+    assert.equal(node.blocks.at(-1).hash, "local-extension");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

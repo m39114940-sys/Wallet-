@@ -7,86 +7,86 @@ Target: a future Testnet protocol version; **not current Testnet and not Mainnet
 ## 1. Current implementation (verified on 2026-12-05)
 
 The current `stateRootV1` commits to:
-
 - the SNN ledger balances and nonces (`ledgerRoot`);
 - the EVM account root (`EvmAccounts.root()`), currently a deterministic SHA-256 hash over sorted address/nonce/balance tuples.
 
 The runtime consensus state in `chain/core.js` is broader:
+`{ ledger, stakes, jailed, evm? }`.
 
-```js
-{ ledger, stakes, jailed, evm? }
-```
-
-Therefore V1 is not a complete commitment to all consensus state: validator stake and jailed status are replay-derived but omitted from the composite state root. This distinction must be explicit in protocol documentation and APIs.
+Therefore V1 is not a complete commitment to all consensus state: validator stake and jailed status are replay-derived but omitted from the composite state root. The ledger also maintains withdrawal replay markers; these are derivable from its transaction history but are not explicit V1 root components. This distinction must be explicit in protocol documentation and APIs.
 
 The current EVM root is **not** an Ethereum Merkle Patricia Trie root. The current EVM slice supports value transfers with nonce and balance only; contract code and storage are not part of this state model.
 
 ## 2. Goals
 
 A future state commitment should:
-
 1. Commit to every consensus-relevant mutable state component.
 2. Be deterministic across implementations and independent nodes.
 3. Use explicit domain separation and canonical encodings.
 4. Be versioned so old chains remain replayable without reinterpretation.
 5. Permit future state components to be added only through an explicit protocol version.
 
-## 3. Proposed V2 component model
+## 3. V2 component model
 
-The candidate state vector is:
-
-- `ledgerRoot`: SNN balances, nonces, withdrawal replay markers, and any other ledger-owned mutable fields.
-- `validatorRoot`: sorted validator public keys with exact integer stake and jailed/active status.
-- `evmRoot`: the EVM state root for the exact EVM feature set enabled by the chain.
-- `protocolRoot`: reserved for additional mutable consensus state only when a concrete subsystem requires it; do not hash configuration twice when it is already committed by Genesis.
+V2 commits to these named components:
+- `ledgerRootV2`: SNN balances, nonces, and executed treasury withdrawal IDs. Ledger transaction history remains committed by block transaction/evidence commitments and replay; it is not duplicated wholesale in this component.
+- `validatorRootV2`: every validator public key, exact stake, and jailed status.
+- `evmRoot`: the existing EVM account commitment for the transfer-only feature set enabled by this version. It is not an Ethereum MPT root.
+  
+No generic `protocolRoot` is included in V2. A future mutable subsystem must be added as a named component in a later version; do not hash Genesis configuration twice.
 
 Candidate composition:
-
 ```text
-ledgerRoot    = H("snn-ledger-v2" || canonicalLedger)
-validatorRoot = H("snn-validators-v2" || canonicalValidatorEntries)
-evmRoot       = EVM-specific versioned commitment
-stateRootV2   = H("snn-state-v2" || ledgerRoot || validatorRoot || evmRoot)
+ledgerRootV2    = SHA256(UTF8(canonicalJson({domain:"snn-ledger-v2",balances,nonces,withdrawals})))
+validatorRootV2 = SHA256(UTF8(canonicalJson({domain:"snn-validators-v2",validators})))
+stateRootV2     = SHA256(UTF8(canonicalJson({domain:"snn-state-v2",ledger:ledgerRootV2,validators:validatorRootV2,evm:evmRoot})))
 ```
 
-Canonical validator entries must be sorted lexicographically by public key and encode stake as an unsigned decimal integer string (or a separately specified fixed-width binary integer). A jailed validator remains present in the commitment with an explicit jailed boolean; omission must not be interpreted as zero stake or active status.
+Validator entries are arrays `[publicKey, stakeDecimalString, jailedBoolean]`, sorted by public-key byte value (lowercase hex lexical order). A jailed validator remains present. Stake is a canonical unsigned base-10 integer string: no sign and no leading zero except the value `"0"`.
 
-The exact canonical byte encoding remains a protocol decision. Reusing `canonicalJson` is acceptable only if its treatment of object keys, strings, arrays, and integer strings is specified and frozen by cross-implementation test vectors.
+Balances are represented as sorted `[address, unitsDecimalString]` pairs; nonces as sorted `[address, nonceSafeInteger]` pairs; withdrawals as sorted unique positive safe-integer decimal strings. The withdrawal set is extracted from protocol ledger records carrying `withdrawalId`. Addresses and public keys must already be canonical lowercase encodings validated by their owning subsystem.
 
-## 4. Versioning and compatibility
+## 4. Canonical encoding decision (frozen for V2)
+
+V2 uses the repository's existing `canonicalJson` function and SHA-256. Its protocol contract is:
+- Encode the constructed plain-data value as UTF-8 bytes of `canonicalJson(value)`.
+- Object keys are sorted lexicographically by JavaScript string ordering; arrays preserve their specified order.
+- Strings use ECMAScript `JSON.stringify` escaping; there is no whitespace between tokens.
+- V2 component builders use only plain objects, arrays, strings, booleans, null, and safe integers. BigInt, undefined, floating-point values, non-finite numbers, and implementation-specific objects are forbidden.
+- All balances and stake quantities are canonical decimal strings. Nonces are non-negative safe integers. Withdrawal IDs are decimal strings in the committed array, sorted by numeric value before conversion.
+- Every component has its own fixed domain string, and the composite root has its own domain string. Domain strings and field names are protocol constants, not configurable values.
+
+This choice reuses a function already used by block and transaction commitments, but the restrictions above are stricter than the generic helper. Implementations in other languages must reproduce the exact UTF-8 bytes and SHA-256 output. Fixed cross-language test vectors are a release gate; this document alone does not claim that another implementation has been verified.
+
+## 5. Versioning and compatibility
 
 - Do not change the meaning of `stateRootV1`.
-- Do not silently add validator state to the V1 hash.
-- A new root version must be selected explicitly by a new Genesis field or a clearly specified rules version.
-- Genesis hashing must commit to the selected version.
+- Do not silently add validator or withdrawal state to the V1 hash.
+- A new root version must be selected explicitly by a new Genesis field, `stateRootVersion: 2`, and that field must be included in Genesis hashing.
+- Genesis validation must reject unknown versions and reject simultaneous V1/V2 selection.
 - Old V1 chains must continue to replay byte-for-byte under V1 rules.
 - A chain cannot switch root versions mid-history unless a separately specified activation/transition mechanism is introduced.
+- The V2 root is attached to and checked on every non-genesis block of a V2 chain; a missing, malformed, or mismatched root fails closed.
 - No Mainnet Genesis, allocation, validator economics, or network launch settings are authorized by this document.
 
-## 5. Required tests before implementation
+## 6. Required tests before activation
 
 1. Changing one SNN balance or nonce changes the V2 root.
-2. Changing one validator stake changes the V2 root.
-3. Changing jailed status changes the V2 root.
-4. Changing EVM nonce or balance changes the V2 root.
-5. Insertion order does not change the root.
-6. Independent nodes compute the same root after replaying the same certified history.
-7. A block with a wrong V2 root is rejected before state publication.
-8. Sync and restart preserve the same root.
-9. Existing V1 Genesis and historical blocks replay unchanged.
-10. Unknown or unsupported root versions fail closed.
-
-## 6. Open design decisions
-
-- Whether V2 should use the existing canonical JSON encoding or a fixed binary encoding.
-- Whether the EVM component remains the current SHA-256 account commitment for a transfer-only chain, or moves to an Ethereum-compatible trie only when contract code/storage are introduced.
-- Whether future protocol subsystems require a separate `protocolRoot` or should be explicit named components in a later version.
-- Whether proofs of individual accounts/validators are required; if so, a flat hash is insufficient and a Merkleized structure should be designed before activation.
+2. Changing an executed withdrawal ID changes the V2 root.
+3. Changing one validator stake changes the V2 root.
+4. Changing jailed status changes the V2 root.
+5. Changing EVM nonce or balance changes the V2 root.
+6. Insertion order does not change each component root.
+7. Independent nodes compute the same root after replaying the same certified history.
+8. A block with a wrong, missing, or malformed V2 root is rejected before state publication.
+9. Sync and restart preserve the same root.
+10. Existing V1 Genesis and historical blocks replay unchanged.
+11. Unknown or unsupported root versions fail closed.
+12. Fixed canonical byte/hash vectors are checked, including empty state and non-ASCII string escaping at the generic encoding boundary.
 
 ## 7. Release gates
 
-Implementation must not begin until the encoding and version-selection rules are settled. Activation requires:
-
+Implementation and activation are separate. Runtime implementation may proceed only on an isolated branch and only with V1 behavior unchanged. Activation requires:
 - a reviewed protocol specification and fixed test vectors;
 - unit, replay, sync, restart, and multi-node determinism tests;
 - compatibility tests proving V1 history is unchanged;

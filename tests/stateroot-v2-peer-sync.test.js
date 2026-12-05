@@ -214,6 +214,16 @@ test("V2 validator fails closed before persisting a peer chain that conflicts wi
     nodeB.consensusSafety.setLock(1, 0, { height: 1, hash: lockedHash, txs: [] }, [
       { validator: keys[3].publicKey, signature: "already-verified-by-consensus" },
     ]);
+    await nodeB.close();
+    nodeB = new ChainNode({
+      dataDir: dirB,
+      genesis,
+      validator: keys[3],
+      tlsIdentity: { key: tls.key, cert: tls.cert },
+    });
+    await nodeB.init();
+    assert.equal(nodeB.consensusSafety.state.lock.hash, lockedHash, "the conflicting lock survives validator restart");
+
     await commitEmptyAt(nodeA, keys, genesis, T0 + 1);
 
     server = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });

@@ -82,16 +82,25 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  if (process.argv[2] === "identity") {
+  if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
+    const command = process.argv[2];
     const file = process.argv[3];
     const passphrase = process.env.SNN_IDENTITY_PASSPHRASE;
     if (!file || !passphrase) {
-      console.error("usage: SNN_IDENTITY_PASSPHRASE=... node node/tools.js identity <file>");
+      console.error(`usage: SNN_IDENTITY_PASSPHRASE=... node node/tools.js ${command} <file>`);
       process.exit(2);
     }
     const identity = await createNodeIdentity();
+    if (command === "relay-identity") {
+      identity.tls = createTlsIdentity(`snn-relay-${identity.nodeId.slice(0, 8)}`);
+    }
     saveNodeIdentity(file, identity, passphrase);
-    console.log(JSON.stringify({ nodeId: identity.nodeId, publicKey: identity.publicKey, file }));
+    console.log(JSON.stringify({
+      nodeId: identity.nodeId,
+      publicKey: identity.publicKey,
+      ...(identity.tls ? { tlsFingerprint: identity.tls.fingerprint } : {}),
+      file,
+    }));
     process.exit(0);
   }
   const [command, dir, chainId, ...allocations] = process.argv.slice(2);

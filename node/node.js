@@ -173,12 +173,19 @@ export class ChainNode {
     if (this.dialing || this.closing || this.closed) return;
     this.dialing = true;
     try {
+      // Bound all outbound dials together, including operator-configured trusted peers.
+      // Otherwise a large trust list could turn one maintenance round into hundreds of serial timeouts.
+      let dials = 0;
       for (const entry of this.trustedNodes.values()) {
+        if (dials >= DIALS_PER_ROUND) break;
         if (!entry.url || this.peerBook.isActive(entry.url)) continue;
+        dials += 1;
         await this.connectPeer(entry.url).catch(() => null);
       }
-      for (const url of this.peerBook.candidateUrls().slice(0, DIALS_PER_ROUND)) {
+      for (const url of this.peerBook.candidateUrls()) {
+        if (dials >= DIALS_PER_ROUND) break;
         if (this.peerBook.isActive(url)) continue;
+        dials += 1;
         await this.connectPeer(url).catch(() => this.peerBook.reject(url));
       }
       for (const url of this.peerBook.activeUrls()) {

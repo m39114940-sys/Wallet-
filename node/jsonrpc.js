@@ -5,7 +5,7 @@
 // Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
-import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
+import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
@@ -28,6 +28,7 @@ class RpcTxError extends Error {}
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
 const evmEnabled = (node) => hasStateRoot(node.genesis);
+const chainIdOf = (node) => evmChainIdOf(node.genesis);
 
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.
@@ -45,7 +46,7 @@ function evmView(node, params, index) {
   if (node.evmMempoolState !== undefined && node.evmMempoolState !== null) return node.evmMempoolState;
   if (!node.evmMempool || node.evmMempool.size === 0) return node.state.evm;
   const view = node.state.evm.clone();
-  const chainId = evmChainIdOf(node.genesis);
+  const chainId = chainIdOf(node);
   for (const entry of node.evmMempool.values()) {
     try {
       applyTransferEntry(view, entry, chainId);
@@ -97,10 +98,8 @@ const estimateTransferGas = (node, params) => {
 
 const RAW_HEX = /^0x([0-9a-fA-F]{2})+$/;
 
-// Decodes one signed legacy transfer into the entry the node's EVM rules use, and computes its transaction hash.
-// Refused before reaching the node: typed transactions, contract creation, calldata, a gas price other than the
-// Testnet price (the node burns that price as the fee), and unsigned input.
-function entryFromRawTx(raw) {
+// Decodes one signed legacy transfer using this node's configured EVM chain ID.
+function entryFromRawTx(raw, chainId) {
   if (typeof raw !== "string" || !RAW_HEX.test(raw)) {
     throw new RpcParamError("raw transaction must be a 0x-prefixed hex string");
   }
@@ -108,7 +107,7 @@ function entryFromRawTx(raw) {
   if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported");
   let tx;
   try {
-    tx = createLegacyTxFromRLP(bytes, { common: createTestnetCommon() });
+    tx = createLegacyTxFromRLP(bytes, { common: createTestnetCommon(chainId) });
   } catch {
     throw new RpcParamError("transaction cannot be decoded");
   }
@@ -130,8 +129,8 @@ function entryFromRawTx(raw) {
 
 const METHODS = {
   web3_clientVersion: { needsEvm: false, run: () => "SNN-EVM/0.1" },
-  net_version: { needsEvm: true, run: () => EVM_CHAIN_IDS.testnet.toString() },
-  eth_chainId: { needsEvm: true, run: () => toHex(EVM_CHAIN_IDS.testnet) },
+  net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
+  eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },
   eth_blockNumber: { needsEvm: true, run: (node) => toHex(node.tip.height) },
   eth_gasPrice: { needsEvm: true, run: () => toHex(TESTNET_GAS_POLICY.gasPriceBase) },
   eth_estimateGas: { needsEvm: true, run: (node, params) => estimateTransferGas(node, params) },
@@ -159,7 +158,7 @@ const METHODS = {
   eth_sendRawTransaction: {
     needsEvm: true,
     run: (node, params) => {
-      const { entry, hash } = entryFromRawTx(params?.[0]);
+      const { entry, hash } = entryFromRawTx(params?.[0], chainIdOf(node));
       try {
         node.addEvmEntry(entry);
       } catch (err) {

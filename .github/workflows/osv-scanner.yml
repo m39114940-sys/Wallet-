@@ -2,11 +2,15 @@ name: OSV Dependency Vulnerability Scan
 
 on:
   push:
-    branches: [main, "security/**"]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "5 5 * * 1"
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

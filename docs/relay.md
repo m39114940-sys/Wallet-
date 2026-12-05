@@ -14,18 +14,18 @@
 
 أنشئ هوية العقدة باستخدام عبارة مرور قوية:
 
-\`\`\`bash
+```bash
 SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/tools.js identity ./relay-identity.json
-\`\`\`
+```
 
 أنشئ شهادة TLS ذاتية التوقيع. يجب أن تُوزّع بصمتها على المشغلين الذين سيضيفون هذا الـRelay إلى قوائم الثقة:
 
-\`\`\`bash
+```bash
 openssl req -x509 -newkey rsa:3072 -nodes \\
   -keyout ./relay-tls-key.pem -out ./relay-tls-cert.pem \\
   -days 365 -subj '/CN=snn-relay'
 openssl x509 -in ./relay-tls-cert.pem -noout -fingerprint -sha256
-\`\`\`
+```
 
 احمِ ملفات الهوية ومفتاح TLS بصلاحيات مقيدة، ولا تضع عبارة المرور في سجل الأوامر أو ملفات عامة.
 
@@ -33,7 +33,7 @@ openssl x509 -in ./relay-tls-cert.pem -noout -fingerprint -sha256
 
 ملف relay-trust.json يحتوي على المدققين أو النظراء الذين يسمح هذا الـRelay بالاتصال بهم. لكل مدخل الحقول nodeId وpublicKey وtlsFingerprint، ويمكن إضافة url لتفعيل الاتصال الصادر التلقائي:
 
-\`\`\`json
+```json
 [
   {
     "nodeId": "<validator-node-id>",
@@ -42,20 +42,20 @@ openssl x509 -in ./relay-tls-cert.pem -noout -fingerprint -sha256
     "url": "https://validator.example:8001"
   }
 ]
-\`\`\`
+```
 
 على كل مدقق أو عقدة تريد الاتصال بهذا الـRelay إضافة هوية الـRelay وبصمة شهادة TLS الخاصة به إلى قائمة الثقة المحلية لديها. تبادل عناوين /peers لا يضيف الثقة تلقائيًا؛ العناوين المكتشفة تبقى غير نشطة حتى نجاح تثبيت TLS ومصافحة الهوية.
 
 ## التشغيل
 
-\`\`\`bash
+```bash
 SNN_IDENTITY_PASSPHRASE='choose-a-long-secret' node node/relay-cli.js \\
   --port 8100 --host 0.0.0.0 --data ./relay-data \\
   --genesis ./net/genesis.json \\
   --identity ./relay-identity.json --trust ./relay-trust.json \\
   --tls-key ./relay-tls-key.pem --tls-cert ./relay-tls-cert.pem \\
   --peer https://validator.example:8001 --store log
-\`\`\`
+```
 
 الخيارات المطلوبة: --port و--data و--genesis و--identity و--trust و--tls-key و--tls-cert. يمكن تكرار --peer. يقبل --store json أو --store log. عند التشغيل يحمّل Relay السلسلة ويعيد التحقق منها، ثم يحاول المزامنة من النظراء المحددين، وبعدها يبدأ خدمة HTTPS.
 

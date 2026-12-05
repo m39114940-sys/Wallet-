@@ -27,7 +27,7 @@ class RpcTxError extends Error {}
 
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
-const evmEnabled = (node) => node.genesis?.stateRootV1 === true;
+const evmEnabled = (node) => node.genesis?.stateRootV1 === true || node.genesis?.stateRootVersion === 2;
 
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.

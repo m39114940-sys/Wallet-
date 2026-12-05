@@ -4,7 +4,7 @@
 // - Addresses learned over the network are CANDIDATES. They are never dialed for consensus,
 //   broadcast to, or synced from until admitted.
 // - A candidate is ADMITTED only when its node identity is in the operator's trust list
-//   (nodeId -> publicKey). Admission happens after a successful challenge-response, done by the caller.
+//   (nodeId -> { publicKey, tlsFingerprint, url }). Admission happens after a successful challenge-response.
 // - Both sets are bounded. A full candidate set drops new addresses instead of evicting old ones,
 //   so an attacker cannot flush honest entries by flooding.
 // - Addresses must be https URLs of reasonable length. Anything else is rejected.
@@ -38,7 +38,7 @@ export function normalizeUrl(url) {
 }
 
 export class PeerBook {
-  // trusted: Map nodeId -> publicKey (PEM or DER string) from the operator's trust list.
+  // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
   constructor({ trusted = new Map(), maxCandidates = 64, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
     this.now = now;
     this.rejected = new Map(); // url -> time until which it is ignored

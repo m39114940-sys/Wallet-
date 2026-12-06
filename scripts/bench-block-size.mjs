@@ -73,7 +73,7 @@ async function runOnce(runIndex) {
       await applyCommitted(genesisState(genesis), certified, parent, genesis);
       const serialized = JSON.stringify(certified);
       const blockBytes = Buffer.byteLength(serialized, "utf8");
-      const transactionBytes = txs.reduce(
+      const transactionBytes = block.txs.reduce(
         (sum, tx) => sum + Buffer.byteLength(JSON.stringify(tx), "utf8"),
         0,
       );

@@ -98,7 +98,7 @@ test("V2 validator root commits to stake and jailed status", () => {
 
 test("V2 validator root commits to validator identity and set membership", () => {
   const baseline = new Map([[V1, 100n], [V2, 200n]]);
-  const replacedIdentity = new Map([[V1, 100n], [EVM, 200n]]);
+  const replacedIdentity = new Map([[V1, 100n], ["3".repeat(64), 200n]]);
   const addedValidator = new Map([[V1, 100n], [V2, 200n], ["3".repeat(64), 300n]]);
   const removedValidator = new Map([[V1, 100n]]);
   const root = validatorRootV2(baseline, new Set());

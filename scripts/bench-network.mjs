@@ -167,6 +167,11 @@ async function runOnce(runIndex) {
           new Set(blocks.map((block) => block.hash)).size !== 1) {
         throw new Error(`validators committed different block data at height ${targetHeight}`);
       }
+      if (blocks.some((block) => !Array.isArray(block.txs) ||
+          !block.txs.some((included) =>
+            included.from === tx.from && included.nonce === tx.nonce && included.signature === tx.signature))) {
+        throw new Error(`the submitted transaction was not included in the agreed block at height ${targetHeight}`);
+      }
 
       for (let i = 1; i < VALIDATORS; i++) mempoolSamples[i - 1].push(mempoolSeen[i]);
       for (let i = 0; i < VALIDATORS; i++) commitSamples[i].push(committedSeen[i]);

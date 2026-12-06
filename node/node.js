@@ -101,8 +101,12 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json" }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000 }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
+    if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
+    this.syncIntervalMs = syncIntervalMs;
+    this.syncRunning = false;
+    this.lastSyncError = null;
     this.storage = storage;
     this.blockLog = null; // RecordLog of blocks, opened in log mode
     this.loggedCount = 0; // how many blocks of this.blocks are already in the log
@@ -240,7 +244,25 @@ export class ChainNode {
     if (!this.initialized) throw new Error("لا يمكن تشغيل العقدة قبل اكتمال التهيئة بنجاح.");
     this.assertStorageHealthy();
     if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
+    if (this.timer || this.dialTimer || this.syncTimer) return;
     this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
+    this.syncTimer = setInterval(() => {
+      if (this.syncRunning || this.closing || this.closed) return;
+      this.syncRunning = true;
+      Promise.resolve()
+        .then(() => this.syncFromPeers())
+        .then(() => { this.lastSyncError = null; })
+        .catch((err) => {
+          if (this.storageFault !== null || err?.code === "STORAGE_FAULT") {
+            this.stop();
+            return;
+          }
+          const message = err?.message ?? String(err);
+          if (message !== this.lastSyncError) this.log("sync: " + message);
+          this.lastSyncError = message;
+        })
+        .finally(() => { this.syncRunning = false; });
+    }, this.syncIntervalMs);
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -253,6 +275,8 @@ export class ChainNode {
   stop() {
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    this.syncTimer = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }

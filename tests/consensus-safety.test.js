@@ -588,6 +588,7 @@ test("proposal signing intent survives restart and rejects a conflicting preimag
     const hash = "a".repeat(64);
     const message = "proposal|proposal-intent-test|1|3|1|" + hash;
     assert.equal(first.recordProposal(1, 3, 1, hash, message), true);
+    assert.throws(() => first.recordProposal(1, 3, 1, hash, "tampered-preimage"), /غير صالحة/);
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-intent-test", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [] });

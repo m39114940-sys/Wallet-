@@ -196,6 +196,12 @@ export class ChainNode {
         if (res?.status === 200 && Array.isArray(res.body?.peers)) {
           this.peerBook.setSelf(this.selfUrl);
           this.peerBook.learn(res.body.peers.slice(0, MAX_PEER_LIST));
+        } else if (!this.allowed.has(url)) {
+          // A discovered peer that no longer answers is removed from broadcasts and
+          // returned to the bounded candidate pool so a later maintenance round can retry it.
+          this.peerBook.drop(url);
+          this.peers.delete(url);
+          this.peerBook.learn([url]);
         }
       }
     } finally { this.dialing = false; }

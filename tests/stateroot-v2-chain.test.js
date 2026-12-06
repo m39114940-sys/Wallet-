@@ -101,6 +101,18 @@ test("V2 commitment includes Testnet faucet recipient replay markers across snap
   );
 });
 
+test("V2 ledger commitment distinguishes faucet replay markers with identical balances", () => {
+  const recipient = "snn1" + "c".repeat(40);
+  const genesisFunded = new Ledger("snn-v2-faucet-commitment");
+  const faucetFunded = new Ledger("snn-v2-faucet-commitment");
+
+  genesisFunded.genesisMint(recipient, TESTNET_FAUCET_UNITS);
+  faucetFunded.credit(recipient, TESTNET_FAUCET_UNITS);
+
+  assert.equal(genesisFunded.balanceOf(recipient), faucetFunded.balanceOf(recipient));
+  assert.notEqual(ledgerRootV2(genesisFunded), ledgerRootV2(faucetFunded));
+});
+
 test("V2 certified block commits Testnet Genesis faucet allocations and replay guards", async () => {
   const chainId = "snn-state-root-v2-genesis-faucet-test";
   const recipient = await makeAccount(chainId);

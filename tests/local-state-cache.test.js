@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createGenesisConfig, genesisBlock } from "../chain/core.js";
 import { createLocalStateCache, verifyLocalStateCache } from "../chain/local-state-cache.js";
+import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 
 const ADDRESS = "snn1" + "a".repeat(40);
 const VALIDATOR = "1".repeat(64);
@@ -58,5 +59,38 @@ test("local state cache is never accepted against a different checkpoint", async
   await assert.rejects(
     verifyLocalStateCache({ cache, blocks: wrongTip, config }),
     (error) => error.code === "CACHE_CHECKPOINT_MISMATCH" || error.code === "BAD_CACHE_GENESIS",
+  );
+});
+
+test("local cache rejects validator-state tampering even when the unkeyed digest is recomputed", async () => {
+  const { config, blocks } = fixture();
+  const cache = await createLocalStateCache({ blocks, config });
+  const changed = structuredClone(cache);
+  changed.state.validators.stakes[0][1] = "999999999";
+  changed.stateDigest = sha256Hex(canonicalJson(changed.state));
+  await assert.rejects(
+    verifyLocalStateCache({ cache: changed, blocks, config }),
+    (error) => error.code === "CACHE_STATE_MISMATCH",
+  );
+});
+
+test("local cache rejects EVM-state tampering even when the unkeyed digest is recomputed", async () => {
+  const evmAddress = "0x" + "1".repeat(40);
+  const config = createGenesisConfig({
+    chainId: "snn-local-cache-evm-test",
+    timestamp: 2,
+    allocations: [ADDRESS],
+    validators: [{ publicKey: VALIDATOR, stake: "1000000" }],
+    stateRootV1: true,
+    evmAllocations: { [evmAddress]: "500" },
+  });
+  const blocks = [genesisBlock(config)];
+  const cache = await createLocalStateCache({ blocks, config });
+  const changed = structuredClone(cache);
+  changed.state.evm.accounts[0][2] = "999999";
+  changed.stateDigest = sha256Hex(canonicalJson(changed.state));
+  await assert.rejects(
+    verifyLocalStateCache({ cache: changed, blocks, config }),
+    (error) => error.code === "CACHE_STATE_MISMATCH",
   );
 });

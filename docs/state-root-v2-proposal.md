@@ -90,7 +90,10 @@ This choice reuses a function already used by block and transaction commitments,
 Implementation and activation are separate. The opt-in `stateRootVersion: 2` implementation is present on `main`; it includes Genesis selection, V2 root attachment and validation, and EVM node/RPC gating. The following verification evidence is recorded on the current `main` history:
 - PR #113 added the Genesis faucet-block replay commitment regression test.
 - PR #115 added validator identity and set-membership mutation tests (key replacement, validator addition, and validator removal).
-- Main commit `91069cbf0aa2f2af9c7f49cab0f1e65b4a574e5f` passed the Node test suite, CodeQL, Semgrep, and OSV dependency scan in GitHub Actions.
+- PR #118 added a same-balance mutation test proving that distinct executed treasury withdrawal IDs produce distinct V2 ledger roots.
+- PR #119 added a same-balance mutation test proving that a Testnet faucet replay marker changes the V2 ledger root independently of the resulting balance.
+- PRs #118 and #119 passed the Node test suite, CodeQL, Semgrep, and OSV dependency scans in GitHub Actions; benchmark jobs were skipped as expected for test-only changes.
+- Current `main` includes these changes through commit `e7860be72b68c8a8b296f75a1b89e1fdb8724e4b`.
 - These are repository CI results, not an independent protocol audit or proof of production readiness.
 
 Existing V1 chains remain unchanged; no current Testnet or Mainnet configuration has selected V2. Activation requires:

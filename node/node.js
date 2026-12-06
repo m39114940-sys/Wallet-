@@ -351,23 +351,34 @@ export class ChainNode {
     const path = join(this.dataDir, "chain.json");
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
     const tmp = `${path}.${randomUUID()}.tmp`;
-    const fd = openSync(tmp, "wx", 0o600);
+    let created = false;
+    let renamed = false;
     try {
-      const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
-      let offset = 0;
-      while (offset < data.length) {
-        const written = writeSync(fd, data, offset, data.length - offset);
-        if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
-        offset += written;
+      const fd = openSync(tmp, "wx", 0o600);
+      created = true;
+      try {
+        const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
+        let offset = 0;
+        while (offset < data.length) {
+          const written = writeSync(fd, data, offset, data.length - offset);
+          if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
+          offset += written;
+        }
+        // Flush the complete candidate before making it visible as the committed chain.
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
       }
-      // Flush the complete candidate before making it visible as the committed chain.
-      fsyncSync(fd);
+      renameSync(tmp, path); // atomic replace on the same filesystem
+      renamed = true;
+      // Persist the rename itself so a power loss cannot roll back the directory entry.
+      syncDirectory(this.dataDir);
     } finally {
-      closeSync(fd);
+      // Remove only a temporary file this call successfully created; never touch a pre-planted path.
+      if (created && !renamed) {
+        try { rmSync(tmp, { force: true }); } catch { /* Preserve the original persistence error. */ }
+      }
     }
-    renameSync(tmp, path); // atomic replace on the same filesystem
-    // Persist the rename itself so a power loss cannot roll back the directory entry.
-    syncDirectory(this.dataDir);
   }
 
   // Recover an interrupted reorg rewrite without discarding the only verified copy.

@@ -38,14 +38,35 @@ export async function verifyText(publicKeyHex, text, signatureHex) {
 // Validator signing boundary. Production signers may keep private material outside this process
 // and expose only an async sign(message) operation. The legacy DER form remains supported for
 // existing encrypted-keyfile deployments and tests.
-export async function signValidatorMessage(signer, message) {
+export async function signValidatorMessage(signer, message, { timeoutMs = null } = {}) {
   if (signer === null || typeof signer !== "object" ||
       typeof signer.publicKey !== "string" || !/^[0-9a-f]{64}$/i.test(signer.publicKey)) {
     throw new Error("validator signer identity is invalid");
   }
+  if (typeof message !== "string") throw new Error("validator signing message is invalid");
   let signature;
   if (typeof signer.sign === "function") {
-    signature = await signer.sign(message);
+    if (timeoutMs !== null && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
+      throw new Error("validator signer timeout is invalid");
+    }
+    const controller = new AbortController();
+    let timer;
+    try {
+      const signing = Promise.resolve().then(() => signer.sign(message, { signal: controller.signal }));
+      if (timeoutMs === null) {
+        signature = await signing;
+      } else {
+        const deadline = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error("validator signer timed out"));
+          }, timeoutMs);
+        });
+        signature = await Promise.race([signing, deadline]);
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   } else if (typeof signer.privateKeyDer === "string") {
     signature = await signText(signer.privateKeyDer, message);
   } else {

@@ -55,7 +55,7 @@ export class ConsensusSafetyStore {
       Object.entries(parsed.votes).every(([key, hash]) => /^(0|[1-9]\d*)\|(prevote|precommit)$/.test(key) && Number.isSafeInteger(Number(key.split("|")[0])) &&
         (hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))));
     const validProposalEntries = parsed?.proposals && typeof parsed.proposals === "object" && !Array.isArray(parsed.proposals) &&
-      Object.entries(parsed.proposals).every(([key, intent]) => /^(0|[1-9]\\d*)$/.test(key) && Number.isSafeInteger(Number(key)) &&
+      Object.entries(parsed.proposals).every(([key, intent]) => /^(0|[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key)) &&
         intent && typeof intent === "object" && !Array.isArray(intent) &&
         Number.isSafeInteger(intent.polkaRound) && intent.polkaRound >= -1 && intent.polkaRound < Number(key) &&
         typeof intent.hash === "string" && /^[0-9a-f]{64}$/.test(intent.hash) &&

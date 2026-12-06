@@ -1,9 +1,9 @@
-// SNN network node: persistent chain, mempool, gossip, bounded anchored incremental sync, and multi-validator consensus.
+// SNN network node: persistent chain, mempool, gossip, bounded incremental sync with legacy fallback, and multi-validator consensus.
 // Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
 // The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
 // Proposer order remains predictable (VRF is deliberately not active).
 // Proposals and votes are retransmitted within a bounded recent-round window.
-// Sync downloads only the suffix after a matching local tip hash, then replays the full candidate from genesis; no snapshot or pruning exists.
+// Current peers validate only the missing suffix against the trusted local prefix; legacy peers still require full replay. No snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
@@ -144,6 +144,7 @@ export class ChainNode {
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
     this.queue = Promise.resolve();
+    this.chainMutation = Promise.resolve(); // serialize durable chain-tip changes with sync adoption
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
     this.lastError = null;
@@ -237,6 +238,15 @@ export class ChainNode {
     });
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  // Serializes only the final durable chain mutation; network downloads stay outside this lock.
+  withChainMutation(fn) {
+    const previous = this.chainMutation ?? Promise.resolve();
+    let release;
+    const current = new Promise((resolve) => { release = resolve; });
+    this.chainMutation = previous.then(() => current);
+    return previous.then(fn).finally(release);
   }
 
   start() {
@@ -793,35 +803,38 @@ export class ChainNode {
 
   // Called by the consensus engine when a block gets a quorum of precommits.
   async commitBlock(block, state) {
-    this.assertStorageHealthy();
-    // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
-    const candidateBlocks = [...this.blocks, block];
-    this.assertConsensusChainCompatible(candidateBlocks);
-    try {
-      this.persist(candidateBlocks);
-      this.persistConsensusTip(candidateBlocks);
-    } catch (err) {
-      // persistConsensusTip() may already have captured the underlying journal I/O error.
-      // Preserve that original failure for diagnostics instead of replacing it with its wrapper.
-      if (this.storageFault === null) this.storageFault = err;
-      this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
-    }
-    this.blocks = candidateBlocks;
-    this.state = state;
-    for (const tx of block.txs) this.mempool.delete(txId(tx));
-    for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
-    for (const ev of block.evidence) {
-      this.evidence.delete(evidenceKey(ev));
-      this.evidenceValidators.delete(ev.validator);
-    }
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) {
-        this.evidence.delete(key);
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      // State was computed against a particular parent. Never append it after the tip moved.
+      if (block.height !== this.tip.height + 1 || block.prevHash !== this.tip.hash) {
+        throw new ChainError("STALE_BLOCK", "تغيرت ذروة السلسلة قبل اعتماد الكتلة؛ يجب إعادة التحقق منها.");
+      }
+      const candidateBlocks = [...this.blocks, block];
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const tx of block.txs) this.mempool.delete(txId(tx));
+      for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
+      for (const ev of block.evidence) {
+        this.evidence.delete(evidenceKey(ev));
         this.evidenceValidators.delete(ev.validator);
       }
-    }
-    await this.pruneMempool();
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+    });
   }
 
   // Drops mempool entries that no longer apply after a block changed the state.
@@ -885,7 +898,7 @@ export class ChainNode {
     return { accepted: true, height: block.height };
   }
 
-  // Downloads only the suffix after a matching local tip, then adopts only after full replay from genesis.
+  // Shares one in-flight peer sync; current peers validate a suffix, while legacy peers use full-chain replay.
   sync(url) {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
@@ -910,85 +923,174 @@ export class ChainNode {
     this.assertStorageHealthy();
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
 
+    // Current peers expose /status, allowing us to verify the committed prefix and fetch only
+    // the missing suffix. A 404 falls back to the legacy full-chain exchange for compatibility.
+    const statusRes = await peerRequest({
+      url,
+      path: "/status",
+      pins: this.pins,
+      identity: this.tlsIdentity,
+      timeoutMs: PEER_TIMEOUT_MS,
+    });
+    if (statusRes.status === 200) return this.syncFromKnownPrefix(url, statusRes.body);
+    if (statusRes.status !== 404) throw new ChainError("SYNC_FAILED", `تعذر قراءة حالة النظير ${url}`);
+    return this.syncFullChain(url);
+  }
+
+  async syncFromKnownPrefix(url, remoteStatus) {
+    if (remoteStatus === null || typeof remoteStatus !== "object" ||
+        remoteStatus.chainId !== this.genesis.chainId ||
+        !Number.isSafeInteger(remoteStatus.height) || remoteStatus.height < 0 ||
+        typeof remoteStatus.tipHash !== "string" || !/^[0-9a-f]{64}$/.test(remoteStatus.tipHash)) {
+      throw new ChainError("SYNC_FAILED", "حالة النظير غير صالحة أو تخص سلسلة أخرى.");
+    }
+    const baseBlocks = this.blocks;
+    const baseState = this.state;
+    const baseTip = this.tip;
+    const localHeight = baseTip.height;
+    if (remoteStatus.height < localHeight) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "النظير يعرض سلسلة أقصر من السلسلة المعتمدة محلياً.");
+    }
+    if (remoteStatus.height === localHeight) {
+      if (remoteStatus.tipHash !== this.tip.hash) {
+        throw new ChainError("REORG_BELOW_COMMITTED", "النظير يعرض كتلة مختلفة عند الذروة المعتمدة.");
+      }
+      return { adopted: false, height: this.tip.height };
+    }
+
+    const missing = remoteStatus.height - localHeight;
+    if (missing > MAX_SYNC_BLOCKS) {
+      throw new ChainError("SYNC_TOO_LARGE", "عدد الكتل المفقودة يتجاوز حد جلسة المزامنة.");
+    }
+
+    // Confirm that the peer has our exact committed tip before downloading any suffix.
+    const anchorRes = await peerRequest({
+      url,
+      path: `/blocks?from=${localHeight}&limit=1`,
+      pins: this.pins,
+      identity: this.tlsIdentity,
+      timeoutMs: 10_000,
+    });
+    const anchorPage = anchorRes.status === 200 ? anchorRes.body : null;
+    if (!Array.isArray(anchorPage) || anchorPage.length !== 1 ||
+        anchorPage[0]?.height !== localHeight || anchorPage[0]?.hash !== baseTip.hash) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "النظير لا يشاركنا بادئة السلسلة المعتمدة نفسها.");
+    }
+
+    const suffix = [];
     let totalBytes = 0;
-    const fetchPage = async (from, limit) => {
+    for (let from = localHeight + 1; from <= remoteStatus.height; ) {
       const res = await peerRequest({
         url,
-        path: `/blocks?from=${from}&limit=${limit}`,
+        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
         pins: this.pins,
         identity: this.tlsIdentity,
         timeoutMs: 10_000,
       });
       if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
       const page = res.body;
-      if (!Array.isArray(page) || page.length > limit) {
-        throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      if (!Array.isArray(page) || page.length === 0 || page.length > MAX_PAGE) {
+        throw new ChainError("SYNC_FAILED", "صفحة الكتل غير صالحة أو انتهت قبل الارتفاع المعلن.");
       }
+      const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
+        throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للاحقة السلسلة يتجاوز حد المزامنة الآمن.");
+      }
+      totalBytes += pageBytes;
+      const remaining = remoteStatus.height - from + 1;
+      const accepted = page.slice(0, remaining);
+      suffix.push(...accepted);
+      if (suffix.length > MAX_SYNC_BLOCKS) {
+        throw new ChainError("SYNC_TOO_LARGE", "عدد كتل المزامنة يتجاوز الحد المسموح.");
+      }
+      from += accepted.length;
+    }
+
+    const candidateBlocks = [...baseBlocks, ...suffix];
+    if (candidateBlocks[candidateBlocks.length - 1]?.hash !== remoteStatus.tipHash) {
+      throw new ChainError("SYNC_FAILED", "تغيرت ذروة النظير أثناء المزامنة؛ أعد المحاولة.");
+    }
+    if (!keepsCommittedPrefix(baseBlocks, candidateBlocks)) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
+    }
+
+    // The local prefix is already verified and immutable. Validate only the downloaded suffix,
+    // retaining the complete header history needed by hybrid PoW retarget checks.
+    let state = baseState;
+    let parent = baseTip;
+    for (const block of suffix) {
+      state = await applyCommitted(state, block, parent, this.genesis, candidateBlocks);
+      parent = block;
+    }
+    return this.adoptSyncedChain(candidateBlocks, state, baseTip);
+  }
+
+  async syncFullChain(url) {
+    const baseBlocks = this.blocks;
+    const baseTip = this.tip;
+    const blocks = [];
+    let totalBytes = 0;
+    for (let from = 0; ; ) {
+      const res = await peerRequest({
+        url,
+        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
+        pins: this.pins,
+        identity: this.tlsIdentity,
+        timeoutMs: 10_000,
+      });
+      if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
+      const page = res.body;
+      if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
       const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
       if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
         throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
       }
       totalBytes += pageBytes;
-      return page;
-    };
-
-    // A block hash commits to its previous hash. Matching our exact tip therefore
-    // authenticates the entire already-validated prefix without downloading it again.
-    const anchor = await fetchPage(this.tip.height, 1);
-    if (anchor.length === 0) return { adopted: false, height: this.tip.height };
-    if (
-      anchor.length !== 1 ||
-      anchor[0]?.height !== this.tip.height ||
-      anchor[0]?.hash !== this.tip.hash
-    ) {
-      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة لا تطابق آخر كتلة محلية معتمدة.");
-    }
-
-    // Reuse the local, already-validated prefix and download only blocks after the matching tip.
-    const blocks = [...this.blocks];
-    for (let from = this.tip.height + 1; ; ) {
-      const page = await fetchPage(from, MAX_PAGE);
-      if (page.length === 0) break;
       blocks.push(...page);
-      if (blocks.length > MAX_SYNC_BLOCKS) {
-        throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
-      }
-      // A page may be shorter than MAX_PAGE because of the byte budget, not because the chain ended.
+      if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
+      if (page.length === 0) break;
       from += page.length;
     }
-    if (blocks.length === this.blocks.length) return { adopted: false, height: this.tip.height };
-    // Finality: a chain that rewrites a committed block is refused before any other check.
-    if (!keepsCommittedPrefix(this.blocks, blocks)) {
+    if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
+    if (!keepsCommittedPrefix(baseBlocks, blocks)) {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }
-    // Cheap refusal under Testnet rules: a candidate that is not longer cannot win, so it is not replayed.
     if (this.genesis.rules !== RULES_HYBRID && blocks.length <= this.blocks.length) {
       return { adopted: false, height: this.tip.height };
     }
     const state = await replayChain(blocks, this.genesis);
-    // Preference is decided only after the whole candidate has been validated.
-    if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
-    this.assertConsensusChainCompatible(blocks);
-    try {
-      this.persist(blocks);
-      this.persistConsensusTip(blocks);
-    } catch (err) {
-      // persistConsensusTip() may already have captured the underlying journal I/O error.
-      // Preserve that original failure for diagnostics instead of replacing it with its wrapper.
-      if (this.storageFault === null) this.storageFault = err;
-      this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
-    }
-    this.blocks = blocks;
-    this.state = state;
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) {
-        this.evidence.delete(key);
-        this.evidenceValidators.delete(ev.validator);
+    return this.adoptSyncedChain(blocks, state, baseTip);
+  }
+
+  async adoptSyncedChain(candidateBlocks, state, baseTip) {
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      if (this.tip.height !== baseTip.height || this.tip.hash !== baseTip.hash) {
+        throw new ChainError("SYNC_STALE", "تغيرت ذروة السلسلة أثناء تنزيل المزامنة؛ أُلغيت النتيجة القديمة وأعيدت المحاولة لاحقاً.");
       }
-    }
-    await this.pruneMempool();
-    return { adopted: true, height: this.tip.height };
+      if (!decideAdoption(this.blocks, candidateBlocks, this.genesis).adopt) {
+        return { adopted: false, height: this.tip.height };
+      }
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+      return { adopted: true, height: this.tip.height };
+    });
   }
 
   async syncFromPeers() {

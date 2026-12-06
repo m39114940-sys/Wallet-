@@ -82,8 +82,9 @@ export class Consensus {
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
     const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];
-    // A persisted lock must be re-proposed with its polka in a later round after restart.
-    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds) : 0;
+    const persistedProposalRounds = safety ? Object.keys(safety.proposals ?? {}).map(Number).filter(Number.isSafeInteger) : [];
+    // Resume at the latest durable proposal intent so a restart can only re-sign that exact preimage.
+    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds, ...persistedProposalRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
     this.lock = safety?.lock ? { round: safety.lock.round, block: safety.lock.block ?? { hash: safety.lock.hash } } : null; // { round, block }
@@ -193,12 +194,20 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
-    // Keep the round marked as proposed if signing fails. A timeout or lost response
-    // has an unknown outcome: the signer may already have signed this proposal. Retrying
-    // a newly assembled block in the same round could create a conflicting proposal.
+    // Persist the exact proposal preimage before invoking the signer. After a crash or
+    // ambiguous timeout, this validator may only request the same message for this round.
+    const message = proposalMessage(this.chainId, height, round, polkaRound, block.hash);
+    try {
+      if (this.node.storageLock && !this.node.consensusSafety) throw new Error("سجل أمان الإجماع غير مهيأ.");
+      this.node.consensusSafety?.recordProposal(height, round, polkaRound, block.hash, message);
+    } catch (error) {
+      this.node.storageFault = error;
+      this.node.stop?.();
+      throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية اقتراح الكتلة؛ توقفت العقدة لحماية أمان الشبكة.");
+    }
     const signature = await signValidatorMessage(
       this.keys,
-      proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+      message,
       { timeoutMs: this.signerTimeoutMs },
     );
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };

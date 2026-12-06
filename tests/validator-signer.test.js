@@ -303,3 +303,32 @@ test("proposal signing intent survives restart and blocks a changed block before
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("validator fails closed when durable proposal intent cannot be persisted", async () => {
+  const account = await createAccount();
+  let signerCalls = 0;
+  let stopped = false;
+  const diskError = new Error("proposal journal write failed");
+  const node = {
+    genesis: { chainId: "proposal-write-failure" },
+    storageLock: {},
+    consensusSafety: { recordProposal() { throw diskError; } },
+    pendingEvidence: async () => [],
+    assemble: async () => ({ hash: "e".repeat(64) }),
+    stop() { stopped = true; },
+    gossip() { throw new Error("must not gossip"); },
+  };
+  const signer = {
+    publicKey: toHex(account.publicKey),
+    async sign() { signerCalls++; return signText(toHex(account.privateKeyDer), "unused"); },
+  };
+  const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+  consensus.height = 1;
+  consensus.round = 0;
+  consensus.valid = null;
+  consensus.proposed = new Set();
+  await assert.rejects(consensus.propose(), { code: "STORAGE_FAULT" });
+  assert.equal(node.storageFault, diskError);
+  assert.equal(stopped, true);
+  assert.equal(signerCalls, 0, "signer must not be invoked before durable intent succeeds");
+});

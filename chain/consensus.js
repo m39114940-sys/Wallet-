@@ -18,7 +18,7 @@
 // The chain halts (it does not finalize unsafely) when too much weight is silent.
 // New proposals are made only when there is pending work; a previously locked valid block is always re-proposed after restart.
 
-import { signText, verifyText } from "./crypto.js";
+import { signValidatorMessage, verifyText } from "./crypto.js";
 import {
   ChainError,
   MAX_CLOCK_DRIFT_MS,
@@ -185,8 +185,8 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
-    const signature = await signText(
-      this.keys.privateKeyDer,
+    const signature = await signValidatorMessage(
+      this.keys,
       proposalMessage(this.chainId, height, round, polkaRound, block.hash),
     );
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };
@@ -331,8 +331,8 @@ export class Consensus {
       this.node.stop?.();
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
     }
-    const signature = await signText(
-      this.keys.privateKeyDer,
+    const signature = await signValidatorMessage(
+      this.keys,
       voteMessage(this.chainId, type, this.height, round, signedHash),
     );
     const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };

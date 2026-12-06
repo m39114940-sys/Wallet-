@@ -579,3 +579,46 @@ test("a journal whose committed height exceeds its signing height is rejected as
     assert.throws(() => reopened.load({ chainHeight: 1, blocks: [{ hash: "genesis" }, { hash: "c".repeat(64) }] }), /غير صالح/);
   });
 });
+
+test("proposal signing intent survives restart and rejects a conflicting preimage", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-intent-test", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    const hash = "a".repeat(64);
+    const message = "proposal|proposal-intent-test|1|3|1|" + hash;
+    assert.equal(first.recordProposal(1, 3, 1, hash, message), true);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-intent-test", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    const snapshot = reopened.beginHeight(1);
+    assert.deepEqual(snapshot.proposals["3"], { hash, polkaRound: 1, message });
+    assert.equal(reopened.recordProposal(1, 3, 1, hash, message), false);
+    assert.throws(
+      () => reopened.recordProposal(1, 3, 1, "b".repeat(64), "conflicting-preimage"),
+      { code: "CONSENSUS_PROPOSAL_CONFLICT" },
+    );
+    assert.throws(
+      () => reopened.recordProposal(1, 3, 0, hash, "different-polka-preimage"),
+      { code: "CONSENSUS_PROPOSAL_CONFLICT" },
+    );
+  });
+});
+
+test("legacy v1 safety journals require explicit migration before validator startup", async () => {
+  await withDir(async (dir) => {
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-migration-test", validator: "validator-key" });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const path = join(dir, "consensus-safety.json");
+    const parsed = JSON.parse((await import("node:fs")).readFileSync(path, "utf8"));
+    parsed.version = 1;
+    delete parsed.proposals;
+    writeFileSync(path, JSON.stringify(parsed));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-migration-test", validator: "validator-key" });
+    assert.throws(
+      () => reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true }),
+      { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
+    );
+  });
+});

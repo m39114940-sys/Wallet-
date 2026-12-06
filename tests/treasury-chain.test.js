@@ -6,6 +6,7 @@ import { Ledger } from "../js/ledger.js";
 import { createAccount, importSigningKey, toHex } from "../js/signing.js";
 import { canonicalJson } from "../chain/crypto.js";
 import { proposalMessage } from "../econ/treasury.js";
+import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 import {
   applyUserTx, cloneState, createGenesisConfig, genesisState, genesisBlock, normalizeTx, WITHDRAWAL_TYPE,
 } from "../chain/core.js";
@@ -36,7 +37,7 @@ async function signers(n) {
 
 // Builds a genesis with fixture economics. `treasuryVesting` decides whether the treasury balance is spendable.
 // `withTreasury: false` builds a chain with no treasury block at all.
-async function build({ treasuryVesting = unlocked, withTreasury = true } = {}) {
+async function build({ treasuryVesting = unlocked, withTreasury = true, stateRootVersion = 1 } = {}) {
   const alice = await makeAccount();
   const fee = await makeAccount();
   const treasury = await makeAccount();
@@ -79,7 +80,7 @@ async function build({ treasuryVesting = unlocked, withTreasury = true } = {}) {
     maxShareBps: 4000,
     rules: "hybrid-v1",
     powTarget: EASY,
-    stateRootV1: true,
+    ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }),
     economics: econ,
   });
   return { alice, fee, treasury, config, set, state0: genesisState(config), genesis: genesisBlock(config) };
@@ -163,6 +164,30 @@ test("a withdrawal is canonical: extra fields are not kept, so a block cannot sm
   const tx = await withdrawal(env);
   assert.equal(canonicalJson(normalizeTx(tx)), canonicalJson(tx));
   assert.notEqual(canonicalJson({ ...tx, extra: "x" }), canonicalJson(normalizeTx({ ...tx, extra: "x" })));
+});
+
+test("V2 commitment changes when a signed treasury withdrawal executes", async () => {
+  const env = await build({ stateRootVersion: 2 });
+  const state = await cloneState(env.state0);
+  const before = compositeStateRootV2(
+    state.ledger, state.stakes, state.jailed, state.evm.root(),
+  );
+  const tx = await withdrawal(env);
+  await applyUserTx(state, tx, env.config, 0n, tx.executeAfter);
+  const after = compositeStateRootV2(
+    state.ledger, state.stakes, state.jailed, state.evm.root(),
+  );
+
+  assert.notEqual(after, before, "treasury balance and withdrawal replay marker are committed");
+  assert.equal(state.ledger.balanceOf(env.treasury.address), TREASURY - WITHDRAW);
+  assert.equal(state.ledger.balanceOf(env.alice.address), USER + WITHDRAW);
+  assert.equal(state.ledger.hasWithdrawal(1), true);
+  const replayedLedger = await Ledger.fromSnapshot(JSON.parse(JSON.stringify(state.ledger)));
+  assert.equal(replayedLedger.hasWithdrawal(1), true);
+  assert.equal(
+    compositeStateRootV2(replayedLedger, state.stakes, state.jailed, state.evm.root()),
+    after,
+  );
 });
 
 test("withdrawal ids survive a snapshot reload, so a replay is still refused", async () => {

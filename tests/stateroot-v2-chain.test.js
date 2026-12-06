@@ -21,6 +21,7 @@ import {
 } from "../chain/core.js";
 import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 import { signText } from "../chain/crypto.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
 
 const T0 = 1_700_000_000;
 const EASY = "f".repeat(64);
@@ -275,4 +276,31 @@ test("V2 restart refuses a persisted block whose committed state root was altere
     if (node) await node.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("V2 block commitment tracks a real SNN transfer and replay reproduces it", async () => {
+  const chainId = "snn-state-root-v2-transfer-test";
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const s = await setup({ chainId, allocations: [alice.address, bob.address] });
+  const genesisRoot = compositeStateRootV2(s.state.ledger, s.state.stakes, s.state.jailed, s.state.evm.root());
+  const tx = await signedTransfer(alice, bob.address, "1", 0);
+  const proposal = buildBlock({
+    height: 1,
+    timestamp: T0 + 1,
+    prevHash: s.genesis.hash,
+    txs: [tx],
+  });
+  const sealed = await attachStateRoot(s.state, proposal, s.genesis, s.config);
+  const mined = withWork(sealed, s.config, s.genesis);
+  const block = await certify(mined, s.keys, s.config.chainId);
+  const next = await applyCommitted(s.state, block, s.genesis, s.config);
+
+  assert.notEqual(block.stateRoot, genesisRoot);
+  assert.equal(next.ledger.balanceOf(bob.address), s.state.ledger.balanceOf(bob.address) + 1_000_000n);
+  const replayed = await replayChain([s.genesis, block], s.config);
+  assert.equal(
+    compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
+    block.stateRoot,
+  );
 });

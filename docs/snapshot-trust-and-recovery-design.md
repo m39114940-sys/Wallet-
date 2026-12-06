@@ -139,7 +139,7 @@ Treat pruning as a separate owner-approved protocol and operational decision. Pr
 
 This design does not enable snapshot sync, trust-on-first-use checkpoints, state pruning, validator-set changes, a new consensus rule, EVM contract storage, or a new cryptographic primitive. It does not change Testnet or Mainnet configuration. All such changes require separate implementation review and explicit activation approval.
 
-## 4B. Phase A transition-path audit (main at 56f4d1e)
+## 4B. Phase A transition-path audit (main at 358379b)
 
 This section records the transition paths inspected in `chain/core.js`, `chain/stateroot.js`, `js/ledger.js`, `evm/state.js`, `econ/rules.js`, and `econ/treasury.js`. It refines the inventory; it does not authorize a protocol change.
 

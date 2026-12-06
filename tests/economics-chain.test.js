@@ -264,11 +264,12 @@ test("V2 economics issuance and replay reproduce the committed state root", asyn
   });
   const block2 = await sealed(state1, proposal2, certified1, s.config);
   const certified2 = await certify(block2, s.keys, [0, 1, 2]);
+  const state2 = await applyBlock(state1, certified2, certified1, s.config);
   const replayed = await replayChain([s.genesis, certified1, certified2], s.config);
 
-  assert.equal(replayed.ledger.balanceOf(s.pool.address), state1.ledger.balanceOf(s.pool.address));
-  assert.equal(replayed.ledger.balanceOf(s.treasury.address), state1.ledger.balanceOf(s.treasury.address));
-  assert.equal(replayed.ledger.balanceOf(s.bob.address), state1.ledger.balanceOf(s.bob.address));
+  assert.equal(replayed.ledger.balanceOf(s.pool.address), state2.ledger.balanceOf(s.pool.address));
+  assert.equal(replayed.ledger.balanceOf(s.treasury.address), state2.ledger.balanceOf(s.treasury.address));
+  assert.equal(replayed.ledger.balanceOf(s.bob.address), state2.ledger.balanceOf(s.bob.address));
   assert.equal(
     compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
     certified2.stateRoot,

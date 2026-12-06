@@ -95,7 +95,7 @@ test("relay CLI starts the real HTTPS service with an encrypted relay identity a
   const { writeFileSync } = await import("node:fs");
   const { createServer } = await import("node:net");
   const { fileURLToPath } = await import("node:url");
-  const { resolve } = await import("node:path");
+
   const dir = mkdtempSync(join(tmpdir(), "snn-relay-cli-"));
   const passphrase = "relay-cli-test-passphrase";
   let child;
@@ -150,7 +150,7 @@ test("relay CLI starts the real HTTPS service with an encrypted relay identity a
       };
       child.once("exit", onExit);
       const pollOutput = () => {
-        const line = stdout.split("\\n").find((entry) => {
+        const line = stdout.split("\n").find((entry) => {
           try { return JSON.parse(entry).event === "ready"; } catch { return false; }
         });
         if (!line) return;
@@ -163,7 +163,7 @@ test("relay CLI starts the real HTTPS service with an encrypted relay identity a
     });
     assert.equal(ready.event, "ready");
     assert.equal(ready.height, 0);
-    assert.match(ready.url, /^https:\\/\\/127\\.0\\.0\\.1:/);
+    assert.ok(ready.url.startsWith("https://127.0.0.1:"), ready.url);
 
     child.kill("SIGTERM");
     const exit = await new Promise((resolve, reject) => {

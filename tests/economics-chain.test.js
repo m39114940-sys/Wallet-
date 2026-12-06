@@ -10,6 +10,7 @@ import {
   genesisBlock, genesisState, lockedAt, lockedTotal, replayChain, validateGenesis, voteMessage, withWork,
 } from "../chain/core.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
+import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 
 const CHAIN = "snn-econ-test";
 const T0 = 1_700_000_000;
@@ -23,7 +24,7 @@ const FOREVER = "1000000000000"; // blocks: effectively locked for the test
 const unlocked = { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "0" };
 const locked = { cliffBlocks: FOREVER, cliffReleaseBps: "0", durationBlocks: "0" };
 
-async function setup({ economics = true, feeOverrides = {}, withGenesis = true } = {}) {
+async function setup({ economics = true, feeOverrides = {}, withGenesis = true, stateRootVersion = 1 } = {}) {
   const alice = await makeAccount(CHAIN);
   const bob = await makeAccount(CHAIN);
   const fee = await makeAccount(CHAIN);
@@ -69,7 +70,7 @@ async function setup({ economics = true, feeOverrides = {}, withGenesis = true }
     maxShareBps: 4000,
     rules: "hybrid-v1",
     powTarget: EASY,
-    stateRootV1: true,
+    ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }),
     ...(economics ? { economics: econ } : {}),
   });
   // genesisState validates the config, so a refusal test asks for the raw config and validates it itself.
@@ -247,6 +248,32 @@ test("replay from genesis reproduces the state root and balances", async () => {
   const copy = await Ledger.fromSnapshot(JSON.parse(JSON.stringify(replayed.ledger)));
   assert.equal(copy.balanceOf(s.pool.address), replayed.ledger.balanceOf(s.pool.address));
   assert.equal(copy.balanceOf(s.treasury.address), replayed.ledger.balanceOf(s.treasury.address));
+});
+
+test("V2 economics issuance and replay reproduce the committed state root", async () => {
+  const s = await setup({ stateRootVersion: 2 });
+  const pay = await signedTransfer(s.alice, s.bob.address, "3", 0);
+  const proposal1 = buildBlock({
+    height: 1, timestamp: T0 + 10, prevHash: s.genesis.hash, txs: [pay],
+  });
+  const block1 = await sealed(s.state0, proposal1, s.genesis, s.config);
+  const certified1 = await certify(block1, s.keys, [0, 1, 2]);
+  const state1 = await applyBlock(s.state0, certified1, s.genesis, s.config);
+  const proposal2 = buildBlock({
+    height: 2, timestamp: T0 + 20, prevHash: certified1.hash, txs: [],
+  });
+  const block2 = await sealed(state1, proposal2, certified1, s.config);
+  const certified2 = await certify(block2, s.keys, [0, 1, 2]);
+  const state2 = await applyBlock(state1, certified2, certified1, s.config);
+  const replayed = await replayChain([s.genesis, certified1, certified2], s.config);
+
+  assert.equal(replayed.ledger.balanceOf(s.pool.address), state2.ledger.balanceOf(s.pool.address));
+  assert.equal(replayed.ledger.balanceOf(s.treasury.address), state2.ledger.balanceOf(s.treasury.address));
+  assert.equal(replayed.ledger.balanceOf(s.bob.address), state2.ledger.balanceOf(s.bob.address));
+  assert.equal(
+    compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
+    certified2.stateRoot,
+  );
 });
 
 test("economicsParamsOf converts genesis strings to integers", async () => {

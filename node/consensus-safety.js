@@ -29,7 +29,7 @@ export class ConsensusSafetyStore {
         error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
         throw error;
       }
-      const initialState = { version: 1, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, lock: null };
+      const initialState = { version: 2, chainId: this.chainId, validator: this.validator, height: 1, committedHeight: 0, committedHash: null, votes: {}, proposals: {}, lock: null };
       this.persist(initialState);
       this.state = initialState;
       return;
@@ -46,13 +46,24 @@ export class ConsensusSafetyStore {
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);
+    if (parsed?.version === 1) {
+      const error = new Error("سجل أمان الإجماع القديم لا يحفظ نوايا الاقتراحات؛ يلزم ترحيل آمن صريح قبل تشغيل المدقق.");
+      error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";
+      throw error;
+    }
     const validVoteEntries = parsed?.votes && typeof parsed.votes === "object" && !Array.isArray(parsed.votes) &&
       Object.entries(parsed.votes).every(([key, hash]) => /^(0|[1-9]\d*)\|(prevote|precommit)$/.test(key) && Number.isSafeInteger(Number(key.split("|")[0])) &&
         (hash === "nil" || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))));
-    if (parsed?.version !== 1 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
+    const validProposalEntries = parsed?.proposals && typeof parsed.proposals === "object" && !Array.isArray(parsed.proposals) &&
+      Object.entries(parsed.proposals).every(([key, intent]) => /^(0|[1-9]\\d*)$/.test(key) && Number.isSafeInteger(Number(key)) &&
+        intent && typeof intent === "object" && !Array.isArray(intent) &&
+        Number.isSafeInteger(intent.polkaRound) && intent.polkaRound >= -1 && intent.polkaRound < Number(key) &&
+        typeof intent.hash === "string" && /^[0-9a-f]{64}$/.test(intent.hash) &&
+        typeof intent.message === "string" && intent.message.length > 0 && intent.message.length <= 4096);
+    if (parsed?.version !== 2 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
         !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > parsed.height ||
         (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
-        !validVoteEntries ||
+        !validVoteEntries || !validProposalEntries ||
         (parsed.lock !== null && (!Number.isSafeInteger(parsed.lock.round) || parsed.lock.round < 0 ||
           typeof parsed.lock.hash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.lock.hash) ||
           (parsed.lock.block !== undefined && (parsed.lock.block === null || typeof parsed.lock.block !== "object" || parsed.lock.block.hash !== parsed.lock.hash)) ||
@@ -92,7 +103,7 @@ export class ConsensusSafetyStore {
       throw error;
     }
     if (height > this.state.height) {
-      const nextState = { ...this.state, height, votes: {}, lock: null };
+      const nextState = { ...this.state, height, votes: {}, proposals: {}, lock: null };
       this.persist(nextState);
       this.state = nextState;
     }
@@ -103,6 +114,7 @@ export class ConsensusSafetyStore {
     return {
       height: this.state.height,
       votes: { ...this.state.votes },
+      proposals: Object.fromEntries(Object.entries(this.state.proposals).map(([round, intent]) => [round, { ...intent }])),
       lock: this.state.lock ? structuredClone(this.state.lock) : null,
     };
   }
@@ -110,6 +122,40 @@ export class ConsensusSafetyStore {
   getVote(height, round, type) {
     if (height !== this.state.height) return undefined;
     return this.state.votes[`${round}|${type}`];
+  }
+
+  getProposal(height, round) {
+    if (height !== this.state.height) return undefined;
+    const intent = this.state.proposals[String(round)];
+    return intent ? { ...intent } : undefined;
+  }
+
+  recordProposal(height, round, polkaRound, hash, message) {
+    if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
+        !Number.isSafeInteger(polkaRound) || polkaRound < -1 || polkaRound >= round ||
+        typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
+        typeof message !== "string" || message.length < 1 || message.length > 4096) {
+      throw new Error("نية اقتراح الكتلة غير صالحة أو لا تطابق الارتفاع الحالي.");
+    }
+    const key = String(round);
+    const prior = this.state.proposals[key];
+    if (prior !== undefined) {
+      if (prior.hash !== hash || prior.polkaRound !== polkaRound || prior.message !== message) {
+        const error = new Error("رفض تغيير اقتراح سبق تسجيل نية توقيعه في الجولة نفسها.");
+        error.code = "CONSENSUS_PROPOSAL_CONFLICT";
+        throw error;
+      }
+      return false;
+    }
+    if (Object.keys(this.state.proposals).length >= 512) {
+      const error = new Error("بلغ سجل نوايا الاقتراحات الحد الآمن؛ أوقف التوقيع حتى اعتماد الارتفاع الحالي.");
+      error.code = "CONSENSUS_PROPOSAL_JOURNAL_FULL";
+      throw error;
+    }
+    const nextState = { ...this.state, proposals: { ...this.state.proposals, [key]: { hash, polkaRound, message } } };
+    this.persist(nextState);
+    this.state = nextState;
+    return true;
   }
 
   recordVote(height, round, type, hash) {
@@ -189,7 +235,7 @@ export class ConsensusSafetyStore {
     }
     let nextState = this.state;
     if (height > nextState.height) {
-      nextState = { ...nextState, height, votes: {}, lock: null };
+      nextState = { ...nextState, height, votes: {}, proposals: {}, lock: null };
     }
     nextState = { ...nextState, committedHeight: height, committedHash: hash };
     this.persist(nextState);

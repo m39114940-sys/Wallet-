@@ -105,8 +105,8 @@ test("sync refuses a shorter peer chain without rolling back committed local blo
       res.end();
       return;
     }
-    const page = req.url === "/blocks?from=1&limit=1"
-      ? []
+    const page = req.url === "/blocks?from=0&limit=200"
+      ? [{ height: 0, hash: "genesis" }]
       : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
@@ -131,7 +131,7 @@ test("sync refuses a shorter peer chain without rolling back committed local blo
   node.closing = false;
   node.closed = false;
   try {
-    assert.deepEqual(await node.sync(url), { adopted: false, height: 1 });
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
     assert.equal(node.blocks, localBlocks, "a stale peer cannot replace the local committed prefix");
     assert.equal(node.state, localState, "a stale peer cannot replace the local state");
     assert.equal(node.blocks.at(-1).hash, "locally-committed");
@@ -150,9 +150,9 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
       return;
     }
     requests++;
-    if (req.url === "/blocks?from=0&limit=1") {
+    if (req.url === "/blocks?from=0&limit=200") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify([{ height: 0, hash: "genesis" }]));
+      res.end(JSON.stringify([{ height: 1, hash: "unverified-candidate" }]));
       return;
     }
     res.writeHead(503, { "content-type": "application/json" });

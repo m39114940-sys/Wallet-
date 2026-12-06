@@ -1032,52 +1032,30 @@ export class ChainNode {
   }
 
   async syncFullChain(url) {
+    const blocks = [];
     let totalBytes = 0;
-    const fetchPage = async (from, limit) => {
+    for (let from = 0; ; ) {
       const res = await peerRequest({
         url,
-        path: `/blocks?from=${from}&limit=${limit}`,
+        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
         pins: this.pins,
         identity: this.tlsIdentity,
         timeoutMs: 10_000,
       });
       if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
       const page = res.body;
-      if (!Array.isArray(page) || page.length > limit) {
-        throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
-      }
+      if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
       const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
       if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
         throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
       }
       totalBytes += pageBytes;
-      return page;
-    };
-
-    // A block hash commits to its previous hash. Matching our exact tip therefore
-    // authenticates the entire already-validated prefix without downloading it again.
-    const anchor = await fetchPage(this.tip.height, 1);
-    if (anchor.length === 0) return { adopted: false, height: this.tip.height };
-    if (
-      anchor.length !== 1 ||
-      anchor[0]?.height !== this.tip.height ||
-      anchor[0]?.hash !== this.tip.hash
-    ) {
-      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة لا تطابق آخر كتلة محلية معتمدة.");
-    }
-
-    // Reuse the local, already-validated prefix and download only blocks after the matching tip.
-    const blocks = [...this.blocks];
-    for (let from = this.tip.height + 1; ; ) {
-      const page = await fetchPage(from, MAX_PAGE);
-      if (page.length === 0) break;
       blocks.push(...page);
-      if (blocks.length > MAX_SYNC_BLOCKS) {
-        throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
-      }
+      if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
+      if (page.length === 0) break;
       from += page.length;
     }
-    if (blocks.length === this.blocks.length) return { adopted: false, height: this.tip.height };
+    if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
     if (!keepsCommittedPrefix(this.blocks, blocks)) {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }

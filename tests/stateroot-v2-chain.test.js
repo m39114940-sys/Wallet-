@@ -224,6 +224,45 @@ test("V2 certified history replays to the same complete state root independently
   assert.equal(secondRoot, block.stateRoot);
 });
 
+test("independent V2 nodes accept the same certified block and compute identical roots", async () => {
+  const firstDir = mkdtempSync(join(tmpdir(), "snn-state-root-v2-node-a-"));
+  const secondDir = mkdtempSync(join(tmpdir(), "snn-state-root-v2-node-b-"));
+  let firstNode;
+  let secondNode;
+  try {
+    const s = await setup();
+    firstNode = new ChainNode({ dataDir: firstDir, genesis: s.config });
+    secondNode = new ChainNode({ dataDir: secondDir, genesis: s.config });
+    await firstNode.init();
+    await secondNode.init();
+
+    const proposal = await firstNode.assemble([]);
+    const block = await certify(proposal, s.keys, s.config.chainId);
+    const nextState = await applyCommitted(
+      firstNode.state, block, firstNode.tip, s.config, firstNode.blocks,
+    );
+    await firstNode.commitBlock(block, nextState);
+
+    const received = await secondNode.receiveBlock(block);
+    assert.equal(received.accepted, true);
+    assert.equal(firstNode.tip.hash, secondNode.tip.hash);
+    assert.equal(firstNode.tip.stateRoot, secondNode.tip.stateRoot);
+    assert.equal(
+      compositeStateRootV2(
+        firstNode.state.ledger, firstNode.state.stakes, firstNode.state.jailed, firstNode.state.evm.root(),
+      ),
+      compositeStateRootV2(
+        secondNode.state.ledger, secondNode.state.stakes, secondNode.state.jailed, secondNode.state.evm.root(),
+      ),
+    );
+  } finally {
+    if (firstNode) await firstNode.close();
+    if (secondNode) await secondNode.close();
+    rmSync(firstDir, { recursive: true, force: true });
+    rmSync(secondDir, { recursive: true, force: true });
+  }
+});
+
 test("V2 node restart replays and preserves the committed state root", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-state-root-v2-restart-"));
   let node;

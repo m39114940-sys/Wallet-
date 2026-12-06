@@ -1,10 +1,10 @@
 # State commitment V2 — design proposal (not activated)
 
-Status: draft for review  
+Status: implementation present on `main`; protocol review and activation are still pending  
 Tracking issue: #63  
-Target: a future Testnet protocol version; **not current Testnet and not Mainnet**
+Target: a separately approved future Testnet protocol version; **not current Testnet and not Mainnet**
 
-## 1. Current implementation (verified on 2026-12-05)
+## 1. Current implementation and verified repository evidence (2026-12-06)
 
 The current `stateRootV1` commits to:
 - the SNN ledger balances and nonces (`ledgerRoot`);
@@ -87,13 +87,21 @@ This choice reuses a function already used by block and transaction commitments,
 
 ## 7. Release gates
 
-Implementation and activation are separate. The isolated implementation branch now includes opt-in `stateRootVersion: 2` Genesis selection, V2 root attachment and validation, and EVM node/RPC gating. Existing V1 chains remain unchanged; no current network has selected V2. Activation requires:
+Implementation and activation are separate. The opt-in `stateRootVersion: 2` implementation is present on `main`; it includes Genesis selection, V2 root attachment and validation, and EVM node/RPC gating. The following verification evidence is recorded on the current `main` history:
+- PR #113 added the Genesis faucet-block replay commitment regression test.
+- PR #115 added validator identity and set-membership mutation tests (key replacement, validator addition, and validator removal).
+- Main commit `91069cbf0aa2f2af9c7f49cab0f1e65b4a574e5f` passed the Node test suite, CodeQL, Semgrep, and OSV dependency scan in GitHub Actions.
+- These are repository CI results, not an independent protocol audit or proof of production readiness.
+
+Existing V1 chains remain unchanged; no current Testnet or Mainnet configuration has selected V2. Activation requires:
 - a reviewed protocol specification and fixed test vectors;
 - unit tests for Genesis selection, block-root attachment/rejection, EVM node/RPC behavior, replay markers, and canonical vectors;
 - full-chain replay, sync, restart, and multi-node determinism tests for V2;
 - compatibility tests proving V1 history is unchanged;
-- successful CI on the implementation PR;
-- independent security review.
+- successful CI on the implementation PR (the current-main checks above satisfy this repository-CI item for the current code snapshot; rerun after any subsequent code change);
+- independent protocol/security review by reviewers who did not implement V2;
+- external multi-machine validation with independently operated nodes and documented network conditions;
+- a separately approved activation/migration plan, including rollback and operator procedures.
 
 Until those gates pass, V1 remains unchanged and Mainnet remains disabled.
 

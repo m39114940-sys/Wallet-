@@ -30,7 +30,7 @@ async function startServer(activePeers = []) {
   };
   const server = createHttpServer(node, { key: tls.key, cert: tls.cert });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, identity, tls, url: `https://127.0.0.1:${server.address().port}`, client };
+  return { server, node, identity, tls, url: `https://127.0.0.1:${server.address().port}`, client };
 }
 
 // ChainNode.connectPeer only uses these fields, so it runs on a minimal object.
@@ -206,4 +206,33 @@ test("peer dial rotation eventually attempts every trusted peer and does not sta
   for (let i = 0; i < 3; i += 1) await ChainNode.prototype.maintainPeers.call(node);
   assert.equal(new Set(attempted).size, 11);
   assert.ok(attempted.includes("https://learned.example"));
+});
+
+
+test("a discovered peer that stops answering is removed from broadcasts and retried", async () => {
+  const { server, node: remoteNode, identity: serverId, tls, url, client } = await startServer();
+  try {
+    const me = await createNodeIdentity();
+    const trusted = new Map([[serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: tls.fingerprint }]]);
+    const d = dialer(me, client, trusted);
+    d.trustedNodes = trusted;
+    d.connectPeer = ChainNode.prototype.connectPeer.bind(d);
+    await d.connectPeer(url);
+    assert.equal(d.peerBook.isActive(url), true);
+    assert.equal(d.peers.has(url), true);
+
+    const activeUrls = remoteNode.peerBook.activeUrls.bind(remoteNode.peerBook);
+    remoteNode.peerBook.activeUrls = () => { throw new Error("simulated peer maintenance failure"); };
+    await ChainNode.prototype.maintainPeers.call(d);
+    assert.equal(d.peerBook.isActive(url), false, "unresponsive discovered peer is no longer active");
+    assert.equal(d.peers.has(url), false, "unresponsive discovered peer is no longer broadcast to");
+    assert.ok(d.peerBook.candidateUrls().includes(url), "address remains eligible for bounded retry");
+
+    remoteNode.peerBook.activeUrls = activeUrls;
+    await ChainNode.prototype.maintainPeers.call(d);
+    assert.equal(d.peerBook.isActive(url), true, "trusted peer is re-admitted after recovery");
+    assert.equal(d.peers.has(url), true);
+  } finally {
+    server.close();
+  }
 });

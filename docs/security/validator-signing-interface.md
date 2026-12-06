@@ -69,8 +69,10 @@ the returned Ed25519 signature locally before gossip.
   accept unauthenticated network signing endpoints or disable certificate verification.
 - Authenticate the node as an authorized client, restrict the signer endpoint to the required
   validator key, and keep transport credentials separate from consensus keys.
-- Apply a configurable, finite signing deadline shorter than the remaining consensus-round
-  budget. A timeout must suppress publication even if a late response subsequently arrives.
+- Apply a configurable, finite signing deadline shorter than the configured consensus-round
+  duration. The current Consensus default is half of roundMs; external-signer configurations
+  that set a deadline equal to or longer than roundMs are rejected. A timeout must suppress
+  publication even if a late response subsequently arrives.
 - Treat a timeout or lost response as an unknown outcome, not proof that the signer did not
   sign. Retries must use the identical request identifier and exact envelope. The signer must
   make duplicate requests idempotent and must refuse a different target for an already-used

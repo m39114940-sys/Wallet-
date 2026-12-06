@@ -144,6 +144,7 @@ export class ChainNode {
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
     this.queue = Promise.resolve();
+    this.chainMutation = Promise.resolve(); // serialize durable chain-tip changes with sync adoption
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
     this.lastError = null;
@@ -237,6 +238,15 @@ export class ChainNode {
     });
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  // Serializes only the final durable chain mutation; network downloads stay outside this lock.
+  withChainMutation(fn) {
+    const previous = this.chainMutation ?? Promise.resolve();
+    let release;
+    const current = new Promise((resolve) => { release = resolve; });
+    this.chainMutation = previous.then(() => current);
+    return previous.then(fn).finally(release);
   }
 
   start() {
@@ -793,35 +803,38 @@ export class ChainNode {
 
   // Called by the consensus engine when a block gets a quorum of precommits.
   async commitBlock(block, state) {
-    this.assertStorageHealthy();
-    // Persist the candidate chain before publishing it to in-memory readers or pruning pending work.
-    const candidateBlocks = [...this.blocks, block];
-    this.assertConsensusChainCompatible(candidateBlocks);
-    try {
-      this.persist(candidateBlocks);
-      this.persistConsensusTip(candidateBlocks);
-    } catch (err) {
-      // persistConsensusTip() may already have captured the underlying journal I/O error.
-      // Preserve that original failure for diagnostics instead of replacing it with its wrapper.
-      if (this.storageFault === null) this.storageFault = err;
-      this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
-    }
-    this.blocks = candidateBlocks;
-    this.state = state;
-    for (const tx of block.txs) this.mempool.delete(txId(tx));
-    for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
-    for (const ev of block.evidence) {
-      this.evidence.delete(evidenceKey(ev));
-      this.evidenceValidators.delete(ev.validator);
-    }
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) {
-        this.evidence.delete(key);
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      // State was computed against a particular parent. Never append it after the tip moved.
+      if (block.height !== this.tip.height + 1 || block.prevHash !== this.tip.hash) {
+        throw new ChainError("STALE_BLOCK", "تغيرت ذروة السلسلة قبل اعتماد الكتلة؛ يجب إعادة التحقق منها.");
+      }
+      const candidateBlocks = [...this.blocks, block];
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const tx of block.txs) this.mempool.delete(txId(tx));
+      for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
+      for (const ev of block.evidence) {
+        this.evidence.delete(evidenceKey(ev));
         this.evidenceValidators.delete(ev.validator);
       }
-    }
-    await this.pruneMempool();
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+    });
   }
 
   // Drops mempool entries that no longer apply after a block changed the state.
@@ -931,7 +944,10 @@ export class ChainNode {
         typeof remoteStatus.tipHash !== "string" || !/^[0-9a-f]{64}$/.test(remoteStatus.tipHash)) {
       throw new ChainError("SYNC_FAILED", "حالة النظير غير صالحة أو تخص سلسلة أخرى.");
     }
-    const localHeight = this.tip.height;
+    const baseBlocks = this.blocks;
+    const baseState = this.state;
+    const baseTip = this.tip;
+    const localHeight = baseTip.height;
     if (remoteStatus.height < localHeight) {
       throw new ChainError("REORG_BELOW_COMMITTED", "النظير يعرض سلسلة أقصر من السلسلة المعتمدة محلياً.");
     }
@@ -957,7 +973,7 @@ export class ChainNode {
     });
     const anchorPage = anchorRes.status === 200 ? anchorRes.body : null;
     if (!Array.isArray(anchorPage) || anchorPage.length !== 1 ||
-        anchorPage[0]?.height !== localHeight || anchorPage[0]?.hash !== this.tip.hash) {
+        anchorPage[0]?.height !== localHeight || anchorPage[0]?.hash !== baseTip.hash) {
       throw new ChainError("REORG_BELOW_COMMITTED", "النظير لا يشاركنا بادئة السلسلة المعتمدة نفسها.");
     }
 
@@ -990,7 +1006,7 @@ export class ChainNode {
       from += accepted.length;
     }
 
-    const candidateBlocks = [...this.blocks, ...suffix];
+    const candidateBlocks = [...baseBlocks, ...suffix];
     if (candidateBlocks[candidateBlocks.length - 1]?.hash !== remoteStatus.tipHash) {
       throw new ChainError("SYNC_FAILED", "تغيرت ذروة النظير أثناء المزامنة؛ أعد المحاولة.");
     }
@@ -1000,38 +1016,18 @@ export class ChainNode {
 
     // The local prefix is already verified and immutable. Validate only the downloaded suffix,
     // retaining the complete header history needed by hybrid PoW retarget checks.
-    let state = this.state;
-    let parent = this.tip;
+    let state = baseState;
+    let parent = baseTip;
     for (const block of suffix) {
       state = await applyCommitted(state, block, parent, this.genesis, candidateBlocks);
       parent = block;
     }
-    if (!decideAdoption(this.blocks, candidateBlocks, this.genesis).adopt) {
-      return { adopted: false, height: this.tip.height };
-    }
-
-    this.assertConsensusChainCompatible(candidateBlocks);
-    try {
-      this.persist(candidateBlocks);
-      this.persistConsensusTip(candidateBlocks);
-    } catch (err) {
-      if (this.storageFault === null) this.storageFault = err;
-      this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
-    }
-    this.blocks = candidateBlocks;
-    this.state = state;
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) {
-        this.evidence.delete(key);
-        this.evidenceValidators.delete(ev.validator);
-      }
-    }
-    await this.pruneMempool();
-    return { adopted: true, height: this.tip.height };
+    return this.adoptSyncedChain(candidateBlocks, state, baseTip);
   }
 
   async syncFullChain(url) {
+    const baseBlocks = this.blocks;
+    const baseTip = this.tip;
     const blocks = [];
     let totalBytes = 0;
     for (let from = 0; ; ) {
@@ -1056,33 +1052,45 @@ export class ChainNode {
       from += page.length;
     }
     if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
-    if (!keepsCommittedPrefix(this.blocks, blocks)) {
+    if (!keepsCommittedPrefix(baseBlocks, blocks)) {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }
     if (this.genesis.rules !== RULES_HYBRID && blocks.length <= this.blocks.length) {
       return { adopted: false, height: this.tip.height };
     }
     const state = await replayChain(blocks, this.genesis);
-    if (!decideAdoption(this.blocks, blocks, this.genesis).adopt) return { adopted: false, height: this.tip.height };
-    this.assertConsensusChainCompatible(blocks);
-    try {
-      this.persist(blocks);
-      this.persistConsensusTip(blocks);
-    } catch (err) {
-      if (this.storageFault === null) this.storageFault = err;
-      this.stop();
-      throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
-    }
-    this.blocks = blocks;
-    this.state = state;
-    for (const [key, ev] of this.evidence) {
-      if (state.jailed.has(ev.validator)) {
-        this.evidence.delete(key);
-        this.evidenceValidators.delete(ev.validator);
+    return this.adoptSyncedChain(blocks, state, baseTip);
+  }
+
+  async adoptSyncedChain(candidateBlocks, state, baseTip) {
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      if (this.tip.height !== baseTip.height || this.tip.hash !== baseTip.hash) {
+        throw new ChainError("SYNC_STALE", "تغيرت ذروة السلسلة أثناء تنزيل المزامنة؛ أُلغيت النتيجة القديمة وأعيدت المحاولة لاحقاً.");
       }
-    }
-    await this.pruneMempool();
-    return { adopted: true, height: this.tip.height };
+      if (!decideAdoption(this.blocks, candidateBlocks, this.genesis).adopt) {
+        return { adopted: false, height: this.tip.height };
+      }
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+      return { adopted: true, height: this.tip.height };
+    });
   }
 
   async syncFromPeers() {

@@ -8,6 +8,11 @@ import { isEvmAddress } from "./accounts.js";
 
 export const EVM_STATE_DOMAIN = "snn-evm-state-v1";
 const AMOUNT_PATTERN = /^(0|[1-9][0-9]*)$/;
+const SNAPSHOT_FIELDS = ["domain", "accounts"];
+
+function badSnapshot(message) {
+  throw new EvmError("BAD_STATE_SNAPSHOT", message);
+}
 
 export class EvmAccounts {
   #accounts = new Map(); // address -> { nonce: number, balance: bigint }
@@ -21,6 +26,40 @@ export class EvmAccounts {
         throw new EvmError("BAD_AMOUNT", `allocation for ${address} must be a decimal string`);
       }
       state.#accounts.set(address, { nonce: 0, balance: BigInt(amount) });
+    }
+    return state;
+  }
+
+  // Strict, deterministic local representation. It is data export, not proof that the state is canonical.
+  toJSON() {
+    return {
+      domain: EVM_STATE_DOMAIN,
+      accounts: [...this.#accounts]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([address, account]) => [address, account.nonce, account.balance.toString()]),
+    };
+  }
+
+  // Rebuilds an EVM account set from a strict local representation.
+  // Chain-level trust must still be established by replay or an authenticated checkpoint.
+  static fromSnapshot(snapshot) {
+    if (snapshot === null || typeof snapshot !== "object" || Array.isArray(snapshot) ||
+        Object.keys(snapshot).sort().join("|") !== [...SNAPSHOT_FIELDS].sort().join("|") ||
+        snapshot.domain !== EVM_STATE_DOMAIN || !Array.isArray(snapshot.accounts)) {
+      badSnapshot("EVM state snapshot has an unsupported shape or domain.");
+    }
+    const state = new EvmAccounts();
+    let previous = "";
+    for (const entry of snapshot.accounts) {
+      if (!Array.isArray(entry) || entry.length !== 3) badSnapshot("EVM account entry must contain address, nonce, and balance.");
+      const [address, nonce, balance] = entry;
+      if (!isEvmAddress(address) || (previous !== "" && address <= previous)) {
+        badSnapshot("EVM account addresses must be valid, unique, and strictly sorted.");
+      }
+      if (!Number.isSafeInteger(nonce) || nonce < 0) badSnapshot("EVM account nonce is invalid.");
+      if (typeof balance !== "string" || !AMOUNT_PATTERN.test(balance)) badSnapshot("EVM account balance is invalid.");
+      state.#accounts.set(address, { nonce, balance: BigInt(balance) });
+      previous = address;
     }
     return state;
   }

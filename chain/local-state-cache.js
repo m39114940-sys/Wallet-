@@ -25,6 +25,7 @@ function stateView(state) {
         .map(([publicKey, stake]) => [publicKey, stake.toString()]),
       jailed: [...state.jailed].sort(),
     },
+    evm: state.evm?.toJSON() ?? null,
     evmRoot: state.evm?.root() ?? null,
   };
 }

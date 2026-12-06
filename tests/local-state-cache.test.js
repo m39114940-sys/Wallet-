@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createGenesisConfig, genesisBlock } from "../chain/core.js";
+import { createGenesisConfig, genesisBlock, RULES_HYBRID } from "../chain/core.js";
 import { createLocalStateCache, verifyLocalStateCache } from "../chain/local-state-cache.js";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 
@@ -81,6 +81,8 @@ test("local cache rejects EVM-state tampering even when the unkeyed digest is re
     timestamp: 2,
     allocations: [ADDRESS],
     validators: [{ publicKey: VALIDATOR, stake: "1000000" }],
+    rules: RULES_HYBRID,
+    powTarget: "f".repeat(64),
     stateRootV1: true,
     evmAllocations: { [evmAddress]: "500" },
   });

@@ -183,3 +183,24 @@ test("relay CLI starts the real HTTPS service with an encrypted relay identity a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("running nodes periodically synchronize with their configured peers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-relay-periodic-sync-"));
+  const { genesis } = await initNetwork(join(dir, "net"), CHAIN, [ADDRESS]);
+  const relay = await createRelay("relay", genesis, dir);
+  let syncRounds = 0;
+  try {
+    await relay.node.init();
+    relay.node.syncIntervalMs = 20;
+    relay.node.syncFromPeers = async () => { syncRounds += 1; };
+    relay.node.start();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    relay.node.stop();
+    assert.ok(syncRounds >= 1, "periodic sync should run while the node is started");
+  } finally {
+    relay.node.stop();
+    if (relay.node.storageLock.token !== null) await relay.node.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

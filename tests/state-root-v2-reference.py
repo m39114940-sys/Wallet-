@@ -102,7 +102,7 @@ def main():
     assert sha256_json(reordered_validators) == sample_validator_root
 
     # Fixed Unicode and escaping vector: UTF-8 bytes, ECMAScript-compatible JSON output.
-    assert sha256_json({"z": "é", "a": r'line\nquote"'}) == (
+    assert sha256_json({"z": "é", "a": "line\nquote\""}) == (
         "12049690ce8362fa977f2d9e9de2383f16061c194e6c0f036b69536735bafe40"
     )
     print("Python V2 reference vectors: passed")

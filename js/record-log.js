@@ -1,6 +1,6 @@
 // Append-only record log: one JSON line per record, split into numbered segment files.
 // Each entry commits to the previous entry's hash, so an edited, removed or reordered line is detected on open.
-// Standalone: not used by the chain or the ledger yet.
+// Used by ChainNode in log storage mode; records are hash-chained and newline-committed.
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";

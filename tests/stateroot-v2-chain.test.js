@@ -22,6 +22,9 @@ import {
 import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
+import { signTransfer } from "../evm/tx.js";
+import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
+import { INTRINSIC_GAS } from "../evm/transfer.js";
 
 const T0 = 1_700_000_000;
 const EASY = "f".repeat(64);
@@ -298,6 +301,63 @@ test("V2 block commitment tracks a real SNN transfer and replay reproduces it", 
 
   assert.notEqual(block.stateRoot, genesisRoot);
   assert.equal(next.ledger.balanceOf(bob.address), s.state.ledger.balanceOf(bob.address) + 1_000_000n);
+  const replayed = await replayChain([s.genesis, block], s.config);
+  assert.equal(
+    compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
+    block.stateRoot,
+  );
+});
+
+
+test("V2 block commitment tracks a real EVM transfer and replay reproduces it", async () => {
+  const sender = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+  const recipient = "0x1111111111111111111111111111111111111111";
+  const privateKey = new Uint8Array(32);
+  privateKey[31] = 1;
+  const s = await setup({
+    chainId: "snn-state-root-v2-evm-transfer-test",
+    evmChainId: Number(EVM_CHAIN_IDS.testnet),
+    evmAllocations: { [sender]: (10n * BASE_PER_SNN).toString() },
+  });
+  const genesisRoot = compositeStateRootV2(
+    s.state.ledger, s.state.stakes, s.state.jailed, s.state.evm.root(),
+  );
+  const signed = signTransfer({
+    privateKey,
+    nonce: 0,
+    gasLimit: INTRINSIC_GAS,
+    to: recipient,
+    value: BASE_PER_SNN,
+    chainId: EVM_CHAIN_IDS.testnet,
+  });
+  const entry = {
+    nonce: signed.nonce.toString(),
+    gasLimit: signed.gasLimit.toString(),
+    to: signed.to.toString().toLowerCase(),
+    value: signed.value.toString(),
+    v: signed.v.toString(),
+    r: signed.r.toString(),
+    s: signed.s.toString(),
+  };
+  const proposal = buildBlock({
+    height: 1,
+    timestamp: T0 + 1,
+    prevHash: s.genesis.hash,
+    txs: [],
+    evmTxs: [entry],
+  });
+  const sealed = await attachStateRoot(s.state, proposal, s.genesis, s.config);
+  const mined = withWork(sealed, s.config, s.genesis);
+  const block = await certify(mined, s.keys, s.config.chainId);
+  const next = await applyCommitted(s.state, block, s.genesis, s.config);
+
+  assert.notEqual(block.stateRoot, genesisRoot);
+  assert.equal(next.evm.get(sender).nonce, 1);
+  assert.equal(next.evm.get(recipient).balance, BASE_PER_SNN);
+  assert.equal(
+    compositeStateRootV2(next.ledger, next.stakes, next.jailed, next.evm.root()),
+    block.stateRoot,
+  );
   const replayed = await replayChain([s.genesis, block], s.config);
   assert.equal(
     compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),

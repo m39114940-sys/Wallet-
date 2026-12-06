@@ -104,8 +104,14 @@ the returned Ed25519 signature locally before gossip.
 The node must fail closed: no proposal or vote is broadcast without a locally verified signature.
 A durable vote intent is written before requesting a vote signature. If signing fails after that
 write, a retry may only request the exact previously persisted target. It must never sign a new
-target for that same height, round, and vote type. Proposal signing failures must remain retryable
-in the same round, without marking the round as successfully proposed.
+target for that same height, round, and vote type.
+
+Proposal signing has the same unknown-outcome problem when a request times out or its response is
+lost. The node therefore keeps the proposal-round marker after any signing error and does not
+automatically retry a newly assembled proposal in that round. Progress may resume in a later
+round, while a production remote signer must additionally enforce durable signer-side
+anti-equivocation across process restarts. This deliberately favors safety over same-round
+liveness until that signer-side protocol exists.
 
 This section is a production design contract, not evidence that a remote signer, HSM, key
 rotation, or recovery workflow has been implemented. Those capabilities require separate

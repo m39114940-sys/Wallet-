@@ -19,7 +19,7 @@ import {
   validateGenesis,
   withWork,
 } from "../chain/core.js";
-import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
+import { compositeStateRootV2, ledgerRootV2 } from "../chain/stateroot-v2.js";
 import { Ledger, TESTNET_FAUCET_UNITS } from "../js/ledger.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
@@ -429,4 +429,22 @@ test("V2 block commitment tracks a real EVM transfer and replay reproduces it", 
     compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
     block.stateRoot,
   );
+});
+
+
+test("V2 ledger commitment distinguishes treasury withdrawal replay ids with identical balances", () => {
+  const treasury = "snn1" + "a".repeat(40);
+  const recipient = "snn1" + "b".repeat(40);
+  const first = new Ledger("snn-v2-withdrawal-commitment");
+  const second = new Ledger("snn-v2-withdrawal-commitment");
+
+  for (const ledger of [first, second]) {
+    ledger.genesisMint(treasury, 100n);
+  }
+  first.protocolMove({ from: treasury, to: recipient, amount: 25n, withdrawalId: 41 });
+  second.protocolMove({ from: treasury, to: recipient, amount: 25n, withdrawalId: 42 });
+
+  assert.equal(first.balanceOf(treasury), second.balanceOf(treasury));
+  assert.equal(first.balanceOf(recipient), second.balanceOf(recipient));
+  assert.notEqual(ledgerRootV2(first), ledgerRootV2(second));
 });

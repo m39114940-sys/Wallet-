@@ -33,3 +33,27 @@ export async function verifyText(publicKeyHex, text, signatureHex) {
     return false;
   }
 }
+
+
+// Validator signing boundary. Production signers may keep private material outside this process
+// and expose only an async sign(message) operation. The legacy DER form remains supported for
+// existing encrypted-keyfile deployments and tests.
+export async function signValidatorMessage(signer, message) {
+  if (signer === null || typeof signer !== "object" ||
+      typeof signer.publicKey !== "string" || !/^[0-9a-f]{64}$/i.test(signer.publicKey)) {
+    throw new Error("validator signer identity is invalid");
+  }
+  let signature;
+  if (typeof signer.sign === "function") {
+    signature = await signer.sign(message);
+  } else if (typeof signer.privateKeyDer === "string") {
+    signature = await signText(signer.privateKeyDer, message);
+  } else {
+    throw new Error("validator signer is unavailable");
+  }
+  if (typeof signature !== "string" || !/^[0-9a-f]{128}$/i.test(signature) ||
+      !(await verifyText(signer.publicKey, message, signature))) {
+    throw new Error("validator signer returned an invalid signature or wrong key");
+  }
+  return signature;
+}

@@ -43,6 +43,10 @@ export class Consensus {
     if (!Number.isSafeInteger(signerTimeoutMs) || signerTimeoutMs < 1) {
       throw new TypeError("signerTimeoutMs must be a positive safe integer");
     }
+    if (typeof keys?.sign === "function" && Number.isFinite(roundMs) &&
+        roundMs > 0 && signerTimeoutMs >= roundMs) {
+      throw new TypeError("signerTimeoutMs must be shorter than roundMs for external signers");
+    }
     this.node = node;
     this.keys = keys; // { publicKey, privateKeyDer } for a validator, or null for a relay
     this.roundMs = roundMs;

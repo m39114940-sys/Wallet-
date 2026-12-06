@@ -19,8 +19,6 @@ const CHAIN = "snn-relay-four-validator";
 const PASS = "relay-four-validator-test-passphrase";
 const ROUND_MS = 600;
 const TIMEOUT_MS = 90_000;
-const ADDRESS_A = "snn1" + "1".repeat(40);
-const ADDRESS_B = "snn1" + "2".repeat(40);
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -165,6 +163,7 @@ test("standalone relay rejoins four validators and catches up after an outage", 
         "--trust", join(netDir, `validator-trust-${index + 1}.json`),
         "--round-ms", String(ROUND_MS),
         "--peer", relayUrl,
+        ...validatorUrls.filter((_, peerIndex) => peerIndex !== index).flatMap((url) => ["--peer", url]),
       ];
       const processHandle = startProcess(args, {
         SNN_VALIDATOR_PASSPHRASE: PASS,

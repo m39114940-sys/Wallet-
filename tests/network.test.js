@@ -373,36 +373,42 @@ test("incremental sync refuses a stale suffix if a block commits during peer dow
   }
 });
 
-test("incremental sync validates and appends only a missing certified suffix", async () => {
-  const tls = createTlsIdentity("snn-incremental-sync");
+test("incremental sync validates and appends a five-block missing suffix", async () => {
+  const tls = createTlsIdentity("snn-incremental-sync-five");
   const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
   const genesisBlock_ = genesisBlock(genesis);
-  const block = await certifiedBlock(
-    buildBlock({
-      height: 1,
-      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
-      prevHash: genesisBlock_.hash,
-      txs: [],
-    }),
-    0,
-    [1, 2, 3],
-  );
+  const suffix = [];
+  let parent = genesisBlock_;
+  for (let height = 1; height <= 5; height++) {
+    const block = await certifiedBlock(
+      buildBlock({
+        height,
+        timestamp: Math.max(Date.now(), parent.timestamp + 1),
+        prevHash: parent.hash,
+        txs: [],
+      }),
+      0,
+      [1, 2, 3],
+    );
+    suffix.push(block);
+    parent = block;
+  }
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
     if (req.url === "/status") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: block.hash }));
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: suffix.length, tipHash: suffix.at(-1).hash }));
       return;
     }
     const page = req.url === "/blocks?from=0&limit=1"
       ? [genesisBlock_]
-      : req.url === "/blocks?from=1&limit=200" ? [block] : [];
+      : req.url === "/blocks?from=1&limit=200" ? suffix : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
   const node = new ChainNode({
-    dataDir: join(dir, "incremental-sync-relay"),
+    dataDir: join(dir, "incremental-sync-five-block-relay"),
     genesis,
     validator: null,
     tlsIdentity: null,
@@ -414,10 +420,12 @@ test("incremental sync validates and appends only a missing certified suffix", a
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
     const result = await node.sync(url);
-    assert.deepEqual(result, { adopted: true, height: 1 });
+    assert.deepEqual(result, { adopted: true, height: 5 });
     assert.notStrictEqual(node.blocks, originalBlocks);
+    assert.equal(node.blocks.length, 6, "the local genesis plus all five missing blocks are retained");
     assert.equal(node.blocks[0].hash, originalBlocks[0].hash);
-    assert.equal(node.tip.hash, block.hash);
+    assert.equal(node.tip.hash, suffix.at(-1).hash);
+    assert.deepEqual(node.blocks.slice(1).map((block) => block.hash), suffix.map((block) => block.hash));
     assert.equal(node.state !== null, true);
     assert.equal(node.status().validator, false, "the receiving relay never becomes a validator");
   } finally {

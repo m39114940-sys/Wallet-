@@ -1,7 +1,10 @@
 // Operator trust list: entries bind a node identity to its TLS fingerprint and are validated strictly.
 import { test } from "node:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
-import { parseTrustList, TrustListError, MAX_TRUST_ENTRIES } from "../node/trustlist.js";
+import { loadTrustList, parseTrustList, TrustListError, MAX_TRUST_ENTRIES } from "../node/trustlist.js";
 import { createNodeIdentity } from "../node/identity.js";
 
 const FP = "ab".repeat(32);
@@ -41,4 +44,35 @@ test("duplicate entries and oversized lists are refused", async () => {
   assert.throws(() => parseTrustList([entry, entry]), { code: "DUPLICATE" });
   assert.throws(() => parseTrustList(new Array(MAX_TRUST_ENTRIES + 1).fill(entry)), { code: "TOO_LONG" });
   assert.throws(() => parseTrustList({}), TrustListError);
+});
+
+
+test("loading a trust list rejects symlinks and oversized files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
+  try {
+    const target = join(dir, "target.json");
+    const link = join(dir, "trust.json");
+    writeFileSync(target, "[]");
+    symlinkSync(target, link);
+    assert.throws(() => loadTrustList(link), { code: "BAD_FILE" });
+
+    const large = join(dir, "large.json");
+    writeFileSync(large, " ".repeat(256 * 1024 + 1));
+    assert.throws(() => loadTrustList(large), { code: "BAD_FILE" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loading a valid trust list reads and validates its entries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
+  try {
+    const id = await createNodeIdentity();
+    const path = join(dir, "trust.json");
+    writeFileSync(path, JSON.stringify([{ nodeId: id.nodeId, publicKey: id.publicKey, tlsFingerprint: FP }]));
+    const loaded = loadTrustList(path);
+    assert.deepEqual(loaded.get(id.nodeId), { publicKey: id.publicKey, tlsFingerprint: FP, url: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

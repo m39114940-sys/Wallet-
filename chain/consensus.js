@@ -18,7 +18,7 @@
 // The chain halts (it does not finalize unsafely) when too much weight is silent.
 // New proposals are made only when there is pending work; a previously locked valid block is always re-proposed after restart.
 
-import { signText, verifyText } from "./crypto.js";
+import { signValidatorMessage, verifyText } from "./crypto.js";
 import {
   ChainError,
   MAX_CLOCK_DRIFT_MS,

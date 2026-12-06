@@ -15,8 +15,9 @@ async function startServer(activePeers = []) {
   const tls = createTlsIdentity("snn-connect-server");
   const identity = await createNodeIdentity();
   const client = createTlsIdentity("snn-connect-client");
-  const peerBook = new PeerBook({ trusted: new Map([["dummy", "k"]]), maxActive: 100 });
-  for (const url of activePeers) peerBook.admit(url, "dummy");
+  const trustedActivePeers = new Map(activePeers.map((url, index) => [`dummy-${index}`, "k"]));
+  const peerBook = new PeerBook({ trusted: trustedActivePeers, maxActive: 100 });
+  for (const [index, url] of activePeers.entries()) peerBook.admit(url, `dummy-${index}`);
   const node = {
     genesis: { chainId: CHAIN },
     nodeIdentity: identity,

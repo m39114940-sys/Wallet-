@@ -39,10 +39,18 @@ const RESEND_ROUND_WINDOW = 8; // only the last few rounds are re-sent, which bo
 const isRound = (r) => Number.isInteger(r) && r >= 0;
 
 export class Consensus {
-  constructor({ node, keys, roundMs }) {
+  constructor({ node, keys, roundMs, signerTimeoutMs = Number.isFinite(roundMs) && roundMs > 0 ? Math.max(1, Math.floor(roundMs / 2)) : 5000 }) {
+    if (!Number.isSafeInteger(signerTimeoutMs) || signerTimeoutMs < 1) {
+      throw new TypeError("signerTimeoutMs must be a positive safe integer");
+    }
+    if (typeof keys?.sign === "function" && Number.isFinite(roundMs) &&
+        roundMs > 0 && signerTimeoutMs >= roundMs) {
+      throw new TypeError("signerTimeoutMs must be shorter than roundMs for external signers");
+    }
     this.node = node;
     this.keys = keys; // { publicKey, privateKeyDer } for a validator, or null for a relay
     this.roundMs = roundMs;
+    this.signerTimeoutMs = signerTimeoutMs;
     this.height = null;
     this.vset = null;
     this.round = 0;
@@ -185,9 +193,13 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
+    // Keep the round marked as proposed if signing fails. A timeout or lost response
+    // has an unknown outcome: the signer may already have signed this proposal. Retrying
+    // a newly assembled block in the same round could create a conflicting proposal.
     const signature = await signValidatorMessage(
       this.keys,
       proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+      { timeoutMs: this.signerTimeoutMs },
     );
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };
     if ((await this.onProposal(proposal)) === "new") {
@@ -334,6 +346,7 @@ export class Consensus {
     const signature = await signValidatorMessage(
       this.keys,
       voteMessage(this.chainId, type, this.height, round, signedHash),
+      { timeoutMs: this.signerTimeoutMs },
     );
     const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };
     await this.record(vote);

@@ -526,7 +526,7 @@ test("sync does not adopt a longer candidate that fails full chain replay", asyn
     assert.equal(node.state, localState, "candidate replay failure cannot replace local state");
     assert.equal(node.blocks.length, 1);
     assert.equal(node.blocks[0].hash, localGenesis.hash);
-    assert.deepEqual(requestedPages, ["/blocks?from=0&limit=1", "/blocks?from=1&limit=200"]);
+    assert.deepEqual(requestedPages, ["/blocks?from=0&limit=1", "/blocks?from=1&limit=200", "/blocks?from=2&limit=200"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -550,7 +550,10 @@ test("sync fail-stops without publishing a valid candidate when local persistenc
   );
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
-    const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
+    const query = new URL(req.url, "https://peer.example").searchParams;
+    const from = Number(query.get("from") ?? 0);
+    const limit = Number(query.get("limit") ?? 200);
+    const page = candidate.slice(from, from + limit);
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
   });
@@ -606,7 +609,10 @@ async function verifySyncCrashRecovery(storage) {
   );
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
-    const page = req.url === "/blocks?from=0&limit=200" ? candidate : [];
+    const query = new URL(req.url, "https://peer.example").searchParams;
+    const from = Number(query.get("from") ?? 0);
+    const limit = Number(query.get("limit") ?? 200);
+    const page = candidate.slice(from, from + limit);
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
   });

@@ -233,3 +233,73 @@ test("external signer deadline must fit inside the configured consensus round", 
     /shorter than roundMs/,
   );
 });
+
+test("proposal signing intent survives restart and blocks a changed block before signing", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const dir = mkdtempSync(join(tmpdir(), "snn-proposal-intent-"));
+  try {
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    let signerAvailable = false;
+    let signerCalls = 0;
+    const signer = {
+      publicKey,
+      async sign(message) {
+        signerCalls++;
+        if (!signerAvailable) throw new Error("signer outcome unknown");
+        return signText(privateKeyDer, message);
+      },
+    };
+    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-restart-test", validator: publicKey });
+    firstStore.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    firstStore.beginHeight(1);
+    const messages = [];
+    const makeConsensus = (store, hash) => {
+      const node = {
+        genesis: { chainId: "proposal-restart-test" },
+        tip: { height: 0 },
+        storageLock: {},
+        consensusSafety: store,
+        pendingEvidence: async () => [],
+        assemble: async () => ({ hash }),
+        gossip: (_route, message) => messages.push(message),
+      };
+      const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+      consensus.height = 1;
+      consensus.round = 0;
+      consensus.valid = null;
+      consensus.proposed = new Set();
+      consensus.onProposal = async () => "new";
+      return { consensus, node };
+    };
+
+    const originalHash = "c".repeat(64);
+    const first = makeConsensus(firstStore, originalHash);
+    await assert.rejects(first.consensus.propose(), /signer outcome unknown/);
+    const originalIntent = firstStore.getProposal(1, 0);
+    assert.equal(originalIntent.hash, originalHash);
+    assert.equal(messages.length, 0);
+
+    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-restart-test", validator: publicKey });
+    reopenedStore.load({ chainHeight: 0, blocks: [] });
+    reopenedStore.beginHeight(1);
+    signerAvailable = true;
+    const resumed = makeConsensus(reopenedStore, originalHash);
+    await resumed.consensus.propose();
+    assert.equal(signerCalls, 2);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].payload.block.hash, originalHash);
+
+    const conflicting = makeConsensus(reopenedStore, "d".repeat(64));
+    await assert.rejects(conflicting.consensus.propose(), { code: "STORAGE_FAULT" });
+    assert.equal(signerCalls, 2, "conflicting preimage must be rejected before signer invocation");
+    assert.equal(messages.length, 1);
+    assert.ok(conflicting.node.storageFault);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -35,6 +35,7 @@ test("malformed fingerprints and keys are refused", async () => {
   const id = await createNodeIdentity();
   assert.throws(() => parseTrustList([{ nodeId: id.nodeId, publicKey: id.publicKey, tlsFingerprint: "AB".repeat(32) }]), { code: "BAD_FINGERPRINT" });
   assert.throws(() => parseTrustList([{ nodeId: id.nodeId, publicKey: "xyz", tlsFingerprint: FP }]), { code: "BAD_KEY" });
+  assert.throws(() => parseTrustList([{ nodeId: id.nodeId, publicKey: "a".repeat(128), tlsFingerprint: FP }]), { code: "BAD_KEY" });
 });
 
 test("duplicate entries and oversized lists are refused", async () => {

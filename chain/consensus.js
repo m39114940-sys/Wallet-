@@ -193,19 +193,14 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
-    let signature;
-    try {
-      signature = await signValidatorMessage(
-        this.keys,
-        proposalMessage(this.chainId, height, round, polkaRound, block.hash),
-        { timeoutMs: this.signerTimeoutMs },
-      );
-    } catch (error) {
-      // A failed signer request must not permanently consume this proposal round.
-      // The next tick may retry the same proposal after the signer recovers.
-      this.proposed.delete(round);
-      throw error;
-    }
+    // Keep the round marked as proposed if signing fails. A timeout or lost response
+    // has an unknown outcome: the signer may already have signed this proposal. Retrying
+    // a newly assembled block in the same round could create a conflicting proposal.
+    const signature = await signValidatorMessage(
+      this.keys,
+      proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+      { timeoutMs: this.signerTimeoutMs },
+    );
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };
     if ((await this.onProposal(proposal)) === "new") {
       const message = { kind: "proposal", payload: proposal };

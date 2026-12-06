@@ -6,7 +6,7 @@ import { normalizeUrl } from "./peerbook.js";
 
 export const MAX_TRUST_ENTRIES = 256;
 const HEX64 = /^[0-9a-f]{64}$/;
-const HEX_KEY = /^[0-9a-f]{64,128}$/;
+const HEX_KEY = /^[0-9a-f]{64}$/;
 
 export class TrustListError extends Error {
   constructor(code, message) {

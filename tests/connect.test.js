@@ -205,7 +205,7 @@ test("peer dial rotation eventually attempts every trusted peer and does not sta
   };
   for (let i = 0; i < 3; i += 1) await ChainNode.prototype.maintainPeers.call(node);
   assert.equal(new Set(attempted).size, 11);
-  assert.ok(attempted.includes("https://learned.example"));
+  assert.equal(new Set(attempted).has("https://learned.example"), true);
 });
 
 

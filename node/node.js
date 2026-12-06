@@ -1,9 +1,9 @@
-// SNN network node: persistent chain, mempool, gossip, bounded full-chain sync, and multi-validator consensus.
+// SNN network node: persistent chain, mempool, gossip, bounded anchored incremental sync, and multi-validator consensus.
 // Production CLI startup supplies mutual TLS 1.3 with pinned validator certificates; plain HTTP is for tests only.
 // The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
 // Proposer order remains predictable (VRF is deliberately not active).
 // Proposals and votes are retransmitted within a bounded recent-round window.
-// Sync still replays the full chain: byte/block caps prevent unbounded sessions, but no snapshot or pruning exists.
+// Sync downloads only the suffix after a matching local tip hash, then replays the full candidate from genesis; no snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
@@ -101,8 +101,12 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json" }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000 }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
+    if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
+    this.syncIntervalMs = syncIntervalMs;
+    this.syncRunning = false;
+    this.lastSyncError = null;
     this.storage = storage;
     this.blockLog = null; // RecordLog of blocks, opened in log mode
     this.loggedCount = 0; // how many blocks of this.blocks are already in the log
@@ -120,7 +124,7 @@ export class ChainNode {
     // A node may start serving or signing only after init() has fully succeeded.
     this.initialized = false;
     this.activeSyncs = new Set();
-    this.syncTasks = new Map(); // one in-flight full-chain sync per configured peer
+    this.syncTasks = new Map(); // one in-flight chain sync per configured peer
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -207,7 +211,7 @@ export class ChainNode {
     } finally { this.dialing = false; }
   }
 
-  // Automatic syncs (triggered by a message from the future) are rate limited per peer.
+  // Message-triggered syncs are rate limited per peer; the periodic scheduler provides eventual catch-up.
   async syncIfDue(url) {
     if (!this.isAllowedPeer(url)) return { adopted: false, skipped: true };
     const last = this.syncedAt.get(url) ?? 0;
@@ -240,7 +244,25 @@ export class ChainNode {
     if (!this.initialized) throw new Error("لا يمكن تشغيل العقدة قبل اكتمال التهيئة بنجاح.");
     this.assertStorageHealthy();
     if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
+    if (this.timer || this.dialTimer || this.syncTimer) return;
     this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
+    this.syncTimer = setInterval(() => {
+      if (this.syncRunning || this.closing || this.closed) return;
+      this.syncRunning = true;
+      Promise.resolve()
+        .then(() => this.syncFromPeers())
+        .then(() => { this.lastSyncError = null; })
+        .catch((err) => {
+          if (this.storageFault !== null || err?.code === "STORAGE_FAULT") {
+            this.stop();
+            return;
+          }
+          const message = err?.message ?? String(err);
+          if (message !== this.lastSyncError) this.log("sync: " + message);
+          this.lastSyncError = message;
+        })
+        .finally(() => { this.syncRunning = false; });
+    }, this.syncIntervalMs);
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
@@ -253,6 +275,8 @@ export class ChainNode {
   stop() {
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    this.syncTimer = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
@@ -357,23 +381,34 @@ export class ChainNode {
     const path = join(this.dataDir, "chain.json");
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
     const tmp = `${path}.${randomUUID()}.tmp`;
-    const fd = openSync(tmp, "wx", 0o600);
+    let created = false;
+    let renamed = false;
     try {
-      const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
-      let offset = 0;
-      while (offset < data.length) {
-        const written = writeSync(fd, data, offset, data.length - offset);
-        if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
-        offset += written;
+      const fd = openSync(tmp, "wx", 0o600);
+      created = true;
+      try {
+        const data = Buffer.from(JSON.stringify({ blocks }), "utf8");
+        let offset = 0;
+        while (offset < data.length) {
+          const written = writeSync(fd, data, offset, data.length - offset);
+          if (written <= 0) throw new Error("تعذرت كتابة ملف السلسلة كاملاً.");
+          offset += written;
+        }
+        // Flush the complete candidate before making it visible as the committed chain.
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
       }
-      // Flush the complete candidate before making it visible as the committed chain.
-      fsyncSync(fd);
+      renameSync(tmp, path); // atomic replace on the same filesystem
+      renamed = true;
+      // Persist the rename itself so a power loss cannot roll back the directory entry.
+      syncDirectory(this.dataDir);
     } finally {
-      closeSync(fd);
+      // Remove only a temporary file this call successfully created; never touch a pre-planted path.
+      if (created && !renamed) {
+        try { rmSync(tmp, { force: true }); } catch { /* Preserve the original persistence error. */ }
+      }
     }
-    renameSync(tmp, path); // atomic replace on the same filesystem
-    // Persist the rename itself so a power loss cannot roll back the directory entry.
-    syncDirectory(this.dataDir);
   }
 
   // Recover an interrupted reorg rewrite without discarding the only verified copy.
@@ -850,7 +885,7 @@ export class ChainNode {
     return { accepted: true, height: block.height };
   }
 
-  // Downloads a peer's full chain and adopts it only if it replays from genesis and is longer than ours.
+  // Downloads only the suffix after a matching local tip, then adopts only after full replay from genesis.
   sync(url) {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
@@ -874,31 +909,54 @@ export class ChainNode {
   async syncInternal(url) {
     this.assertStorageHealthy();
     if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
-    const blocks = [];
+
     let totalBytes = 0;
-    for (let from = 0; ; ) {
+    const fetchPage = async (from, limit) => {
       const res = await peerRequest({
         url,
-        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
+        path: `/blocks?from=${from}&limit=${limit}`,
         pins: this.pins,
         identity: this.tlsIdentity,
         timeoutMs: 10_000,
       });
       if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
       const page = res.body;
-      if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      if (!Array.isArray(page) || page.length > limit) {
+        throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      }
       const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
       if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
         throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
       }
       totalBytes += pageBytes;
-      blocks.push(...page);
-      if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
+      return page;
+    };
+
+    // A block hash commits to its previous hash. Matching our exact tip therefore
+    // authenticates the entire already-validated prefix without downloading it again.
+    const anchor = await fetchPage(this.tip.height, 1);
+    if (anchor.length === 0) return { adopted: false, height: this.tip.height };
+    if (
+      anchor.length !== 1 ||
+      anchor[0]?.height !== this.tip.height ||
+      anchor[0]?.hash !== this.tip.hash
+    ) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة لا تطابق آخر كتلة محلية معتمدة.");
+    }
+
+    // Reuse the local, already-validated prefix and download only blocks after the matching tip.
+    const blocks = [...this.blocks];
+    for (let from = this.tip.height + 1; ; ) {
+      const page = await fetchPage(from, MAX_PAGE);
       if (page.length === 0) break;
+      blocks.push(...page);
+      if (blocks.length > MAX_SYNC_BLOCKS) {
+        throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
+      }
       // A page may be shorter than MAX_PAGE because of the byte budget, not because the chain ended.
       from += page.length;
     }
-    if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
+    if (blocks.length === this.blocks.length) return { adopted: false, height: this.tip.height };
     // Finality: a chain that rewrites a committed block is refused before any other check.
     if (!keepsCommittedPrefix(this.blocks, blocks)) {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");

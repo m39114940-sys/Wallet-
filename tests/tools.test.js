@@ -50,7 +50,7 @@ test("node CLI refuses plaintext validator signing keys before starting", async 
     await initNetwork(dir, "snn-plaintext-cli-test", [account.address], { count: 1 });
     const result = spawnSync(process.execPath, [
       CLI,
-      "--port", "0",
+      "--port", "18000",
       "--data", join(dir, "node-data"),
       "--genesis", join(dir, "genesis.json"),
       "--validator-key", join(dir, "validator-1.json"),
@@ -74,7 +74,7 @@ test("node CLI refuses a symlinked validator key file", async () => {
     symlinkSync(join(dir, "validator-1.json"), keyLink);
     const result = spawnSync(process.execPath, [
       CLI,
-      "--port", "0",
+      "--port", "18000",
       "--data", join(dir, "node-data"),
       "--genesis", join(dir, "genesis.json"),
       "--validator-key", keyLink,

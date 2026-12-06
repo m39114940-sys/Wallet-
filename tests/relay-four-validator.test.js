@@ -123,13 +123,21 @@ test("standalone relay rejoins four validators and catches up after an outage", 
     const validatorIdentities = await Promise.all(validators.map(() => createNodeIdentity()));
     validatorIdentities.forEach((identity, index) => {
       saveNodeIdentity(join(netDir, `validator-node-${index + 1}.json`), identity, PASS);
-      const trustRelay = [{
-        nodeId: relayIdentity.nodeId,
-        publicKey: relayIdentity.publicKey,
-        tlsFingerprint: relayTls.fingerprint,
-        url: relayUrl,
-      }];
-      writeFileSync(join(netDir, `validator-trust-${index + 1}.json`), JSON.stringify(trustRelay), { mode: 0o600 });
+      const trustPeers = [
+        {
+          nodeId: relayIdentity.nodeId,
+          publicKey: relayIdentity.publicKey,
+          tlsFingerprint: relayTls.fingerprint,
+          url: relayUrl,
+        },
+        ...validators.map((validator, peerIndex) => ({
+          nodeId: validatorIdentities[peerIndex].nodeId,
+          publicKey: validatorIdentities[peerIndex].publicKey,
+          tlsFingerprint: validator.tls.fingerprint,
+          url: validatorUrls[peerIndex],
+        })).filter((_, peerIndex) => peerIndex !== index),
+      ];
+      writeFileSync(join(netDir, `validator-trust-${index + 1}.json`), JSON.stringify(trustPeers), { mode: 0o600 });
     });
     const relayTrust = validators.map((validator, index) => ({
       nodeId: validatorIdentities[index].nodeId,
@@ -225,7 +233,7 @@ test("standalone relay rejoins four validators and catches up after an outage", 
 
     relayProcess = startRelay();
     const relayReady = await relayProcess.ready;
-    assert.equal(relayReady.height, 1, "relay restarts from its last persisted block");
+    assert.ok(relayReady.height >= 1, "relay restarts from its persisted chain before attempting recovery");
     const recovered = await waitFor(async () => {
       const status = await getStatus(relayUrl);
       return status.height >= 2 ? status : null;

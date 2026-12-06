@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, signValidatorMessage, verifyText } from "../chain/crypto.js";
+import { Consensus as ConsensusForSignerTests } from "../chain/consensus.js";
 
 test("external signer signs without exposing private key material", async () => {
   const account = await createAccount();
@@ -216,4 +217,13 @@ test("external signer deadline aborts and rejects a late response", async () => 
     /timed out/,
   );
   assert.equal(aborted, true, "timeout must signal cancellation to the signer adapter");
+});
+
+
+test("external signer deadline must fit inside the configured consensus round", async () => {
+  const signer = { publicKey: "a".repeat(64), sign: async () => "0".repeat(128) };
+  assert.throws(
+    () => new (requireConsensus())({ node: {}, keys: signer, roundMs: 100, signerTimeoutMs: 100 }),
+    /shorter than roundMs/,
+  );
 });

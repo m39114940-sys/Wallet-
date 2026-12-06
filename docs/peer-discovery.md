@@ -1,0 +1,53 @@
+# Peer discovery and authenticated gossip
+
+## Scope
+
+This feature adds bounded address discovery to the existing HTTPS node transport. It does not change Genesis, validator membership, consensus rules, token distribution, or the existing `--peer` configuration.
+
+## Trust model
+
+- The operator supplies a JSON trust list with `--trust <file>` and a local node identity with `--identity <file>`.
+- Each trust entry binds a node ID to its Ed25519 public key and TLS certificate fingerprint. An optional HTTPS URL lets the node dial that peer automatically.
+- Learned addresses are candidates only. They are never used for broadcast, synchronization, or consensus until a TLS-pinned connection and the existing challenge-response identity handshake both succeed.
+- The network never edits the operator trust list and cannot make an unknown identity trusted.
+
+## Resource limits
+
+- At most 64 learned candidates and 16 automatically admitted peers per node.
+- At most four candidates are dialed per maintenance round.
+- Peer lists are capped at 50 entries; the peer book considers at most 100 entries from a response.
+- Invalid URLs are ignored. Only HTTPS URLs without credentials, query strings, or fragments are accepted.
+- Failed or untrusted candidates are temporarily rejected to avoid repeated dialing when gossip keeps advertising them.
+- Trusted entries with configured URLs are retried on a 10-second maintenance interval.
+
+## Configuration
+
+Example trust-list shape:
+
+```json
+[
+  {
+    "nodeId": "<64 lowercase hex characters>",
+    "publicKey": "<Ed25519 public key hex>",
+    "tlsFingerprint": "<64 lowercase hex characters>",
+    "url": "https://node.example:8443"
+  }
+]
+```
+
+Start the node with both identity and trust list:
+
+```sh
+SNN_IDENTITY_PASSPHRASE='...' node node/cli.js --port 8443 --data ./data \
+  --genesis ./net/genesis.json --validator-key ./net/validator-1.json \
+  --identity ./net/node-identity.json --trust ./net/trust.json
+```
+
+Existing manually configured `--peer` entries remain supported. This feature does not remove or reinterpret them.
+
+## Remaining limitations
+
+- The current CLI still requires a validator key; this is authenticated peer discovery, not a complete standalone relay-node mode.
+- A trusted peer's key compromise allows it to authenticate as that peer.
+- Discovery is not a substitute for multi-device Internet testing, load testing, or an independent security audit.
+- Automatic discovery does not solve full-chain sync limits, snapshotting, pruning, or wallet-to-node connectivity.

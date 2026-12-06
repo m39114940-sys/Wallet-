@@ -10,6 +10,7 @@ import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
+import { loadTrustList } from "./trustlist.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
@@ -100,6 +101,7 @@ const lossRate = Number(args["loss-rate"] ?? 0);
 if (!Number.isFinite(lossRate) || lossRate < 0 || lossRate > 1) fail("--loss-rate must be between 0 and 1");
 if (lossRate > 0 && process.env.SNN_ALLOW_TEST_FAULTS !== "1") fail("--loss-rate is test-only; set SNN_ALLOW_TEST_FAULTS=1 to use it");
 
+if (args.trust && !args.identity) fail("--trust requires --identity");
 const node = new ChainNode({
   dataDir: args.data,
   genesis,
@@ -110,6 +112,7 @@ const node = new ChainNode({
   // --loss-rate is test-only fault injection: it drops that fraction of outbound peer messages.
   // It is refused unless SNN_ALLOW_TEST_FAULTS=1 is set, so a production node cannot drop traffic by accident.
   lossRate,
+  trustedNodes: args.trust ? loadTrustList(args.trust) : new Map(),
   selfUrl: args.self ?? `https://${host}:${port}`,
   roundMs: Number(args["round-ms"] ?? 1000),
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),

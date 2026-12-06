@@ -104,7 +104,7 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         });
         res.on("end", () => {
           try {
-            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null });
+            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null, peerFingerprint: peerFingerprintOf(res.socket) });
           } catch {
             reject(new ChainError("BAD_JSON", "استجابة النظير ليست JSON صالحاً."));
           }

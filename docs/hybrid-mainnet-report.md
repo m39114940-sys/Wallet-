@@ -12,7 +12,7 @@
 - **Network bootstrap:** validator-to-validator HTTPS/TLS 1.3 with pinned SPKI identities and trusted-node configuration exists. Open peer discovery/seed-node bootstrap and permissionless relay operation are not implemented.
 - **Wallet integration:** the browser wallet remains a local prototype and is not connected to the Node network or a public RPC endpoint.
 - **Operations:** node data locking, durable anti-double-sign safety journal, bounded full-chain sync, and restart/replay protections exist. There is no authenticated snapshot sync or pruning; the sync path is capped and full-history replay remains required. There is no HSM-backed key storage.
-- **Release evidence:** on main commit `d21eedf352c416143a8f79d88a6978da8404f5ee`, the full suite passed **520/520**, CodeQL passed, Semgrep reported **0 findings**, and OSV passed. These CI results are not a substitute for an independent protocol/security audit or public multi-machine network testing.
+- **Release evidence (verified 2026-12-06):** on main commit `b2b3f6c72f847cd487b188528e25a31178437898`, GitHub Actions passed the complete Node test suite and independent Python V2 reference vectors; CodeQL, Semgrep, and OSV dependency scanning also passed. The benchmark job was skipped. These CI results are not a substitute for an independent protocol/security audit or public multi-machine network testing.
 
 ## Remaining launch blockers
 

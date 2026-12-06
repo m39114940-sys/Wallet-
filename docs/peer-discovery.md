@@ -47,7 +47,7 @@ Existing manually configured `--peer` entries remain supported. This feature doe
 
 ## Remaining limitations
 
-- The current CLI still requires a validator key; this is authenticated peer discovery, not a complete standalone relay-node mode.
+- Standalone relay mode is available through `node/cli.js --mode relay`; it requires an encrypted relay identity and trust list, and deliberately does not load a validator signing key. See the standalone relay example below.
 - A trusted peer's key compromise allows it to authenticate as that peer.
 - Discovery is not a substitute for multi-device Internet testing, load testing, or an independent security audit.
 - Automatic discovery does not solve full-chain sync limits, snapshotting, pruning, or wallet-to-node connectivity.

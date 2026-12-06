@@ -12,7 +12,7 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
@@ -68,6 +68,11 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
   const tls = createTlsIdentity("snn-sync-budget");
   const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const page = req.url === "/blocks?from=0&limit=1"
       ? [{ height: 0, hash: "genesis" }]
       : JSON.parse(payload);
@@ -95,8 +100,13 @@ test("sync rejects an aggregate peer response larger than its memory budget", as
 test("sync refuses a shorter peer chain without rolling back committed local blocks", async () => {
   const tls = createTlsIdentity("snn-sync-stale");
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
-    const page = req.url === "/blocks?from=1&limit=1"
-      ? []
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const page = req.url === "/blocks?from=0&limit=200"
+      ? [{ height: 0, hash: "genesis" }]
       : [];
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(page));
@@ -121,7 +131,7 @@ test("sync refuses a shorter peer chain without rolling back committed local blo
   node.closing = false;
   node.closed = false;
   try {
-    assert.deepEqual(await node.sync(url), { adopted: false, height: 1 });
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
     assert.equal(node.blocks, localBlocks, "a stale peer cannot replace the local committed prefix");
     assert.equal(node.state, localState, "a stale peer cannot replace the local state");
     assert.equal(node.blocks.at(-1).hash, "locally-committed");
@@ -134,10 +144,15 @@ test("sync leaves the local chain and state untouched when a peer fails after a 
   const tls = createTlsIdentity("snn-sync-interrupted");
   let requests = 0;
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     requests++;
-    if (req.url === "/blocks?from=0&limit=1") {
+    if (req.url === "/blocks?from=0&limit=200") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify([{ height: 0, hash: "genesis" }]));
+      res.end(JSON.stringify([{ height: 1, hash: "unverified-candidate" }]));
       return;
     }
     res.writeHead(503, { "content-type": "application/json" });
@@ -288,6 +303,128 @@ async function killNode(name) {
   child.kill("SIGTERM");
   await new Promise((r) => child.once("exit", r));
 }
+
+test("incremental sync refuses a stale suffix if a block commits during peer download", async () => {
+  const tls = createTlsIdentity("snn-sync-race");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const remoteBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  const localBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now() + 1, genesisBlock_.timestamp + 2),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  let releaseSuffix;
+  let suffixRequested;
+  const requested = new Promise((resolve) => { suffixRequested = resolve; });
+  const gate = new Promise((resolve) => { releaseSuffix = resolve; });
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: remoteBlock.hash }));
+      return;
+    }
+    if (req.url === "/blocks?from=0&limit=1") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([genesisBlock_]));
+      return;
+    }
+    if (req.url === "/blocks?from=1&limit=200") {
+      suffixRequested();
+      await gate;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([remoteBlock]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = new ChainNode({
+    dataDir: join(dir, "incremental-sync-race"),
+    genesis,
+    validator: null,
+    tlsIdentity: null,
+    storage: "log",
+  });
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const sync = node.sync(url);
+    await requested;
+    const localState = await applyCommitted(node.state, localBlock, node.tip, genesis, node.blocks);
+    await node.commitBlock(localBlock, localState);
+    releaseSuffix();
+    await assert.rejects(sync, (error) => error.code === "SYNC_STALE");
+    assert.equal(node.tip.hash, localBlock.hash, "the concurrent local commit must remain the canonical tip");
+    assert.equal(node.tip.height, 1);
+  } finally {
+    releaseSuffix();
+    await node.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("incremental sync validates and appends only a missing certified suffix", async () => {
+  const tls = createTlsIdentity("snn-incremental-sync");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const block = await certifiedBlock(
+    buildBlock({
+      height: 1,
+      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+      prevHash: genesisBlock_.hash,
+      txs: [],
+    }),
+    0,
+    [1, 2, 3],
+  );
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: block.hash }));
+      return;
+    }
+    const page = req.url === "/blocks?from=0&limit=1"
+      ? [genesisBlock_]
+      : req.url === "/blocks?from=1&limit=200" ? [block] : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = new ChainNode({
+    dataDir: join(dir, "incremental-sync-relay"),
+    genesis,
+    validator: null,
+    tlsIdentity: null,
+    storage: "log",
+  });
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const originalBlocks = node.blocks;
+    const result = await node.sync(url);
+    assert.deepEqual(result, { adopted: true, height: 1 });
+    assert.notStrictEqual(node.blocks, originalBlocks);
+    assert.equal(node.blocks[0].hash, originalBlocks[0].hash);
+    assert.equal(node.tip.hash, block.hash);
+    assert.equal(node.state !== null, true);
+    assert.equal(node.status().validator, false, "the receiving relay never becomes a validator");
+  } finally {
+    await node.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 // A certificate signed by the given validator indexes, for a block the test builds itself.
 async function certifiedBlock(block, round, signers) {
@@ -444,6 +581,11 @@ test("sync rejects a longer peer fork that rewrites the local committed prefix",
     { height: 4, hash: "peer-extension-4" },
   ];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
     const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
     res.writeHead(200, { "content-type": "application/json" });
@@ -498,6 +640,11 @@ test("sync does not adopt a longer candidate that fails full chain replay", asyn
   ];
   const requestedPages = [];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     requestedPages.push(req.url);
     const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
     const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
@@ -526,7 +673,7 @@ test("sync does not adopt a longer candidate that fails full chain replay", asyn
     assert.equal(node.state, localState, "candidate replay failure cannot replace local state");
     assert.equal(node.blocks.length, 1);
     assert.equal(node.blocks[0].hash, localGenesis.hash);
-    assert.deepEqual(requestedPages, ["/blocks?from=0&limit=1", "/blocks?from=1&limit=200", "/blocks?from=2&limit=200"]);
+    assert.deepEqual(requestedPages, ["/blocks?from=0&limit=200", "/blocks?from=2&limit=200"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -550,6 +697,11 @@ test("sync fail-stops without publishing a valid candidate when local persistenc
   );
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const query = new URL(req.url, "https://peer.example").searchParams;
     const from = Number(query.get("from") ?? 0);
     const limit = Number(query.get("limit") ?? 200);
@@ -609,6 +761,11 @@ async function verifySyncCrashRecovery(storage) {
   );
   const candidate = [genesisBlock_, block];
   const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const query = new URL(req.url, "https://peer.example").searchParams;
     const from = Number(query.get("from") ?? 0);
     const limit = Number(query.get("limit") ?? 200);

@@ -110,3 +110,89 @@ test("Consensus proposal and vote paths use the external signer", async () => {
     vote.signature,
   ), true);
 });
+
+
+test("failed proposal signing can retry in the same round", async () => {
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  let fail = true;
+  const signer = {
+    publicKey,
+    async sign(message) {
+      if (fail) throw new Error("signer temporarily unavailable");
+      return signText(privateKeyDer, message);
+    },
+  };
+  const messages = [];
+  const node = {
+    genesis: { chainId: "signer-retry-test" },
+    pendingEvidence: async () => [],
+    assemble: async () => ({ hash: "c".repeat(64) }),
+    gossip: (_route, message) => messages.push(message),
+  };
+  const consensus = new (await import("../chain/consensus.js")).Consensus({ node, keys: signer, roundMs: 1000 });
+  consensus.height = 1;
+  consensus.round = 0;
+  consensus.valid = null;
+  consensus.proposed = new Set();
+
+  await assert.rejects(consensus.propose(), /temporarily unavailable/);
+  assert.equal(consensus.proposed.has(0), false, "failed signing must not permanently consume the proposal round");
+
+  fail = false;
+  await consensus.propose();
+  assert.equal(messages.filter((m) => m.kind === "proposal").length, 1);
+});
+
+test("vote signer retry reuses the durable original target", async () => {
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const originalHash = "d".repeat(64);
+  const requestedHash = "e".repeat(64);
+  let persistedHash;
+  let recordCount = 0;
+  let fail = true;
+  const signer = {
+    publicKey,
+    async sign(message) {
+      if (fail) throw new Error("signer temporarily unavailable");
+      return signText(privateKeyDer, message);
+    },
+  };
+  const messages = [];
+  const node = {
+    genesis: { chainId: "signer-vote-retry-test" },
+    storageLock: {},
+    consensusSafety: {
+      getVote: () => persistedHash,
+      recordVote: (_height, _round, _type, hash) => {
+        recordCount++;
+        persistedHash = hash;
+      },
+    },
+    gossip: (_route, message) => messages.push(message),
+  };
+  const consensus = new (await import("../chain/consensus.js")).Consensus({ node, keys: signer, roundMs: 1000 });
+  consensus.height = 7;
+  consensus.round = 2;
+  consensus.sent = new Set();
+  consensus.votes = new Map();
+  consensus.outbox = new Map();
+
+  await assert.rejects(consensus.vote("prevote", 2, originalHash), /temporarily unavailable/);
+  assert.equal(persistedHash, originalHash);
+  assert.equal(messages.length, 0);
+
+  fail = false;
+  await consensus.vote("prevote", 2, requestedHash);
+  assert.equal(recordCount, 1, "retry must not overwrite the first durable vote intent");
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].payload.blockHash, originalHash);
+  assert.equal(await verifyText(
+    publicKey,
+    (await import("../chain/core.js")).voteMessage(node.genesis.chainId, "prevote", 7, 2, originalHash),
+    messages[0].payload.signature,
+  ), true);
+});

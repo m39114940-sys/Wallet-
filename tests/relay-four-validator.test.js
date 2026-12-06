@@ -239,6 +239,7 @@ test("standalone relay rejoins four validators and catches up after an outage", 
     }, "restarted relay to catch up to the validators");
     assert.equal(recovered.validator, false, "relay remains a non-validator after recovery");
     assert.equal(recovered.height, committed[0].height);
+    assert.equal(recovered.tipHash, committedHashes[0], "relay must recover the exact validator-committed tip hash");
   } finally {
     if (relayProcess) await stopProcess(relayProcess).catch(() => relayProcess.child.kill("SIGKILL"));
     await Promise.all(children.map((child) => stopProcess(child).catch(() => child.child.kill("SIGKILL"))));

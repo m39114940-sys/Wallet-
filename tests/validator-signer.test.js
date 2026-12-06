@@ -136,6 +136,7 @@ test("failed proposal signing can retry in the same round", async () => {
   consensus.round = 0;
   consensus.valid = null;
   consensus.proposed = new Set();
+  consensus.onProposal = async () => "new";
 
   await assert.rejects(consensus.propose(), /temporarily unavailable/);
   assert.equal(consensus.proposed.has(0), false, "failed signing must not permanently consume the proposal round");

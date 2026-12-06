@@ -23,7 +23,8 @@ It is standalone and is not part of `npm test`.
   non-empty mempool.
 - **Commit convergence:** time from submission until all four validators report the
   target committed height.
-- **Agreement:** verifies that all four validators return the same block hash at every
+- **Agreement and inclusion:** verifies that all four validators return the same block hash
+  and that the submitted transaction signature/nonce appears in the agreed block at every
   measured height.
 - **Status polling overhead:** duration of the parallel status requests used for
   observation.

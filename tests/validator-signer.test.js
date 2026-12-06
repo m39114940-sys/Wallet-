@@ -113,15 +113,17 @@ test("Consensus proposal and vote paths use the external signer", async () => {
 });
 
 
-test("failed proposal signing can retry in the same round", async () => {
+test("ambiguous proposal signing failure fails closed for that round", async () => {
   const account = await createAccount();
   const publicKey = toHex(account.publicKey);
   const privateKeyDer = toHex(account.privateKeyDer);
   let fail = true;
+  let attempts = 0;
   const signer = {
     publicKey,
     async sign(message) {
-      if (fail) throw new Error("signer temporarily unavailable");
+      attempts++;
+      if (fail) throw new Error("signer response unavailable");
       return signText(privateKeyDer, message);
     },
   };
@@ -132,21 +134,25 @@ test("failed proposal signing can retry in the same round", async () => {
     assemble: async () => ({ hash: "c".repeat(64) }),
     gossip: (_route, message) => messages.push(message),
   };
-  const consensus = new (await import("../chain/consensus.js")).Consensus({ node, keys: signer, roundMs: 1000 });
+  const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
   consensus.height = 1;
   consensus.round = 0;
   consensus.valid = null;
   consensus.proposed = new Set();
   consensus.onProposal = async () => "new";
 
-  await assert.rejects(consensus.propose(), /temporarily unavailable/);
-  assert.equal(consensus.proposed.has(0), false, "failed signing must not permanently consume the proposal round");
+  await assert.rejects(consensus.propose(), /response unavailable/);
+  assert.equal(consensus.proposed.has(0), true, "ambiguous signing outcome must consume this proposal round");
+  assert.equal(attempts, 1);
+  assert.equal(messages.length, 0);
+  assert.equal(!consensus.proposed.has(consensus.round), false, "normal step logic must not retry this round");
 
   fail = false;
+  consensus.round = 1;
   await consensus.propose();
+  assert.equal(attempts, 2, "a later round may proceed after the signer recovers");
   assert.equal(messages.filter((m) => m.kind === "proposal").length, 1);
 });
-
 test("vote signer retry reuses the durable original target", async () => {
   const account = await createAccount();
   const publicKey = toHex(account.publicKey);

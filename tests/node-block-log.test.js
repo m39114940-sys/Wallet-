@@ -417,7 +417,7 @@ test("a failed block persistence leaves the published chain unchanged and fail-s
       };
 
       await assert.rejects(
-        () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
+        () => node.commitBlock({ height: originalTip.height + 1, prevHash: originalTip.hash, hash: "test-next-block", txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
         { code: "STORAGE_FAULT" },
       );
       assert.equal(persistedCandidate.length, originalBlocks.length + 1, "the candidate is prepared separately");
@@ -510,7 +510,7 @@ test("a committed block is not published when the consensus journal update fails
     };
 
     await assert.rejects(
-      () => node.commitBlock({ txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
+      () => node.commitBlock({ height: originalTip.height + 1, prevHash: originalTip.hash, hash: "test-next-block", txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
       { code: "STORAGE_FAULT" },
     );
     assert.equal(chainPersisted, true, "the candidate chain was persisted before journal reconciliation");

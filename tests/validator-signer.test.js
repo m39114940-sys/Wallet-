@@ -197,3 +197,23 @@ test("vote signer retry reuses the durable original target", async () => {
     messages[0].payload.signature,
   ), true);
 });
+
+
+test("external signer deadline aborts and rejects a late response", async () => {
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  let aborted = false;
+  const signer = {
+    publicKey,
+    async sign(message, { signal }) {
+      signal.addEventListener("abort", () => { aborted = true; }, { once: true });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return signText(toHex(account.privateKeyDer), message);
+    },
+  };
+  await assert.rejects(
+    signValidatorMessage(signer, "bounded-signing-test", { timeoutMs: 5 }),
+    /timed out/,
+  );
+  assert.equal(aborted, true, "timeout must signal cancellation to the signer adapter");
+});

@@ -1010,7 +1010,7 @@ export class ChainNode {
     if (candidateBlocks[candidateBlocks.length - 1]?.hash !== remoteStatus.tipHash) {
       throw new ChainError("SYNC_FAILED", "تغيرت ذروة النظير أثناء المزامنة؛ أعد المحاولة.");
     }
-    if (!keepsCommittedPrefix(this.blocks, candidateBlocks)) {
+    if (!keepsCommittedPrefix(baseBlocks, candidateBlocks)) {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }
 

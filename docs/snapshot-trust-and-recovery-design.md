@@ -237,3 +237,43 @@ This is a proposal for review, not a final serialization specification. Before i
 - Cross-version, rollback, truncation, omission, and malicious-peer tests pass before any activation proposal.
 
 No V2 code, protocol activation, Genesis edit, state pruning, or snapshot import is included in this PR.
+## 4D. Phase A code-level snapshot audit (2026-12-06)
+
+This section records the concrete implementation boundary found in the current main source. It is an audit refinement, not an activation decision.
+
+### What the current V2 root actually commits
+
+The implementation in chain/stateroot-v2.js currently computes three component commitments:
+
+| Current component | Included by code | Not included / important boundary |
+|---|---|---|
+| ledgerRootV2 | Sorted balances, account nonces, executed treasury-withdrawal IDs, and faucet-recipient replay markers | Full transaction history, ledger record count/height, and the private Ledger.#sealed guard |
+| validatorRootV2 | Sorted validator public keys, stake values, and jailed flags | Local validator signing journal and consensus round caches |
+| EVM root | Sorted EVM account addresses, nonces, and balances | Contract code/storage, receipts, logs, and Ethereum MPT semantics; the current EVM slice is transfer-only |
+| Composite V2 | Domain-separated hash of the three roots above | The composite function itself does not directly encode chain ID or Genesis hash; the checkpoint envelope and block/certificate verification must bind those explicitly |
+
+The existing tests in tests/stateroot-v2.test.js cover balance, nonce, faucet marker, withdrawal replay marker, stake, jail status, and EVM-root sensitivity. They do not make the current V2 root a self-contained checkpoint authentication mechanism.
+
+### Ledger-specific import constraint
+
+Ledger.toJSON() currently exports the full transaction history as well as balances and nonces. Ledger.fromSnapshot() replays that history, verifies signatures/record order, reconstructs withdrawal/faucet replay markers, and compares the reconstructed canonical ledger. It is therefore a full-history integrity/rebuild operation, not a compact authenticated-state importer.
+
+The private Ledger.#sealed flag is set by transfer, issuance, and protocol movement, and prevents later genesis minting. It is not part of ledgerRootV2. It is not currently mutated by normal post-Genesis chain replay except through the corresponding ledger operations, and consensus block execution does not call genesisMint after constructing Genesis state. Nevertheless, any future compact importer must not restore a post-Genesis ledger with this guard accidentally open: it must conservatively seal the imported ledger (or introduce a separately reviewed, versioned commitment/restore rule). This is an API-integrity requirement, not evidence that current block validation accepts post-Genesis minting.
+
+### Checkpoint identity and local safety separation
+
+A future envelope must carry and validate, at minimum, the exact chain ID and canonical Genesis hash in addition to the checkpoint height, block hash, parent hash, timestamp, certificate, and validator-set context. The V2 composite root is not sufficient on its own to distinguish two chains that happen to have identical component state.
+
+The local consensus-safety.json journal remains a separate durable trust domain. Startup currently replays the chain before reconciling this journal; a future snapshot importer must preserve the journal monotonically and must never replace it with peer-provided data. A checkpoint cannot authorize lowering committed height, changing validator identity, or discarding vote/lock history.
+
+### Implementation boundary
+
+The source audit confirms that the next safe engineering step is still a local-only deterministic snapshot format and round-trip verifier, not network snapshot sync or pruning. It must:
+1. Export a versioned envelope bound to the exact Genesis identity and a locally verified checkpoint.
+2. Carry canonical SNN balances/nonces, withdrawal and faucet replay markers, validator stake/jail state, and EVM account state when enabled.
+3. Restore into a staged, isolated state; reject unknown versions, duplicate/non-canonical entries, chain/Genesis mismatch, missing replay markers, and inconsistent component roots.
+4. Keep the full block log and local consensus-safety journal untouched; do not replace or prune either.
+5. Compare the restored canonical state against an independent full replay from Genesis in tests before any future performance claim.
+6. Force the restored post-Genesis ledger into a sealed state, without making a peer snapshot authoritative.
+
+This step must not accept network-provided checkpoints, change the active Testnet/Mainnet Genesis, activate StateRoot V2, change consensus, or prune historical blocks. Any future network snapshot trust or pruning remains a separate, explicitly approved phase.

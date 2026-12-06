@@ -66,3 +66,14 @@ jobs:
             cat /tmp/snn-benchmark/block-size/block-size-results.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark result files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: smartnode-benchmark-results
+          path: |
+            /tmp/snn-benchmark/network/network-results.json
+            /tmp/snn-benchmark/network/network-dashboard.html
+            /tmp/snn-benchmark/block-size/block-size-results.json
+            /tmp/snn-benchmark/block-size/block-size-dashboard.html
+          if-no-files-found: error
+          retention-days: 14

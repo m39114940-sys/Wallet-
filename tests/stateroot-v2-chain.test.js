@@ -20,6 +20,7 @@ import {
   withWork,
 } from "../chain/core.js";
 import { compositeStateRootV2 } from "../chain/stateroot-v2.js";
+import { Ledger, TESTNET_FAUCET_UNITS } from "../js/ledger.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { signTransfer } from "../evm/tx.js";
@@ -68,6 +69,36 @@ test("V2 Genesis explicitly selects version 2 and initializes EVM state", async 
   assert.equal(s.config.stateRootVersion, 2);
   assert.equal(s.config.stateRootV1, undefined);
   assert.ok(s.state.evm);
+});
+
+test("V2 commitment includes Testnet faucet recipient replay markers across snapshot reload", async () => {
+  const s = await setup();
+  const recipient = await makeAccount(s.config.chainId);
+  const before = compositeStateRootV2(
+    s.state.ledger, s.state.stakes, s.state.jailed, s.state.evm.root(),
+  );
+
+  s.state.ledger.credit(recipient.address, TESTNET_FAUCET_UNITS);
+  const after = compositeStateRootV2(
+    s.state.ledger, s.state.stakes, s.state.jailed, s.state.evm.root(),
+  );
+  assert.notEqual(after, before);
+  assert.equal(s.state.ledger.balanceOf(recipient.address), TESTNET_FAUCET_UNITS);
+  assert.throws(
+    () => s.state.ledger.credit(recipient.address, TESTNET_FAUCET_UNITS),
+    (error) => error.code === "FAUCET_USED",
+  );
+
+  const restored = await Ledger.fromSnapshot(JSON.parse(JSON.stringify(s.state.ledger)));
+  assert.equal(restored.balanceOf(recipient.address), TESTNET_FAUCET_UNITS);
+  assert.throws(
+    () => restored.credit(recipient.address, TESTNET_FAUCET_UNITS),
+    (error) => error.code === "FAUCET_USED",
+  );
+  assert.equal(
+    compositeStateRootV2(restored, s.state.stakes, s.state.jailed, s.state.evm.root()),
+    after,
+  );
 });
 
 test("V2 block producer attaches the complete root and peers verify it", async () => {

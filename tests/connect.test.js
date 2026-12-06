@@ -238,3 +238,33 @@ test("a discovered peer that stops answering is removed from broadcasts and retr
     server.close();
   }
 });
+
+
+test("a discovered peer that stops answering is removed from broadcasts and retried", async () => {
+  const { server, node: remoteNode, identity: serverId, tls, url, client } = await startServer();
+  try {
+    const me = await createNodeIdentity();
+    const trusted = new Map([[serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: tls.fingerprint }]]);
+    const d = dialer(me, client, trusted);
+    d.trustedNodes = trusted;
+    d.allowed = new Set();
+    d.connectPeer = ChainNode.prototype.connectPeer.bind(d);
+    await d.connectPeer(url);
+    assert.equal(d.peerBook.isActive(url), true);
+    assert.equal(d.peers.has(url), true);
+
+    const activeUrls = remoteNode.peerBook.activeUrls.bind(remoteNode.peerBook);
+    remoteNode.peerBook.activeUrls = () => { throw new Error("simulated peer maintenance failure"); };
+    await ChainNode.prototype.maintainPeers.call(d);
+    assert.equal(d.peerBook.isActive(url), false, "unresponsive discovered peer is no longer active");
+    assert.equal(d.peers.has(url), false, "unresponsive discovered peer is no longer broadcast to");
+    assert.ok(d.peerBook.candidateUrls().includes(url), "address remains eligible for bounded retry");
+
+    remoteNode.peerBook.activeUrls = activeUrls;
+    await ChainNode.prototype.maintainPeers.call(d);
+    assert.equal(d.peerBook.isActive(url), true, "trusted peer is re-admitted after recovery");
+    assert.equal(d.peers.has(url), true);
+  } finally {
+    server.close();
+  }
+});

@@ -223,7 +223,7 @@ test("external signer deadline aborts and rejects a late response", async () => 
 test("external signer deadline must fit inside the configured consensus round", async () => {
   const signer = { publicKey: "a".repeat(64), sign: async () => "0".repeat(128) };
   assert.throws(
-    () => new (requireConsensus())({ node: {}, keys: signer, roundMs: 100, signerTimeoutMs: 100 }),
+    () => new ConsensusForSignerTests({ node: {}, keys: signer, roundMs: 100, signerTimeoutMs: 100 }),
     /shorter than roundMs/,
   );
 });

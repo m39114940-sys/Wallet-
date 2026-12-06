@@ -586,7 +586,7 @@ test("proposal signing intent survives restart and rejects a conflicting preimag
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     first.beginHeight(1);
     const hash = "a".repeat(64);
-    const message = "proposal|proposal-intent-test|1|3|1|" + hash;
+    const message = "SNN-PROPOSAL-v1|proposal-intent-test|1|3|1|" + hash;
     assert.equal(first.recordProposal(1, 3, 1, hash, message), true);
     assert.throws(() => first.recordProposal(1, 3, 1, hash, "tampered-preimage"), /غير صالحة/);
 

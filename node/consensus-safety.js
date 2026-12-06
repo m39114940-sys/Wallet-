@@ -1,6 +1,7 @@
 import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { proposalMessage } from "../chain/core.js";
 
 function syncDirectory(path, io) {
   if (process.platform === "win32") return;
@@ -59,7 +60,8 @@ export class ConsensusSafetyStore {
         intent && typeof intent === "object" && !Array.isArray(intent) &&
         Number.isSafeInteger(intent.polkaRound) && intent.polkaRound >= -1 && intent.polkaRound < Number(key) &&
         typeof intent.hash === "string" && /^[0-9a-f]{64}$/.test(intent.hash) &&
-        typeof intent.message === "string" && intent.message.length > 0 && intent.message.length <= 4096);
+        typeof intent.message === "string" && intent.message.length > 0 && intent.message.length <= 4096 &&
+        intent.message === proposalMessage(this.chainId, parsed.height, Number(key), intent.polkaRound, intent.hash));
     if (parsed?.version !== 2 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
         !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > parsed.height ||
         (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
@@ -134,7 +136,8 @@ export class ConsensusSafetyStore {
     if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
         !Number.isSafeInteger(polkaRound) || polkaRound < -1 || polkaRound >= round ||
         typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
-        typeof message !== "string" || message.length < 1 || message.length > 4096) {
+        typeof message !== "string" || message.length < 1 || message.length > 4096 ||
+        message !== proposalMessage(this.chainId, height, round, polkaRound, hash)) {
       throw new Error("نية اقتراح الكتلة غير صالحة أو لا تطابق الارتفاع الحالي.");
     }
     const key = String(round);

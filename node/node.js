@@ -3,7 +3,7 @@
 // The CLI requires encrypted validator keyfiles, but there is no OS/HSM-backed key store yet.
 // Proposer order remains predictable (VRF is deliberately not active).
 // Proposals and votes are retransmitted within a bounded recent-round window.
-// Sync downloads only the suffix after a matching local tip hash, then replays the full candidate from genesis; no snapshot or pruning exists.
+// Current peers validate only the missing suffix against the trusted local prefix; legacy peers still require full replay. No snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
@@ -885,7 +885,7 @@ export class ChainNode {
     return { accepted: true, height: block.height };
   }
 
-  // Downloads only the suffix after a matching local tip, then adopts only after full replay from genesis.
+  // Shares one in-flight peer sync; current peers validate a suffix, while legacy peers use full-chain replay.
   sync(url) {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));

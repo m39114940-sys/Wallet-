@@ -44,3 +44,67 @@ StateRoot activation, or Testnet/Mainnet settings are changed.
 Unit tests cover external signing without a private-key field on the signer object, legacy
 compatibility, signer unavailability, malformed output, wrong-key output, and message binding.
 These tests do not establish production HSM/remote-signer readiness.
+
+## Production signer protocol requirements (design only)
+
+A future out-of-process signer adapter must use a versioned request envelope. The envelope
+must bind all of the following fields to the exact consensus preimage:
+
+- protocol version and operation type (proposal, prevote, or precommit);
+- chain ID and validator public key;
+- height and round;
+- proposal polka round where applicable;
+- target block hash (or the protocol's explicit NIL value);
+- exact canonical message bytes and a request identifier derived from the complete envelope.
+
+The signer must independently validate the envelope, recompute the expected consensus message
+from its structured fields, and reject any mismatch. It must never accept a caller-supplied
+public key as proof of identity: the signer identity is provisioned and pinned by the operator.
+A response must echo the request identifier and signer key identity; the node still verifies
+the returned Ed25519 signature locally before gossip.
+
+### Transport and request lifecycle
+
+- Use mutually authenticated TLS 1.3 with pinned signer identity/certificate rotation; do not
+  accept unauthenticated network signing endpoints or disable certificate verification.
+- Authenticate the node as an authorized client, restrict the signer endpoint to the required
+  validator key, and keep transport credentials separate from consensus keys.
+- Apply a configurable, finite signing deadline shorter than the remaining consensus-round
+  budget. A timeout must suppress publication even if a late response subsequently arrives.
+- Treat a timeout or lost response as an unknown outcome, not proof that the signer did not
+  sign. Retries must use the identical request identifier and exact envelope. The signer must
+  make duplicate requests idempotent and must refuse a different target for an already-used
+  (chainId, validator, height, round, operation) tuple.
+- Never retry by changing height, round, operation, or target under the same request identifier.
+  If the outcome remains unknown, halt signing for that tuple until the durable anti-equivocation
+  journal and signer state have been reconciled.
+- Bound concurrency and queue depth. Reject overload rather than allowing unbounded signing
+  work to accumulate. Record latency and outcome metadata without logging private material or
+  raw credentials.
+
+### Key lifecycle and operator controls
+
+- Provision keys through an auditable ceremony; record the validator public key and approved
+  identity before enabling signing.
+- Rotation must use an explicit activation height/epoch, dual-control approval, and a verified
+  transition between old and new identities. Never silently replace a key at a running height.
+- Revocation must immediately disable signing for the affected identity and trigger a documented
+  validator-set/governance procedure; it must not rewrite historical signatures.
+- Recovery and backup must use encrypted, access-controlled, offline-capable procedures with
+  tested restore drills. Backups must not be available to the node process or ordinary operators.
+- Require strong operator authentication and role separation for provisioning, rotation,
+  revocation, restore, and policy changes. Log who/what/when and the approved change reference.
+- Define signer outage, disaster recovery, compromise response, and safe validator shutdown
+  procedures before production use.
+
+### Failure and recovery semantics
+
+The node must fail closed: no proposal or vote is broadcast without a locally verified signature.
+A durable vote intent is written before requesting a vote signature. If signing fails after that
+write, a retry may only request the exact previously persisted target. It must never sign a new
+target for that same height, round, and vote type. Proposal signing failures must remain retryable
+in the same round, without marking the round as successfully proposed.
+
+This section is a production design contract, not evidence that a remote signer, HSM, key
+rotation, or recovery workflow has been implemented. Those capabilities require separate
+implementation, multi-machine tests, threat modeling, and independent security review.

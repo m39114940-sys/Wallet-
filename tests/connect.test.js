@@ -216,6 +216,7 @@ test("a discovered peer that stops answering is removed from broadcasts and retr
     const trusted = new Map([[serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: tls.fingerprint }]]);
     const d = dialer(me, client, trusted);
     d.trustedNodes = trusted;
+    d.allowed = new Set();
     d.connectPeer = ChainNode.prototype.connectPeer.bind(d);
     await d.connectPeer(url);
     assert.equal(d.peerBook.isActive(url), true);

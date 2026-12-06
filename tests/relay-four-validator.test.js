@@ -195,8 +195,11 @@ test("standalone relay rejoins four validators and catches up after an outage", 
     };
     const waitValidatorsAt = async (target) => waitFor(async () => {
       const statuses = await Promise.all(nodes.map((node) => getStatus(node.url)));
-      return statuses.every((status) => status.height >= target) ? statuses : null;
-    }, `all four validators to reach height ${target}`);
+      const sameTip = statuses.every((status) =>
+        status.height === statuses[0].height && status.tipHash === statuses[0].tipHash,
+      );
+      return statuses.every((status) => status.height >= target) && sameTip ? statuses : null;
+    }, `all four validators to agree at or above height ${target}`);
 
     const submit = async (nonce) => {
       const tx = await signedTransfer(alice, bob.address, "1", nonce);
@@ -220,14 +223,15 @@ test("standalone relay rejoins four validators and catches up after an outage", 
 
     await submit(1);
     const committed = await waitValidatorsAt(2);
+    const committedHeight = committed[0].height;
     const committedHashes = await Promise.all(nodes.map(async (node) => {
       const response = await peerRequest({
-        url: node.url, path: "/blocks?from=2&limit=1",
+        url: node.url, path: `/blocks?from=${committedHeight}&limit=1`,
         pins, identity: clientIdentity, timeoutMs: 3_000,
       });
       return response.body[0]?.hash;
     }));
-    assert.equal(new Set(committedHashes).size, 1, "the four validators must agree while the relay is offline");
+    assert.equal(new Set(committedHashes).size, 1, "the four validators must agree on the same committed tip while the relay is offline");
     assert.ok(committed.every((status) => status.validator === true));
 
     relayProcess = startRelay();
@@ -235,11 +239,14 @@ test("standalone relay rejoins four validators and catches up after an outage", 
     assert.ok(relayReady.height >= 1, "relay restarts from its persisted chain before attempting recovery");
     const recovered = await waitFor(async () => {
       const status = await getStatus(relayUrl);
-      return status.height >= 2 ? status : null;
-    }, "restarted relay to catch up to the validators");
+      return status.height >= committedHeight ? status : null;
+    }, "restarted relay to catch up to the validators' committed tip");
     assert.equal(recovered.validator, false, "relay remains a non-validator after recovery");
-    assert.equal(recovered.height, committed[0].height);
-    assert.equal(recovered.tipHash, committedHashes[0], "relay must recover the exact validator-committed tip hash");
+    const relayBlock = await peerRequest({
+      url: relayUrl, path: `/blocks?from=${committedHeight}&limit=1`,
+      pins, identity: clientIdentity, timeoutMs: 3_000,
+    });
+    assert.equal(relayBlock.body[0]?.hash, committedHashes[0], "relay must recover the exact validator-committed tip block, even if validators advance again during recovery");
   } finally {
     if (relayProcess) await stopProcess(relayProcess).catch(() => relayProcess.child.kill("SIGKILL"));
     await Promise.all(children.map((child) => stopProcess(child).catch(() => child.child.kill("SIGKILL"))));

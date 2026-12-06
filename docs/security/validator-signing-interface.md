@@ -116,3 +116,27 @@ liveness until that signer-side protocol exists.
 This section is a production design contract, not evidence that a remote signer, HSM, key
 rotation, or recovery workflow has been implemented. Those capabilities require separate
 implementation, multi-machine tests, threat modeling, and independent security review.
+
+
+## Durable proposal intent journal
+
+Validator safety journal schema version 2 stores a write-ahead proposal intent for each
+(height, round). The record binds the validator and chain identity in the journal header,
+the height in the journal state, and the exact canonical proposal preimage plus block hash
+and polka round in the intent. The intent is fsynced before the signer is invoked.
+
+After a timeout, lost response, or process restart, the node may request a signature only
+for the identical preimage already recorded for that round. A different block hash or
+polka round is rejected before invoking the signer. Proposal intents remain until the
+height advances; the journal caps them at 512 entries per height and fails closed if full.
+
+**Migration gate:** version 1 safety journals do not contain proposal intents and cannot
+prove that an earlier process did not sign a proposal. They are rejected with
+`CONSENSUS_SAFETY_MIGRATION_REQUIRED`. Do not delete or reset the journal to bypass this
+gate. An operator-approved migration procedure must reconcile the validator's signing
+history and chain state before creating a version 2 journal. This is intentionally a
+fail-closed compatibility break rather than silently assuming no prior proposal was signed.
+
+This local journal is only one layer. It does not replace durable signer-side idempotency
+and anti-equivocation in a future remote signer, nor multi-machine crash/restart testing
+or independent security review.

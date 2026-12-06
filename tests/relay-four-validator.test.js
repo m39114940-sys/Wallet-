@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
 import { createNodeIdentity, saveNodeIdentity } from "../node/identity.js";
 import { createTlsIdentity, peerRequest } from "../node/tls.js";
-import { signedTransfer } from "./helpers.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-relay-four-validator";
@@ -106,7 +106,9 @@ test("standalone relay rejoins four validators and catches up after an outage", 
   let relayProcess;
   try {
     const netDir = join(dir, "network");
-    const { validators } = await initNetwork(netDir, CHAIN, [ADDRESS_A, ADDRESS_B], { passphrase: PASS });
+    const alice = await makeAccount(CHAIN);
+    const bob = await makeAccount(CHAIN);
+    const { validators } = await initNetwork(netDir, CHAIN, [alice.address, bob.address], { passphrase: PASS });
     const validatorPorts = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
     const validatorUrls = validatorPorts.map((port) => `https://127.0.0.1:${port}`);
     const relayPort = await freePort();
@@ -190,12 +192,7 @@ test("standalone relay rejoins four validators and catches up after an outage", 
     }, `all four validators to reach height ${target}`);
 
     const submit = async (nonce) => {
-      const tx = await signedTransfer(
-        { address: ADDRESS_A, privateKeyDer: validators[0].privateKeyDer, publicKey: validators[0].publicKey, chainId: CHAIN },
-        ADDRESS_B,
-        "1",
-        nonce,
-      );
+      const tx = await signedTransfer(alice, bob.address, "1", nonce);
       await Promise.all(nodes.map((node) => peerRequest({
         url: node.url, method: "POST", path: "/tx", body: tx,
         pins, identity: clientIdentity, timeoutMs: 5_000,

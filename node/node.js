@@ -124,7 +124,7 @@ export class ChainNode {
     // A node may start serving or signing only after init() has fully succeeded.
     this.initialized = false;
     this.activeSyncs = new Set();
-    this.syncTasks = new Map(); // one in-flight full-chain sync per configured peer
+    this.syncTasks = new Map(); // one in-flight chain sync per configured peer
     this.genesis = genesis;
     this.validator = validator;
     this.selfUrl = selfUrl;
@@ -211,7 +211,7 @@ export class ChainNode {
     } finally { this.dialing = false; }
   }
 
-  // Automatic syncs (triggered by a message from the future) are rate limited per peer.
+  // Message-triggered syncs are rate limited per peer; the periodic scheduler provides eventual catch-up.
   async syncIfDue(url) {
     if (!this.isAllowedPeer(url)) return { adopted: false, skipped: true };
     const last = this.syncedAt.get(url) ?? 0;
@@ -885,7 +885,7 @@ export class ChainNode {
     return { accepted: true, height: block.height };
   }
 
-  // Downloads a peer's full chain and adopts it only if it replays from genesis and is longer than ours.
+  // Downloads only the suffix after a matching local tip, then adopts only after full replay from genesis.
   sync(url) {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));

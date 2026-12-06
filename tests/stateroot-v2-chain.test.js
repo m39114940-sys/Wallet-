@@ -101,6 +101,41 @@ test("V2 commitment includes Testnet faucet recipient replay markers across snap
   );
 });
 
+test("V2 certified block commits Testnet Genesis faucet allocations and replay guards", async () => {
+  const chainId = "snn-state-root-v2-genesis-faucet-test";
+  const recipient = await makeAccount(chainId);
+  const s = await setup({ chainId, allocations: [recipient.address] });
+  assert.equal(s.state.ledger.balanceOf(recipient.address), TESTNET_FAUCET_UNITS);
+
+  const proposal = buildBlock({
+    height: 1,
+    timestamp: T0 + 1,
+    prevHash: s.genesis.hash,
+    txs: [],
+  });
+  const sealed = await attachStateRoot(s.state, proposal, s.genesis, s.config);
+  const mined = withWork(sealed, s.config, s.genesis);
+  const block = await certify(mined, s.keys, s.config.chainId);
+  const committed = await applyCommitted(s.state, block, s.genesis, s.config);
+  assert.equal(
+    compositeStateRootV2(
+      committed.ledger, committed.stakes, committed.jailed, committed.evm.root(),
+    ),
+    block.stateRoot,
+  );
+
+  const replayed = await replayChain([s.genesis, block], s.config);
+  assert.equal(replayed.ledger.balanceOf(recipient.address), TESTNET_FAUCET_UNITS);
+  assert.throws(
+    () => replayed.ledger.credit(recipient.address, TESTNET_FAUCET_UNITS),
+    (error) => error.code === "FAUCET_USED",
+  );
+  assert.equal(
+    compositeStateRootV2(replayed.ledger, replayed.stakes, replayed.jailed, replayed.evm.root()),
+    block.stateRoot,
+  );
+});
+
 test("V2 block producer attaches the complete root and peers verify it", async () => {
   const s = await setup();
   const block0 = buildBlock({

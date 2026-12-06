@@ -79,3 +79,32 @@ test("a rejected address is not learned again until the rejection expires", () =
   t = 10 * 60 * 1000 + 1;
   assert.equal(book.learn(["https://bad.example"]), 1);
 });
+
+
+test("one trusted node identity cannot occupy multiple active peer slots", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxActive: 2 });
+  book.admit("https://first.example:8443", "node-a");
+  assert.throws(
+    () => book.admit("https://second.example:8443", "node-a"),
+    { code: "DUPLICATE_NODE" },
+  );
+  assert.deepEqual(book.activeUrls(), ["https://first.example:8443"]);
+});
+
+test("admitting the same identity at the same URL is idempotent", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxActive: 1 });
+  book.admit("https://peer.example:8443", "node-a");
+  assert.equal(book.admit("https://peer.example:8443/", "node-a"), "https://peer.example:8443");
+  assert.deepEqual(book.activeUrls(), ["https://peer.example:8443"]);
+});
+
+test("one active URL cannot be rebound to a different trusted identity", () => {
+  const trusted = new Map([["node-a", "pub-a"], ["node-b", "pub-b"]]);
+  const book = new PeerBook({ trusted, maxActive: 2 });
+  book.admit("https://peer.example:8443", "node-a");
+  assert.throws(
+    () => book.admit("https://peer.example:8443/", "node-b"),
+    { code: "DUPLICATE_URL" },
+  );
+  assert.deepEqual(book.activeUrls(), ["https://peer.example:8443"]);
+});

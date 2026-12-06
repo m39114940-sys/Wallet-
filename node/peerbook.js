@@ -80,6 +80,14 @@ export class PeerBook {
   admit(url, nodeId) {
     const key = normalizeUrl(url);
     if (!this.trusted.has(nodeId)) throw new PeerBookError("UNTRUSTED_NODE", "node identity is not in the trust list");
+    const activeUrlForNode = [...this.active].find(([, activeNodeId]) => activeNodeId === nodeId)?.[0];
+    if (activeUrlForNode !== undefined && activeUrlForNode !== key) {
+      throw new PeerBookError("DUPLICATE_NODE", "node identity is already active at another address");
+    }
+    const activeNodeAtUrl = this.active.get(key);
+    if (activeNodeAtUrl !== undefined && activeNodeAtUrl !== nodeId) {
+      throw new PeerBookError("DUPLICATE_URL", "address is already bound to another active node identity");
+    }
     if (!this.active.has(key) && this.active.size >= this.maxActive) {
       throw new PeerBookError("FULL", "active peer set is full");
     }

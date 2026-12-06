@@ -409,3 +409,6 @@ button:focus-visible { outline: 3px solid rgba(45, 212, 191, 0.5); outline-offse
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Transfer summary lines are separated by newlines; keep them readable on narrow screens. */
+#send-confirm-text { white-space: pre-line; overflow-wrap: anywhere; }

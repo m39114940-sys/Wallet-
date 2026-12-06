@@ -12,7 +12,7 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
@@ -303,6 +303,75 @@ async function killNode(name) {
   child.kill("SIGTERM");
   await new Promise((r) => child.once("exit", r));
 }
+
+test("incremental sync refuses a stale suffix if a block commits during peer download", async () => {
+  const tls = createTlsIdentity("snn-sync-race");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const remoteBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  const localBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now() + 1, genesisBlock_.timestamp + 2),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  let releaseSuffix;
+  let suffixRequested;
+  const requested = new Promise((resolve) => { suffixRequested = resolve; });
+  const gate = new Promise((resolve) => { releaseSuffix = resolve; });
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: remoteBlock.hash }));
+      return;
+    }
+    if (req.url === "/blocks?from=0&limit=1") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([genesisBlock_]));
+      return;
+    }
+    if (req.url === "/blocks?from=1&limit=200") {
+      suffixRequested();
+      await gate;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([remoteBlock]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = new ChainNode({
+    dataDir: join(dir, "incremental-sync-race"),
+    genesis,
+    validator: null,
+    tlsIdentity: null,
+    storage: "log",
+  });
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const sync = node.sync(url);
+    await requested;
+    const localState = await applyCommitted(node.state, localBlock, node.tip, genesis, node.blocks);
+    await node.commitBlock(localBlock, localState);
+    releaseSuffix();
+    await assert.rejects(sync, (error) => error.code === "SYNC_STALE");
+    assert.equal(node.tip.hash, localBlock.hash, "the concurrent local commit must remain the canonical tip");
+    assert.equal(node.tip.height, 1);
+  } finally {
+    releaseSuffix();
+    await node.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 test("incremental sync validates and appends only a missing certified suffix", async () => {
   const tls = createTlsIdentity("snn-incremental-sync");

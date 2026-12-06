@@ -39,10 +39,14 @@ const RESEND_ROUND_WINDOW = 8; // only the last few rounds are re-sent, which bo
 const isRound = (r) => Number.isInteger(r) && r >= 0;
 
 export class Consensus {
-  constructor({ node, keys, roundMs }) {
+  constructor({ node, keys, roundMs, signerTimeoutMs = Number.isFinite(roundMs) && roundMs > 0 ? Math.max(1, Math.floor(roundMs / 2)) : 5000 }) {
+    if (!Number.isSafeInteger(signerTimeoutMs) || signerTimeoutMs < 1) {
+      throw new TypeError("signerTimeoutMs must be a positive safe integer");
+    }
     this.node = node;
     this.keys = keys; // { publicKey, privateKeyDer } for a validator, or null for a relay
     this.roundMs = roundMs;
+    this.signerTimeoutMs = signerTimeoutMs;
     this.height = null;
     this.vset = null;
     this.round = 0;
@@ -190,6 +194,7 @@ export class Consensus {
       signature = await signValidatorMessage(
         this.keys,
         proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+        { timeoutMs: this.signerTimeoutMs },
       );
     } catch (error) {
       // A failed signer request must not permanently consume this proposal round.
@@ -342,6 +347,7 @@ export class Consensus {
     const signature = await signValidatorMessage(
       this.keys,
       voteMessage(this.chainId, type, this.height, round, signedHash),
+      { timeoutMs: this.signerTimeoutMs },
     );
     const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };
     await this.record(vote);

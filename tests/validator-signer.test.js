@@ -498,3 +498,32 @@ test("durable signer journal binds vote target and refuses corrupt persisted pre
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("durable signer rejects non-canonical envelopes and unsafe chain identifiers", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-envelope-validation-"));
+  try {
+    const signer = new ValidatorSignerJournal({
+      dataDir, chainId: "strict-envelope-test", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    });
+    const valid = {
+      version: 1, chainId: "strict-envelope-test", validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "e".repeat(64),
+    };
+    await assert.rejects(signer.sign({ ...valid, unboundField: "not signed by consensus" }),
+      { message: "SIGNER_ENVELOPE_INVALID" });
+    signer.close();
+    assert.throws(() => new ValidatorSignerJournal({
+      dataDir: join(dataDir, "bad-chain"), chainId: "unsafe|chain",
+      publicKey, privateKeyDer: toHex(account.privateKeyDer),
+    }), /configuration is invalid/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

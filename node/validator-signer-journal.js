@@ -27,7 +27,7 @@ function validateEnvelope(e, chainId, publicKey) {
     : ["chainId", "height", "operation", "round", "targetHash", "validator", "version"];
   if (!e || typeof e !== "object" || Array.isArray(e) ||
       Object.keys(e).sort().join("|") !== expectedKeys.join("|") ||
-      e.version !== 1 || typeof e.chainId !== "string" || e.chainId.length < 1 || e.chainId.length > 128 ||
+      e.version !== 1 || typeof e.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(e.chainId) ||
       e.chainId !== chainId || e.validator !== publicKey ||
       !Number.isSafeInteger(e.height) || e.height < 1 ||
       !Number.isSafeInteger(e.round) || e.round < 0 ||

@@ -112,3 +112,55 @@ A future implementation PR must include:
 - CI results on the exact proposed head.
 
 Until those conditions are met, this prototype remains unsuitable for validator signing or production deployment.
+
+
+## Deployment assumption supplied by project owner
+
+Treat the supported deployment target as **multiple validators on separate machines**, potentially across independent networks or regions. Also assume that multiple processes may accidentally or intentionally access one machine's local journal unless the implementation prevents this.
+
+This is a conservative design target, not a claim that the current repository already supports distributed validators safely.
+
+Consequences:
+- A host-local file lock can only serialize cooperating processes on that host and supported filesystem; it cannot coordinate validators on different machines.
+- A shared network filesystem must not be assumed safe for consensus-critical state without explicit locking, durability, partition, and failure-semantics evidence.
+- Each validator must retain exclusive control of its own private signing keys. Distributed coordination must exchange authenticated protocol evidence, never private key material.
+- A validator must not treat another validator's local journal as authoritative proof of its own signing history.
+- Network partitions must not create a path to bypass the consensus safety rules. Loss of required evidence means stop signing or follow an already-approved safe consensus rule, not invent a local override.
+
+## Economic preservation invariants
+
+Any concurrency, witness, or anti-rollback work must be economically non-invasive:
+
+1. No change to token supply, issuance schedule, validator rewards, fee rates, fee split, treasury rules, burn rules, staking weights, slashing rules, or validator eligibility.
+2. No new fee, bond, deposit, reward, or penalty is introduced by the protection mechanism.
+3. No economic state transition is accepted merely because a local journal or witness service is unavailable.
+4. Protection metadata and witness messages are not ledger transfers and must not mint, burn, lock, or redirect SNN.
+5. Any future proposal that could affect liveness, validator participation costs, reward timing, or transaction throughput must be separately measured and approved before implementation.
+6. The existing economic configuration is treated as immutable during this security work; if a code path appears to require an economic change, stop and raise a separate decision.
+
+## Distributed protection boundary (design requirement, not selected protocol)
+
+The eventual design must distinguish three separate layers:
+
+- **Local signer safety:** per-validator durable intent state and a single serialization boundary for all local signing entry points.
+- **Consensus/network safety:** validators exchange protocol messages and certificates under the existing consensus rules. No validator may gain authority merely by being reachable or by claiming a newer local height.
+- **Independent freshness / anti-rollback:** a separately governed mechanism may be needed to detect restoration of an old validator state or coordinated rollback. Its identities, quorum threshold, fault assumptions, authentication, availability, and recovery procedure remain undecided.
+
+A quorum must not be selected by guesswork. Its size and fault tolerance depend on the threat model, number and independence of witness operators, network assumptions, and the exact safety property being proved. The design must explicitly state whether witnesses can be Byzantine, colluding, offline, or rolled back together.
+
+## Additional distributed adversarial acceptance tests
+
+- Two validators on separate hosts attempt conflicting proposals for the same consensus slot; the existing consensus safety rules must prevent conflicting finalization.
+- A host is restored from an old disk image while peers retain newer finalized state; the restored host must not sign until its freshness is re-established under the approved protocol.
+- Network partition separates validators and any proposed witness service; no partition may cause unsafe signing or duplicate finalization.
+- A malicious or stale peer supplies an old but correctly authenticated checkpoint; freshness validation must reject it when the approved protocol says it is stale.
+- A witness quorum becomes unavailable; verify the explicit liveness-versus-safety behavior without changing token balances or reward accounting.
+- Run the same adversarial cases with multiple local processes on one host and multiple hosts on separate networks.
+
+## Economic and security release gate
+
+Before any implementation is eligible for Testnet consideration, reviewers must verify both:
+- the distributed signing/freshness safety properties above; and
+- a byte-for-byte or otherwise rigorous comparison showing no unintended changes to economic parameters and state-transition rules.
+
+Passing security tests alone does not authorize a Testnet/Mainnet rollout. Any rollout requires a separate explicit approval and migration/rollback plan.

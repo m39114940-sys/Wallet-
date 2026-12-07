@@ -35,6 +35,7 @@ export function signerMessageOf(fields) {
 }
 
 export function createSignerRequest(fields) {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) fail("SIGNER_ENVELOPE_INVALID");
   const base = {
     version: SIGNER_PROTOCOL_VERSION,
     chainId: fields.chainId,
@@ -45,9 +46,9 @@ export function createSignerRequest(fields) {
     ...(fields.operation === "proposal" ? { polkaRound: fields.polkaRound } : {}),
     targetHash: fields.targetHash,
   };
-  const message = signerMessageOf(base);
-  const semantic = { ...base, message };
-  return { ...semantic, requestId: sha256Hex(canonicalJson(semantic)) };
+  const semantic = { ...base, message: signerMessageOf(base) };
+  const request = { ...semantic, requestId: sha256Hex(canonicalJson(semantic)) };
+  return validateSignerRequest(request);
 }
 
 export function validateSignerRequest(request, expected = {}) {

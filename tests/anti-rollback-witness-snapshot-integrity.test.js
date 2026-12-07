@@ -15,13 +15,15 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 
+const conflictingRequest = () => request({
+  payloadDigest: "d".repeat(64),
+  requestId: "e".repeat(64),
+});
+
 const snapshotWithConflict = () => {
   const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
   witness.reserve(request());
-  assert.throws(() => witness.reserve(request({
-    payloadDigest: "d".repeat(64),
-    requestId: "e".repeat(64),
-  })), { code: "WITNESS_SLOT_CONFLICT" });
+  assert.throws(() => witness.reserve(conflictingRequest()), { code: "WITNESS_SLOT_CONFLICT" });
   return witness.snapshotForTest();
 };
 
@@ -30,6 +32,17 @@ test("restoreForTest round-trips valid reservations and conflict evidence", () =
   const restored = InMemoryWitnessReferenceModel.restoreForTest(snapshot);
   assert.equal(restored.reconcile(request()).witnessSequence, 1);
   assert.equal(restored.snapshotForTest().sequence, 1);
+  assert.equal(restored.snapshotForTest().conflicts.length, 1);
+});
+
+test("repeated delivery of the same conflict is idempotent and remains restorable", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  witness.reserve(request());
+  assert.throws(() => witness.reserve(conflictingRequest()), { code: "WITNESS_SLOT_CONFLICT" });
+  assert.throws(() => witness.reserve(conflictingRequest()), { code: "WITNESS_SLOT_CONFLICT" });
+  const snapshot = witness.snapshotForTest();
+  assert.equal(snapshot.conflicts.length, 1);
+  const restored = InMemoryWitnessReferenceModel.restoreForTest(snapshot);
   assert.equal(restored.snapshotForTest().conflicts.length, 1);
 });
 

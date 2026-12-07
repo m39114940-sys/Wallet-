@@ -588,20 +588,20 @@ test("proposal signing intent survives restart and rejects a conflicting preimag
     const hash = "a".repeat(64);
     const { proposalMessage } = await import("../chain/core.js");
     const message = proposalMessage("proposal-intent-test", 1, 3, 1, hash);
-    assert.equal(first.recordProposal(1, 3, 1, hash, message), true);
-    assert.throws(() => first.recordProposal(1, 3, 1, hash, "tampered-preimage"), /غير صالحة/);
+    assert.equal(first.recordProposal(1, 3, 1, hash, message, { height: 1, hash, txs: [] }, []), true);
+    assert.throws(() => first.recordProposal(1, 3, 1, hash, "tampered-preimage", { height: 1, hash, txs: [] }, []), /غير صالحة/);
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-intent-test", validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [] });
     const snapshot = reopened.beginHeight(1);
-    assert.deepEqual(snapshot.proposals["3"], { hash, polkaRound: 1, message });
-    assert.equal(reopened.recordProposal(1, 3, 1, hash, message), false);
+    assert.deepEqual(snapshot.proposals["3"], { hash, polkaRound: 1, message, block: { height: 1, hash, txs: [] }, polka: [] });
+    assert.equal(reopened.recordProposal(1, 3, 1, hash, message, { height: 1, hash, txs: [] }, []), false);
     assert.throws(
-      () => reopened.recordProposal(1, 3, 1, "b".repeat(64), proposalMessage("proposal-intent-test", 1, 3, 1, "b".repeat(64))),
+      () => reopened.recordProposal(1, 3, 1, "b".repeat(64), proposalMessage("proposal-intent-test", 1, 3, 1, "b".repeat(64)), { height: 1, hash: "b".repeat(64), txs: [] }, []),
       { code: "CONSENSUS_PROPOSAL_CONFLICT" },
     );
     assert.throws(
-      () => reopened.recordProposal(1, 3, 0, hash, proposalMessage("proposal-intent-test", 1, 3, 0, hash)),
+      () => reopened.recordProposal(1, 3, 0, hash, proposalMessage("proposal-intent-test", 1, 3, 0, hash), { height: 1, hash, txs: [] }, []),
       { code: "CONSENSUS_PROPOSAL_CONFLICT" },
     );
   });

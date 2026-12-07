@@ -282,14 +282,18 @@ test("proposal signing intent survives restart and blocks a changed block before
     await assert.rejects(first.consensus.propose(), /signer outcome unknown/);
     const originalIntent = firstStore.getProposal(1, 0);
     assert.equal(originalIntent.hash, originalHash);
+    assert.deepEqual(originalIntent.block, { hash: originalHash });
     assert.equal(messages.length, 0);
 
     const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-restart-test", validator: publicKey });
     reopenedStore.load({ chainHeight: 0, blocks: [] });
     reopenedStore.beginHeight(1);
     signerAvailable = true;
-    const resumed = makeConsensus(reopenedStore, originalHash);
+    let assemblies = 0;
+    const resumed = makeConsensus(reopenedStore, "different-assembly-hash");
+    resumed.node.assemble = async () => { assemblies++; return { hash: "different-assembly-hash" }; };
     await resumed.consensus.propose();
+    assert.equal(assemblies, 0, "recovery must reuse the persisted block, not reassemble");
     assert.equal(signerCalls, 2);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].payload.block.hash, originalHash);

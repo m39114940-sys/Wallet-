@@ -103,6 +103,7 @@ test("persistence failure poisons instance and blocks subsequent operations", ()
   const f = fixture({
     io: {
       openSync: () => { throw new Error("simulated disk failure"); },
+      readSync: (...args) => fsSync.readSync(...args),
       writeSync: () => 0, fsyncSync: () => {}, closeSync: () => {}, renameSync: () => {},
     },
   });
@@ -129,5 +130,63 @@ test("dangling symbolic-link path is not treated as a missing journal", () => {
       code: "PROPOSAL_INTENT_FILE_INVALID",
     });
     assert.equal(fsSync.lstatSync(f.filePath).isSymbolicLink(), true);
+  } finally { f.cleanup(); }
+});
+
+test("file growth between lstat and open is rejected using the opened descriptor size", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    let replaced = false;
+    const io = {
+      openSync: (path, ...args) => {
+        if (path === f.filePath && !replaced) {
+          replaced = true;
+          writeFileSync(path, "x".repeat(1024 * 1024 + 1));
+        }
+        return fsSync.openSync(path, ...args);
+      },
+      readSync: (...args) => fsSync.readSync(...args),
+      writeSync: (...args) => fsSync.writeSync(...args),
+      fsyncSync: (...args) => fsSync.fsyncSync(...args),
+      closeSync: (...args) => fsSync.closeSync(...args),
+      renameSync: (...args) => fsSync.renameSync(...args),
+    };
+    const raced = new DurableFileProposalIntentPrototype({
+      filePath: f.filePath, policyGeneration: 9, io,
+    });
+    assert.throws(() => raced.initialize(), {
+      code: "PROPOSAL_INTENT_FILE_INVALID",
+    });
+  } finally { f.cleanup(); }
+});
+
+test("bounded descriptor read rejects growth after the opened-file size check", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    let reads = 0;
+    const io = {
+      openSync: (...args) => fsSync.openSync(...args),
+      readSync: (fd, buffer, offset, length, position) => {
+        reads += 1;
+        if (reads === 1) {
+          // Simulate an in-place writer extending the already-open inode after fstat.
+          writeFileSync(f.filePath, "x".repeat(1024 * 1024 + 1));
+        }
+        return fsSync.readSync(fd, buffer, offset, length, position);
+      },
+      writeSync: (...args) => fsSync.writeSync(...args),
+      fsyncSync: (...args) => fsSync.fsyncSync(...args),
+      closeSync: (...args) => fsSync.closeSync(...args),
+      renameSync: (...args) => fsSync.renameSync(...args),
+    };
+    const raced = new DurableFileProposalIntentPrototype({
+      filePath: f.filePath, policyGeneration: 9, io,
+    });
+    assert.throws(() => raced.initialize(), {
+      code: "PROPOSAL_INTENT_FILE_INVALID",
+    });
+    assert.ok(reads > 0);
   } finally { f.cleanup(); }
 });

@@ -104,3 +104,17 @@ test("real Ed25519 and ML-DSA-65 signatures verify over identical canonical byte
   assert.equal(await verifyHybridSignatureEnvelope({ ...args, ed25519PublicKey: wrongEdPublic }), false);
   assert.equal(await verifyHybridSignatureEnvelope({ ...args, mldsa65PublicKey: Buffer.alloc(31) }), false);
 });
+
+test("verifier fails closed for hostile object accessors and proxies", async () => {
+  const hostileGetter = {
+    get envelope() { throw new Error("untrusted getter"); },
+    ed25519PublicKey: Buffer.alloc(ED25519_PUBLIC_KEY_BYTES),
+    mldsa65PublicKey: Buffer.alloc(MLDSA65_PUBLIC_KEY_BYTES),
+  };
+  assert.equal(await verifyHybridSignatureEnvelope(hostileGetter), false);
+
+  const hostileProxy = new Proxy({}, {
+    ownKeys() { throw new Error("untrusted proxy"); },
+  });
+  assert.equal(await verifyHybridSignatureEnvelope(hostileProxy), false);
+});

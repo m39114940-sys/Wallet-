@@ -160,3 +160,17 @@ No stage automatically authorizes the next. Do not merge, activate, migrate keys
 - The current PR #127 PQC work is a test/documentation harness, not consensus or wallet activation.
 
 Consequently, production hybrid signing is **not ready**. The first implementation card should be contract-only canonical encoding and typed envelope tests, after the exact Stage A files from PR #126 and the durable journal APIs from PR #125 are inspected against their actual branch heads.
+
+
+## 11. Stage 1 implementation snapshot (isolated; not activated)
+
+The branch now contains an initial contract-only module:
+
+- `node/hybrid-validator-envelope.js` exports a canonical binary encoder/decoder.
+- The encoding uses the `SNNH` magic, a fixed envelope version, ordered length-delimited fields, fixed-width integer encodings, explicit NIL/hash target tagging, and operation-specific proposal context.
+- The decoder rejects wrong versions/domains/suites, unknown or out-of-order tags, duplicate/trailing data, truncated fields, invalid UTF-8, invalid ranges, and non-canonical encodings by re-encoding and comparing the complete byte sequence.
+- `tests/hybrid-validator-envelope.test.js` covers round trips and representative malformed/tampered inputs.
+
+This is only an initial serialization contract. It does **not** yet implement signature envelopes, Ed25519/ML-DSA signing or verification, key binding, request reservation, anti-rollback, transport, or consensus integration. It is not imported by runtime code and cannot affect current network behavior.
+
+**Verification status for this snapshot:** source and tests are committed to this branch, but no workflow run has yet been reported for the current head. Do not treat the new tests as passing until CI executes them. Independent protocol review is still required before this encoding can be treated as a stable wire protocol.

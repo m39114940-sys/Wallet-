@@ -132,10 +132,21 @@ height advances; the journal caps them at 512 entries per height and fails close
 
 **Migration gate:** version 1 safety journals do not contain proposal intents and cannot
 prove that an earlier process did not sign a proposal. They are rejected with
-`CONSENSUS_SAFETY_MIGRATION_REQUIRED`. Do not delete or reset the journal to bypass this
-gate. An operator-approved migration procedure must reconcile the validator's signing
-history and chain state before creating a version 2 journal. This is intentionally a
-fail-closed compatibility break rather than silently assuming no prior proposal was signed.
+`CONSENSUS_SAFETY_MIGRATION_REQUIRED`. Do not delete, reset, hand-edit, or automatically
+upgrade the journal to bypass this gate. Keep the original V1 journal preserved read-only
+for forensic review and keep that validator process stopped.
+
+There is currently no approved in-repository procedure that proves a V1 validator's
+proposal-signing history complete, and no implemented governance/key-rotation workflow
+that can safely establish a replacement signing identity. Therefore **a V1 validator
+must not be resumed with the same key by simply creating a fresh V2 journal**, even if
+its local chain appears synchronized. Chain state alone cannot prove that no conflicting
+proposal signature was previously produced or lost. Resumption requires a separately
+approved, chain-governed validator identity transition to a new signing key, plus an
+operator runbook that preserves and audits the old journal and signing records. Until
+those prerequisites exist and are independently reviewed, the safe action is to keep
+the affected validator offline. This is an intentional fail-closed compatibility break,
+not an automatic migration.
 
 This local journal is only one layer. It does not replace durable signer-side idempotency
 and anti-equivocation in a future remote signer, nor multi-machine crash/restart testing

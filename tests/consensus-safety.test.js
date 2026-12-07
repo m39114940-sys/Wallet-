@@ -601,6 +601,7 @@ test("a failed durable vote-intent write stops the validator before signing or g
     roundMs: 100,
   });
   consensus.height = 1;
+  consensus.sent = new Set();
 
   await assert.rejects(
     consensus.vote("prevote", 0, "a".repeat(64)),

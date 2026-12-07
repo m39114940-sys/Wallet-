@@ -106,3 +106,73 @@ test("failed durable write poisons the instance and blocks later reservations", 
     });
   } finally { f.cleanup(); }
 });
+
+test("file fsync failure leaves prior snapshot intact and poisons current instance", async () => {
+  const fs = await import("node:fs");
+  let failNextFsync = false;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (...args) => fs.writeSync(...args),
+    fsyncSync: (fd) => {
+      if (failNextFsync) {
+        failNextFsync = false;
+        throw new Error("simulated file fsync failure");
+      }
+      return fs.fsyncSync(fd);
+    },
+    closeSync: (...args) => fs.closeSync(...args),
+    renameSync: (...args) => fs.renameSync(...args),
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    failNextFsync = true;
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_FAILED",
+    });
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.snapshotForTest().sequence, 0);
+  } finally { f.cleanup(); }
+});
+
+test("directory fsync failure after rename is treated as unknown outcome and restart reconciles", async () => {
+  const fs = await import("node:fs");
+  let fsyncCalls = 0;
+  let failDirectorySync = false;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (...args) => fs.writeSync(...args),
+    fsyncSync: (fd) => {
+      fsyncCalls += 1;
+      if (failDirectorySync && fsyncCalls === 2) {
+        throw new Error("simulated directory fsync failure");
+      }
+      return fs.fsyncSync(fd);
+    },
+    closeSync: (...args) => fs.closeSync(...args),
+    renameSync: (...args) => fs.renameSync(...args),
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    fsyncCalls = 0;
+    failDirectorySync = true;
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+    assert.throws(() => f.store.reconcile(request()), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.reconcile(request()).witnessSequence, 1);
+  } finally { f.cleanup(); }
+});

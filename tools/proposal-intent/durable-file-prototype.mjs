@@ -1,5 +1,5 @@
 import {
-  constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync,
+  constants, closeSync, fstatSync, fsyncSync, lstatSync,
   openSync, readFileSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,20 +33,22 @@ export class DurableFileProposalIntentPrototype {
 
   initialize({ createIfMissing = false } = {}) {
     if (this.model) fail("PROPOSAL_INTENT_ALREADY_INITIALIZED");
-    if (!existsSync(this.filePath)) {
+    let stat;
+    try {
+      stat = lstatSync(this.filePath);
+    } catch (error) {
+      if (error?.code !== "ENOENT") fail("PROPOSAL_INTENT_FILE_INVALID");
       if (!createIfMissing) fail("PROPOSAL_INTENT_FILE_MISSING");
       this.model = new InMemoryProposalIntentModel();
       try {
         this.#persist();
-      } catch (error) {
+      } catch (persistError) {
         this.model = null;
         this.poisoned = true;
-        fail("PROPOSAL_INTENT_DURABILITY_UNKNOWN", error.message);
+        fail("PROPOSAL_INTENT_DURABILITY_UNKNOWN", persistError.message);
       }
       return;
     }
-    let stat;
-    try { stat = lstatSync(this.filePath); } catch { fail("PROPOSAL_INTENT_FILE_INVALID"); }
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) {
       fail("PROPOSAL_INTENT_FILE_INVALID");
     }

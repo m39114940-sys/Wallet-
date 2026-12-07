@@ -1,12 +1,14 @@
-import {
+import * as crypto from "node:crypto";
+import { performance } from "node:perf_hooks";
+
+const {
   decapsulate,
   encapsulate,
   generateKeyPairSync,
   sign,
   timingSafeEqual,
   verify,
-} from "node:crypto";
-import { performance } from "node:perf_hooks";
+} = crypto;
 
 const args = new Set(process.argv.slice(2));
 const requireAll = args.has("--require-all");
@@ -73,6 +75,14 @@ function probeSignature(keyType) {
 }
 
 function probeKem(keyType) {
+  if (typeof encapsulate !== "function" || typeof decapsulate !== "function") {
+    return {
+      algorithm: keyType,
+      supported: false,
+      unavailableCode: "KEM_API_UNAVAILABLE",
+    };
+  }
+
   let generated;
   let keygenMs;
   try {

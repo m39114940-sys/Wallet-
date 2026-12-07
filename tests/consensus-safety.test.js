@@ -250,7 +250,7 @@ test("persisted polka verification requires valid unique active validator signat
   const { Consensus } = await import("../chain/consensus.js");
   const { createAccount, toHex } = await import("../js/signing.js");
   const { signText } = await import("../chain/crypto.js");
-  const { buildBlock, createGenesisConfig, genesisBlock, genesisState, voteMessage } = await import("../chain/core.js");
+  const { voteMessage } = await import("../chain/core.js");
 
   const chainId = "safety-polka";
   const height = 7;
@@ -441,7 +441,7 @@ test("a lock with a malformed block hash is rejected before it is persisted", as
 test("a restored valid lock is re-proposed with its verified polka after restart and an empty mempool", async () => {
   const { Consensus } = await import("../chain/consensus.js");
   const { signText } = await import("../chain/crypto.js");
-  const { voteMessage } = await import("../chain/core.js");
+  const { buildBlock, createGenesisConfig, genesisBlock, genesisState, voteMessage } = await import("../chain/core.js");
   const { createAccount, toHex } = await import("../js/signing.js");
   const { proposerFor } = await import("../chain/weights.js");
 

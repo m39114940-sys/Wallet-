@@ -38,9 +38,29 @@ try {
   assert.equal(java("decode", alternateHex), alternateHex, "Java rejected a second valid envelope or changed its bytes");
   assert.deepEqual(decodeTlvEnrollment(Buffer.from(alternateHex, "hex")), alternateFields);
 
-  const reordered = Buffer.from(alternateHex, "hex");
-  reordered[5] = 99;
-  assert.throws(() => java("decode", reordered.toString("hex")), "Java must reject unknown tags");
+  const validBytes = Buffer.from(alternateHex, "hex");
+  const firstTlvEnd = 8 + validBytes.readUInt16BE(6);
+  const firstTlv = validBytes.subarray(5, firstTlvEnd);
+
+  const unknownTag = Buffer.from(validBytes);
+  unknownTag[5] = 99;
+  assert.throws(() => java("decode", unknownTag.toString("hex")), "Java must reject unknown tags");
+
+  const duplicateTag = Buffer.concat([
+    validBytes.subarray(0, firstTlvEnd), firstTlv, validBytes.subarray(firstTlvEnd)
+  ]);
+  assert.throws(() => java("decode", duplicateTag.toString("hex")), "Java must reject duplicate tags");
+
+  const truncated = validBytes.subarray(0, validBytes.length - 1);
+  assert.throws(() => java("decode", truncated.toString("hex")), "Java must reject truncated fields");
+
+  const trailing = Buffer.concat([validBytes, Buffer.from([0])]);
+  assert.throws(() => java("decode", trailing.toString("hex")), "Java must reject trailing bytes");
+
+  const wrongSchema = Buffer.from(validBytes);
+  const schemaTlvStart = firstTlvEnd;
+  wrongSchema[schemaTlvStart + 4] = 2;
+  assert.throws(() => java("decode", wrongSchema.toString("hex")), "Java must reject schema/frame mismatch");
   console.log(JSON.stringify({
     test: "Enrollment TLV Node/Java interoperability (test-only)",
     nodeVersion: process.version,
@@ -51,7 +71,11 @@ try {
     javaEncodeMatchesGolden: true,
     javaDecodesTwoDistinctNodeEnvelopes: true,
     nodeDecodesJava: true,
-    javaRejectsUnknownTag: true
+    javaRejectsUnknownTag: true,
+    javaRejectsDuplicateTag: true,
+    javaRejectsTruncation: true,
+    javaRejectsTrailingBytes: true,
+    javaRejectsSchemaMismatch: true
   }, null, 2));
 } finally {
   rmSync(temp, { recursive: true, force: true });

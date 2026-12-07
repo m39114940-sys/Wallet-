@@ -198,3 +198,28 @@ fault injection and independently reviewed before production enablement.
 This contract is a design requirement only. The current code does not implement remote
 signer reconciliation or signer-side durable idempotency, and this document does not
 authorize V1 journal migration, validator-key rotation, or production activation.
+
+## Local durable signer journal prototype (not production remote signer)
+
+The branch now includes `node/validator-signer-journal.js`, a single-process local
+reference implementation for signer-side anti-equivocation. It accepts a strict,
+versioned envelope for proposal, prevote, or precommit; recomputes the canonical
+consensus message; derives a request ID from the complete envelope; and keys durable
+records by chain, validator, height, round, and operation. It writes and fsyncs the
+intent before using the private key, then stores the verified signature. An identical
+retry returns the stored signature; a different target or preimage for the same tuple
+is rejected. The private key is not written to the journal.
+
+The journal uses atomic replacement and directory fsync, and a process lock prevents
+two local signer instances from opening the same journal concurrently. A lock left by
+a process crash is deliberately not auto-cleared: preserve the lock and journal, verify
+the old signer process is stopped, investigate the last durable intent, and follow an
+operator-approved recovery procedure before reopening. Do not blindly delete the lock.
+
+This prototype is not wired into the node's `sign(message)` interface and is not an
+out-of-process signer, HSM, mTLS transport, or production deployment path. Its process
+lock is local-filesystem coordination only; it does not establish multi-host consensus
+or protect a journal on an unsafe shared filesystem. The code is disabled unless
+explicitly instantiated by a caller. Production use still requires the full remote
+protocol, signer-side durable reconciliation, key lifecycle controls, multi-machine
+fault injection, and independent review listed above.

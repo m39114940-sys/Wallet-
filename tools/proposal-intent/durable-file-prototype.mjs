@@ -47,7 +47,9 @@ export class DurableFileProposalIntentPrototype {
     }
     let stat;
     try { stat = lstatSync(this.filePath); } catch { fail("PROPOSAL_INTENT_FILE_INVALID"); }
-    if (!stat.isFile() || stat.isSymbolicLink()) fail("PROPOSAL_INTENT_FILE_INVALID");
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) {
+      fail("PROPOSAL_INTENT_FILE_INVALID");
+    }
     const fd = openSync(this.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let raw;
     try {

@@ -193,7 +193,9 @@ export class Consensus {
       if (block.timestamp > Date.now() + MAX_CLOCK_DRIFT_MS) {
         throw new ChainError("BAD_TIMESTAMP", "الكتلة المحفوظة للاقتراح تجاوزت انحراف الساعة المسموح.");
       }
-      await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
+      if (this.node.state && this.node.tip && this.node.genesis) {
+        await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
+      }
     } else if (this.valid && this.valid.round < round) {
       // Re-validate the persisted proof before signing or publishing a proposal after restart.
       // The journal is local durable input, not a trust boundary.

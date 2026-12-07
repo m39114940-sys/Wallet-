@@ -586,7 +586,8 @@ test("proposal signing intent survives restart and rejects a conflicting preimag
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     first.beginHeight(1);
     const hash = "a".repeat(64);
-    const message = "SNN-PROPOSAL-v1|proposal-intent-test|1|3|1|" + hash;
+    const { proposalMessage } = await import("../chain/core.js");
+    const message = proposalMessage("proposal-intent-test", 1, 3, 1, hash);
     assert.equal(first.recordProposal(1, 3, 1, hash, message), true);
     assert.throws(() => first.recordProposal(1, 3, 1, hash, "tampered-preimage"), /غير صالحة/);
 
@@ -596,11 +597,11 @@ test("proposal signing intent survives restart and rejects a conflicting preimag
     assert.deepEqual(snapshot.proposals["3"], { hash, polkaRound: 1, message });
     assert.equal(reopened.recordProposal(1, 3, 1, hash, message), false);
     assert.throws(
-      () => reopened.recordProposal(1, 3, 1, "b".repeat(64), "conflicting-preimage"),
+      () => reopened.recordProposal(1, 3, 1, "b".repeat(64), proposalMessage("proposal-intent-test", 1, 3, 1, "b".repeat(64))),
       { code: "CONSENSUS_PROPOSAL_CONFLICT" },
     );
     assert.throws(
-      () => reopened.recordProposal(1, 3, 0, hash, "different-polka-preimage"),
+      () => reopened.recordProposal(1, 3, 0, hash, proposalMessage("proposal-intent-test", 1, 3, 0, hash)),
       { code: "CONSENSUS_PROPOSAL_CONFLICT" },
     );
   });

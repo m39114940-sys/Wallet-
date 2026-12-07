@@ -1,9 +1,12 @@
 // Durable anti-equivocation journal for a single-process validator signer.
 // This is a local reference implementation, not a remote/HSM signer transport.
 import {
+  constants,
   closeSync,
   existsSync,
   fsyncSync,
+  fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -81,10 +84,24 @@ export class ValidatorSignerJournal {
       return { version: 1, chainId: this.chainId, publicKey: this.publicKey, records: {} };
     }
     let parsed;
+    let fd;
     try {
-      parsed = JSON.parse(readFileSync(this.path, "utf8"));
-    } catch {
+      const stat = lstatSync(this.path);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      parsed = JSON.parse(readFileSync(fd, "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new Error("SIGNER_JOURNAL_MISSING_DURING_READ");
+      if (error?.message === "SIGNER_JOURNAL_UNSAFE_FILE") throw error;
       throw new Error("SIGNER_JOURNAL_CORRUPT");
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
     if (!parsed || parsed.version !== 1 || parsed.chainId !== this.chainId ||
         parsed.publicKey !== this.publicKey || !parsed.records ||

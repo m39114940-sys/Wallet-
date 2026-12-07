@@ -242,7 +242,7 @@ test("test snapshot restore preserves epoch state and rejects malformed snapshot
   assert.equal(restored.get(hash("1")).keyEpoch, 2);
   assert.equal(restored.get(hash("1")).registryVersion, 2);
   const corrupt = before.snapshotForTest();
-  corrupt.records[0][1].keyEpoch = 1;
+  corrupt.records[0][1].registryVersion = 0;
   assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(corrupt), {
     code: "ENROLLMENT_SNAPSHOT_INVALID",
   });

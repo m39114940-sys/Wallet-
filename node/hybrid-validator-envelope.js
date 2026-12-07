@@ -21,8 +21,11 @@ function fail(code) {
 }
 
 function exactKeys(value, expected) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...expected].sort().join("|");
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== expected.length || keys.some((key) => typeof key !== "string")) return false;
+  const expectedSet = new Set(expected);
+  return keys.every((key) => expectedSet.has(key));
 }
 
 function validateFields(fields) {

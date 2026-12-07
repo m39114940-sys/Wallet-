@@ -250,7 +250,7 @@ test("persisted polka verification requires valid unique active validator signat
   const { Consensus } = await import("../chain/consensus.js");
   const { createAccount, toHex } = await import("../js/signing.js");
   const { signText } = await import("../chain/crypto.js");
-  const { voteMessage } = await import("../chain/core.js");
+  const { buildBlock, createGenesisConfig, genesisBlock, genesisState, voteMessage } = await import("../chain/core.js");
 
   const chainId = "safety-polka";
   const height = 7;
@@ -449,16 +449,30 @@ test("a restored valid lock is re-proposed with its verified polka after restart
   const publicKey = toHex(account.publicKey);
   const privateKeyDer = toHex(account.privateKeyDer);
   const chainId = "safety-restored-valid";
-  const block = { height: 1, hash: "a".repeat(64), timestamp: 1, txs: [] };
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now() - 1000,
+    allocations: [],
+    validators: [{ publicKey, stake: "1000000" }],
+    maxShareBps: 10_000,
+  });
+  const parent = genesisBlock(genesis);
+  const block = buildBlock({
+    height: 1,
+    timestamp: Date.now(),
+    prevHash: parent.hash,
+    txs: [],
+  });
   const polka = [{
     validator: publicKey,
     signature: await signText(privateKeyDer, voteMessage(chainId, "prevote", 1, 0, block.hash)),
   }];
   let proposed = null;
   const node = {
-    genesis: { chainId, maxShareBps: 10_000 },
-    tip: { height: 0 },
-    state: { stakes: new Map([[publicKey, 1n]]), jailed: new Set() },
+    genesis,
+    tip: parent,
+    blocks: [parent],
+    state: genesisState(genesis),
     consensusSafety: {
       beginHeight(height) {
         assert.equal(height, 1);

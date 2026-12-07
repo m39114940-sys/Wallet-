@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, signValidatorMessage, verifyText } from "../chain/crypto.js";
 import { Consensus as ConsensusForSignerTests } from "../chain/consensus.js";
+import { buildBlock, createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
 
 test("external signer signs without exposing private key material", async () => {
   const account = await createAccount();
@@ -254,18 +255,33 @@ test("proposal signing intent survives restart and blocks a changed block before
         return signText(privateKeyDer, message);
       },
     };
-    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-restart-test", validator: publicKey });
+    const genesis = createGenesisConfig({
+      chainId: "proposal-restart-test",
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+    });
+    const parent = genesisBlock(genesis);
+    const candidateBlock = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
     firstStore.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     firstStore.beginHeight(1);
     const messages = [];
-    const makeConsensus = (store, hash) => {
+    const makeConsensus = (store, assemble) => {
       const node = {
-        genesis: { chainId: "proposal-restart-test" },
-        tip: { height: 0 },
+        genesis,
+        tip: parent,
+        blocks: [parent],
+        state: genesisState(genesis),
         storageLock: {},
         consensusSafety: store,
         pendingEvidence: async () => [],
-        assemble: async () => ({ hash }),
+        assemble,
         gossip: (_route, message) => messages.push(message),
       };
       const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
@@ -277,26 +293,28 @@ test("proposal signing intent survives restart and blocks a changed block before
       return { consensus, node };
     };
 
-    const originalHash = "c".repeat(64);
-    const first = makeConsensus(firstStore, originalHash);
+    const first = makeConsensus(firstStore, async () => candidateBlock);
     await assert.rejects(first.consensus.propose(), /signer outcome unknown/);
     const originalIntent = firstStore.getProposal(1, 0);
-    assert.equal(originalIntent.hash, originalHash);
-    assert.deepEqual(originalIntent.block, { hash: originalHash });
+    assert.equal(originalIntent.hash, candidateBlock.hash);
+    assert.deepEqual(originalIntent.block, candidateBlock);
     assert.equal(messages.length, 0);
 
-    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: "proposal-restart-test", validator: publicKey });
+    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
     reopenedStore.load({ chainHeight: 0, blocks: [] });
     reopenedStore.beginHeight(1);
     signerAvailable = true;
     let assemblies = 0;
-    const resumed = makeConsensus(reopenedStore, "different-assembly-hash");
-    resumed.node.assemble = async () => { assemblies++; return { hash: "different-assembly-hash" }; };
+    const resumed = makeConsensus(reopenedStore, async () => {
+      assemblies++;
+      throw new Error("recovery must not assemble a replacement block");
+    });
     await resumed.consensus.propose();
     assert.equal(assemblies, 0, "recovery must reuse the persisted block, not reassemble");
     assert.equal(signerCalls, 2);
     assert.equal(messages.length, 1);
-    assert.equal(messages[0].payload.block.hash, originalHash);
+    assert.deepEqual(messages[0].payload.block, candidateBlock);
+    assert.equal(resumed.node.tip.hash, parent.hash, "proposal validation must not mutate the committed tip");
 
   } finally {
     rmSync(dir, { recursive: true, force: true });

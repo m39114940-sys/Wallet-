@@ -56,13 +56,21 @@ Transitions must be explicit and monotonic toward safer states when uncertainty 
 - Recovery drills proving that a paused network can resume without changing finalized user balances.
 - Independent review of emergency controls, validator-set changes, and treasury authority.
 
-## 6. Explicit non-goals and safeguards
+## 6. Local journal trust boundary
+
+The durable anti-equivocation journal protects against ordinary process crashes and detected persistence failures, but a local JSON file is not tamper-proof against an attacker with sufficient filesystem or host privileges. File permissions, atomic rename, fsync, and a process lock do not provide hardware-backed integrity or prevent a privileged attacker from restoring an older copy.
+
+Before production validator deployment, the project must choose and validate a stronger trust model, such as a hardware-backed monotonic counter / protected signing boundary, a remote anti-equivocation witness, or another independently reviewed mechanism. Key rotation, journal migration, backup restoration, and disaster recovery must preserve anti-equivocation guarantees. If journal integrity or freshness cannot be established, the validator must remain quarantined and must not sign.
+
+The current node implementation does not yet provide an OS/HSM-backed validator key store. This is a production-readiness blocker, not a feature that documentation can solve.
+
+## 7. Explicit non-goals and safeguards
 
 - A pause mechanism is not a substitute for Byzantine fault-tolerant consensus.
 - A network-wide pause must not be triggered by a single unauthenticated peer or a single easily spoofed alert.
 - No emergency operator may unilaterally rewrite finalized blocks, mint funds, transfer user balances, or bypass normal signature checks.
 - This policy does not authorize changing Testnet or Mainnet parameters, Genesis, consensus, wallet formats, or production signing behavior.
 
-## 7. Release gate
+## 8. Release gate
 
 No production activation is permitted until the policy has been mapped to concrete code paths, threat-modeled, tested under adversarial conditions, independently reviewed, and approved through the project's release process. Documentation alone is not evidence that the controls exist in code.

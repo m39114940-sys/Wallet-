@@ -14,9 +14,11 @@ test("TLV fixture matches the committed golden bytes exactly", () => {
 });
 
 test("TLV decoder rejects bad magic, version, and schema/frame mismatch", () => {
-  const magic = Buffer.from(expected); magic[0] ^= 1;
+  const magic = Buffer.from(expected);
+  magic[0] ^= 1;
   assert.throws(() => decodeTlvEnrollment(magic), { code: "TLV_VERSION_OR_MAGIC_INVALID" });
-  const version = Buffer.from(expected); version[4] = 2;
+  const version = Buffer.from(expected);
+  version[4] = 2;
   assert.throws(() => decodeTlvEnrollment(version), { code: "TLV_VERSION_OR_MAGIC_INVALID" });
   const schema = Buffer.from(expected);
   const tag1Start = 5;
@@ -31,9 +33,11 @@ test("TLV decoder rejects duplicate, unknown, reordered, truncated, and trailing
   const first = expected.subarray(5, firstEnd);
   const duplicate = Buffer.concat([expected.subarray(0, firstEnd), first, expected.subarray(firstEnd)]);
   assert.throws(() => decodeTlvEnrollment(duplicate), { code: "TLV_TAG_ORDER_OR_UNKNOWN" });
-  const unknown = Buffer.from(expected); unknown[5] = 99;
+  const unknown = Buffer.from(expected);
+  unknown[5] = 99;
   assert.throws(() => decodeTlvEnrollment(unknown), { code: "TLV_TAG_ORDER_OR_UNKNOWN" });
-  const reordered = Buffer.from(expected); reordered[5] = 2;
+  const reordered = Buffer.from(expected);
+  reordered[5] = 2;
   assert.throws(() => decodeTlvEnrollment(reordered), { code: "TLV_TAG_ORDER_OR_UNKNOWN" });
   assert.throws(() => decodeTlvEnrollment(expected.subarray(0, -1)), { code: "TLV_TRUNCATED" });
   assert.throws(() => decodeTlvEnrollment(Buffer.concat([expected, Buffer.from([0])])), { code: "TLV_TRAILING_BYTES" });
@@ -43,7 +47,12 @@ test("TLV encoder rejects rotation under the enrollment-only domain", () => {
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, operation: "ROTATE" }), { code: "TLV_SCHEMA_INVALID" });
 });
 
-test("TLV encoder rejects unsupported key algorithms and encodings", () => {\n  const keyRecords = [{ ...fixture.fields.keyRecords[0], algorithmId: 2 }];\n  assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords }), { code: "TLV_KEY_RECORD_INVALID" });\n});\n\ntest("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
+test("TLV encoder rejects unsupported key algorithms and encodings", () => {
+  const keyRecords = [{ ...fixture.fields.keyRecords[0], algorithmId: 2 }];
+  assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords }), { code: "TLV_KEY_RECORD_INVALID" });
+});
+
+test("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
   const records = fixture.fields.keyRecords;
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords: [...records, records[0]] }), { code: "TLV_KEY_RECORD_INVALID" });
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyEpoch: "01" }), { code: "TLV_INTEGER_INVALID" });
@@ -52,7 +61,6 @@ test("TLV encoder rejects unsupported key algorithms and encodings", () => {\n  
 
 test("TLV decoder rejects invalid nested key lengths and oversized envelopes", () => {
   const malformed = Buffer.from(expected);
-  // Tag 11 follows the first ten fields; corrupt its nested key length to exceed the envelope.
   let offset = 5;
   for (let tag = 1; tag <= 10; tag++) offset += 3 + malformed.readUInt16BE(offset + 1);
   malformed[offset + 5] = 0xff;

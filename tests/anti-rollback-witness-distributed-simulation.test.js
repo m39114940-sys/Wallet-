@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createWitnessFleet,
+  evaluateWitnessSet,
+  restoreWitnessFromSnapshot,
+} from "../tools/anti-rollback-witness/distributed-simulation.mjs";
+
+const request = (overrides = {}) => ({
+  chainId: "snn-distributed-simulation",
+  validatorId: "a".repeat(64),
+  keyEpoch: 3,
+  height: 42,
+  round: 2,
+  operation: "precommit",
+  payloadDigest: "b".repeat(64),
+  requestId: "c".repeat(64),
+  policyGeneration: 5,
+  ...overrides,
+});
+
+test("independent witnesses accept one identical scoped reservation", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b", "host-c"] , policyGeneration: 5 });
+  const result = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"], quorum: 3,
+  });
+  assert.equal(result.ready, true);
+  assert.deepEqual(result.acceptedWitnessIds, ["host-a", "host-b", "host-c"]);
+});
+
+test("a partition below the configured test quorum remains not-ready", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b", "host-c", "host-d"], policyGeneration: 5 });
+  const result = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b"], quorum: 3,
+  });
+  assert.equal(result.ready, false);
+  assert.equal(result.acceptedWitnessIds.length, 2);
+});
+
+test("conflicting reservation is excluded and retained as evidence", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b", "host-c"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  const result = evaluateWitnessSet({
+    witnesses,
+    request: request({ payloadDigest: "d".repeat(64), requestId: "e".repeat(64) }),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"],
+    quorum: 3,
+  });
+  assert.equal(result.ready, false);
+  assert.deepEqual(result.rejected, [{ witnessId: "host-a", code: "WITNESS_SLOT_CONFLICT" }]);
+  assert.equal(witnesses[0].store.snapshotForTest().conflicts.length, 1);
+});
+
+test("stale policy-generation witness cannot contribute to readiness", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b", "host-c"], policyGeneration: 5 });
+  witnesses[2].store = new (witnesses[2].store.constructor)({ policyGeneration: 4 });
+  const result = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"], quorum: 3,
+  });
+  assert.equal(result.ready, false);
+  assert.deepEqual(result.rejected, [{ witnessId: "host-c", code: "WITNESS_POLICY_GENERATION_STALE" }]);
+});
+
+test("an unavailable witness does not silently lower the test quorum", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b", "host-c"], policyGeneration: 5 });
+  witnesses[1].store.setAvailable(false);
+  const result = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"], quorum: 3,
+  });
+  assert.equal(result.ready, false);
+  assert.deepEqual(result.rejected, [{ witnessId: "host-b", code: "WITNESS_UNAVAILABLE" }]);
+});
+
+test("restoring an old internally consistent witness snapshot demonstrates the unresolved rollback gap", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  const oldSnapshot = witnesses[0].store.snapshotForTest();
+  witnesses[0].store.reserve(request());
+  const restored = restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: oldSnapshot });
+  const conflictingAfterRollback = restored.store.reserve(
+    request({ payloadDigest: "f".repeat(64), requestId: "9".repeat(64) }),
+  );
+  assert.equal(conflictingAfterRollback.outcome, "reserved");
+  // This is an expected limitation of the model, not a passing security property:
+  // a local snapshot cannot prove that a newer state existed elsewhere.
+});
+
+test("duplicate delivery is idempotent across independent witness models", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b"], policyGeneration: 5 });
+  const first = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b"], quorum: 2,
+  });
+  const second = evaluateWitnessSet({
+    witnesses, request: request(),
+    reachableWitnessIds: ["host-a", "host-b"], quorum: 2,
+  });
+  assert.equal(first.ready, true);
+  assert.equal(second.ready, true);
+  assert.deepEqual(second.acceptedWitnessIds, ["host-a", "host-b"]);
+});

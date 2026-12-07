@@ -1,23 +1,23 @@
 # Independent ML-DSA-65 verification oracle
 
-**Status:** CI passed for the exact PR validation run recorded below; independent cross-implementation coverage remains very limited.
-**Scope:** NIST ACVP FIPS 204, ML-DSA-65, external interface, pure mode. Node.js covers the selected contexts; the independent Bouncy Castle oracle currently covers empty context only.
+**Status:** CI passed for the exact PR head and workflow run recorded below. Independent verification now covers the complete selected NIST vector set and derived mutation checks, but remains a narrow test-vector exercise.
+**Scope:** NIST ACVP FIPS 204, ML-DSA-65, external interface, pure mode, including the vector-set contexts.
 **Independent implementation:** Bouncy Castle Java 1.87, separate from Node.js/OpenSSL.
 
 ## Latest measured result
 
 - GitHub Actions workflow: `PQC runtime compatibility`
-- Run ID: `47747130836`
-- PR head commit: `87e6195293ab5e469d63d4a7bc72acb659f9359f`
+- Run ID: `47819629343`
+- PR head commit: `8538c24eababb30240c255fad0b6cea27ff84710`
 - NIST ACVP source commit: `c719d09ba78c58c8a2083f0967c23fafb2e088bc`
 - Vector set ID: `42`
-- Overall workflow: **success** (all six jobs completed successfully)
+- Overall PQC workflow: **success** (all six jobs completed successfully)
 
 ### Node.js native verification
 
 The NIST ACVP external/pure ML-DSA-65 verifier ran on Node.js 24.8.0 and 26 with matching results on both runtimes:
 
-- Cases checked: **15**
+- ACVP cases checked: **15**
 - Valid signatures accepted: **3**
 - Invalid signatures rejected: **12**
 - Mutated-message rejection: **passed**
@@ -25,13 +25,20 @@ The NIST ACVP external/pure ML-DSA-65 verifier ran on Node.js 24.8.0 and 26 with
 
 ### Independent Bouncy Castle verification
 
-The separate Java 21 / Bouncy Castle 1.87 oracle completed successfully:
+The separate Java 21 / Bouncy Castle 1.87 oracle now processes all selected vector contexts instead of excluding non-empty contexts:
 
-- Selected empty-context cases checked: **1**
-- Valid signatures accepted: **0**
-- Invalid signatures rejected: **1**
+- ACVP cases checked: **15**
+- Valid signatures accepted: **3**
+- Invalid signatures rejected: **12**
+- Derived mutation checks: **12**
+- Derived mutation checks rejected: **12/12**
+  - 3 message mutations
+  - 3 context mutations
+  - 3 signature-byte mutations
+  - 3 truncated-signature cases
+- Maven compilation and independent verification: **success**
 
-This is independent cross-implementation agreement for one negative vector only. It does **not** establish independent acceptance of a valid signature or broad independent vector coverage.
+Each derived mutation was generated from a NIST vector whose expected result is valid. The oracle required all altered inputs to fail verification. These derived cases supplement, and are counted separately from, the official NIST expected-results cases.
 
 ### Runtime compatibility
 
@@ -44,29 +51,29 @@ These are runtime compatibility checks, not evidence of production network integ
 ## Method
 
 1. Fetch the NIST ACVP prompt and expected-results files from pinned ACVP-Server commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`.
-2. Select ML-DSA-65 external/pure vectors and compare each verification result with NIST expected output.
-3. On Node.js, exercise the selected context values and mutate a valid vector's message and context to confirm rejection.
-4. For the independent Java oracle, select empty-context vectors and pass only public keys, messages, signatures, and test IDs to a separate Java process.
-5. Import raw public keys with Bouncy Castle's ML-DSA-65 key specification and compare its verification result with NIST expected output.
+2. Select ML-DSA-65 external/pure vectors and compare every result with NIST expected output.
+3. Pass public keys, messages, context bytes, signatures, and test IDs to a separate Java process.
+4. Import raw public keys with Bouncy Castle's ML-DSA-65 key specification and set `ContextParameterSpec` after initializing verification.
+5. For every valid NIST vector, derive altered-message, altered-context, altered-signature, and truncated-signature cases; require Bouncy Castle to reject each.
+6. Fail on missing, duplicate, malformed, or mismatched output, and fail unless both valid and invalid NIST vectors are represented.
 
 No private key or shared secret is generated, imported, or logged by this oracle.
 
 ## Required next improvements
 
-- Expand independent Bouncy Castle coverage to include at least one valid-signature acceptance vector as well as negative vectors.
-- Add explicit minimum-count assertions for positive and negative cases in the independent oracle.
-- Support additional context values only after confirming the provider API and matching the ACVP interface semantics.
-- Add malformed-key, malformed-signature, truncation, and mutation cases to the independent oracle without weakening fail-closed behavior.
-- Keep this independent oracle separate from production signing and consensus code until a separate design review and integration test phase is approved.
+- Add explicit malformed-public-key and malformed-encoding rejection tests to the independent harness.
+- Review the pinned Bouncy Castle 1.87 dependency and its upstream advisories before any future dependency update.
+- Add a separately designed production integration prototype only after algorithm/version negotiation, canonical hybrid message format, key custody, durable anti-equivocation, and downgrade rules are reviewed.
+- Keep this oracle separate from production signing and consensus code until a separate design review and integration test phase is approved.
 
 ## Limitations
 
-- The independent JCA verification path currently uses the standard empty context and selected only one vector in the recorded run.
-- Node.js native verification and Bouncy Castle independent verification are distinct results; Node.js positive-vector acceptance does not substitute for independent Bouncy Castle positive-vector acceptance.
-- This is cross-implementation evidence for a very small vector set, not full ACVP validation, FIPS 140 validation, certification, side-channel assessment, or an independent cryptographic audit.
+- This is cross-implementation evidence for 15 official vectors and 12 derived mutation cases, not exhaustive cryptographic validation.
+- The selected NIST vector set and supported interface are limited to ML-DSA-65 external/pure verification; this does not cover every ML-DSA parameter set, pre-hash mode, key-generation path, or deployment environment.
+- This is not ACVP server validation, FIPS 140 validation, certification, side-channel assessment, or an independent cryptographic audit.
 - The GitHub Actions result is tied to the exact run and commit above; later source changes require fresh validation.
 - The Bouncy Castle library version is pinned. A later security update requires a deliberate version review and repeatable verification.
 
 ## Acceptance
 
-The current CI proves that Node.js 24.8.0 and 26 matched NIST for 15 selected vectors, including three positive and twelve negative cases, and that the separate Bouncy Castle oracle matched NIST for one negative empty-context vector. Before the independent oracle can be considered a meaningful cross-implementation acceptance gate, it must demonstrate valid-signature acceptance and invalid-signature rejection across a substantially broader, explicitly counted vector set. Any missing, duplicate, malformed, or mismatched output must continue to fail the job.
+For the recorded run, Node.js 24.8.0 and 26 matched NIST for all 15 selected vectors (3 accepted, 12 rejected). The independent Bouncy Castle 1.87 oracle matched NIST for the same 15 vectors and rejected all 12 derived mutation cases. This is a materially stronger independent verification gate, but it does not establish that SmartNode's wallet transactions, validator signatures, consensus messages, or network transport use ML-DSA. Production integration remains unimplemented and network activation remains prohibited in this phase.

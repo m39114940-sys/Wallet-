@@ -14,7 +14,7 @@ const message = Buffer.from("SmartNode hybrid signature interoperability test v1
 execFileSync("mvn", [
   "-q", "-f", resolve(project, "pom.xml"),
   "-DskipTests", "package", "dependency:build-classpath",
-  "-Dmdep.outputFile=target/pqc-classpath.txt",
+  `-Dmdep.outputFile=${classpathFile}`,
 ], { stdio: "inherit" });
 
 const dependencyClasspath = readFileSync(classpathFile, "utf8").trim();

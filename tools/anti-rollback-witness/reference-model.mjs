@@ -17,8 +17,11 @@ const fail = (code) => {
 };
 
 function exactKeys(value, keys) {
-  return value && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const actual = Object.keys(value);
+  const expected = [...keys];
+  return actual.length === expected.length &&
+    expected.every((key) => Object.hasOwn(value, key));
 }
 
 function validateRequest(request) {
@@ -55,6 +58,12 @@ function requestFromReceipt(receipt) {
 
 function sameReceipt(left, right) {
   return RECEIPT_KEYS.every((key) => left[key] === right[key]);
+}
+
+function conflictKey(conflict) {
+  return JSON.stringify([
+    conflict.slot, conflict.rejected.requestId, conflict.rejected.payloadDigest,
+  ]);
 }
 
 export class InMemoryWitnessReferenceModel {
@@ -164,6 +173,7 @@ export class InMemoryWitnessReferenceModel {
       if (!seenSequences.has(sequence)) fail("WITNESS_SNAPSHOT_INVALID");
     }
 
+    const seenConflicts = new Set();
     for (const conflict of snapshot.conflicts) {
       if (!exactKeys(conflict, CONFLICT_KEYS) ||
           typeof conflict.slot !== "string" ||
@@ -174,6 +184,7 @@ export class InMemoryWitnessReferenceModel {
       validateRequest(acceptedRequest);
       validateRequest(conflict.rejected);
       const acceptedRecord = restored.records.get(conflict.slot);
+      const duplicateKey = conflictKey(conflict);
       if (conflict.slot !== slotKey(acceptedRequest) ||
           conflict.slot !== slotKey(conflict.rejected) ||
           acceptedRequest.policyGeneration !== snapshot.policyGeneration ||
@@ -183,9 +194,11 @@ export class InMemoryWitnessReferenceModel {
           sameReservation(conflict.accepted, conflict.rejected) ||
           !Number.isSafeInteger(conflict.observedAtSequence) ||
           conflict.observedAtSequence < conflict.accepted.witnessSequence ||
-          conflict.observedAtSequence > snapshot.sequence) {
+          conflict.observedAtSequence > snapshot.sequence ||
+          seenConflicts.has(duplicateKey)) {
         fail("WITNESS_SNAPSHOT_INVALID");
       }
+      seenConflicts.add(duplicateKey);
     }
 
     restored.sequence = snapshot.sequence;

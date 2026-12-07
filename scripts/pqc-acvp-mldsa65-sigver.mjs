@@ -87,6 +87,7 @@ let checked = 0;
 let accepted = 0;
 let rejected = 0;
 let mutationRejected = false;
+let contextMutationRejected = false;
 
 for (const group of groups) {
   const expectedGroup = expectedGroups.get(group.tgId);
@@ -123,11 +124,19 @@ for (const group of groups) {
         throw new Error("Mutated ML-DSA message unexpectedly verified");
       }
       mutationRejected = true;
+      const changedContext = context.length === 0 ? Buffer.from([1]) : Buffer.from(context);
+      if (changedContext.length > 0) changedContext[0] ^= 1;
+      if (verify(null, message, { key: publicKey, context: changedContext }, signature)) {
+        throw new Error("Signature unexpectedly verified with a mutated ML-DSA context");
+      }
+      contextMutationRejected = true;
     }
   }
 }
 
-if (!mutationRejected || checked === 0) throw new Error("Required adversarial mutation check did not run");
+if (!mutationRejected || !contextMutationRejected || checked === 0) {
+  throw new Error("Required message/context mutation checks did not run");
+}
 console.log(JSON.stringify({
   test: "NIST ACVP ML-DSA-65 FIPS204 sigVer (external/pure)",
   acvpCommit: ACVP_COMMIT,
@@ -137,4 +146,5 @@ console.log(JSON.stringify({
   accepted,
   rejected,
   mutatedMessageRejected: mutationRejected,
+  mutatedContextRejected: contextMutationRejected,
 }, null, 2));

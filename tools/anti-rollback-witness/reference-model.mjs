@@ -100,7 +100,11 @@ export class InMemoryWitnessReferenceModel {
         rejected: structuredClone(request),
         observedAtSequence: this.sequence,
       });
-      this.conflicts.push(evidence);
+      // Repeated delivery of the same conflicting request is idempotent evidence.
+      const evidenceKey = conflictKey(evidence);
+      if (!this.conflicts.some((item) => conflictKey(item) === evidenceKey)) {
+        this.conflicts.push(evidence);
+      }
       fail("WITNESS_SLOT_CONFLICT");
     }
 

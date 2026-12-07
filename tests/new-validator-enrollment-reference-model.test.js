@@ -199,6 +199,67 @@ test("retired keys cannot be reintroduced in a later epoch", () => {
   });
 });
 
+
+test("retired fingerprints remain globally reserved across validator identities", () => {
+  const model = activeModel();
+  model.rotateKeys(hash("1"), rotation());
+  const newIdentity = enrollment({
+    validatorId: hash("5"),
+    enrollmentNonce: hash("6"),
+    keys: [
+      { algorithm: "ed25519", fingerprint: hash("a") },
+      { algorithm: "ml-dsa-65", fingerprint: hash("e") },
+    ],
+  });
+  newIdentity.proofs = newIdentity.keys.map((key) => ({
+    algorithm: key.algorithm,
+    fingerprint: key.fingerprint,
+    challengeDigest: newIdentity.challengeDigest,
+    valid: true,
+  }));
+  assert.throws(() => model.beginEnrollment(newIdentity), {
+    code: "ENROLLMENT_KEY_ALREADY_ASSIGNED",
+  });
+
+  const other = new InMemoryValidatorEnrollmentModel();
+  other.beginEnrollment(enrollment());
+  other.activateEnrollment(hash("1"), activation());
+  const replacement = rotation({
+    keys: [
+      { algorithm: "ed25519", fingerprint: hash("c") },
+      { algorithm: "ml-dsa-65", fingerprint: hash("d") },
+    ],
+  });
+  other.rotateKeys(hash("1"), replacement);
+  const secondIdentity = enrollment({
+    validatorId: hash("5"),
+    enrollmentNonce: hash("6"),
+  });
+  assert.throws(() => other.beginEnrollment(secondIdentity), {
+    code: "ENROLLMENT_KEY_ALREADY_ASSIGNED",
+  });
+});
+
+test("snapshot restore rejects cross-identity reuse of retired fingerprints", () => {
+  const model = activeModel();
+  model.rotateKeys(hash("1"), rotation());
+  const snapshot = model.snapshotForTest();
+  const second = {
+    ...snapshot.records[0][1],
+    validatorId: hash("5"),
+    enrollmentNonce: hash("6"),
+    keys: [
+      { algorithm: "ed25519", fingerprint: hash("a") },
+      { algorithm: "ml-dsa-65", fingerprint: hash("e") },
+    ],
+    retiredFingerprints: [],
+  };
+  snapshot.records.push([hash("5"), second]);
+  assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(snapshot), {
+    code: "ENROLLMENT_SNAPSHOT_INVALID",
+  });
+});
+
 test("rotation is blocked while signing outcome is unknown", () => {
   const model = activeModel();
   model.markUnknownSigningOutcome(hash("1"));

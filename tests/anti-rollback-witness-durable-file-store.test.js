@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import * as fsSync from "node:fs";
 import assert from "node:assert/strict";
 import {
   mkdtempSync, readFileSync, rmSync, writeFileSync,
@@ -178,17 +179,16 @@ test("directory fsync failure after rename is treated as unknown outcome and res
 });
 
 test("short writes are completed before the snapshot is acknowledged", () => {
-  const fs = require("node:fs");
   let writeCalls = 0;
   const io = {
-    openSync: (...args) => fs.openSync(...args),
+    openSync: (...args) => fsSync.openSync(...args),
     writeSync: (fd, buffer, offset, length) => {
       writeCalls += 1;
-      return fs.writeSync(fd, buffer, offset, Math.max(1, Math.floor(length / 3)));
+      return fsSync.writeSync(fd, buffer, offset, Math.max(1, Math.floor(length / 3)));
     },
-    fsyncSync: (...args) => fs.fsyncSync(...args),
-    closeSync: (...args) => fs.closeSync(...args),
-    renameSync: (...args) => fs.renameSync(...args),
+    fsyncSync: (...args) => fsSync.fsyncSync(...args),
+    closeSync: (...args) => fsSync.closeSync(...args),
+    renameSync: (...args) => fsSync.renameSync(...args),
   };
   const f = fixture({ io });
   try {

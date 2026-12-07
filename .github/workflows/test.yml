@@ -57,6 +57,10 @@ jobs:
         run: node --test tests/hybrid-signature-verifier.test.js
       - name: Cross-verify ML-DSA-65 with independent Bouncy Castle implementation
         run: node scripts/hybrid-ml-dsa-bc-interop.mjs
+      - name: Test isolated enrollment TLV vectors
+        run: node --test tests/enrollment-envelope-tlv.test.js
+      - name: Cross-check enrollment TLV with independent Java implementation
+        run: node scripts/enrollment-envelope-tlv-interop.mjs
   benchmark:
     # Run performance tools on benchmark PRs only; keep normal application CI lean.
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'benchmark')

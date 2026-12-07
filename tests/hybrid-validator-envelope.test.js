@@ -53,11 +53,18 @@ test("decoder rejects truncation, trailing bytes, duplicate/out-of-order/unknown
   const encoded = encodeHybridConsensusPayload(proposal);
   assert.throws(() => decodeHybridConsensusPayload(encoded.subarray(0, -1)));
   assert.throws(() => decodeHybridConsensusPayload(Buffer.concat([encoded, Buffer.from([0])])));
-  const duplicate = Buffer.concat([encoded, encoded.subarray(5, 5 + 3 + 22)]);
-  assert.throws(() => decodeHybridConsensusPayload(duplicate));
+  const firstFieldLength = 3 + Buffer.byteLength("SNN-CONSENSUS-HYBRID");
+  const firstField = encoded.subarray(5, 5 + firstFieldLength);
+  const afterFirstField = encoded.subarray(5 + firstFieldLength);
+  const duplicate = Buffer.concat([encoded.subarray(0, 5), firstField, firstField, afterFirstField]);
+  assert.throws(() => decodeHybridConsensusPayload(duplicate), {
+    code: "HYBRID_FIELD_ORDER_OR_UNKNOWN",
+  });
   const unknown = Buffer.from(encoded);
   unknown[5] = 0x7f;
-  assert.throws(() => decodeHybridConsensusPayload(unknown));
+  assert.throws(() => decodeHybridConsensusPayload(unknown), {
+    code: "HYBRID_FIELD_ORDER_OR_UNKNOWN",
+  });
 });
 
 test("decoder rejects altered domain, suite, and non-canonical protocol metadata", () => {
@@ -70,6 +77,13 @@ test("decoder rejects altered domain, suite, and non-canonical protocol metadata
   const changedDomain = Buffer.from(encoded);
   changedDomain[8] ^= 1;
   assert.throws(() => decodeHybridConsensusPayload(changedDomain));
+});
+
+test("decoder rejects an oversized byte array before making a defensive copy", () => {
+  const oversized = new Uint8Array(4097);
+  assert.throws(() => decodeHybridConsensusPayload(oversized), {
+    code: "HYBRID_PAYLOAD_TOO_LARGE",
+  });
 });
 
 test("NIL is not a valid proposal target and unknown operations are rejected", () => {

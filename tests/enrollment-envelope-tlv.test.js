@@ -18,7 +18,10 @@ test("TLV decoder rejects bad magic, version, and schema/frame mismatch", () => 
   assert.throws(() => decodeTlvEnrollment(magic), { code: "TLV_VERSION_OR_MAGIC_INVALID" });
   const version = Buffer.from(expected); version[4] = 2;
   assert.throws(() => decodeTlvEnrollment(version), { code: "TLV_VERSION_OR_MAGIC_INVALID" });
-  const schema = Buffer.from(expected); schema[30] = 2;
+  const schema = Buffer.from(expected);
+  const tag1Start = 5;
+  const tag2Start = tag1Start + 3 + schema.readUInt16BE(tag1Start + 1);
+  schema[tag2Start + 4] = 2;
   assert.throws(() => decodeTlvEnrollment(schema));
 });
 

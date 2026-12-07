@@ -42,7 +42,7 @@ function validate(f) {
       f.domain !== DOMAIN || f.schemaVersion !== TLV_FRAME_VERSION ||
       typeof f.chainId !== "string" || !TOKEN.test(f.chainId) ||
       typeof f.networkId !== "string" || !TOKEN.test(f.networkId) ||
-      !["ENROLL", "ROTATE"].includes(f.operation) ||
+      f.operation !== "ENROLL" ||
       typeof f.suiteId !== "string" || !/^[A-Za-z0-9._+-]{1,32}$/.test(f.suiteId) ||
       !Array.isArray(f.keyRecords) || f.keyRecords.length < 1 || f.keyRecords.length > 4) fail("TLV_SCHEMA_INVALID");
   hex(f.validatorIdHex, 32); hex(f.nonceHex, 32); hex(f.challengeContextHex);
@@ -108,7 +108,7 @@ export function decodeTlvEnrollment(input) {
     return v.toString("ascii");
   };
   if (ascii(domain, 64) !== DOMAIN || schema.length !== 2 || schema.readUInt16BE() !== b[4] ||
-      op.length !== 1 || ![1, 2].includes(op[0]) || validator.length !== 32 || nonce.length !== 32 ||
+      op.length !== 1 || op[0] !== 1 || validator.length !== 32 || nonce.length !== 32 ||
       epoch.length !== 8 || suite.length < 1 || count.length !== 1 || count[0] < 1 || count[0] > 4 ||
       challenge.length < 1 || challenge.length > 64 || freshness.length < 1 || freshness.length > 128) fail("TLV_FIELD_INVALID");
   const keyRecords = [];
@@ -125,7 +125,7 @@ export function decodeTlvEnrollment(input) {
   const decoded = {
     domain: ascii(domain, 64), schemaVersion: schema.readUInt16BE(), chainId: ascii(chain, 128),
     networkId: ascii(network, 64), validatorIdHex: validator.toString("hex"),
-    operation: op[0] === 1 ? "ENROLL" : "ROTATE", nonceHex: nonce.toString("hex"),
+    operation: "ENROLL", nonceHex: nonce.toString("hex"),
     keyEpoch: epoch.readBigUInt64BE().toString(), suiteId: ascii(suite, 32), keyRecords,
     challengeContextHex: challenge.toString("hex"), freshnessReferenceHex: freshness.toString("hex"),
   };

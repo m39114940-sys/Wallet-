@@ -36,7 +36,13 @@ export class DurableFileProposalIntentPrototype {
     if (!existsSync(this.filePath)) {
       if (!createIfMissing) fail("PROPOSAL_INTENT_FILE_MISSING");
       this.model = new InMemoryProposalIntentModel();
-      this.#persist();
+      try {
+        this.#persist();
+      } catch (error) {
+        this.model = null;
+        this.poisoned = true;
+        fail("PROPOSAL_INTENT_DURABILITY_UNKNOWN", error.message);
+      }
       return;
     }
     let stat;

@@ -122,8 +122,8 @@ implementation, multi-machine tests, threat modeling, and independent security r
 
 Validator safety journal schema version 2 stores a write-ahead proposal intent for each
 (height, round). The record binds the validator and chain identity in the journal header,
-the height in the journal state, and the exact canonical proposal preimage plus block hash
-and polka round in the intent. The intent is fsynced before the signer is invoked.
+the height in the journal state, and the exact canonical proposal preimage, complete block payload, block hash,
+and polka round/proof in the intent. The intent is fsynced before the signer is invoked.
 
 After a timeout, lost response, or process restart, the node may request a signature only
 for the identical preimage already recorded for that round. A different block hash or

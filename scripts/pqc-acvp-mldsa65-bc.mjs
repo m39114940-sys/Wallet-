@@ -102,7 +102,8 @@ const input = cases.map((test) =>
 const dependencyClasspath = readFileSync(CLASSPATH_FILE, "utf8").trim();
 if (!dependencyClasspath) throw new Error("Maven dependency classpath is empty");
 const classpath = [CLASS_DIR, dependencyClasspath].join(delimiter);
-const output = execFileSync("java", ["-cp", classpath, MAIN_CLASS], {
+const javaArgs = ["-cp", classpath, MAIN_CLASS];
+const output = execFileSync("java", javaArgs, {
   input,
   encoding: "utf8",
   maxBuffer: 4 * 1024 * 1024,
@@ -137,6 +138,36 @@ for (const test of cases) {
 if (accepted < 1 || rejected < 1 || mutationRejected !== mutationCases.length) {
   throw new Error(`Independent oracle coverage incomplete; accepted=${accepted}, rejected=${rejected}, mutationsRejected=${mutationRejected}/${mutationCases.length}`);
 }
+
+function expectRejectedInput(label, fields) {
+  let rejectedInput = false;
+  try {
+    execFileSync("java", javaArgs, {
+      input: fields.join("\\t") + "\\n",
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch {
+    rejectedInput = true;
+  }
+  if (!rejectedInput) throw new Error(`Bouncy Castle oracle accepted ${label}`);
+}
+
+const sample = acvpCases[0];
+expectRejectedInput("wrong field count", [
+  sample.tcId, sample.publicKey, sample.message, sample.signature,
+]);
+expectRejectedInput("truncated public key", [
+  sample.tcId, sample.publicKey.slice(2), sample.message, sample.context, sample.signature,
+]);
+expectRejectedInput("malformed signature encoding", [
+  sample.tcId, sample.publicKey, sample.message, sample.context, "zz",
+]);
+expectRejectedInput("overlong context", [
+  sample.tcId, sample.publicKey, sample.message, Buffer.alloc(256).toString("hex"), sample.signature,
+]);
+
 console.log(JSON.stringify({
   test: "Independent Bouncy Castle ML-DSA-65 FIPS204 sigVer (external/pure/context-aware)",
   provider: "Bouncy Castle Java 1.87",
@@ -148,6 +179,8 @@ console.log(JSON.stringify({
   rejected,
   mutationChecks: mutationCases.length,
   mutationRejected,
+  malformedInputChecks: 4,
+  malformedInputsRejected: 4,
   contextAware: true,
   independentImplementation: true,
 }, null, 2));

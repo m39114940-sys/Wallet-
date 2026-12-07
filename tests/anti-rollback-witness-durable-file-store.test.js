@@ -247,3 +247,45 @@ test("symbolic-link witness path is rejected", async () => {
     });
   } finally { f.cleanup(); }
 });
+
+test("corrupt persisted JSON is rejected without silently creating a new witness", () => {
+  const f = fixture();
+  try {
+    writeFileSync(f.filePath, "{truncated");
+    assert.throws(() => f.store.initialize({ createIfMissing: true }), {
+      code: "WITNESS_FILE_CORRUPT",
+    });
+    assert.equal(readFileSync(f.filePath, "utf8"), "{truncated");
+  } finally { f.cleanup(); }
+});
+
+test("close failure before rename poisons the instance and preserves prior snapshot", async () => {
+  const fs = await import("node:fs");
+  let failClose = false;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (...args) => fs.writeSync(...args),
+    fsyncSync: (...args) => fs.fsyncSync(...args),
+    closeSync: (fd) => {
+      fs.closeSync(fd);
+      if (failClose) throw new Error("simulated close failure");
+    },
+    renameSync: (...args) => fs.renameSync(...args),
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    failClose = true;
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_FAILED",
+    });
+    assert.throws(() => f.store.snapshotForTest(), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.snapshotForTest().sequence, 0);
+  } finally { f.cleanup(); }
+});

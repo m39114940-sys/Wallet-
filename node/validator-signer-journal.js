@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
 
@@ -107,7 +107,7 @@ export class ValidatorSignerJournal {
 
   persist(nextState) {
     const directory = dirname(this.path);
-    const temporary = join(directory, `.validator-signer-journal.${process.pid}.tmp`);
+    const temporary = join(directory, `.validator-signer-journal.${process.pid}.${randomUUID()}.tmp`);
     let fd;
     try {
       fd = openSync(temporary, "wx", 0o600);

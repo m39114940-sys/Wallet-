@@ -49,7 +49,7 @@ function validateEnvelope(e, chainId, publicKey) {
 
 export class ValidatorSignerJournal {
   constructor({ dataDir, chainId, publicKey, privateKeyDer }) {
-    if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !chainId ||
+    if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
         typeof privateKeyDer !== "string" || !privateKeyDer) {
       throw new TypeError("validator signer journal configuration is invalid");

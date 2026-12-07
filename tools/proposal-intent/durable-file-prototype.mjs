@@ -1,12 +1,13 @@
 import {
   constants, closeSync, fstatSync, fsyncSync, lstatSync,
-  openSync, readFileSync, renameSync, unlinkSync, writeSync,
+  openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { InMemoryProposalIntentModel } from "./reference-model.mjs";
 
 const FORMAT_VERSION = 1;
+const MAX_JOURNAL_BYTES = 1024 * 1024;
 const fail = (code, message = code) => {
   const error = new Error(message);
   error.code = code;
@@ -19,6 +20,21 @@ function syncDirectory(path, io) {
   try { io.fsyncSync(fd); } finally { io.closeSync(fd); }
 }
 
+function readBounded(fd, io) {
+  const buffer = Buffer.allocUnsafe(MAX_JOURNAL_BYTES + 1);
+  let offset = 0;
+  while (offset < buffer.length) {
+    const count = io.readSync(fd, buffer, offset, buffer.length - offset, null);
+    if (!Number.isSafeInteger(count) || count < 0) {
+      fail("PROPOSAL_INTENT_FILE_READ_FAILED");
+    }
+    if (count === 0) break;
+    offset += count;
+  }
+  if (offset > MAX_JOURNAL_BYTES) fail("PROPOSAL_INTENT_FILE_INVALID");
+  return buffer.subarray(0, offset).toString("utf8");
+}
+
 export class DurableFileProposalIntentPrototype {
   constructor({ filePath, policyGeneration, io = null }) {
     if (typeof filePath !== "string" || !filePath || !Number.isSafeInteger(policyGeneration) || policyGeneration < 1) {
@@ -26,7 +42,7 @@ export class DurableFileProposalIntentPrototype {
     }
     this.filePath = filePath;
     this.policyGeneration = policyGeneration;
-    this.io = io ?? { openSync, writeSync, fsyncSync, closeSync, renameSync };
+    this.io = io ?? { openSync, readSync, writeSync, fsyncSync, closeSync, renameSync };
     this.model = null;
     this.poisoned = false;
   }
@@ -49,18 +65,19 @@ export class DurableFileProposalIntentPrototype {
       }
       return;
     }
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) {
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_JOURNAL_BYTES) {
       fail("PROPOSAL_INTENT_FILE_INVALID");
     }
-    const fd = openSync(this.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const fd = this.io.openSync(this.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let raw;
     try {
       const opened = fstatSync(fd);
-      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino ||
+          opened.size > MAX_JOURNAL_BYTES) {
         fail("PROPOSAL_INTENT_FILE_INVALID");
       }
-      raw = readFileSync(fd, "utf8");
-    } finally { closeSync(fd); }
+      raw = readBounded(fd, this.io);
+    } finally { this.io.closeSync(fd); }
 
     let envelope;
     try { envelope = JSON.parse(raw); } catch { fail("PROPOSAL_INTENT_FILE_CORRUPT"); }

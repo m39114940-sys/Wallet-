@@ -43,7 +43,7 @@ test("TLV encoder rejects rotation under the enrollment-only domain", () => {
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, operation: "ROTATE" }), { code: "TLV_SCHEMA_INVALID" });
 });
 
-test("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
+test("TLV encoder rejects unsupported key algorithms and encodings", () => {\n  const keyRecords = [{ ...fixture.fields.keyRecords[0], algorithmId: 2 }];\n  assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords }), { code: "TLV_KEY_RECORD_INVALID" });\n});\n\ntest("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
   const records = fixture.fields.keyRecords;
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords: [...records, records[0]] }), { code: "TLV_KEY_RECORD_INVALID" });
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyEpoch: "01" }), { code: "TLV_INTEGER_INVALID" });

@@ -56,8 +56,40 @@ export function createWitnessFleet({ ids, policyGeneration = 1 }) {
 }
 
 export function restoreWitnessFromSnapshot({ id, snapshot }) {
-  return Object.freeze({
-    id,
-    store: InMemoryWitnessReferenceModel.restoreForTest(snapshot),
+  // Reconstruct only through the public model operations available on this branch.
+  // This remains a test-only replay helper, not a production snapshot restore API.
+  if (!snapshot || typeof snapshot !== "object" ||
+      !Number.isSafeInteger(snapshot.policyGeneration) ||
+      !Number.isSafeInteger(snapshot.sequence) || snapshot.sequence < 0 ||
+      !Array.isArray(snapshot.records) || !Array.isArray(snapshot.conflicts) ||
+      snapshot.sequence !== snapshot.records.length) {
+    throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
+  }
+
+  const store = new InMemoryWitnessReferenceModel({
+    policyGeneration: snapshot.policyGeneration,
   });
+  const records = [...snapshot.records].sort(
+    (left, right) => left?.[1]?.witnessSequence - right?.[1]?.witnessSequence,
+  );
+  for (const entry of records) {
+    if (!Array.isArray(entry) || entry.length !== 2 ||
+        !entry[1] || typeof entry[1] !== "object") {
+      throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
+    }
+    const { witnessSequence, outcome, ...request } = entry[1];
+    const result = store.reserve(request);
+    if (result.receipt.witnessSequence !== witnessSequence || outcome !== "reserved") {
+      throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
+    }
+  }
+  for (const conflict of snapshot.conflicts) {
+    try {
+      store.reserve(conflict?.rejected);
+      throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
+    } catch (error) {
+      if (error?.code !== "WITNESS_SLOT_CONFLICT") throw error;
+    }
+  }
+  return Object.freeze({ id, store });
 }

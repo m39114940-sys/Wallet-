@@ -427,3 +427,74 @@ test("recovered proposal block tampering is rejected before the signer is called
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("durable signer journal returns the same signature and rejects proposal equivocation across restart", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-durable-signer-"));
+  const envelope = {
+    version: 1, chainId: "durable-signer-test", validator: publicKey,
+    height: 4, round: 2, operation: "proposal",
+    polkaRound: -1, targetHash: "a".repeat(64),
+  };
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    const signature = await first.sign(envelope);
+    assert.equal(await first.sign(envelope), signature, "duplicate request must return the original signature");
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).proposalMessage(envelope.chainId, envelope.height, envelope.round, envelope.polkaRound, envelope.targetHash),
+      signature), true);
+    assert.equal(first.state.records[[envelope.chainId, publicKey, 4, 2, "proposal"].join("|")].status, "signed");
+    assert.throws(() => new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer }), /EEXIST/,
+      "a second signer process must not open the same journal concurrently");
+    first.close();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    assert.equal(await restarted.sign(envelope), signature, "restart must recover the exact durable signature");
+    await assert.rejects(restarted.sign({ ...envelope, targetHash: "b".repeat(64) }),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" });
+    restarted.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer journal binds vote target and refuses corrupt persisted preimages", async () => {
+  const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-durable-vote-"));
+  const envelope = {
+    version: 1, chainId: "durable-vote-signer-test", validator: publicKey,
+    height: 9, round: 1, operation: "prevote", targetHash: "c".repeat(64),
+  };
+  try {
+    const signer = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    const signature = await signer.sign(envelope);
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).voteMessage(envelope.chainId, "prevote", 9, 1, envelope.targetHash),
+      signature), true);
+    await assert.rejects(signer.sign({ ...envelope, targetHash: "d".repeat(64) }),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" });
+    signer.close();
+
+    const journalPath = join(dataDir, "validator-signer-journal.json");
+    const parsed = JSON.parse(readFileSync(journalPath, "utf8"));
+    const record = Object.values(parsed.records)[0];
+    record.message = "tampered-message";
+    writeFileSync(journalPath, JSON.stringify(parsed));
+    assert.throws(() => new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

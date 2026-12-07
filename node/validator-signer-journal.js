@@ -88,6 +88,7 @@ export class ValidatorSignerJournal {
           key !== tupleKey(record.envelope) ||
           record.requestId !== sha256(canonicalJson(record.envelope)) ||
           typeof record.message !== "string" ||
+          record.message !== validateEnvelope(record.envelope, this.chainId, this.publicKey) ||
           !["intent", "signed"].includes(record.status) ||
           (record.status === "signed" && (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
         throw new Error("SIGNER_JOURNAL_CORRUPT");
@@ -129,7 +130,12 @@ export class ValidatorSignerJournal {
       error.code = "SIGNER_ANTI_EQUIVOCATION_CONFLICT";
       throw error;
     }
-    if (prior?.status === "signed") return prior.signature;
+    if (prior?.status === "signed") {
+      if (!(await verifyText(this.publicKey, message, prior.signature))) {
+        throw new Error("SIGNER_JOURNAL_SIGNATURE_INVALID");
+      }
+      return prior.signature;
+    }
 
     if (!prior) {
       const intent = { envelope: normalized, requestId, message, status: "intent" };

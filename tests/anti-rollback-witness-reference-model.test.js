@@ -157,3 +157,20 @@ test("unavailable reconciliation never authorizes progress after an unknown outc
   assert.throws(() => witness.reconcile(request()), { code: "WITNESS_UNAVAILABLE" });
   assert.equal(witness.snapshotForTest().sequence, 1);
 });
+
+
+test("fresh in-memory instance forgets old reservations, explicitly exposing the restore gap", () => {
+  const beforeRestart = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  beforeRestart.reserve(request());
+
+  // A new process starts with empty memory: this model has no durable witness log.
+  const afterRestart = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  assert.throws(() => afterRestart.reconcile(request()), {
+    code: "WITNESS_RESERVATION_NOT_FOUND",
+  });
+
+  // The same slot can now be reserved again: this is a documented model limitation,
+  // not acceptable behavior for a production anti-rollback witness.
+  assert.equal(afterRestart.reserve(request()).outcome, "reserved");
+  assert.equal(afterRestart.snapshotForTest().sequence, 1);
+});

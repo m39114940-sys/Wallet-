@@ -214,7 +214,7 @@ Added `node/hybrid-signature-verifier.js` as an isolated verifier using Node.js 
 
 The test creates ephemeral Ed25519 and ML-DSA-65 keypairs and checks a valid pair, invalid Ed25519 signature, invalid ML-DSA-65 signature, wrong Ed25519 public key, and malformed ML-DSA public-key length. No test key is persisted.
 
-A dedicated workflow `.github/workflows/hybrid-signature-crypto.yml` runs this test on Node.js 24.8.0. Node.js added WebCrypto ML-DSA support in 24.7.0, while non-empty ML-DSA contexts are supported from 24.8.0. The general project suite remains on Node.js 22; the dedicated workflow is therefore required for this cryptographic test.
+The existing `.github/workflows/test.yml` now has a separate `hybrid-crypto` job running this test on Node.js 24.8.0. Node.js added WebCrypto ML-DSA support in 24.7.0, while non-empty ML-DSA contexts are supported from 24.8.0. The general project suite remains on Node.js 22; the dedicated job is therefore required for this cryptographic test.
 
 **Important boundary:** matching a key fingerprint proves only that the supplied key matches the identifier in the envelope. It does not prove that the key is authorized for the validator ID or active at the relevant height. That authorization must be provided by a trusted validator-set/key-rotation registry and checked before consensus accepts a vote. This helper is not wired into consensus or network runtime and must not be treated as production activation.
 

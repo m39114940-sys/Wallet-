@@ -181,3 +181,22 @@ This is only an initial serialization contract. It does **not** yet implement si
 The decoder now checks the input byte length against the 4 KiB ceiling **before** making its defensive buffer copy, avoiding an unnecessary second allocation for oversized attacker-controlled inputs. Tests now construct a true duplicate first TLV field and assert the specific tag-order rejection, and include an oversized byte-array case.
 
 The repository test workflow runs `npm test` for pull requests on Node.js 22. For the initial Stage 1 head `717dee5a34b5678e021b1704358033f2888e477d`, GitHub reported successful completion of the Test suite, OSV, CodeQL, and Semgrep workflows. A subsequent hardening commit rejects symbol-keyed and non-enumerable extra own properties; its CI result must be checked separately before treating that follow-up as verified.
+
+
+## 12. Stage 2 signature-container snapshot (structural only)
+
+A second isolated helper, `node/hybrid-signature-envelope.js`, now defines a bounded binary container for:
+- the canonical Stage 1 payload bytes;
+- a SHA-256 payload checksum (integrity/corruption detection only);
+- a 32-byte Ed25519 public-key fingerprint identifier;
+- a 64-byte Ed25519 signature slot;
+- a 32-byte ML-DSA-65 public-key fingerprint identifier;
+- a 3309-byte ML-DSA-65 signature slot.
+
+The decoder enforces the fixed magic/version, exact total length, maximum payload size, payload checksum, and Stage 1 canonical payload validation. The encoder rejects unknown/missing fields, malformed fingerprint strings, and signatures with incorrect lengths.
+
+**Critical limitation:** this helper does not verify either signature, does not prove either fingerprint is authorized for a validator, and does not prove that the two signature byte strings were actually produced by the named keys. Test fixtures use synthetic bytes. A valid container is not an authenticated consensus message. The checksum is not a digital signature and must never be treated as one.
+
+The module is not imported by consensus, node, wallet, or network runtime code. No keys are generated or accessed, and no activation or migration is performed. Its wire format remains provisional pending independent protocol review.
+
+CI for the Stage 2 head must complete before the new helper and tests are considered verified. Even successful CI would establish only structural behavior, not cryptographic security.

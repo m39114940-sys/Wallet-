@@ -182,7 +182,19 @@ export class Consensus {
     let block;
     let polkaRound = -1;
     let polka = [];
-    if (this.valid && this.valid.round < round) {
+    const recoveredIntent = this.node.consensusSafety?.getProposal?.(height, round);
+    if (recoveredIntent) {
+      // Reuse the exact block persisted before the previous signer call. Never rebuild it:
+      // assembly may change timestamps, mempool contents, evidence, or work nonce.
+      block = recoveredIntent.block;
+      polkaRound = recoveredIntent.polkaRound;
+      polka = recoveredIntent.polka;
+      if (polkaRound >= 0) await this.verifyPolka(block.hash, polkaRound, polka);
+      if (block.timestamp > Date.now() + MAX_CLOCK_DRIFT_MS) {
+        throw new ChainError("BAD_TIMESTAMP", "الكتلة المحفوظة للاقتراح تجاوزت انحراف الساعة المسموح.");
+      }
+      await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
+    } else if (this.valid && this.valid.round < round) {
       // Re-validate the persisted proof before signing or publishing a proposal after restart.
       // The journal is local durable input, not a trust boundary.
       await this.verifyPolka(this.valid.block.hash, this.valid.round, this.valid.polka);
@@ -200,7 +212,7 @@ export class Consensus {
     try {
       const recordProposal = this.node.consensusSafety?.recordProposal;
       if (this.node.storageLock && typeof recordProposal !== "function") throw new Error("سجل نوايا الاقتراحات غير مهيأ.");
-      if (typeof recordProposal === "function") recordProposal.call(this.node.consensusSafety, height, round, polkaRound, block.hash, message);
+      if (typeof recordProposal === "function") recordProposal.call(this.node.consensusSafety, height, round, polkaRound, block.hash, message, block, polka);
     } catch (error) {
       this.node.storageFault = error;
       this.node.stop?.();

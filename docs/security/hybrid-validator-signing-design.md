@@ -200,3 +200,22 @@ The decoder enforces the fixed magic/version, exact total length, maximum payloa
 The module is not imported by consensus, node, wallet, or network runtime code. No keys are generated or accessed, and no activation or migration is performed. Its wire format remains provisional pending independent protocol review.
 
 CI for the Stage 2 head must complete before the new helper and tests are considered verified. Even successful CI would establish only structural behavior, not cryptographic security.
+
+
+## 13. Stage 3 native dual-signature verification prototype
+
+Added `node/hybrid-signature-verifier.js` as an isolated verifier using Node.js WebCrypto:
+- imports a raw Ed25519 public key (32 bytes);
+- imports an ML-DSA-65 `raw-public` key (1952 bytes);
+- verifies the Ed25519 signature and ML-DSA-65 signature over the exact same canonical Stage 1 payload bytes;
+- uses the fixed ML-DSA context `SNN-CONSENSUS-HYBRID-v1`;
+- recomputes SHA-256 fingerprints of both supplied public keys and requires exact matches with the key identifiers carried in the envelope;
+- returns true only when both signature verifications return true; all malformed input, unsupported algorithms, key import failures, or verification errors return false.
+
+The test creates ephemeral Ed25519 and ML-DSA-65 keypairs and checks a valid pair, invalid Ed25519 signature, invalid ML-DSA-65 signature, wrong Ed25519 public key, and malformed ML-DSA public-key length. No test key is persisted.
+
+A dedicated workflow `.github/workflows/hybrid-signature-crypto.yml` runs this test on Node.js 24.8.0. Node.js added WebCrypto ML-DSA support in 24.7.0, while non-empty ML-DSA contexts are supported from 24.8.0. The general project suite remains on Node.js 22; the dedicated workflow is therefore required for this cryptographic test.
+
+**Important boundary:** matching a key fingerprint proves only that the supplied key matches the identifier in the envelope. It does not prove that the key is authorized for the validator ID or active at the relevant height. That authorization must be provided by a trusted validator-set/key-rotation registry and checked before consensus accepts a vote. This helper is not wired into consensus or network runtime and must not be treated as production activation.
+
+CI status must be read from the exact latest commit before claiming this stage passed. The Node.js WebCrypto ML-DSA implementation is not a second independent implementation; the separate Bouncy Castle oracle on the PQC readiness branch remains useful for cross-implementation testing.

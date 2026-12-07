@@ -22,8 +22,13 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const tupleKey = (e) => [e.chainId, e.validator, e.height, e.round, e.operation].join("|");
 
 function validateEnvelope(e, chainId, publicKey) {
+  const expectedKeys = e?.operation === "proposal"
+    ? ["chainId", "height", "operation", "polkaRound", "round", "targetHash", "validator", "version"]
+    : ["chainId", "height", "operation", "round", "targetHash", "validator", "version"];
   if (!e || typeof e !== "object" || Array.isArray(e) ||
-      e.version !== 1 || e.chainId !== chainId || e.validator !== publicKey ||
+      Object.keys(e).sort().join("|") !== expectedKeys.join("|") ||
+      e.version !== 1 || typeof e.chainId !== "string" || e.chainId.length < 1 || e.chainId.length > 128 ||
+      e.chainId !== chainId || e.validator !== publicKey ||
       !Number.isSafeInteger(e.height) || e.height < 1 ||
       !Number.isSafeInteger(e.round) || e.round < 0 ||
       !OPERATIONS.has(e.operation)) {
@@ -60,6 +65,8 @@ export class ValidatorSignerJournal {
     this.lockFd = openSync(this.lockPath, "wx", 0o600);
     writeFileSync(this.lockFd, this.lockContents);
     fsyncSync(this.lockFd);
+    const lockDirFd = openSync(dataDir, "r");
+    try { fsyncSync(lockDirFd); } finally { closeSync(lockDirFd); }
     try {
       this.state = this.load();
     } catch (error) {

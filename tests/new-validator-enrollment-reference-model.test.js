@@ -78,6 +78,17 @@ test("new identity remains pending until independently authorized activation gat
   assert.equal(model.activateEnrollment(hash("1"), activation()).status, "ACTIVE");
 });
 
+test("an identity classified as legacy cannot use the new-enrollment path", () => {
+  const legacyId = hash("7");
+  const model = new InMemoryValidatorEnrollmentModel({
+    legacyValidatorIds: [legacyId],
+  });
+  assert.throws(() => model.beginEnrollment(enrollment({
+    validatorId: legacyId,
+    enrollmentNonce: hash("8"),
+  })), { code: "ENROLLMENT_LEGACY_IDENTITY_BLOCKED" });
+});
+
 test("duplicate identity and duplicate active public keys are rejected", () => {
   const model = new InMemoryValidatorEnrollmentModel();
   model.beginEnrollment(enrollment());

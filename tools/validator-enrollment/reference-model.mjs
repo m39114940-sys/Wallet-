@@ -241,6 +241,9 @@ export class InMemoryValidatorEnrollmentModel {
         !Array.isArray(snapshot.records)) {
       fail("ENROLLMENT_SNAPSHOT_INVALID");
     }
+    if (new Set(snapshot.legacyValidatorIds).size !== snapshot.legacyValidatorIds.length) {
+      fail("ENROLLMENT_SNAPSHOT_INVALID");
+    }
     const model = new InMemoryValidatorEnrollmentModel({
       legacyValidatorIds: snapshot.legacyValidatorIds,
     });
@@ -253,10 +256,18 @@ export class InMemoryValidatorEnrollmentModel {
         "unresolvedSigningOutcome", "membershipAuthorizationRef",
       ]) ||
           record.validatorId !== id ||
+          typeof record.chainId !== "string" || !TOKEN.test(record.chainId) ||
+          typeof record.networkId !== "string" || !TOKEN.test(record.networkId) ||
+          !HASH.test(record.enrollmentNonce) ||
+          typeof record.suite !== "string" || !TOKEN.test(record.suite) ||
           !["PENDING_MEMBERSHIP", "ACTIVE", "SUSPENDED", "QUARANTINED", "RETIRED"].includes(record.status) ||
           !Number.isSafeInteger(record.keyEpoch) || record.keyEpoch < 1 ||
           !Number.isSafeInteger(record.registryVersion) || record.registryVersion < 1 ||
           typeof record.unresolvedSigningOutcome !== "boolean" ||
+          (record.status === "PENDING_MEMBERSHIP"
+            ? record.membershipAuthorizationRef !== null
+            : typeof record.membershipAuthorizationRef !== "string" ||
+              !TOKEN.test(record.membershipAuthorizationRef)) ||
           !Array.isArray(record.retiredFingerprints) ||
           record.retiredFingerprints.some((fingerprint) => !HASH.test(fingerprint)) ||
           new Set(record.retiredFingerprints).size !== record.retiredFingerprints.length ||

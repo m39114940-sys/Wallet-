@@ -527,3 +527,28 @@ test("durable signer rejects non-canonical envelopes and unsafe chain identifier
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("durable signer refuses a symlinked journal file", async () => {
+  const { mkdtempSync, rmSync, writeFileSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-symlink-"));
+  const target = join(dataDir, "external-target.json");
+  const journal = join(dataDir, "validator-signer-journal.json");
+  try {
+    writeFileSync(target, JSON.stringify({
+      version: 1, chainId: "symlink-test", publicKey, records: {},
+    }));
+    symlinkSync(target, journal);
+    assert.throws(() => new ValidatorSignerJournal({
+      dataDir, chainId: "symlink-test", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    }), { message: "SIGNER_JOURNAL_UNSAFE_FILE" });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

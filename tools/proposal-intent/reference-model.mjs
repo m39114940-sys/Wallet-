@@ -14,10 +14,16 @@ const REQUEST_KEYS = [
   "canonicalMessageDigest", "blockHash", "polkaRound",
   "polkaCertificateDigest", "protocolVersion", "suite", "requestId",
 ].sort();
+const SNAPSHOT_KEYS = ["records", "conflicts"];
+const RECORD_KEYS = ["request", "state", "signatureDigest", "publicationCount"];
+
+function exactKeys(value, keys) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+}
 
 function validateRequest(request) {
-  if (!request || typeof request !== "object" || Array.isArray(request) ||
-      Object.keys(request).sort().join("|") !== REQUEST_KEYS.join("|") ||
+  if (!exactKeys(request, REQUEST_KEYS) ||
       typeof request.chainId !== "string" || !TOKEN.test(request.chainId) ||
       typeof request.validatorId !== "string" || !HASH.test(request.validatorId) ||
       !Number.isSafeInteger(request.keyEpoch) || request.keyEpoch < 0 ||
@@ -45,8 +51,39 @@ function slotKey(request) {
   ]);
 }
 
+function sameRequestValues(left, right) {
+  return REQUEST_KEYS.every((key) => left[key] === right[key]);
+}
+
 function sameRequest(record, request) {
-  return REQUEST_KEYS.every((key) => record.request[key] === request[key]);
+  return sameRequestValues(record.request, request);
+}
+
+function validateRestoredRecord(key, record) {
+  if (!exactKeys(record, RECORD_KEYS)) fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  validateRequest(record.request);
+  const states = ["RESERVED", "SIGNING", "UNKNOWN_OUTCOME", "SIGNED", "PUBLISHED", "CONFLICT"];
+  if (key !== slotKey(record.request) ||
+      !states.includes(record.state) ||
+      !(record.signatureDigest === null || HASH.test(record.signatureDigest)) ||
+      !Number.isSafeInteger(record.publicationCount) || record.publicationCount < 0) {
+    fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  }
+
+  const hasSignature = record.signatureDigest !== null;
+  if (["RESERVED", "SIGNING", "UNKNOWN_OUTCOME"].includes(record.state) &&
+      (hasSignature || record.publicationCount !== 0)) {
+    fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  }
+  if (record.state === "SIGNED" && (!hasSignature || record.publicationCount !== 0)) {
+    fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  }
+  if (record.state === "PUBLISHED" && (!hasSignature || record.publicationCount < 1)) {
+    fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  }
+  if (record.publicationCount > 0 && !hasSignature) {
+    fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+  }
 }
 
 const clone = (value) => structuredClone(value);
@@ -138,7 +175,7 @@ export class InMemoryProposalIntentModel {
   }
 
   static restoreForTest(snapshot) {
-    if (!snapshot || typeof snapshot !== "object" ||
+    if (!exactKeys(snapshot, SNAPSHOT_KEYS) ||
         !Array.isArray(snapshot.records) || !Array.isArray(snapshot.conflicts)) {
       fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
     }
@@ -146,16 +183,36 @@ export class InMemoryProposalIntentModel {
     for (const entry of snapshot.records) {
       if (!Array.isArray(entry) || entry.length !== 2) fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
       const [key, record] = entry;
-      validateRequest(record?.request);
-      if (key !== slotKey(record.request) ||
-          !["RESERVED", "SIGNING", "UNKNOWN_OUTCOME", "SIGNED", "PUBLISHED", "CONFLICT"].includes(record.state) ||
-          !(record.signatureDigest === null || HASH.test(record.signatureDigest)) ||
-          !Number.isSafeInteger(record.publicationCount) || record.publicationCount < 0) {
-        fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
-      }
+      validateRestoredRecord(key, record);
       if (restored.records.has(key)) fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
       restored.records.set(key, clone(record));
     }
+
+    for (const conflict of snapshot.conflicts) {
+      if (!exactKeys(conflict, ["slot", "accepted", "rejected"])) {
+        fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+      }
+      validateRequest(conflict.accepted);
+      validateRequest(conflict.rejected);
+      if (conflict.slot !== slotKey(conflict.accepted) ||
+          conflict.slot !== slotKey(conflict.rejected) ||
+          sameRequestValues(conflict.accepted, conflict.rejected)) {
+        fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+      }
+      const acceptedRecord = restored.records.get(conflict.slot);
+      if (!acceptedRecord || acceptedRecord.state !== "CONFLICT" ||
+          !sameRequest(acceptedRecord, conflict.accepted)) {
+        fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+      }
+    }
+
+    for (const [key, record] of restored.records) {
+      if ((record.state === "CONFLICT") !==
+          snapshot.conflicts.some((conflict) => conflict.slot === key)) {
+        fail("PROPOSAL_INTENT_SNAPSHOT_INVALID");
+      }
+    }
+
     restored.conflicts = clone(snapshot.conflicts);
     return restored;
   }

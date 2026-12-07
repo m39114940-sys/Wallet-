@@ -46,10 +46,17 @@ jobs:
         with:
           node-version: "24.8.0"
           package-manager-cache: false
+      - name: Set up Java 21 for independent Bouncy Castle verification
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
       - name: Verify actual Ed25519 + ML-DSA-65 signatures
         run: node --test tests/hybrid-signature-verifier.test.js
+      - name: Cross-verify ML-DSA-65 with independent Bouncy Castle implementation
+        run: node scripts/hybrid-ml-dsa-bc-interop.mjs
   benchmark:
     # Run performance tools on benchmark PRs only; keep normal application CI lean.
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'benchmark')

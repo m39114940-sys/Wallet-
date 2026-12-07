@@ -143,7 +143,7 @@ function expectRejectedInput(label, fields) {
   let rejectedInput = false;
   try {
     execFileSync("java", javaArgs, {
-      input: fields.join("\\t") + "\\n",
+      input: fields.join("\t") + "\n",
       encoding: "utf8",
       maxBuffer: 1024 * 1024,
       stdio: ["pipe", "pipe", "pipe"],

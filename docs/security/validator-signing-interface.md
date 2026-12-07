@@ -151,3 +151,50 @@ not an automatic migration.
 This local journal is only one layer. It does not replace durable signer-side idempotency
 and anti-equivocation in a future remote signer, nor multi-machine crash/restart testing
 or independent security review.
+
+## Startup reconciliation contract (design only; not implemented)
+
+A production remote signer must expose an authenticated, read-only reconciliation
+operation before the node is allowed to issue any new signature after startup. The
+operation must identify the exact validator key and chain domain and return durable
+signing records with a consistency guarantee strong enough to distinguish a committed
+record from a temporarily unavailable or stale view. An unavailable, unauthenticated,
+stale, or ambiguous response is a startup failure for that validator; it is never
+interpreted as an empty signer history.
+
+Reconciliation is a three-way comparison of (1) the node's V2 safety journal,
+(2) the replay-verified local chain and its committed tip, and (3) the signer's durable
+anti-equivocation records. The node must not mutate or discard any of these sources
+merely to make them agree.
+
+Required outcomes:
+
+| Observed condition | Required action |
+| --- | --- |
+| The journal and signer contain the same request identity and exact canonical preimage; the chain does not contradict the recorded height/target | Permit recovery of that exact intent only. |
+| The journal contains an intent but the signer reports no record | Do not infer that signing never began. Permit no new target for the tuple; require an authoritative signer proof that the lookup is complete and that the signer atomically records intent before signing. Otherwise halt for operator review. |
+| The signer contains a signing record absent from the node journal | Halt signing for the validator, preserve both records, and raise a security incident. Do not reconstruct or delete the missing node record automatically. |
+| The journal and signer bind the same tuple to different request identities, messages, or targets | Halt signing immediately; preserve evidence and require independent investigation. |
+| The committed chain conflicts with a journal lock, committed checkpoint, or signer record | Halt signing and synchronization-based repair. Treat this as possible rollback, conflicting history, or compromised state. |
+| Any source is unavailable, corrupt, identity-mismatched, or cannot provide a complete view | Fail closed; do not treat missing evidence as proof of absence. |
+
+For each record, comparison must cover chain ID, validator public key, height, round,
+operation, proposal polka round when applicable, target hash/NIL value, canonical
+message bytes, and request ID. The signer must recompute the message from structured
+fields; comparing only a caller-supplied hash or request ID is insufficient.
+
+A committed block may help establish the chain's accepted history, but it does not
+erase an unmatched signer record or prove that no other signature was emitted. Likewise,
+a matching local journal does not establish that a remote signer has durable state.
+No automatic conflict resolution, journal reset, signer-state deletion, or key reuse is
+permitted by this contract.
+
+Implementation must add deterministic tests for every row above, including stale and
+unavailable signer queries, crash between durable signer intent and signature response,
+lost response after signing, signer record absent from node journal, and chain rollback.
+It must then be exercised across separate node and signer processes/machines with
+fault injection and independently reviewed before production enablement.
+
+This contract is a design requirement only. The current code does not implement remote
+signer reconciliation or signer-side durable idempotency, and this document does not
+authorize V1 journal migration, validator-key rotation, or production activation.

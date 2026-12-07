@@ -119,3 +119,41 @@ test("reusing a request ID with a different digest cannot impersonate an exact r
   assert.equal(witness.snapshotForTest().records.length, 1);
   assert.equal(witness.snapshotForTest().conflicts.length, 1);
 });
+
+
+test("lost response after commit is recovered by exact reconciliation, not a new reservation", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  const sendWithDroppedReply = (candidate) => {
+    witness.reserve(candidate); // The witness commits.
+    throw Object.assign(new Error("simulated response loss"), { code: "TRANSPORT_REPLY_LOST" });
+  };
+
+  assert.throws(() => sendWithDroppedReply(request()), { code: "TRANSPORT_REPLY_LOST" });
+  const recovered = witness.reconcile(request());
+  assert.equal(recovered.payloadDigest, "b".repeat(64));
+  assert.equal(recovered.witnessSequence, 1);
+  assert.equal(witness.snapshotForTest().sequence, 1);
+});
+
+test("request lost before commit remains unresolved until witness recovery, then exact retry is safe", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  witness.setAvailable(false);
+
+  assert.throws(() => witness.reserve(request()), { code: "WITNESS_UNAVAILABLE" });
+  assert.throws(() => witness.reconcile(request()), { code: "WITNESS_UNAVAILABLE" });
+
+  // The caller must not infer that no reservation exists while the witness is unreachable.
+  witness.setAvailable(true);
+  assert.throws(() => witness.reconcile(request()), { code: "WITNESS_RESERVATION_NOT_FOUND" });
+  assert.equal(witness.reserve(request()).outcome, "reserved");
+  assert.equal(witness.snapshotForTest().sequence, 1);
+});
+
+test("unavailable reconciliation never authorizes progress after an unknown outcome", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  witness.reserve(request());
+  witness.setAvailable(false);
+
+  assert.throws(() => witness.reconcile(request()), { code: "WITNESS_UNAVAILABLE" });
+  assert.equal(witness.snapshotForTest().sequence, 1);
+});

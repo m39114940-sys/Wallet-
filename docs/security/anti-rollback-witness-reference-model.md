@@ -21,7 +21,7 @@ wire encoding.
 
 ## What it does not prove
 
-- No disk durability, fsync, crash consistency, backup/restore protection, or external freshness.
+- No disk durability, fsync, crash consistency, backup/restore protection, or external freshness. A dedicated test demonstrates that a fresh in-memory instance forgets prior reservations and can reserve the same slot again; this is an explicit limitation, not acceptable production behavior.
 - No multi-process or multi-host atomicity. The concurrency test exercises the
   model's synchronous in-process linearization point only.
 - No authenticated receipts, witness identity, quorum intersection, Byzantine
@@ -45,7 +45,7 @@ branch before its result is treated as verified.
 
 1. Specify a canonical, versioned reservation encoding and authenticated receipt format.
 2. Select and justify witness quorum assumptions, intersection, independent operators, and linearizable durable storage.
-3. Add crash/restart, process-boundary, multi-host, partition, stale-view, and rollback fault-injection tests against the actual storage/transport implementation.
+3. Add crash/restart, process-boundary, multi-host, partition, stale-view, and rollback fault-injection tests against the actual storage/transport implementation. In particular, prove that restoring any older snapshot cannot erase a reservation or lower the witness sequence.
 4. Prove signer code cannot call either private-key operation before a fresh, valid quorum reservation.
 5. Obtain independent consensus, cryptographic, and operational security reviews before any Testnet trial.
 6. Keep Mainnet disabled until a separate migration, recovery, monitoring, and rollback plan is reviewed and explicitly approved.

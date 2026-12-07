@@ -198,8 +198,9 @@ export class Consensus {
     // ambiguous timeout, this validator may only request the same message for this round.
     const message = proposalMessage(this.chainId, height, round, polkaRound, block.hash);
     try {
-      if (this.node.storageLock && !this.node.consensusSafety) throw new Error("سجل أمان الإجماع غير مهيأ.");
-      this.node.consensusSafety?.recordProposal(height, round, polkaRound, block.hash, message);
+      const recordProposal = this.node.consensusSafety?.recordProposal;
+      if (this.node.storageLock && typeof recordProposal !== "function") throw new Error("سجل نوايا الاقتراحات غير مهيأ.");
+      if (typeof recordProposal === "function") recordProposal.call(this.node.consensusSafety, height, round, polkaRound, block.hash, message);
     } catch (error) {
       this.node.storageFault = error;
       this.node.stop?.();

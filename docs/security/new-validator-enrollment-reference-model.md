@@ -14,7 +14,7 @@ Exercise the enrollment and key-epoch state machine before any runtime implement
 - Activation requires separate membership authorization, a durable-commit assertion, signer-gate readiness, valid membership-transition assertion, and matching freshness metadata.
 - Active identities begin at epoch 1.
 - Rotation accepts only the exact next epoch and requires proofs for every proposed key, a transition authorization assertion, durable-commit assertion, and matching freshness metadata.
-- Replaced fingerprints are retained in a retired-key set and cannot be reintroduced for that identity.
+- Replaced fingerprints are retained in a retired-key set and remain globally reserved: another validator identity cannot enroll or rotate onto a fingerprint that is active or retired elsewhere. Snapshot restore also rejects cross-identity reuse of retired fingerprints.
 - Rotation is blocked while a signing outcome is unresolved.
 - Signing authorization requires active status, the exact current epoch, and matching freshness metadata.
 - Quarantined identities cannot sign or rotate.
@@ -28,7 +28,7 @@ The model accepts an explicit test-fixture list of legacy validator IDs and reje
 
 ## Adversarial test coverage
 
-The accompanying test file covers duplicate identity/key enrollment, malformed and mismatched proofs, missing activation gates, membership authorization separation, epoch rollback/skip, retired-key reuse, unresolved signing outcomes, stale freshness, quarantine, and malformed test snapshots.
+The accompanying test file covers duplicate identity/key enrollment, malformed and mismatched proofs, missing activation gates, membership authorization separation, epoch rollback/skip, same-identity and cross-identity retired-key reuse, unresolved signing outcomes, stale freshness, quarantine, and malformed test snapshots.
 
 ## Execution
 

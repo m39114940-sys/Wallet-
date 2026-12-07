@@ -111,3 +111,12 @@ test("persistence failure poisons instance and blocks subsequent operations", ()
     assert.throws(() => f.store.reserve(request()), { code: "PROPOSAL_INTENT_DURABILITY_UNKNOWN" });
   } finally { f.cleanup(); }
 });
+
+test("oversized snapshot is rejected before parsing", () => {
+  const f = fixture();
+  try {
+    writeFileSync(f.filePath, "x".repeat(1024 * 1024 + 1));
+    const oversized = new DurableFileProposalIntentPrototype({ filePath: f.filePath, policyGeneration: 9 });
+    assert.throws(() => oversized.initialize(), { code: "PROPOSAL_INTENT_FILE_INVALID" });
+  } finally { f.cleanup(); }
+});

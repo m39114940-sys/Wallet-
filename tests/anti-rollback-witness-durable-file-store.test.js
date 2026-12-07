@@ -1,0 +1,108 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DurableFileWitnessPrototype } from "../tools/anti-rollback-witness/durable-file-store.mjs";
+
+const request = (overrides = {}) => ({
+  chainId: "snn-durable-witness-test",
+  validatorId: "a".repeat(64),
+  keyEpoch: 2,
+  height: 31,
+  round: 1,
+  operation: "prevote",
+  payloadDigest: "b".repeat(64),
+  requestId: "c".repeat(64),
+  policyGeneration: 9,
+  ...overrides,
+});
+
+function fixture(options = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "snn-witness-"));
+  const filePath = join(directory, "witness.json");
+  const store = new DurableFileWitnessPrototype({ filePath, policyGeneration: 9, ...options });
+  return {
+    directory, filePath, store,
+    cleanup: () => rmSync(directory, { recursive: true, force: true }),
+  };
+}
+
+test("file-backed witness persists reservation across instance restart", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    const first = f.store.reserve(request());
+    assert.equal(first.receipt.witnessSequence, 1);
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.reconcile(request()).witnessSequence, 1);
+    assert.equal(restarted.snapshotForTest().sequence, 1);
+  } finally { f.cleanup(); }
+});
+
+test("file-backed witness persists conflicting request evidence before rejecting it", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    f.store.reserve(request());
+    assert.throws(() => f.store.reserve(request({
+      payloadDigest: "d".repeat(64), requestId: "e".repeat(64),
+    })), { code: "WITNESS_SLOT_CONFLICT" });
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.snapshotForTest().conflicts.length, 1);
+  } finally { f.cleanup(); }
+});
+
+test("missing file is not silently initialized unless explicitly requested", () => {
+  const f = fixture();
+  try {
+    assert.throws(() => f.store.initialize(), { code: "WITNESS_FILE_MISSING" });
+    const explicit = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    explicit.initialize({ createIfMissing: true });
+    assert.equal(explicit.snapshotForTest().sequence, 0);
+  } finally { f.cleanup(); }
+});
+
+test("wrong-generation file fails closed", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    const content = JSON.parse(readFileSync(f.filePath, "utf8"));
+    content.snapshot.policyGeneration = 10;
+    writeFileSync(f.filePath, JSON.stringify(content));
+    const stale = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    assert.throws(() => stale.initialize(), { code: "WITNESS_POLICY_GENERATION_STALE" });
+  } finally { f.cleanup(); }
+});
+
+test("failed durable write poisons the instance and blocks later reservations", () => {
+  const f = fixture({
+    io: {
+      openSync: () => { throw new Error("simulated disk failure"); },
+      writeSync: () => 0,
+      fsyncSync: () => {},
+      closeSync: () => {},
+      renameSync: () => {},
+    },
+  });
+  try {
+    assert.throws(() => f.store.initialize({ createIfMissing: true }), {
+      code: "WITNESS_DURABILITY_FAILED",
+    });
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+  } finally { f.cleanup(); }
+});

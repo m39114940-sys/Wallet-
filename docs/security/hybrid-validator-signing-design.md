@@ -219,3 +219,17 @@ The existing `.github/workflows/test.yml` now has a separate `hybrid-crypto` job
 **Important boundary:** matching a key fingerprint proves only that the supplied key matches the identifier in the envelope. It does not prove that the key is authorized for the validator ID or active at the relevant height. That authorization must be provided by a trusted validator-set/key-rotation registry and checked before consensus accepts a vote. This helper is not wired into consensus or network runtime and must not be treated as production activation.
 
 CI status must be read from the exact latest commit before claiming this stage passed. The Node.js WebCrypto ML-DSA implementation is not a second independent implementation; the separate Bouncy Castle oracle on the PQC readiness branch remains useful for cross-implementation testing.
+
+
+## 14. Stage 4 cross-implementation ML-DSA-65 interoperability harness
+
+Added a test-only Java module under `tools/hybrid-interop` using Bouncy Castle 1.87, plus `scripts/hybrid-ml-dsa-bc-interop.mjs`. The dedicated CI job provisions Java 21 and runs the harness after the native Node.js signature tests.
+
+The harness is bidirectional:
+1. Bouncy Castle generates an ephemeral ML-DSA-65 keypair and signs the test message with the fixed protocol context; Node.js imports the SPKI public key and verifies that signature.
+2. Node.js generates an ephemeral ML-DSA-65 keypair and signs the same test message/context; Bouncy Castle imports the SPKI public key and verifies that signature.
+3. Both implementations must reject a signature when the context is changed; Bouncy Castle must also reject a modified message.
+
+This is a test interoperability check, not a production key format decision. SPKI DER is used only as an exchange format for the test harness. The helper does not persist private keys or connect to consensus.
+
+**Verification status:** the source, Maven module, script, and CI job have been added, but the latest commit has no reported workflow run yet. Do not describe the cross-implementation test as passed until CI completes successfully. The existing ACVP verifier on the separate PQC readiness branch remains a distinct NIST-vector check, not proof that this cross-implementation harness passed.

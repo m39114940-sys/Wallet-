@@ -94,7 +94,8 @@ function validateUniqueFingerprints(fingerprints, records, exceptValidatorId = n
 export class InMemoryValidatorEnrollmentModel {
   constructor({ legacyValidatorIds = [] } = {}) {
     if (!Array.isArray(legacyValidatorIds) ||
-        legacyValidatorIds.some((id) => !HASH.test(id))) {
+        legacyValidatorIds.some((id) => !HASH.test(id)) ||
+        new Set(legacyValidatorIds).size !== legacyValidatorIds.length) {
       fail("ENROLLMENT_LEGACY_SET_INVALID");
     }
     this.legacyValidatorIds = new Set(legacyValidatorIds);

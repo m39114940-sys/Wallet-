@@ -190,12 +190,6 @@ export class Consensus {
       polkaRound = recoveredIntent.polkaRound;
       polka = recoveredIntent.polka;
       if (polkaRound >= 0) await this.verifyPolka(block.hash, polkaRound, polka);
-      if (block.timestamp > Date.now() + MAX_CLOCK_DRIFT_MS) {
-        throw new ChainError("BAD_TIMESTAMP", "الكتلة المحفوظة للاقتراح تجاوزت انحراف الساعة المسموح.");
-      }
-      if (this.node.state && this.node.tip && this.node.genesis) {
-        await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
-      }
     } else if (this.valid && this.valid.round < round) {
       // Re-validate the persisted proof before signing or publishing a proposal after restart.
       // The journal is local durable input, not a trust boundary.
@@ -206,6 +200,14 @@ export class Consensus {
     } else {
       const evidence = await this.node.pendingEvidence(height);
       block = await this.node.assemble(evidence);
+    }
+
+    // Validate every candidate, including newly assembled blocks, before any signing operation.
+    if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {
+      throw new ChainError("BAD_TIMESTAMP", "الكتلة المقترحة تتجاوز انحراف الساعة المسموح.");
+    }
+    if (this.node.state && this.node.tip && this.node.genesis) {
+      await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
     }
 
     // Persist the exact proposal preimage before invoking the signer. After a crash or

@@ -349,3 +349,81 @@ test("validator fails closed when durable proposal intent cannot be persisted", 
   assert.equal(stopped, true);
   assert.equal(signerCalls, 0, "signer must not be invoked before durable intent succeeds");
 });
+
+
+test("recovered proposal block tampering is rejected before the signer is called", async () => {
+  const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const dir = mkdtempSync(join(tmpdir(), "snn-proposal-tamper-"));
+  try {
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    let signerCalls = 0;
+    let signerAvailable = false;
+    const signer = {
+      publicKey,
+      async sign(message) {
+        signerCalls++;
+        if (!signerAvailable) throw new Error("signer outcome unknown");
+        return signText(privateKeyDer, message);
+      },
+    };
+    const genesis = createGenesisConfig({
+      chainId: "proposal-tamper-test",
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+    });
+    const parent = genesisBlock(genesis);
+    const candidateBlock = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    firstStore.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    firstStore.beginHeight(1);
+    const firstNode = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: firstStore,
+      pendingEvidence: async () => [], assemble: async () => candidateBlock,
+      gossip() {},
+    };
+    const firstConsensus = new ConsensusForSignerTests({ node: firstNode, keys: signer, roundMs: 1000 });
+    firstConsensus.height = 1;
+    firstConsensus.round = 0;
+    firstConsensus.valid = null;
+    firstConsensus.proposed = new Set();
+    await assert.rejects(firstConsensus.propose(), /signer outcome unknown/);
+    assert.equal(signerCalls, 1);
+
+    const journalPath = join(dir, "consensus-safety.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    journal.proposals["0"].block.timestamp += 1;
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    reopenedStore.load({ chainHeight: 0, blocks: [] });
+    reopenedStore.beginHeight(1);
+    signerAvailable = true;
+    const resumedNode = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: reopenedStore,
+      pendingEvidence: async () => [], assemble: async () => { throw new Error("must not reassemble"); },
+      gossip() { throw new Error("tampered proposal must not be gossiped"); },
+    };
+    const resumed = new ConsensusForSignerTests({ node: resumedNode, keys: signer, roundMs: 1000 });
+    resumed.height = 1;
+    resumed.round = 0;
+    resumed.valid = null;
+    resumed.proposed = new Set();
+    await assert.rejects(resumed.propose());
+    assert.equal(signerCalls, 1, "tampered persisted block must be rejected before signing");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

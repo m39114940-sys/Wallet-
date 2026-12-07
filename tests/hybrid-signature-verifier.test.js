@@ -63,6 +63,24 @@ test("real Ed25519 and ML-DSA-65 signatures verify over identical canonical byte
   const args = { envelope, ed25519PublicKey: edPublicKey, mldsa65PublicKey: mlPublicKey };
   assert.equal(await verifyHybridSignatureEnvelope(args), true);
 
+  const changedPayload = encodeHybridConsensusPayload({
+    chainId: "snn-hybrid-test",
+    protocolVersion: 1,
+    operation: "prevote",
+    validatorId: "a".repeat(64),
+    height: 12,
+    round: 4,
+    targetHash: "b".repeat(64),
+  });
+  const changedPayloadEnvelope = encodeHybridSignatureEnvelope({
+    payload: changedPayload,
+    ed25519KeyId: createHash("sha256").update(edPublicKey).digest("hex"),
+    ed25519Signature: Buffer.from(edSignature),
+    mldsa65KeyId: createHash("sha256").update(mlPublicKey).digest("hex"),
+    mldsa65Signature: Buffer.from(mlSignature),
+  });
+  assert.equal(await verifyHybridSignatureEnvelope({ ...args, envelope: changedPayloadEnvelope }), false);
+
   const badEdEnvelope = encodeHybridSignatureEnvelope({
     payload,
     ed25519KeyId: createHash("sha256").update(edPublicKey).digest("hex"),

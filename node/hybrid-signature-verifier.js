@@ -28,16 +28,16 @@ function sameBytes(left, right) {
 }
 
 export async function verifyHybridSignatureEnvelope(input) {
-  if (input === null || typeof input !== "object" || Array.isArray(input) ||
-      !Object.hasOwn(input, "envelope") ||
-      !Object.hasOwn(input, "ed25519PublicKey") ||
-      !Object.hasOwn(input, "mldsa65PublicKey") ||
-      Reflect.ownKeys(input).length !== 3) return false;
-
-  if (!isBytes(input.ed25519PublicKey, ED25519_PUBLIC_KEY_BYTES) ||
-      !isBytes(input.mldsa65PublicKey, MLDSA65_PUBLIC_KEY_BYTES)) return false;
-
   try {
+    if (input === null || typeof input !== "object" || Array.isArray(input) ||
+        !Object.hasOwn(input, "envelope") ||
+        !Object.hasOwn(input, "ed25519PublicKey") ||
+        !Object.hasOwn(input, "mldsa65PublicKey") ||
+        Reflect.ownKeys(input).length !== 3) return false;
+
+    if (!isBytes(input.ed25519PublicKey, ED25519_PUBLIC_KEY_BYTES) ||
+        !isBytes(input.mldsa65PublicKey, MLDSA65_PUBLIC_KEY_BYTES)) return false;
+
     const decoded = decodeHybridSignatureEnvelope(input.envelope);
     const edPublicBytes = Buffer.from(input.ed25519PublicKey);
     const mlPublicBytes = Buffer.from(input.mldsa65PublicKey);

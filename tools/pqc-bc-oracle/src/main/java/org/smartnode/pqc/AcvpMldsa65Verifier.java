@@ -11,13 +11,14 @@ import java.security.SignatureException;
 import java.security.spec.InvalidKeySpecException;
 import java.util.HexFormat;
 
+import org.bouncycastle.jcajce.spec.ContextParameterSpec;
 import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
 import org.bouncycastle.jcajce.spec.MLDSAPublicKeySpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 /**
  * Independent Bouncy Castle verification oracle for raw ML-DSA-65 ACVP keys.
- * Input is tab-separated: tcId, raw public key hex, message hex, signature hex.
+ * Input is tab-separated: tcId, raw public key hex, message hex, context hex, signature hex.
  * Output is tab-separated: tcId, verification result.
  */
 public final class AcvpMldsa65Verifier {
@@ -37,13 +38,17 @@ public final class AcvpMldsa65Verifier {
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) continue;
                 String[] fields = line.split("\\t", -1);
-                if (fields.length != 4) {
-                    throw new IllegalArgumentException("Expected four tab-separated fields");
+                if (fields.length != 5) {
+                    throw new IllegalArgumentException("Expected five tab-separated fields");
                 }
 
                 byte[] publicKeyBytes = HEX.parseHex(fields[1]);
                 byte[] message = HEX.parseHex(fields[2]);
-                byte[] signatureBytes = HEX.parseHex(fields[3]);
+                byte[] context = HEX.parseHex(fields[3]);
+                byte[] signatureBytes = HEX.parseHex(fields[4]);
+                if (context.length > 255) {
+                    throw new IllegalArgumentException("ML-DSA context exceeds 255 bytes");
+                }
                 if (publicKeyBytes.length != 1952) {
                     throw new IllegalArgumentException("Unexpected ML-DSA-65 public-key length");
                 }
@@ -58,6 +63,7 @@ public final class AcvpMldsa65Verifier {
 
                 Signature verifier = Signature.getInstance("MLDSA", BouncyCastleProvider.PROVIDER_NAME);
                 verifier.initVerify(publicKey);
+                verifier.setParameter(new ContextParameterSpec(context));
                 verifier.update(message);
                 boolean valid;
                 try {

@@ -176,3 +176,74 @@ test("directory fsync failure after rename is treated as unknown outcome and res
     assert.equal(restarted.reconcile(request()).witnessSequence, 1);
   } finally { f.cleanup(); }
 });
+
+test("short writes are completed before the snapshot is acknowledged", () => {
+  const fs = require("node:fs");
+  let writeCalls = 0;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (fd, buffer, offset, length) => {
+      writeCalls += 1;
+      return fs.writeSync(fd, buffer, offset, Math.max(1, Math.floor(length / 3)));
+    },
+    fsyncSync: (...args) => fs.fsyncSync(...args),
+    closeSync: (...args) => fs.closeSync(...args),
+    renameSync: (...args) => fs.renameSync(...args),
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    const result = f.store.reserve(request());
+    assert.equal(result.receipt.witnessSequence, 1);
+    assert.ok(writeCalls > 2);
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.reconcile(request()).witnessSequence, 1);
+  } finally { f.cleanup(); }
+});
+
+test("rename failure preserves the previous snapshot and poisons current instance", async () => {
+  const fs = await import("node:fs");
+  let failRename = false;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (...args) => fs.writeSync(...args),
+    fsyncSync: (...args) => fs.fsyncSync(...args),
+    closeSync: (...args) => fs.closeSync(...args),
+    renameSync: (...args) => {
+      if (failRename) throw new Error("simulated rename failure");
+      return fs.renameSync(...args);
+    },
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    failRename = true;
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_FAILED",
+    });
+    assert.throws(() => f.store.snapshotForTest(), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    assert.equal(restarted.snapshotForTest().sequence, 0);
+  } finally { f.cleanup(); }
+});
+
+test("symbolic-link witness path is rejected", async () => {
+  const fs = await import("node:fs");
+  const f = fixture();
+  try {
+    const target = join(f.directory, "target.json");
+    writeFileSync(target, "{}");
+    fs.symlinkSync(target, f.filePath);
+    assert.throws(() => f.store.initialize(), {
+      code: "WITNESS_FILE_INVALID",
+    });
+  } finally { f.cleanup(); }
+});

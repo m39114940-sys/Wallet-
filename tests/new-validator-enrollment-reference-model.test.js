@@ -326,3 +326,44 @@ test("a test snapshot is explicitly not evidence of durable or external anti-rol
   const restored = InMemoryValidatorEnrollmentModel.restoreForTest(snapshot);
   assert.equal(restored.get(hash("1")).keyEpoch, 1);
 });
+
+
+test("snapshot restore rejects malformed identity and enrollment metadata", () => {
+  const mutations = [
+    (record) => { record.chainId = "bad chain"; },
+    (record) => { record.networkId = ""; },
+    (record) => { record.enrollmentNonce = "not-a-hash"; },
+    (record) => { record.suite = "bad suite"; },
+    (record) => { record.membershipAuthorizationRef = 42; },
+  ];
+  for (const mutate of mutations) {
+    const snapshot = activeModel().snapshotForTest();
+    mutate(snapshot.records[0][1]);
+    assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(snapshot), {
+      code: "ENROLLMENT_SNAPSHOT_INVALID",
+    });
+  }
+});
+
+test("snapshot restore rejects impossible membership state metadata", () => {
+  const snapshot = activeModel().snapshotForTest();
+  snapshot.records[0][1].membershipAuthorizationRef = null;
+  assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(snapshot), {
+    code: "ENROLLMENT_SNAPSHOT_INVALID",
+  });
+  const pending = new InMemoryValidatorEnrollmentModel();
+  pending.beginEnrollment(enrollment());
+  const pendingSnapshot = pending.snapshotForTest();
+  pendingSnapshot.records[0][1].membershipAuthorizationRef = "membership-record-1";
+  assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(pendingSnapshot), {
+    code: "ENROLLMENT_SNAPSHOT_INVALID",
+  });
+});
+
+test("snapshot restore rejects duplicate legacy identity entries", () => {
+  const snapshot = activeModel().snapshotForTest();
+  snapshot.legacyValidatorIds = [hash("7"), hash("7")];
+  assert.throws(() => InMemoryValidatorEnrollmentModel.restoreForTest(snapshot), {
+    code: "ENROLLMENT_SNAPSHOT_INVALID",
+  });
+});

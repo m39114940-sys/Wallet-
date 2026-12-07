@@ -88,3 +88,34 @@ test("malformed reservation metadata is rejected before state mutation", () => {
   });
   assert.equal(witness.snapshotForTest().sequence, 0);
 });
+
+
+test("slot namespace separates chains, validators, epochs, heights, rounds, and operations", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  const variants = [
+    request({ chainId: "another-chain" }),
+    request({ validatorId: "f".repeat(64) }),
+    request({ keyEpoch: 3 }),
+    request({ height: 20 }),
+    request({ round: 5 }),
+    request({ operation: "precommit" }),
+  ];
+  witness.reserve(request());
+  for (const variant of variants) {
+    assert.equal(witness.reserve(variant).outcome, "reserved");
+  }
+  assert.equal(witness.snapshotForTest().records.length, 7);
+  assert.equal(witness.snapshotForTest().sequence, 7);
+});
+
+test("reusing a request ID with a different digest cannot impersonate an exact retry", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  witness.reserve(request());
+  assert.throws(() => witness.reserve(request({
+    payloadDigest: "d".repeat(64),
+    // Deliberately reuse the original request ID.
+    requestId: "c".repeat(64),
+  })), { code: "WITNESS_SLOT_CONFLICT" });
+  assert.equal(witness.snapshotForTest().records.length, 1);
+  assert.equal(witness.snapshotForTest().conflicts.length, 1);
+});

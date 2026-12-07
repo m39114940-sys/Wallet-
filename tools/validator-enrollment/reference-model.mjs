@@ -87,12 +87,20 @@ function validateUniqueKeys(keys, records, exceptValidatorId = null) {
 }
 
 export class InMemoryValidatorEnrollmentModel {
-  constructor() {
+  constructor({ legacyValidatorIds = [] } = {}) {
+    if (!Array.isArray(legacyValidatorIds) ||
+        legacyValidatorIds.some((id) => !HASH.test(id))) {
+      fail("ENROLLMENT_LEGACY_SET_INVALID");
+    }
+    this.legacyValidatorIds = new Set(legacyValidatorIds);
     this.records = new Map();
   }
 
   beginEnrollment(input) {
     validateIdentityInput(input);
+    if (this.legacyValidatorIds.has(input.validatorId)) {
+      fail("ENROLLMENT_LEGACY_IDENTITY_BLOCKED");
+    }
     if (this.records.has(input.validatorId)) fail("ENROLLMENT_IDENTITY_ALREADY_EXISTS");
     validateUniqueKeys(input.keys, this.records);
     const record = {
@@ -217,15 +225,20 @@ export class InMemoryValidatorEnrollmentModel {
 
   snapshotForTest() {
     return clone({
+      legacyValidatorIds: [...this.legacyValidatorIds].sort(),
       records: [...this.records.entries()],
     });
   }
 
   static restoreForTest(snapshot) {
-    if (!exactKeys(snapshot, ["records"]) || !Array.isArray(snapshot.records)) {
+    if (!exactKeys(snapshot, ["legacyValidatorIds", "records"]) ||
+        !Array.isArray(snapshot.legacyValidatorIds) ||
+        !Array.isArray(snapshot.records)) {
       fail("ENROLLMENT_SNAPSHOT_INVALID");
     }
-    const model = new InMemoryValidatorEnrollmentModel();
+    const model = new InMemoryValidatorEnrollmentModel({
+      legacyValidatorIds: snapshot.legacyValidatorIds,
+    });
     for (const entry of snapshot.records) {
       if (!Array.isArray(entry) || entry.length !== 2) fail("ENROLLMENT_SNAPSHOT_INVALID");
       const [id, record] = entry;
@@ -245,7 +258,9 @@ export class InMemoryValidatorEnrollmentModel {
         fail("ENROLLMENT_SNAPSHOT_INVALID");
       }
       validateKeySet(record.keys);
-      if (model.records.has(id)) fail("ENROLLMENT_SNAPSHOT_INVALID");
+      if (model.records.has(id) || model.legacyValidatorIds.has(id)) {
+        fail("ENROLLMENT_SNAPSHOT_INVALID");
+      }
       validateUniqueKeys(record.keys, model.records);
       model.records.set(id, clone(record));
     }

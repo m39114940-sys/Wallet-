@@ -120,3 +120,14 @@ test("oversized snapshot is rejected before parsing", () => {
     assert.throws(() => oversized.initialize(), { code: "PROPOSAL_INTENT_FILE_INVALID" });
   } finally { f.cleanup(); }
 });
+
+test("dangling symbolic-link path is not treated as a missing journal", () => {
+  const f = fixture();
+  try {
+    fsSync.symlinkSync(join(f.directory, "missing-target"), f.filePath);
+    assert.throws(() => f.store.initialize({ createIfMissing: true }), {
+      code: "PROPOSAL_INTENT_FILE_INVALID",
+    });
+    assert.equal(fsSync.lstatSync(f.filePath).isSymbolicLink(), true);
+  } finally { f.cleanup(); }
+});

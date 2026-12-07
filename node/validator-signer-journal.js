@@ -57,6 +57,7 @@ export class ValidatorSignerJournal {
     this.chainId = chainId;
     this.publicKey = publicKey;
     this.privateKeyDer = privateKeyDer;
+    this.fault = null;
     this.path = join(dataDir, "validator-signer-journal.json");
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -118,6 +119,7 @@ export class ValidatorSignerJournal {
       const dirFd = openSync(directory, "r");
       try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
     } catch (error) {
+      this.fault = error;
       if (fd !== undefined) closeSync(fd);
       try { unlinkSync(temporary); } catch {}
       throw error;
@@ -126,6 +128,7 @@ export class ValidatorSignerJournal {
 
   async sign(envelope) {
     if (this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
     const message = validateEnvelope(envelope, this.chainId, this.publicKey);
     const normalized = structuredClone(envelope);
     const requestId = sha256(canonicalJson(normalized));

@@ -110,6 +110,40 @@ try {
 
   const oversized = Buffer.concat([validBytes, Buffer.alloc(16 * 1024)]);
   rejectsInBothRuntimes("envelope exceeds maximum size", oversized);
+
+  // Deterministic differential mutation sweep: both independent decoders must
+  // agree on acceptance, and accepted bytes must canonicalize identically.
+  const mutations = [];
+  for (let offset = 0; offset < validBytes.length; offset++) {
+    for (const mask of [0x01, 0x80]) {
+      const mutated = Buffer.from(validBytes);
+      mutated[offset] ^= mask;
+      mutations.push(mutated);
+    }
+  }
+  const javaBatch = java("decode-batch", ...mutations.map((bytes) => bytes.toString("hex"))).split("\\n");
+  assert.equal(javaBatch.length, mutations.length, "Java batch decoder returned an unexpected result count");
+  let mutationAccepted = 0;
+  let mutationRejected = 0;
+  for (let i = 0; i < mutations.length; i++) {
+    let nodeCanonical;
+    try {
+      nodeCanonical = encodeTlvEnrollment(decodeTlvEnrollment(mutations[i])).toString("hex");
+    } catch {
+      nodeCanonical = null;
+    }
+    const javaResult = javaBatch[i];
+    const javaAccepted = javaResult.startsWith("ACCEPT:");
+    const nodeAccepted = nodeCanonical !== null;
+    assert.equal(javaAccepted, nodeAccepted, `Node/Java mutation acceptance differs at case ${i}`);
+    if (nodeAccepted) {
+      assert.equal(javaResult.slice("ACCEPT:".length), nodeCanonical, `Node/Java canonical bytes differ at case ${i}`);
+      mutationAccepted++;
+    } else {
+      assert.match(javaResult, /^REJECT:/, `Java did not return a rejection result at case ${i}`);
+      mutationRejected++;
+    }
+  }
   console.log(JSON.stringify({
     test: "Enrollment TLV Node/Java interoperability (test-only)",
     nodeVersion: process.version,
@@ -126,7 +160,11 @@ try {
       "declared length beyond input", "zero key epoch", "unsupported enrollment operation",
       "unsupported key algorithm", "key count does not match key records",
       "envelope exceeds maximum size"
-    ]
+    ],
+    deterministicSingleByteMutationCases: mutations.length,
+    mutationAcceptedByBoth: mutationAccepted,
+    mutationRejectedByBoth: mutationRejected,
+    mutationCanonicalizationAgreement: true
   }, null, 2));
 } finally {
   rmSync(temp, { recursive: true, force: true });

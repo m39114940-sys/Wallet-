@@ -24,7 +24,7 @@ Exercise the enrollment and key-epoch state machine before any runtime implement
 
 The booleans and references supplied to this model stand in for independently verified evidence. A caller can fabricate them. Therefore passing these tests does not demonstrate cryptographic security, authority separation, storage atomicity, witness quorum safety, crash consistency, or production anti-rollback.
 
-The model does not establish the legacy/new activation boundary. It models only the new-identity state machine after that boundary has been established by a future separately reviewed mechanism.
+The model accepts an explicit test-fixture list of legacy validator IDs and rejects those IDs from new enrollment. This fixture is not an authenticated production legacy registry and does not establish the real legacy/new activation boundary. A future separately reviewed mechanism must anchor that classification independently of restorable validator state.
 
 ## Adversarial test coverage
 

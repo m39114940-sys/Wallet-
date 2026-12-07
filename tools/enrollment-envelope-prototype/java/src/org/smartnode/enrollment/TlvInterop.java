@@ -111,6 +111,15 @@ public final class TlvInterop {
     try {
       if (args.length == 1 && args[0].equals("encode")) {
         System.out.println(hex(fixture()));
+      } else if (args.length >= 2 && args[0].equals("decode-batch")) {
+        for (int i = 1; i < args.length; i++) {
+          try {
+            System.out.println("ACCEPT:" + hex(decodeAndReencode(hex(args[i]))));
+          } catch (RuntimeException rejected) {
+            String reason = rejected.getMessage() == null ? "TLV_INVALID" : rejected.getMessage();
+            System.out.println("REJECT:" + reason.replaceAll("[\\r\\n]", "_"));
+          }
+        }
       } else if (args.length == 2 && args[0].equals("decode")) {
         System.out.println(hex(decodeAndReencode(hex(args[1]))));
       } else {

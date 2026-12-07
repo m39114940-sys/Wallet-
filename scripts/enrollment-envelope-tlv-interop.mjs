@@ -120,11 +120,13 @@ try {
     javaEncodeMatchesGolden: true,
     javaDecodesTwoDistinctNodeEnvelopes: true,
     nodeDecodesJava: true,
-    javaRejectsUnknownTag: true,
-    javaRejectsDuplicateTag: true,
-    javaRejectsTruncation: true,
-    javaRejectsTrailingBytes: true,
-    javaRejectsSchemaMismatch: true
+    nodeAndJavaRejectAdversarialMatrix: [
+      "unknown tag", "duplicate tag", "truncated final value", "truncated TLV header",
+      "trailing bytes", "schema/frame version mismatch", "unsupported frame version",
+      "declared length beyond input", "zero key epoch", "unsupported enrollment operation",
+      "unsupported key algorithm", "key count does not match key records",
+      "envelope exceeds maximum size"
+    ]
   }, null, 2));
 } finally {
   rmSync(temp, { recursive: true, force: true });

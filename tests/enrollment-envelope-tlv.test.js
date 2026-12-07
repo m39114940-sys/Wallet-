@@ -39,7 +39,7 @@ test("TLV decoder rejects duplicate, unknown, reordered, truncated, and trailing
   assert.throws(() => decodeTlvEnrollment(Buffer.concat([expected, Buffer.from([0])])), { code: "TLV_TRAILING_BYTES" });
 });
 
-test("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
+test("TLV encoder rejects rotation under the enrollment-only domain", () => {\n  assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, operation: "ROTATE" }), { code: "TLV_SCHEMA_INVALID" });\n});\n\ntest("TLV encoder rejects malformed key order, duplicate algorithms, and invalid epoch", () => {
   const records = fixture.fields.keyRecords;
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyRecords: [...records, records[0]] }), { code: "TLV_KEY_RECORD_INVALID" });
   assert.throws(() => encodeTlvEnrollment({ ...fixture.fields, keyEpoch: "01" }), { code: "TLV_INTEGER_INVALID" });

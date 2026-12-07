@@ -367,3 +367,11 @@ test("snapshot restore rejects duplicate legacy identity entries", () => {
     code: "ENROLLMENT_SNAPSHOT_INVALID",
   });
 });
+
+
+test("constructor rejects duplicate legacy validator identities", () => {
+  const legacyId = hash("7");
+  assert.throws(() => new InMemoryValidatorEnrollmentModel({
+    legacyValidatorIds: [legacyId, legacyId],
+  }), { code: "ENROLLMENT_LEGACY_SET_INVALID" });
+});

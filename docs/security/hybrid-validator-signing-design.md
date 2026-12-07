@@ -174,3 +174,10 @@ The branch now contains an initial contract-only module:
 This is only an initial serialization contract. It does **not** yet implement signature envelopes, Ed25519/ML-DSA signing or verification, key binding, request reservation, anti-rollback, transport, or consensus integration. It is not imported by runtime code and cannot affect current network behavior.
 
 **Verification status for this snapshot:** source and tests are committed to this branch, but no workflow run has yet been reported for the current head. Do not treat the new tests as passing until CI executes them. Independent protocol review is still required before this encoding can be treated as a stable wire protocol.
+
+
+### Stage 1 follow-up hardening
+
+The decoder now checks the input byte length against the 4 KiB ceiling **before** making its defensive buffer copy, avoiding an unnecessary second allocation for oversized attacker-controlled inputs. Tests now construct a true duplicate first TLV field and assert the specific tag-order rejection, and include an oversized byte-array case.
+
+The repository test workflow is configured to run `npm test` for pull requests on Node.js 22. However, for the latest branch head at this update, GitHub reports no workflow run and no commit status entries. Therefore the code remains **unverified by execution**; these tests are authored but not yet demonstrated to pass.

@@ -160,3 +160,38 @@ An initial independent design review identified the following ambiguities. They 
 5. **Request-ID framing:** if a request ID covers proof records and authorization context in addition to the envelope, their exact canonical encoding and field boundaries MUST also be specified. Concatenation without unambiguous length/domain framing is not acceptable. The request ID MUST use a domain distinct from consensus proposal IDs and block hashes.
 
 These are pre-implementation contract requirements. They do not establish that an external witness, durable registry, signer gate, or production freshness mechanism exists.
+
+
+## 10. Comparative decision assessment (no format selected)
+
+The three candidates are assessed against the enrollment use case, not by popularity or implementation convenience alone.
+
+| Criterion | Fixed-order TLV | Deterministic CBOR | Canonical JSON (JCS) |
+|---|---|---|---|
+| Typed binary keys/signatures | Natural byte strings and fixed-width integers | Natural byte strings and typed integers | Requires a textual encoding such as base64url/hex |
+| Strict field order | Explicit schema order; decoder can reject any other order | Deterministic map/array profile must be specified and enforced | JCS canonicalizes object properties, but input duplicate members must be rejected before canonicalization |
+| u64 values across Node/Java | Fixed 8-byte representation avoids JS Number precision if parsed as BigInt | Supports unsigned integer encodings, but JS libraries/API must preserve full u64 range | JSON numbers are unsafe for values beyond 2^53-1 in ordinary JS; decimal strings and strict grammar would be needed |
+| Extensibility | Requires governed tag allocation and version rules; rejecting unknown tags is safe but less forward-compatible | Maps can evolve, but unknown-field policy and canonical re-encoding still need strict rules | Readable schema evolution, but every optional/unknown field affects canonical bytes and signature policy |
+| Parser differential risk | Custom parser risk; both implementations must be independently tested | Standardized format reduces bespoke framing, but libraries can differ on duplicate keys, tags, and deterministic profile | Generic JSON parsers are permissive; duplicate-key, Unicode, numeric, and normalization behavior must be constrained |
+| Human inspection | Low without a decoder | Moderate with a diagnostic decoder | Highest |
+| External dependency pressure | Can be implemented with standard byte primitives | Likely depends on carefully selected Node and Java CBOR implementations | Standard JSON support exists; strict JCS and duplicate-key handling still need deliberate implementations |
+
+### Assessment
+
+- **Fixed-order TLV** is the most direct fit if the project prioritizes explicit byte-level schema control, fixed-width unsigned values, and fail-closed rejection. Its main cost is owning and maintaining a custom binary specification and two independent parsers. The existing consensus-envelope helper is evidence of a repository implementation pattern only; it is not a proof that the enrollment schema is safe or compatible.
+- **Deterministic CBOR** is the strongest standards-based binary alternative. It reduces custom framing work and represents byte strings and integers naturally. It still requires one exact deterministic profile, strict duplicate-map-key rejection, rejection of unsupported tags/types, and cross-runtime proof that u64 values are preserved without conversion through imprecise JavaScript Numbers.
+- **Canonical JSON (JCS)** is easiest to inspect and operate manually. It is less attractive for this security-critical binary request because public keys and proofs need text encoding, JavaScript numeric precision must be constrained, and duplicate object members must be rejected before canonicalization. A generic `JSON.parse` followed by serialization is not an acceptable canonicalization implementation.
+
+### Provisional engineering recommendation (not approval)
+
+Do not standardize the format from this document alone. Build a small, test-only Node/Java prototype for **fixed-order TLV and deterministic CBOR**, using identical semantic vectors and independent implementations. Keep JCS as a comparison baseline only if operational readability is considered a primary requirement.
+
+Choose a winner only after both prototypes demonstrate:
+1. byte-identical independent encodings for all positive golden vectors;
+2. identical typed decoding and stable rejection categories for every negative vector;
+3. preservation of the full selected integer ranges without floating-point coercion;
+4. exact canonical re-encoding and rejection of duplicate/unknown/malformed fields;
+5. maintainable, pinned library/toolchain choices and no runtime dependency on the prototype;
+6. an independent reviewer can implement the format from the written specification without relying on either implementation.
+
+This is a recommendation to prototype, not a selection of TLV or CBOR. No production wire format, cryptographic suite, or activation rule is approved by it.

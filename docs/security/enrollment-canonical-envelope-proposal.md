@@ -147,3 +147,16 @@ This work does not:
 - claim rollback resistance from a test snapshot or in-memory model.
 
 Acceptance requires an explicit format decision, independent Node/Java implementations, shared positive and negative vectors, full CI, independent security review, and a separate activation proposal. Green CI alone does not authorize production use.
+
+
+## 9. Review clarifications required before an encoding decision
+
+An initial independent design review identified the following ambiguities. They are recorded as requirements for any future implementation; this addendum does not select TLV or activate a protocol.
+
+1. **Outer version versus schema-version field:** the framing already contains an 8-bit version while tag 2 carries a 16-bit schema version. A decoder MUST reject any request where the two do not identify the same schema version. Alternatively, a later revision may remove one of these version indicators, but it must not leave two independently interpreted version values.
+2. **Domain versus operation consistency:** tag 1 and tag 6 both encode the operation. The decoder MUST accept only the exact pairs `SNN-VALIDATOR-ENROLLMENT` + `ENROLL` and `SNN-VALIDATOR-ROTATION` + `ROTATE`; every cross-pair MUST be rejected before proof verification or state changes.
+3. **Policy-dependent field presence:** tags 12 and 13 cannot remain informally optional at implementation time. A versioned suite/operation profile MUST state whether each is required, forbidden, or permitted, and every implementation MUST enforce the same profile. An activation or rotation profile that requires external freshness MUST reject absence, invalidity, expiry, or unverifiable provenance; local wall-clock time is never a substitute.
+4. **Challenge representation:** “exact envelope bytes” and “domain-separated digest” are alternatives, not interchangeable runtime choices. The selected versioned suite MUST define exactly one challenge construction, including digest algorithm and domain bytes if a digest is used. Implementations MUST NOT negotiate or silently fall back between constructions.
+5. **Request-ID framing:** if a request ID covers proof records and authorization context in addition to the envelope, their exact canonical encoding and field boundaries MUST also be specified. Concatenation without unambiguous length/domain framing is not acceptable. The request ID MUST use a domain distinct from consensus proposal IDs and block hashes.
+
+These are pre-implementation contract requirements. They do not establish that an external witness, durable registry, signer gate, or production freshness mechanism exists.

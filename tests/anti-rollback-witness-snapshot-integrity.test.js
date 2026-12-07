@@ -85,3 +85,24 @@ test("restore rejects unknown fields and a receipt from another policy generatio
     code: "WITNESS_SNAPSHOT_INVALID",
   });
 });
+
+test("restore rejects duplicate conflict evidence instead of accepting ambiguous history", () => {
+  const snapshot = snapshotWithConflict();
+  snapshot.conflicts.push(structuredClone(snapshot.conflicts[0]));
+  assert.throws(() => InMemoryWitnessReferenceModel.restoreForTest(snapshot), {
+    code: "WITNESS_SNAPSHOT_INVALID",
+  });
+});
+
+test("restore rejects a malformed schema key set without delimiter-based key collisions", () => {
+  const witness = new InMemoryWitnessReferenceModel({ policyGeneration: 7 });
+  witness.reserve(request());
+  const snapshot = witness.snapshotForTest();
+  const receipt = snapshot.records[0][1];
+  delete receipt.chainId;
+  delete receipt.height;
+  receipt["chainId|height"] = "crafted";
+  assert.throws(() => InMemoryWitnessReferenceModel.restoreForTest(snapshot), {
+    code: "WITNESS_SNAPSHOT_INVALID",
+  });
+});

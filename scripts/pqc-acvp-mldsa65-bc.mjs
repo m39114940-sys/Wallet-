@@ -46,8 +46,7 @@ for (const group of prompt.testGroups) {
   const expectedTests = new Map(expectedGroup.tests.map((test) => [test.tcId, test.testPassed]));
   for (const test of group.tests) {
     const context = Buffer.from(test.context ?? "", "hex");
-    // The Java oracle uses the standard JCA pure ML-DSA interface with its default empty context.
-    if (context.length !== 0) continue;
+    if (context.length > 255) throw new Error(`ACVP context too long in test ${test.tcId}`);
     const expectedResult = expectedTests.get(test.tcId);
     if (typeof expectedResult !== "boolean") {
       throw new Error(`Missing expected result for ACVP test ${test.tcId}`);
@@ -58,6 +57,7 @@ for (const group of prompt.testGroups) {
       tcId: test.tcId,
       publicKey: publicKey.toString("hex"),
       message: Buffer.from(test.message, "hex").toString("hex"),
+      context: context.toString("hex"),
       signature: Buffer.from(test.signature, "hex").toString("hex"),
       expected: expectedResult,
     });
@@ -66,7 +66,7 @@ for (const group of prompt.testGroups) {
 if (cases.length === 0) throw new Error("No empty-context ML-DSA-65 ACVP vectors selected");
 
 const input = cases.map((test) =>
-  [test.tcId, test.publicKey, test.message, test.signature].join("\t")
+  [test.tcId, test.publicKey, test.message, test.context, test.signature].join("\t")
 ).join("\n") + "\n";
 const dependencyClasspath = readFileSync(CLASSPATH_FILE, "utf8").trim();
 if (!dependencyClasspath) throw new Error("Maven dependency classpath is empty");
@@ -98,8 +98,11 @@ for (const test of cases) {
   if (actual) accepted++;
   else rejected++;
 }
+if (accepted < 1 || rejected < 1) {
+  throw new Error(`Independent oracle requires positive and negative coverage; accepted=${accepted}, rejected=${rejected}`);
+}
 console.log(JSON.stringify({
-  test: "Independent Bouncy Castle ML-DSA-65 FIPS204 sigVer (external/pure/empty-context)",
+  test: "Independent Bouncy Castle ML-DSA-65 FIPS204 sigVer (external/pure/context-aware)",
   provider: "Bouncy Castle Java 1.87",
   acvpCommit: ACVP_COMMIT,
   vectorSetId: prompt.vsId,
@@ -107,5 +110,6 @@ console.log(JSON.stringify({
   checked: cases.length,
   accepted,
   rejected,
+  contextAware: true,
   independentImplementation: true,
 }, null, 2));

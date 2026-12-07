@@ -47,6 +47,15 @@ test("wrong field types, extra fields, and unsafe integers are rejected", () => 
   assert.throws(() => encodeHybridConsensusPayload({ ...proposal, validatorId: "xyz" }), {
     code: "HYBRID_ENVELOPE_INVALID",
   });
+  const symbolField = { ...proposal, [Symbol("unbound")]: true };
+  assert.throws(() => encodeHybridConsensusPayload(symbolField), {
+    code: "HYBRID_ENVELOPE_INVALID",
+  });
+  const hiddenField = { ...proposal };
+  Object.defineProperty(hiddenField, "unbound", { value: true, enumerable: false });
+  assert.throws(() => encodeHybridConsensusPayload(hiddenField), {
+    code: "HYBRID_ENVELOPE_INVALID",
+  });
 });
 
 test("decoder rejects truncation, trailing bytes, duplicate/out-of-order/unknown tags", () => {

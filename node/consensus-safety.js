@@ -61,7 +61,9 @@ export class ConsensusSafetyStore {
         Number.isSafeInteger(intent.polkaRound) && intent.polkaRound >= -1 && intent.polkaRound < Number(key) &&
         typeof intent.hash === "string" && /^[0-9a-f]{64}$/.test(intent.hash) &&
         typeof intent.message === "string" && intent.message.length > 0 && intent.message.length <= 4096 &&
-        intent.message === proposalMessage(this.chainId, parsed.height, Number(key), intent.polkaRound, intent.hash));
+        intent.message === proposalMessage(this.chainId, parsed.height, Number(key), intent.polkaRound, intent.hash) &&
+        intent.block && typeof intent.block === "object" && !Array.isArray(intent.block) && intent.block.hash === intent.hash &&
+        Array.isArray(intent.polka));
     if (parsed?.version !== 2 || parsed.chainId !== this.chainId || parsed.validator !== this.validator ||
         !Number.isSafeInteger(parsed.height) || parsed.height < 1 || !Number.isSafeInteger(parsed.committedHeight) || parsed.committedHeight < 0 || parsed.committedHeight > parsed.height ||
         (parsed.committedHeight > 0 && (typeof parsed.committedHash !== "string" || !/^[0-9a-f]{64}$/.test(parsed.committedHash))) ||
@@ -129,15 +131,16 @@ export class ConsensusSafetyStore {
   getProposal(height, round) {
     if (height !== this.state.height) return undefined;
     const intent = this.state.proposals[String(round)];
-    return intent ? { ...intent } : undefined;
+    return intent ? structuredClone(intent) : undefined;
   }
 
-  recordProposal(height, round, polkaRound, hash, message) {
+  recordProposal(height, round, polkaRound, hash, message, block, polka) {
     if (height !== this.state.height || !Number.isSafeInteger(round) || round < 0 ||
         !Number.isSafeInteger(polkaRound) || polkaRound < -1 || polkaRound >= round ||
         typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) ||
         typeof message !== "string" || message.length < 1 || message.length > 4096 ||
-        message !== proposalMessage(this.chainId, height, round, polkaRound, hash)) {
+        message !== proposalMessage(this.chainId, height, round, polkaRound, hash) ||
+        !block || typeof block !== "object" || Array.isArray(block) || block.hash !== hash || !Array.isArray(polka)) {
       throw new Error("نية اقتراح الكتلة غير صالحة أو لا تطابق الارتفاع الحالي.");
     }
     const key = String(round);
@@ -155,7 +158,7 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_PROPOSAL_JOURNAL_FULL";
       throw error;
     }
-    const nextState = { ...this.state, proposals: { ...this.state.proposals, [key]: { hash, polkaRound, message } } };
+    const nextState = { ...this.state, proposals: { ...this.state.proposals, [key]: { hash, polkaRound, message, block: structuredClone(block), polka: structuredClone(polka) } } };
     this.persist(nextState);
     this.state = nextState;
     return true;

@@ -76,12 +76,17 @@ function validateFreshness(freshness, registryVersion, keyEpoch) {
   }
 }
 
-function validateUniqueKeys(keys, records, exceptValidatorId = null) {
-  const candidate = new Set(keys.map((key) => key.fingerprint));
+function validateUniqueFingerprints(fingerprints, records, exceptValidatorId = null) {
+  const candidate = new Set(fingerprints);
+  if (candidate.size !== fingerprints.length) fail("ENROLLMENT_KEY_ALREADY_ASSIGNED");
   for (const [id, record] of records) {
     if (id === exceptValidatorId) continue;
-    for (const key of record.keys) {
-      if (candidate.has(key.fingerprint)) fail("ENROLLMENT_KEY_ALREADY_ASSIGNED");
+    const reserved = [
+      ...record.keys.map((key) => key.fingerprint),
+      ...record.retiredFingerprints,
+    ];
+    for (const fingerprint of reserved) {
+      if (candidate.has(fingerprint)) fail("ENROLLMENT_KEY_ALREADY_ASSIGNED");
     }
   }
 }
@@ -102,7 +107,7 @@ export class InMemoryValidatorEnrollmentModel {
       fail("ENROLLMENT_LEGACY_IDENTITY_BLOCKED");
     }
     if (this.records.has(input.validatorId)) fail("ENROLLMENT_IDENTITY_ALREADY_EXISTS");
-    validateUniqueKeys(input.keys, this.records);
+    validateUniqueFingerprints(input.keys.map((key) => key.fingerprint), this.records);
     const record = {
       chainId: input.chainId,
       networkId: input.networkId,
@@ -167,7 +172,7 @@ export class InMemoryValidatorEnrollmentModel {
     for (const key of input.keys) {
       if (retired.has(key.fingerprint)) fail("KEY_ROTATION_RETIRED_KEY_REUSED");
     }
-    validateUniqueKeys(input.keys, this.records, validatorId);
+    validateUniqueFingerprints(input.keys.map((key) => key.fingerprint), this.records, validatorId);
     const nextRegistryVersion = record.registryVersion + 1;
     validateFreshness(input.freshness, nextRegistryVersion, input.nextEpoch);
 
@@ -254,14 +259,25 @@ export class InMemoryValidatorEnrollmentModel {
           typeof record.unresolvedSigningOutcome !== "boolean" ||
           !Array.isArray(record.retiredFingerprints) ||
           record.retiredFingerprints.some((fingerprint) => !HASH.test(fingerprint)) ||
+          new Set(record.retiredFingerprints).size !== record.retiredFingerprints.length ||
           !Array.isArray(record.keys)) {
         fail("ENROLLMENT_SNAPSHOT_INVALID");
       }
       validateKeySet(record.keys);
-      if (model.records.has(id) || model.legacyValidatorIds.has(id)) {
+      const currentFingerprints = record.keys.map((key) => key.fingerprint);
+      const historicalFingerprints = [
+        ...currentFingerprints,
+        ...record.retiredFingerprints,
+      ];
+      if (model.records.has(id) || model.legacyValidatorIds.has(id) ||
+          new Set(historicalFingerprints).size !== historicalFingerprints.length) {
         fail("ENROLLMENT_SNAPSHOT_INVALID");
       }
-      validateUniqueKeys(record.keys, model.records);
+      try {
+        validateUniqueFingerprints(historicalFingerprints, model.records);
+      } catch {
+        fail("ENROLLMENT_SNAPSHOT_INVALID");
+      }
       model.records.set(id, clone(record));
     }
     return model;

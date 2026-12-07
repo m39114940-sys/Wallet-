@@ -81,7 +81,7 @@ test("Consensus proposal and vote paths use the external signer", async () => {
   const node = {
     genesis: { chainId: "external-signer-consensus-test" },
     pendingEvidence: async () => [],
-    assemble: async () => ({ hash: "a".repeat(64) }),
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
     gossip: (_route, message) => messages.push(message),
   };
   const consensus = new (await import("../chain/consensus.js")).Consensus({ node, keys: signer, roundMs: 1000 });
@@ -132,7 +132,7 @@ test("ambiguous proposal signing failure fails closed for that round", async () 
   const node = {
     genesis: { chainId: "signer-retry-test" },
     pendingEvidence: async () => [],
-    assemble: async () => ({ hash: "c".repeat(64) }),
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
     gossip: (_route, message) => messages.push(message),
   };
   const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
@@ -331,7 +331,7 @@ test("validator fails closed when durable proposal intent cannot be persisted", 
     storageLock: {},
     consensusSafety: { recordProposal() { throw diskError; } },
     pendingEvidence: async () => [],
-    assemble: async () => ({ hash: "e".repeat(64) }),
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
     stop() { stopped = true; },
     gossip() { throw new Error("must not gossip"); },
   };

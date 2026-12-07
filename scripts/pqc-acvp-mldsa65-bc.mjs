@@ -36,7 +36,8 @@ if (expected.algorithm !== prompt.algorithm || expected.mode !== prompt.mode || 
 }
 
 const expectedGroups = new Map(expected.testGroups.map((group) => [group.tgId, group]));
-const cases = [];
+const acvpCases = [];
+const mutationCases = [];
 for (const group of prompt.testGroups) {
   if (group.parameterSet !== PARAMETER_SET ||
       group.signatureInterface !== "external" ||
@@ -53,17 +54,47 @@ for (const group of prompt.testGroups) {
     }
     const publicKey = Buffer.from(test.pk, "hex");
     if (publicKey.length !== 1952) throw new Error(`Unexpected public key length in tcId=${test.tcId}`);
-    cases.push({
-      tcId: test.tcId,
+    const message = Buffer.from(test.message, "hex");
+    const signature = Buffer.from(test.signature, "hex");
+    const baseCase = {
+      tcId: String(test.tcId),
       publicKey: publicKey.toString("hex"),
-      message: Buffer.from(test.message, "hex").toString("hex"),
+      message: message.toString("hex"),
       context: context.toString("hex"),
-      signature: Buffer.from(test.signature, "hex").toString("hex"),
+      signature: signature.toString("hex"),
       expected: expectedResult,
-    });
+      source: "acvp",
+    };
+    acvpCases.push(baseCase);
+
+    if (expectedResult) {
+      const changedMessage = message.length === 0
+        ? Buffer.from([1])
+        : Buffer.from(message);
+      if (message.length > 0) changedMessage[0] ^= 1;
+
+      const changedContext = context.length === 0
+        ? Buffer.from([1])
+        : Buffer.from(context);
+      if (context.length > 0) changedContext[0] ^= 1;
+
+      const changedSignature = Buffer.from(signature);
+      if (changedSignature.length === 0) throw new Error(`Empty valid signature in tcId=${test.tcId}`);
+      changedSignature[0] ^= 1;
+      if (signature.length < 2) throw new Error(`Signature too short to truncate in tcId=${test.tcId}`);
+
+      mutationCases.push(
+        { ...baseCase, tcId: `${test.tcId}:message`, message: changedMessage.toString("hex"), expected: false, source: "mutation" },
+        { ...baseCase, tcId: `${test.tcId}:context`, context: changedContext.toString("hex"), expected: false, source: "mutation" },
+        { ...baseCase, tcId: `${test.tcId}:signature`, signature: changedSignature.toString("hex"), expected: false, source: "mutation" },
+        { ...baseCase, tcId: `${test.tcId}:truncated`, signature: signature.subarray(0, -1).toString("hex"), expected: false, source: "mutation" },
+      );
+    }
   }
 }
-if (cases.length === 0) throw new Error("No empty-context ML-DSA-65 ACVP vectors selected");
+if (acvpCases.length === 0) throw new Error("No ML-DSA-65 ACVP vectors selected");
+if (mutationCases.length === 0) throw new Error("No valid ACVP vectors available for mutation checks");
+const cases = [...acvpCases, ...mutationCases];
 
 const input = cases.map((test) =>
   [test.tcId, test.publicKey, test.message, test.context, test.signature].join("\t")
@@ -90,16 +121,21 @@ if (actualById.size !== cases.length) {
 
 let accepted = 0;
 let rejected = 0;
+let mutationRejected = 0;
 for (const test of cases) {
   const actual = actualById.get(String(test.tcId));
   if (actual !== test.expected) {
     throw new Error(`Bouncy Castle/NIST mismatch at tcId=${test.tcId}: expected ${test.expected}, got ${actual}`);
   }
-  if (actual) accepted++;
-  else rejected++;
+  if (test.source === "acvp") {
+    if (actual) accepted++;
+    else rejected++;
+  } else if (!actual) {
+    mutationRejected++;
+  }
 }
-if (accepted < 1 || rejected < 1) {
-  throw new Error(`Independent oracle requires positive and negative coverage; accepted=${accepted}, rejected=${rejected}`);
+if (accepted < 1 || rejected < 1 || mutationRejected !== mutationCases.length) {
+  throw new Error(`Independent oracle coverage incomplete; accepted=${accepted}, rejected=${rejected}, mutationsRejected=${mutationRejected}/${mutationCases.length}`);
 }
 console.log(JSON.stringify({
   test: "Independent Bouncy Castle ML-DSA-65 FIPS204 sigVer (external/pure/context-aware)",
@@ -107,9 +143,11 @@ console.log(JSON.stringify({
   acvpCommit: ACVP_COMMIT,
   vectorSetId: prompt.vsId,
   parameterSet: PARAMETER_SET,
-  checked: cases.length,
+  checked: acvpCases.length,
   accepted,
   rejected,
+  mutationChecks: mutationCases.length,
+  mutationRejected,
   contextAware: true,
   independentImplementation: true,
 }, null, 2));

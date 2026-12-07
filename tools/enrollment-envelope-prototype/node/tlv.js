@@ -47,8 +47,8 @@ function validate(f) {
       !Array.isArray(f.keyRecords) || f.keyRecords.length < 1 || f.keyRecords.length > 4) fail("TLV_SCHEMA_INVALID");
   hex(f.validatorIdHex, 32); hex(f.nonceHex, 32); hex(f.challengeContextHex);
   hex(f.freshnessReferenceHex);
-  if (f.keyRecords.some((r, i) => !r || !Number.isInteger(r.algorithmId) || r.algorithmId < 1 || r.algorithmId > 255 ||
-      !Number.isInteger(r.encodingVersion) || r.encodingVersion < 1 || r.encodingVersion > 255 ||
+  if (f.keyRecords.some((r, i) => !r || !Number.isInteger(r.algorithmId) || r.algorithmId !== 1 ||
+      !Number.isInteger(r.encodingVersion) || r.encodingVersion !== 1 ||
       (i > 0 && f.keyRecords[i - 1].algorithmId >= r.algorithmId))) fail("TLV_KEY_RECORD_INVALID");
   for (const r of f.keyRecords) {
     const key = hex(r.publicKeyHex); hex(r.fingerprintHex, 32);
@@ -116,7 +116,7 @@ export function decodeTlvEnrollment(input) {
   for (let i = 0; i < count[0]; i++) {
     if (k + 4 > keySet.length) fail("TLV_KEY_RECORD_INVALID");
     const algorithmId = keySet[k++], encodingVersion = keySet[k++], len = keySet.readUInt16BE(k); k += 2;
-    if (algorithmId <= previous || encodingVersion < 1 || len < 1 || len > 4096 || k + len + 32 > keySet.length) fail("TLV_KEY_RECORD_INVALID");
+    if (algorithmId <= previous || algorithmId !== 1 || encodingVersion !== 1 || len < 1 || len > 4096 || k + len + 32 > keySet.length) fail("TLV_KEY_RECORD_INVALID");
     const publicKeyHex = keySet.subarray(k, k + len).toString("hex"); k += len;
     const fingerprintHex = keySet.subarray(k, k + 32).toString("hex"); k += 32;
     keyRecords.push({ algorithmId, encodingVersion, publicKeyHex, fingerprintHex }); previous = algorithmId;

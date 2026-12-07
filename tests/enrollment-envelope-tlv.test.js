@@ -68,3 +68,19 @@ test("TLV decoder rejects invalid nested key lengths and oversized envelopes", (
   assert.throws(() => decodeTlvEnrollment(malformed), { code: "TLV_KEY_RECORD_INVALID" });
   assert.throws(() => decodeTlvEnrollment(new Uint8Array(16385)), { code: "TLV_ENVELOPE_TOO_LARGE" });
 });
+
+test("TLV round-trips a distinct enrollment with the maximum unsigned 64-bit key epoch", () => {
+  const alternate = {
+    ...fixture.fields,
+    chainId: "snn-stage",
+    networkId: "devnet",
+    validatorIdHex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    nonceHex: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    keyEpoch: "18446744073709551615",
+    challengeContextHex: "c".repeat(64),
+    freshnessReferenceHex: "d".repeat(128)
+  };
+  const encoded = encodeTlvEnrollment(alternate);
+  assert.deepEqual(decodeTlvEnrollment(encoded), alternate);
+  assert.deepEqual(encodeTlvEnrollment(decodeTlvEnrollment(encoded)), encoded);
+});

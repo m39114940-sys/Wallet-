@@ -19,18 +19,39 @@ try {
   const nodeHex = encodeTlvEnrollment(fixture.fields).toString("hex");
   const javaHex = java("encode");
   assert.equal(nodeHex, expected, "Node encoder differs from golden vector");
-  assert.equal(javaHex, expected, "Java encoder differs from golden vector");
-  assert.equal(java("decode", nodeHex), expected, "Java decoder rejected Node bytes or changed canonical bytes");
+  assert.equal(javaHex, expected, "Java fixture encoder differs from golden vector");
+  assert.equal(java("decode", nodeHex), expected, "Java decoder rejected the primary Node vector");
   assert.deepEqual(decodeTlvEnrollment(Buffer.from(javaHex, "hex")), fixture.fields);
+
+  // A distinct valid envelope checks that Java validates the schema rather than matching fixture constants.
+  const alternateFields = {
+    ...fixture.fields,
+    chainId: "snn-stage",
+    networkId: "devnet",
+    validatorIdHex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    nonceHex: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    keyEpoch: "18446744073709551615",
+    challengeContextHex: "c".repeat(64),
+    freshnessReferenceHex: "d".repeat(128)
+  };
+  const alternateHex = encodeTlvEnrollment(alternateFields).toString("hex");
+  assert.equal(java("decode", alternateHex), alternateHex, "Java rejected a second valid envelope or changed its bytes");
+  assert.deepEqual(decodeTlvEnrollment(Buffer.from(alternateHex, "hex")), alternateFields);
+
+  const reordered = Buffer.from(alternateHex, "hex");
+  reordered[5] = 99;
+  assert.throws(() => java("decode", reordered.toString("hex")), "Java must reject unknown tags");
   console.log(JSON.stringify({
-    test: "Enrollment TLV Node/Java interoperability (fixture-only)",
+    test: "Enrollment TLV Node/Java interoperability (test-only)",
     nodeVersion: process.version,
     javaRelease: "21",
-    goldenVectorBytes: expected.length / 2,
+    primaryGoldenVectorBytes: expected.length / 2,
+    alternateVectorBytes: alternateHex.length / 2,
     nodeEncodeMatchesGolden: true,
     javaEncodeMatchesGolden: true,
+    javaDecodesTwoDistinctNodeEnvelopes: true,
     nodeDecodesJava: true,
-    javaDecodesNode: true
+    javaRejectsUnknownTag: true
   }, null, 2));
 } finally {
   rmSync(temp, { recursive: true, force: true });

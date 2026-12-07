@@ -121,7 +121,7 @@ try {
       mutations.push(mutated);
     }
   }
-  const javaBatch = java("decode-batch", ...mutations.map((bytes) => bytes.toString("hex"))).split("\\n");
+  const javaBatch = java("decode-batch", ...mutations.map((bytes) => bytes.toString("hex"))).split("\n");
   assert.equal(javaBatch.length, mutations.length, "Java batch decoder returned an unexpected result count");
   let mutationAccepted = 0;
   let mutationRejected = 0;

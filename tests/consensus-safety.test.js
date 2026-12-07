@@ -579,3 +579,35 @@ test("a journal whose committed height exceeds its signing height is rejected as
     assert.throws(() => reopened.load({ chainHeight: 1, blocks: [{ hash: "genesis" }, { hash: "c".repeat(64) }] }), /غير صالح/);
   });
 });
+
+test("a failed durable vote-intent write stops the validator before signing or gossip", async () => {
+  const { Consensus } = await import("../chain/consensus.js");
+  const diskError = new Error("simulated vote journal write failure");
+  let stopped = false;
+  let gossiped = false;
+  const node = {
+    genesis: { chainId: "safety-vote-write-failure" },
+    storageLock: {},
+    consensusSafety: {
+      getVote() { return undefined; },
+      recordVote() { throw diskError; },
+    },
+    stop() { stopped = true; },
+    gossip() { gossiped = true; },
+  };
+  const consensus = new Consensus({
+    node,
+    keys: { publicKey: "validator-public-key", privateKeyDer: "must-not-be-used" },
+    roundMs: 100,
+  });
+  consensus.height = 1;
+
+  await assert.rejects(
+    consensus.vote("prevote", 0, "a".repeat(64)),
+    { code: "STORAGE_FAULT" },
+  );
+  assert.equal(node.storageFault, diskError);
+  assert.equal(stopped, true, "the validator must fail-stop on uncertain anti-equivocation persistence");
+  assert.equal(gossiped, false, "no vote may be gossiped when its durable intent was not stored");
+  assert.equal(consensus.sent.has("0|prevote"), false, "the failed vote must not be marked as sent");
+});

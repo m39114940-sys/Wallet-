@@ -1,6 +1,6 @@
 import {
   constants, closeSync, fstatSync, fsyncSync, lstatSync,
-  openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync,
+  openSync, readSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";

@@ -7,8 +7,8 @@
 ## Latest measured result
 
 - GitHub Actions workflow: `PQC runtime compatibility`
-- Run ID: `47819629343`
-- PR head commit: `8538c24eababb30240c255fad0b6cea27ff84710`
+- Run ID: `47819895492`
+- PR head commit: `572c8bdd2b4156fae8f89048946227d9d869c89b`
 - NIST ACVP source commit: `c719d09ba78c58c8a2083f0967c23fafb2e088bc`
 - Vector set ID: `42`
 - Overall PQC workflow: **success** (all six jobs completed successfully)
@@ -36,6 +36,11 @@ The separate Java 21 / Bouncy Castle 1.87 oracle now processes all selected vect
   - 3 context mutations
   - 3 signature-byte mutations
   - 3 truncated-signature cases
+- Malformed-input checks rejected: **4/4**
+  - wrong field count
+  - truncated public key
+  - malformed signature hex encoding
+  - context exceeding the 255-byte limit
 - Maven compilation and independent verification: **success**
 
 Each derived mutation was generated from a NIST vector whose expected result is valid. The oracle required all altered inputs to fail verification. These derived cases supplement, and are counted separately from, the official NIST expected-results cases.
@@ -55,7 +60,8 @@ These are runtime compatibility checks, not evidence of production network integ
 3. Pass public keys, messages, context bytes, signatures, and test IDs to a separate Java process.
 4. Import raw public keys with Bouncy Castle's ML-DSA-65 key specification and set `ContextParameterSpec` after initializing verification.
 5. For every valid NIST vector, derive altered-message, altered-context, altered-signature, and truncated-signature cases; require Bouncy Castle to reject each.
-6. Fail on missing, duplicate, malformed, or mismatched output, and fail unless both valid and invalid NIST vectors are represented.
+6. Exercise malformed protocol input separately and require non-zero rejection for malformed field count, truncated public key, invalid signature hex, and overlong context.
+7. Fail on missing, duplicate, malformed, or mismatched output, and fail unless both valid and invalid NIST vectors are represented.
 
 No private key or shared secret is generated, imported, or logged by this oracle.
 
@@ -68,7 +74,7 @@ No private key or shared secret is generated, imported, or logged by this oracle
 
 ## Limitations
 
-- This is cross-implementation evidence for 15 official vectors and 12 derived mutation cases, not exhaustive cryptographic validation.
+- This is cross-implementation evidence for 15 official vectors, 12 derived mutation cases, and 4 malformed-input rejection cases, not exhaustive cryptographic validation.
 - The selected NIST vector set and supported interface are limited to ML-DSA-65 external/pure verification; this does not cover every ML-DSA parameter set, pre-hash mode, key-generation path, or deployment environment.
 - This is not ACVP server validation, FIPS 140 validation, certification, side-channel assessment, or an independent cryptographic audit.
 - The GitHub Actions result is tied to the exact run and commit above; later source changes require fresh validation.
@@ -76,4 +82,4 @@ No private key or shared secret is generated, imported, or logged by this oracle
 
 ## Acceptance
 
-For the recorded run, Node.js 24.8.0 and 26 matched NIST for all 15 selected vectors (3 accepted, 12 rejected). The independent Bouncy Castle 1.87 oracle matched NIST for the same 15 vectors and rejected all 12 derived mutation cases. This is a materially stronger independent verification gate, but it does not establish that SmartNode's wallet transactions, validator signatures, consensus messages, or network transport use ML-DSA. Production integration remains unimplemented and network activation remains prohibited in this phase.
+For the recorded run, Node.js 24.8.0 and 26 matched NIST for all 15 selected vectors (3 accepted, 12 rejected). The independent Bouncy Castle 1.87 oracle matched NIST for the same 15 vectors, rejected all 12 derived mutation cases, and rejected all 4 malformed-input cases. This is a materially stronger independent verification gate, but it does not establish that SmartNode's wallet transactions, validator signatures, consensus messages, or network transport use ML-DSA. Production integration remains unimplemented and network activation remains prohibited in this phase.

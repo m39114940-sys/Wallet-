@@ -140,8 +140,8 @@ export function encodeHybridConsensusPayload(input) {
 
 export function decodeHybridConsensusPayload(input) {
   if (!(Buffer.isBuffer(input) || input instanceof Uint8Array)) fail("HYBRID_ENCODING_INVALID");
+  if (input.byteLength > MAX_PAYLOAD_BYTES) fail("HYBRID_PAYLOAD_TOO_LARGE");
   const buffer = Buffer.from(input);
-  if (buffer.length > MAX_PAYLOAD_BYTES) fail("HYBRID_PAYLOAD_TOO_LARGE");
   if (buffer.length < 5 || !buffer.subarray(0, 4).equals(MAGIC) ||
       buffer.readUInt8(4) !== HYBRID_ENVELOPE_VERSION) fail("HYBRID_VERSION_OR_MAGIC_INVALID");
 

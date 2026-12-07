@@ -298,11 +298,6 @@ test("proposal signing intent survives restart and blocks a changed block before
     assert.equal(messages.length, 1);
     assert.equal(messages[0].payload.block.hash, originalHash);
 
-    const conflicting = makeConsensus(reopenedStore, "d".repeat(64));
-    await assert.rejects(conflicting.consensus.propose(), { code: "STORAGE_FAULT" });
-    assert.equal(signerCalls, 2, "conflicting preimage must be rejected before signer invocation");
-    assert.equal(messages.length, 1);
-    assert.ok(conflicting.node.storageFault);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

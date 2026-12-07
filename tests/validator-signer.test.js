@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, signValidatorMessage, verifyText } from "../chain/crypto.js";
 import { Consensus as ConsensusForSignerTests } from "../chain/consensus.js";
-import { buildBlock, createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
+import { MAX_CLOCK_DRIFT_MS, buildBlock, createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
 
 test("external signer signs without exposing private key material", async () => {
   const account = await createAccount();
@@ -548,6 +548,60 @@ test("durable signer refuses a symlinked journal file", async () => {
       dataDir, chainId: "symlink-test", publicKey,
       privateKeyDer: toHex(account.privateKeyDer),
     }), { message: "SIGNER_JOURNAL_UNSAFE_FILE" });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("newly assembled proposal is validated before the signer is called", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const genesis = createGenesisConfig({
+    chainId: "proposal-pre-sign-validation",
+    timestamp: Date.now() - 1000,
+    allocations: [],
+    validators: [{ publicKey, stake: "1000000" }],
+  });
+  const parent = genesisBlock(genesis);
+  const invalidBlock = buildBlock({
+    height: 1,
+    timestamp: Date.now() + MAX_CLOCK_DRIFT_MS + 60_000,
+    prevHash: parent.hash,
+    txs: [],
+  });
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-proposal-pre-sign-"));
+  let signerCalls = 0;
+  try {
+    const safety = new ConsensusSafetyStore({ dataDir, chainId: genesis.chainId, validator: publicKey });
+    safety.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    safety.beginHeight(1);
+    const node = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: safety,
+      pendingEvidence: async () => [], assemble: async () => invalidBlock,
+      gossip() { throw new Error("invalid proposal must not be gossiped"); },
+    };
+    const signer = {
+      publicKey,
+      async sign() {
+        signerCalls++;
+        return signText(toHex(account.privateKeyDer), "unexpected-signature");
+      },
+    };
+    const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+    consensus.height = 1;
+    consensus.round = 0;
+    consensus.valid = null;
+    consensus.proposed = new Set();
+
+    await assert.rejects(consensus.propose(), { code: "BAD_TIMESTAMP" });
+    assert.equal(signerCalls, 0, "an invalid proposal must be rejected before signer invocation");
+    assert.equal(safety.getProposal(1, 0), undefined, "invalid candidate must not become a durable signing intent");
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

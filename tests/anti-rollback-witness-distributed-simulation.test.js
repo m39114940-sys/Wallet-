@@ -249,3 +249,31 @@ test("arbitrary per-host delivery order never gives both conflicting requests th
     assert.equal(firstAccepted >= fixtureQuorum && secondAccepted >= fixtureQuorum, false);
   }
 });
+
+
+test("snapshot restore rejects altered, reordered, or duplicated conflict evidence", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  assert.throws(() => witnesses[0].store.reserve(request({
+    payloadDigest: "d".repeat(64),
+    requestId: "e".repeat(64),
+  })), { code: "WITNESS_SLOT_CONFLICT" });
+  const validSnapshot = witnesses[0].store.snapshotForTest();
+
+  const mutations = [
+    (snapshot) => { snapshot.conflicts[0].slot = "forged-slot"; },
+    (snapshot) => { snapshot.conflicts[0].accepted.payloadDigest = "f".repeat(64); },
+    (snapshot) => { snapshot.conflicts[0].rejected.requestId = "9".repeat(64); },
+    (snapshot) => { snapshot.conflicts[0].observedAtSequence += 1; },
+    (snapshot) => { snapshot.conflicts.push(structuredClone(snapshot.conflicts[0])); },
+  ];
+
+  for (const mutate of mutations) {
+    const tampered = structuredClone(validSnapshot);
+    mutate(tampered);
+    assert.throws(
+      () => restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: tampered }),
+      { message: "SIMULATION_SNAPSHOT_INVALID" },
+    );
+  }
+});

@@ -44,7 +44,7 @@ Any mismatch between chain history, preserved V1 evidence, new V2 state, or sign
 
 ## 4. V2 journal retention and storage-exhaustion policy
 
-The current V2 journal retains vote and proposal anti-equivocation evidence for the active height and advances only through the existing consensus lifecycle. Proposal intents are capped at 512 per height; reaching the cap fails closed. This cap is a safety stop, not permission to delete older entries or raise the cap automatically.
+The current V2 implementation compacts vote and proposal intents to the highest durable round for the active height. The high-water round is derived from the durable lock, retained votes, and retained proposal intent. At most the current-round vote intents and highest-round proposal intent are retained; the lock remains separate with its block and polka proof so a validator can safely recover a locked value. Legacy V2 journals with multiple rounds are not rewritten at load: they compact on the next successful higher-round durable write. This count compaction does **not** establish a byte-size bound: retained proposal blocks, lock blocks, polka proofs, and certificates can still be large.
 
 Until a separately reviewed retention/compaction protocol exists:
 
@@ -64,7 +64,7 @@ A future retention design must specify a chain-anchored checkpoint format, proof
 | V1 journal detected | Stop validator; preserve V1; no same-key V2 initialization. |
 | V1 journal missing for an existing validator identity | Treat as missing safety evidence; stop and investigate. |
 | V2 journal corrupt, identity-mismatched, or chain-inconsistent | Fail closed; preserve evidence; no reset or hand repair. |
-| V2 journal write/fsync/rename failure or 512-intent cap reached | Stop signing; preserve journal and diagnostics; no pruning. |
+| V2 journal write/fsync/rename failure or storage exhaustion | Stop signing; preserve journal and diagnostics; no pruning. |
 | Signer unavailable or reconciliation view incomplete | No signing; do not treat absence as an empty history. |
 | Signer has a record absent from node journal, or targets differ | Security incident; stop validator and preserve both sources. |
 | Approved new identity transition not yet active | New identity must not sign early; old identity remains disabled as specified by governance. |

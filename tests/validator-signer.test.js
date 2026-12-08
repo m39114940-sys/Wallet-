@@ -723,3 +723,41 @@ test("durable signer journal implements the Consensus sign(message) interface", 
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer lock is retained until queued signing completes during close", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const { proposalMessage } = await import("../chain/core.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-close-drain-"));
+  let signer;
+  let reopened;
+  try {
+    const config = {
+      dataDir, chainId: "signer-close-drain", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    };
+    signer = new ValidatorSignerJournal(config);
+    const message = proposalMessage(config.chainId, 1, 0, -1, "f".repeat(64));
+    const pending = signer.sign(message);
+
+    assert.throws(() => signer.close(), /SIGNER_JOURNAL_BUSY/);
+    await signer.closeAsync();
+    assert.equal(typeof await pending, "string");
+    await assert.rejects(signer.sign(message), /SIGNER_JOURNAL_CLOSED/);
+
+    // A second process-equivalent instance can acquire the lock only after drain.
+    reopened = new ValidatorSignerJournal(config);
+    assert.equal(await reopened.sign(message), await pending);
+  } finally {
+    await reopened?.closeAsync();
+    if (signer?.lockFd !== null && signer?.lockFd !== undefined) {
+      await signer.closeAsync();
+    }
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

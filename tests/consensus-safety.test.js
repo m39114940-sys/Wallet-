@@ -802,3 +802,48 @@ test("V2 proposal intents reject round regression from proposal, vote, and lock 
     );
   });
 });
+
+
+test("V2 proposal journal compacts obsolete rounds while preserving the durable round floor", async () => {
+  await withDir(async (dir) => {
+    const chainId = "proposal-compaction-round-floor-v2";
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+
+    const makeIntent = (round, char) => {
+      const hash = char.repeat(64);
+      const block = { height: 1, hash, timestamp: round + 1, txs: [] };
+      return { hash, block, message: proposalMessage(chainId, 1, round, -1, hash) };
+    };
+
+    const first = makeIntent(1, "a");
+    store.recordProposal(1, 1, -1, first.hash, first.message, first.block, []);
+    const latest = makeIntent(9, "b");
+    store.recordProposal(1, 9, -1, latest.hash, latest.message, latest.block, []);
+    assert.deepEqual(Object.keys(store.state.proposals), ["9"]);
+    assert.equal(store.getProposal(1, 9).hash, latest.hash);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(Object.keys(reopened.state.proposals), ["9"]);
+    assert.throws(() => reopened.recordProposal(1, 8, -1, "c".repeat(64), proposalMessage(chainId, 1, 8, -1, "c".repeat(64)), { height: 1, hash: "c".repeat(64), txs: [] }, []), { code: "CONSENSUS_ROUND_REGRESSION" });
+  });
+
+  await withDir(async (dir) => {
+    const chainId = "proposal-vote-compaction-round-floor-v2";
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    const hash = "d".repeat(64);
+    const block = { height: 1, hash, timestamp: 1, txs: [] };
+    store.recordProposal(1, 2, -1, hash, proposalMessage(chainId, 1, 2, -1, hash), block, []);
+    store.recordVote(1, 5, "prevote", "e".repeat(64));
+    assert.deepEqual(store.state.proposals, {});
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.state.proposals, {});
+    assert.throws(() => reopened.recordProposal(1, 4, -1, "f".repeat(64), proposalMessage(chainId, 1, 4, -1, "f".repeat(64)), { height: 1, hash: "f".repeat(64), txs: [] }, []), { code: "CONSENSUS_ROUND_REGRESSION" });
+  });
+});

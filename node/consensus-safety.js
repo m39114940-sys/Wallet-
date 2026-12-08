@@ -171,11 +171,8 @@ export class ConsensusSafetyStore {
       }
       return false;
     }
-    if (Object.keys(this.state.proposals).length >= 512) {
-      const error = new Error("بلغ سجل نوايا الاقتراحات الحد الآمن؛ أوقف التوقيع حتى اعتماد الارتفاع الحالي.");
-      error.code = "CONSENSUS_PROPOSAL_JOURNAL_FULL";
-      throw error;
-    }
+    // Proposal intents are compacted to one highest-round entry below, so a
+    // count-based journal-full guard is no longer needed for V2 proposal history.
     // The durable round floor makes older proposal intents unusable once a higher-round
     // proposal is recorded. Keep only the current highest-round intent; locks remain separate
     // because they carry the proof needed to safely re-propose a locked value after restart.

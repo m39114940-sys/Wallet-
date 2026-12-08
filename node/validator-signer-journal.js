@@ -50,6 +50,37 @@ function validateEnvelope(e, chainId, publicKey) {
   return voteMessage(e.chainId, e.operation, e.height, e.round, e.targetHash);
 }
 
+
+function envelopeFromMessage(message, chainId, publicKey) {
+  if (typeof message !== "string") throw new Error("SIGNER_MESSAGE_INVALID");
+  const parts = message.split("|");
+  const parseInteger = (value) => {
+    if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) throw new Error("SIGNER_MESSAGE_INVALID");
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed)) throw new Error("SIGNER_MESSAGE_INVALID");
+    return parsed;
+  };
+  let envelope;
+  if (parts.length === 6 && parts[0] === "SNN-PROPOSAL-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      height: parseInteger(parts[2]), round: parseInteger(parts[3]),
+      operation: "proposal", polkaRound: parts[4] === "-1" ? -1 : parseInteger(parts[4]),
+      targetHash: parts[5],
+    };
+  } else if (parts.length === 6 && parts[0] === "SNN-VOTE-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      operation: parts[2], height: parseInteger(parts[3]),
+      round: parseInteger(parts[4]), targetHash: parts[5],
+    };
+  } else {
+    throw new Error("SIGNER_MESSAGE_INVALID");
+  }
+  if (envelope.chainId !== chainId) throw new Error("SIGNER_MESSAGE_INVALID");
+  return envelope;
+}
+
 export class ValidatorSignerJournal {
   constructor({ dataDir, chainId, publicKey, privateKeyDer }) {
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
@@ -144,11 +175,15 @@ export class ValidatorSignerJournal {
     }
   }
 
-  sign(envelope) {
+  sign(envelopeOrMessage) {
     // Serialize the entire intent -> signature -> durable-result sequence. Otherwise
     // concurrent requests for increasing heights could overlap while a prior signer
     // operation is still awaiting its signature result.
-    const result = this.signingQueue.then(() => this.signOne(envelope));
+    const result = this.signingQueue.then(() => this.signOne(
+      typeof envelopeOrMessage === "string"
+        ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)
+        : envelopeOrMessage,
+    ));
     this.signingQueue = result.catch(() => {});
     return result;
   }

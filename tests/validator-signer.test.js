@@ -663,3 +663,41 @@ test("durable signer enforces a cross-operation round high-water mark after rest
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("durable signer journal implements the Consensus sign(message) interface", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const { voteMessage, proposalMessage } = await import("../chain/core.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-consensus-adapter-"));
+  let signer;
+  try {
+    signer = new ValidatorSignerJournal({
+      dataDir, chainId: "signer-consensus-adapter", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    });
+    const vote = voteMessage("signer-consensus-adapter", "prevote", 3, 2, "a".repeat(64));
+    const voteSignature = await signValidatorMessage(signer, vote);
+    assert.equal(await verifyText(publicKey, vote, voteSignature), true);
+
+    const proposal = proposalMessage("signer-consensus-adapter", 3, 2, -1, "b".repeat(64));
+    const proposalSignature = await signValidatorMessage(signer, proposal);
+    assert.equal(await verifyText(publicKey, proposal, proposalSignature), true);
+
+    await assert.rejects(
+      signValidatorMessage(signer, voteMessage("signer-consensus-adapter", "prevote", 3, 2, "c".repeat(64))),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" },
+    );
+    await assert.rejects(
+      signValidatorMessage(signer, "SNN-VOTE-v1|wrong-chain|prevote|3|2|" + "d".repeat(64)),
+      { message: "SIGNER_MESSAGE_INVALID" },
+    );
+  } finally {
+    signer?.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

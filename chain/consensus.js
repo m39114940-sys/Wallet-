@@ -139,9 +139,12 @@ export class Consensus {
   async tick() {
     this.ensureHeight();
     if (this.keys && !this.proposed.has(this.round) && this.isProposer(this.round)) {
-      // A restored valid value must be re-proposed even when the mempool is empty: its transactions
-      // may have been lost from volatile memory during restart, but its verified polka is durable.
-      if (this.valid || this.node.hasPendingWork()) await this.propose();
+      // A durable proposal intent may represent a signature whose response or gossip was lost
+      // before restart. Reuse that exact preimage even when the mempool is now empty.
+      const recoveredIntent = this.node.consensusSafety?.getProposal?.(this.height, this.round);
+      // A restored valid value must also be re-proposed even when the mempool is empty: its
+      // transactions may have been lost from volatile memory, but its verified polka is durable.
+      if (recoveredIntent || this.valid || this.node.hasPendingWork()) await this.propose();
     }
     await this.step();
     if (this.isCurrent() && Date.now() - this.roundStarted >= this.roundMs) await this.timeout();

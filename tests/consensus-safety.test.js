@@ -406,7 +406,7 @@ test("safety journal rejects malformed vote and committed hashes before persiste
 
     assert.throws(() => store.recordVote(1, 0, "prevote", "not-a-hash"), /نية التصويت غير صالحة/);
     assert.throws(() => store.markCommitted(1, "not-a-hash"), { code: "CONSENSUS_SAFETY_ROLLBACK" });
-    assert.throws(() => store.getVote(1, 0, "prevote"), { code: "CONSENSUS_ROUND_REGRESSION" });
+    assert.equal(store.getVote(1, 0, "prevote"), undefined);
     assert.equal(store.state.committedHeight, 0);
 
     store.recordVote(1, 0, "prevote", "nil");
@@ -656,7 +656,7 @@ test("V2 vote journal retains only the highest durable round and rejects regress
       "4|prevote": "b".repeat(64),
       "4|precommit": "nil",
     });
-    assert.equal(store.getVote(1, 0, "prevote"), undefined);
+    assert.throws(() => store.getVote(1, 0, "prevote"), { code: "CONSENSUS_ROUND_REGRESSION" });
     assert.throws(() => store.recordVote(1, 3, "prevote", "c".repeat(64)), { code: "CONSENSUS_ROUND_REGRESSION" });
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-round-compaction-v2", validator: "validator-key" });

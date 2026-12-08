@@ -1117,3 +1117,49 @@ test("a durable proposal intent can be retried in-process after an ambiguous sig
     assert.equal(await verifyText(publicKey, message, gossiped.at(-1).payload.signature), true);
   });
 });
+
+
+test("idempotent V2 vote replay also compacts obsolete proposal intents", async () => {
+  await withDir(async (dir) => {
+    const chainId = "idempotent-vote-proposal-compaction";
+    const makeProposal = (round, char) => {
+      const hash = char.repeat(64);
+      const block = { height: 1, hash, timestamp: round + 1, txs: [] };
+      return {
+        hash,
+        polkaRound: -1,
+        message: proposalMessage(chainId, 1, round, -1, hash),
+        block,
+        polka: [],
+      };
+    };
+    const legacy = {
+      version: 2,
+      chainId,
+      validator: "validator-key",
+      height: 1,
+      committedHeight: 0,
+      committedHash: null,
+      votes: { "4|prevote": "d".repeat(64) },
+      proposals: {
+        "1": makeProposal(1, "a"),
+        "4": makeProposal(4, "d"),
+      },
+      lock: null,
+    };
+    writeFileSync(join(dir, "consensus-safety.json"), JSON.stringify(legacy));
+
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(Object.keys(store.state.proposals), ["1", "4"]);
+
+    // Replaying the exact already-durable vote must still persist proposal compaction.
+    store.recordVote(1, 4, "prevote", "d".repeat(64));
+    assert.deepEqual(Object.keys(store.state.proposals), ["4"]);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(Object.keys(reopened.state.proposals), ["4"]);
+    assert.equal(reopened.getProposal(1, 4).hash, "d".repeat(64));
+  });
+});

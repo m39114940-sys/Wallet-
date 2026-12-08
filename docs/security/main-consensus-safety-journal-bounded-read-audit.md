@@ -51,6 +51,12 @@ Before adopting this direction, a design review must prove all of the following 
 
 If the proof is accepted, the implementation still needs a separately justified maximum for the retained lock/block/polka and a hard byte bound on the resulting canonical serialized record. If it is not accepted, the protocol needs another explicit bounded-history policy; silently dropping vote intents is prohibited.
 
+### Existing-journal migration is a separate blocker
+
+Compacting future writes does not shrink a journal that is already large, because the current unbounded load happens before any in-memory compaction can run. A rollout therefore cannot safely consist of "compact on write, then reject files over the new cap."
+
+A migration design must preserve the existing journal as the source of truth, validate every retained safety invariant, and write any replacement through a crash-safe temporary-file/fsync/atomic-rename sequence. It must not delete, truncate, reset, or silently reinitialize the canonical journal. If a bounded streaming migration parser is not available, the operator-facing recovery path for an oversized legacy journal must be specified before enforcing a smaller read cap. This audit does not authorize such a migration.
+
 ## Required remediation proposal (not implemented here)
 
 Before changing runtime code, determine a defensible maximum serialized journal size from supported vote-history and lock/polka retention behavior. Do not select an arbitrary low cap that could reject legitimate validator state.

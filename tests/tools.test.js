@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
+const TOOLS_CLI = fileURLToPath(new URL("../node/tools.js", import.meta.url));
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), "snn-tools-"));
@@ -85,6 +86,72 @@ test("node CLI refuses a symlinked validator key file", async () => {
     });
     assert.equal(result.status, 2, result.stderr);
     assert.match(result.stderr, /validator key file must be a regular file, not a symlink/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("initNetwork writes explicitly configured block limits without inventing defaults", async () => {
+  const dir = tempDir();
+  try {
+    const account = await createAccount();
+    const { genesis } = await initNetwork(dir, "snn-explicit-limits-test", [account.address], {
+      count: 1,
+      blockLimits: { maxTxs: 250, maxBytes: 1_500_000 },
+    });
+    assert.deepEqual(genesis.blockLimits, { maxTxs: 250, maxBytes: 1_500_000 });
+    const generated = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+    assert.deepEqual(generated.blockLimits, { maxTxs: 250, maxBytes: 1_500_000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("initNetwork rejects malformed block limits before generating validator keys", async () => {
+  const dir = tempDir();
+  try {
+    const account = await createAccount();
+    await assert.rejects(
+      initNetwork(dir, "snn-invalid-limits-test", [account.address], {
+        count: 1,
+        blockLimits: { maxTxs: 0, maxBytes: 1_000_000 },
+      }),
+      { code: "BAD_LIMITS" },
+    );
+    assert.equal(readFileSync(join(dir, "genesis.json"), "utf8"), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("tools CLI accepts both explicit block-limit environment variables and rejects a partial pair", async () => {
+  const dir = tempDir();
+  try {
+    const account = await createAccount();
+    const env = {
+      ...process.env,
+      SNN_VALIDATOR_PASSPHRASE: "test-passphrase-for-genesis-limits",
+      SNN_BLOCK_MAX_TXS: "300",
+      SNN_BLOCK_MAX_BYTES: "2000000",
+    };
+    const result = spawnSync(process.execPath, [
+      TOOLS_CLI, "init", dir, "snn-cli-explicit-limits-test", account.address,
+    ], { encoding: "utf8", timeout: 20_000, env });
+    assert.equal(result.status, 0, result.stderr);
+    const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+    assert.deepEqual(genesis.blockLimits, { maxTxs: 300, maxBytes: 2_000_000 });
+
+    const secondDir = join(dir, "partial");
+    const partial = spawnSync(process.execPath, [
+      TOOLS_CLI, "init", secondDir, "snn-cli-partial-limits-test", account.address,
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...env, SNN_BLOCK_MAX_BYTES: undefined },
+    });
+    assert.equal(partial.status, 2, partial.stderr);
+    assert.match(partial.stderr, /set both SNN_BLOCK_MAX_TXS and SNN_BLOCK_MAX_BYTES/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: node node/tools.js init <dir> <chainId> <address> [<address> ...]
+// Usage: SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
+import { validateBlockLimits } from "../chain/blocklimits.js";
 import { createTlsIdentity } from "./tls.js";
 import { encryptKeyfile } from "./keyfile.js";
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
@@ -34,7 +35,9 @@ function assertNetworkOutputsAreNew(dir, count) {
   }
 }
 
-export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget } = {}) {
+export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget, blockLimits } = {}) {
+  // Limits remain opt-in: never invent consensus parameters, but validate any operator-supplied pair.
+  const checkedBlockLimits = blockLimits === undefined ? undefined : validateBlockLimits(blockLimits);
   mkdirSync(dir, { recursive: true });
   // Never replace a Genesis or validator key: doing so can silently change network identity
   // or destroy access to an existing validator. Exclusive writes below also close the race
@@ -63,6 +66,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
     maxShareBps,
     rules,
     powTarget,
+    blockLimits: checkedBlockLimits,
   });
   try {
     validators.forEach((key, i) => {
@@ -113,6 +117,30 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("set SNN_VALIDATOR_PASSPHRASE to encrypt the validator key files");
     process.exit(2);
   }
-  await initNetwork(dir, chainId, allocations, { passphrase });
+  const maxTxsRaw = process.env.SNN_BLOCK_MAX_TXS;
+  const maxBytesRaw = process.env.SNN_BLOCK_MAX_BYTES;
+  if ((maxTxsRaw === undefined) !== (maxBytesRaw === undefined)) {
+    console.error("set both SNN_BLOCK_MAX_TXS and SNN_BLOCK_MAX_BYTES, or neither");
+    process.exit(2);
+  }
+  const parseLimit = (name, raw) => {
+    if (!/^[1-9][0-9]*$/.test(raw ?? "")) throw new Error(`${name} must be a positive safe integer`);
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive safe integer`);
+    return value;
+  };
+  let blockLimits;
+  try {
+    if (maxTxsRaw !== undefined) {
+      blockLimits = validateBlockLimits({
+        maxTxs: parseLimit("SNN_BLOCK_MAX_TXS", maxTxsRaw),
+        maxBytes: parseLimit("SNN_BLOCK_MAX_BYTES", maxBytesRaw),
+      });
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exit(2);
+  }
+  await initNetwork(dir, chainId, allocations, { passphrase, blockLimits });
   console.log(`network files written to ${dir}`);
 }

@@ -311,22 +311,30 @@ export class ValidatorSignerJournal {
     }
     if (this.lockFd === null || this.lockFd === undefined) return;
 
-    // Remove only the directory entry that still names the inode acquired at startup.
-    // Matching file contents is not ownership: another lock may have replaced this path.
+    const fd = this.lockFd;
+    const identity = this.lockIdentity;
+    let ownsDescriptor = false;
     try {
-      const opened = fstatSync(this.lockFd);
-      const current = lstatSync(this.lockPath);
-      const identity = this.lockIdentity;
-      if (identity &&
-          opened.isFile() && opened.dev === identity.dev && opened.ino === identity.ino &&
-          current.isFile() && !current.isSymbolicLink() &&
-          current.dev === identity.dev && current.ino === identity.ino) {
-        unlinkSync(this.lockPath);
-      }
+      const opened = this.lockIo.fstatSync(fd);
+      ownsDescriptor = Boolean(identity && opened.isFile() &&
+        opened.dev === identity.dev && opened.ino === identity.ino);
     } catch {}
 
-    closeSync(this.lockFd);
+    // Keep the directory entry in place until the owned descriptor is closed.
+    // Otherwise another process could create a second lock in the unlink/close window.
+    // If close fails, retain the path and descriptor reference: fail closed.
+    this.lockIo.closeSync(fd);
     this.lockFd = null;
+
+    if (ownsDescriptor) {
+      try {
+        const current = this.lockIo.lstatSync(this.lockPath);
+        if (current.isFile() && !current.isSymbolicLink() &&
+            current.dev === identity.dev && current.ino === identity.ino) {
+          this.lockIo.unlinkSync(this.lockPath);
+        }
+      } catch {}
+    }
     this.lockIdentity = null;
   }
 

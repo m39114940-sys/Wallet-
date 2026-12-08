@@ -177,8 +177,33 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_DOUBLE_SIGN_BLOCKED";
       throw error;
     }
-    if (prior === undefined) {
-      const nextState = { ...this.state, votes: { ...this.state.votes, [key]: hash } };
+
+    // The V2 proposal-intent journal is also a durable round high-water mark:
+    // a proposal may have reached the signer even when no vote was recorded yet.
+    let highWaterRound = this.state.lock?.round ?? -1;
+    for (const voteKey of Object.keys(this.state.votes)) {
+      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
+      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
+      const persistedRound = Number(proposalRound);
+      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    if (round < highWaterRound) {
+      const error = new Error("رفض التصويت في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
+      error.code = "CONSENSUS_ROUND_REGRESSION";
+      throw error;
+    }
+
+    const retainedVotes = {};
+    for (const [voteKey, voteHash] of Object.entries(this.state.votes)) {
+      if (Number(voteKey.slice(0, voteKey.indexOf("|"))) === round) retainedVotes[voteKey] = voteHash;
+    }
+    if (prior === undefined) retainedVotes[key] = hash;
+
+    // Persist compaction and the new intent atomically in the same journal replacement.
+    if (Object.keys(retainedVotes).length !== Object.keys(this.state.votes).length || prior === undefined) {
+      const nextState = { ...this.state, votes: retainedVotes };
       this.persist(nextState);
       this.state = nextState;
     }

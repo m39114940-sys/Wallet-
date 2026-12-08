@@ -821,6 +821,48 @@ test("signer initialization failure removes only its newly-created lock", async 
   }
 });
 
+test("signer close never removes a replacement lock inode", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-replaced-lock-"));
+  let signer;
+  try {
+    const config = {
+      dataDir, chainId: "signer-replaced-lock", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    };
+    signer = new ValidatorSignerJournal(config);
+    const lockPath = join(dataDir, "validator-signer-journal.lock");
+    const owned = fs.fstatSync(signer.lockFd);
+
+    // Simulate replacement of the path while the original descriptor remains open.
+    fs.unlinkSync(lockPath);
+    fs.writeFileSync(lockPath, signer.lockContents, { flag: "wx", mode: 0o600 });
+    const replacement = fs.lstatSync(lockPath);
+    assert.notEqual(replacement.ino, owned.ino);
+
+    signer.close();
+    assert.equal(fs.existsSync(lockPath), true);
+    const retained = fs.lstatSync(lockPath);
+    assert.equal(retained.dev, replacement.dev);
+    assert.equal(retained.ino, replacement.ino);
+    assert.equal(fs.readFileSync(lockPath, "utf8"), signer.lockContents);
+
+    // A repeated close must not unlink a path that this signer no longer owns.
+    signer.close();
+    assert.equal(fs.existsSync(lockPath), true);
+  } finally {
+    if (signer?.lockFd !== null && signer?.lockFd !== undefined) {
+      await signer.closeAsync();
+    }
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("signer lock is retained until queued signing completes during close", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

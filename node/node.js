@@ -687,7 +687,10 @@ export class ChainNode {
     const trial = await cloneState(this.state);
     const included = [];
     const fee = this.nextFee();
+    const maxTxs = this.genesis.blockLimits?.maxTxs;
     for (const tx of this.mempool.values()) {
+      // Honor the configured SNN transaction-count limit while preserving mempool order.
+      if (maxTxs !== undefined && included.length >= maxTxs) break;
       try {
         await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
         included.push(tx);

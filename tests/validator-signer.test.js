@@ -637,6 +637,10 @@ test("durable signer enforces a cross-operation round high-water mark after rest
       operation: "proposal", polkaRound: -1, targetHash: "4".repeat(64),
     }), { code: "SIGNER_ROUND_REGRESSION" },
     "the high-water mark must apply across proposal and vote operation types");
+    await assert.rejects(restarted.sign({
+      ...round3, height: 11, round: 99, targetHash: "b".repeat(64),
+    }), { code: "SIGNER_HEIGHT_REGRESSION" },
+    "a higher round at an older height must still be rejected");
     const sameRoundPrecommit = {
       version: 1, chainId, validator: publicKey, height: 12, round: 5,
       operation: "precommit", targetHash: "5".repeat(64),
@@ -646,6 +650,14 @@ test("durable signer enforces a cross-operation round high-water mark after rest
       (await import("../chain/core.js")).voteMessage(chainId, "precommit", 12, 5, sameRoundPrecommit.targetHash),
       signature), true,
     "the signer must still permit a different consensus operation in the current round");
+    const height13 = { ...round3, height: 13, round: 0, targetHash: "c".repeat(64) };
+    const height14 = { ...round3, height: 14, round: 0, targetHash: "d".repeat(64) };
+    await Promise.all([restarted.sign(height13), restarted.sign(height14)]);
+    await assert.rejects(
+      restarted.sign({ ...height13, round: 1, targetHash: "e".repeat(64) }),
+      { code: "SIGNER_HEIGHT_REGRESSION" },
+      "a later height must prevent any subsequent signing at an older height",
+    );
     restarted.close();
   } finally {
     rmSync(dataDir, { recursive: true, force: true });

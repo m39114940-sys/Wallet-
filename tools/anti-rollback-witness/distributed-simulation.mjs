@@ -1,7 +1,7 @@
 // Isolated test-only model for distributed witness availability and failure cases.
 // This is NOT a network protocol, cryptographic verifier, quorum policy, or signer gate.
 import { isDeepStrictEqual } from "node:util";
-import { InMemoryWitnessReferenceModel } from "./reference-model.mjs";
+import { InMemoryWitnessReferenceModel, witnessSlotKey } from "./reference-model.mjs";
 
 export function evaluateWitnessSet({
   witnesses,
@@ -77,7 +77,8 @@ export function createWitnessFleet({ ids, policyGeneration = 1 }) {
 export function restoreWitnessFromSnapshot({ id, snapshot, expectedPolicyGeneration }) {
   // Reconstruct only through the public model operations available on this branch.
   // This remains a test-only replay helper, not a production snapshot restore API.
-  if (!Number.isSafeInteger(expectedPolicyGeneration) || expectedPolicyGeneration < 1 ||
+  if (typeof id !== "string" || id.length === 0 ||
+      !Number.isSafeInteger(expectedPolicyGeneration) || expectedPolicyGeneration < 1 ||
       !snapshot || typeof snapshot !== "object" ||
       snapshot.policyGeneration !== expectedPolicyGeneration ||
       !Number.isSafeInteger(snapshot.policyGeneration) ||
@@ -95,10 +96,14 @@ export function restoreWitnessFromSnapshot({ id, snapshot, expectedPolicyGenerat
   );
   for (const entry of records) {
     if (!Array.isArray(entry) || entry.length !== 2 ||
+        typeof entry[0] !== "string" ||
         !entry[1] || typeof entry[1] !== "object") {
       throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
     }
     const { witnessSequence, outcome, ...request } = entry[1];
+    if (entry[0] !== witnessSlotKey(request)) {
+      throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
+    }
     const result = store.reserve(request);
     if (result.receipt.witnessSequence !== witnessSequence || outcome !== "reserved") {
       throw new TypeError("SIMULATION_SNAPSHOT_INVALID");

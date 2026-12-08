@@ -258,11 +258,12 @@ atomic against a hostile directory writer. The deployment must therefore place
 untrusted user or process. Do not use a shared, group-writable, world-writable,
 attacker-controlled, or otherwise untrusted directory.
 
-The constructor requests mode `0700` when it creates a new directory, but
-`mkdir({ recursive: true, mode })` does not repair permissions or ownership
-on a directory that already exists. Operators must provision and verify the
-directory's owner, permissions, filesystem behavior, and backup/restore policy
-before startup. The local prototype does not currently enforce or repair those
-properties. If the directory trust boundary cannot be established, do not run
-this signer there. This is an additional production blocker, not a claim that
-inode comparison alone eliminates filesystem races.
+The constructor requests mode `0700` when it creates a new directory, then checks
+the final directory path with `lstat` before creating the lock. It rejects a
+symlink or non-directory, a directory not owned by the current OS user where
+`process.getuid()` is available, and any group/other permission bits. It does not
+silently chmod or repair an existing directory: operators must provision it with
+private permissions before startup. This check narrows the local trust boundary
+but does not make path operations atomic, validate every ancestor directory, or
+replace filesystem/backup review. If the directory trust boundary cannot be
+established, do not run this signer there.

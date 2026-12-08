@@ -95,3 +95,50 @@ The repository has separate bounded-read prototype work in the anti-rollback wit
 This finding does not authorize changing journal schema/version or vote/lock semantics; clearing, migrating, truncating, or replacing validator safety journals; changing consensus quorum, signer behavior, validator keys, or witness policy; activating distributed anti-rollback witnesses; modifying ledger, supply, issuance, fees, rewards, treasury, staking, or slashing; or changing Genesis, Testnet, or Mainnet configuration.
 
 Any runtime remediation requires a separate reviewed implementation, evidence that the chosen bound is safe for legitimate states, exact-head CI, and explicit owner approval before deployment.
+
+## Additional protocol bounds: the lock payload has no universal configured ceiling
+
+The journal does not contain only vote hashes. setLock() persists a deep copy of the full locked block and its prevote polka. The source-level limits currently available do not establish one universal byte ceiling for this payload:
+
+- validateGenesis() requires at least one validator but does not impose a maximum validator count.
+- blockLimits is optional in Genesis. When absent, checkBlockLimits() returns without enforcing maxTxs or maxBytes.
+- MAX_BODY_BYTES in node/node.js limits an inbound HTTP request to 1,000,000 bytes, but it is not a consensus-wide maximum for every locally assembled block and every locally constructed journal record.
+- A polka contains signatures from a quorum of the active validator set. Since the Genesis validator count has no configured maximum, its size has no source-established global maximum either.
+
+Therefore, a hard-coded journal cap cannot be justified from the existing protocol constants alone. A safe design needs explicit, compatible bounds for the maximum validator set and maximum canonical block payload, or a derived per-chain bound that is enforced consistently on every path that can create or accept the locked block and polka. This audit does not propose changing Genesis values or activating new limits.
+
+## Crash-state reasoning for vote-history compaction
+
+The source suggests a potentially safe *vote-map* compaction rule, distinct from the unresolved lock/block/polka bound:
+
+- ensureHeight() initializes the live round as the maximum of zero, lock.round + 1, and the highest round represented in the persisted vote map.
+- Production round advancement occurs through timeout() (after the local round's prevote and precommit calls), maybeSkip() (only to a strictly greater round), or a nil-precommit quorum (to the next round). These paths do not intentionally move the live round backwards.
+- vote() persists the write-ahead intent before requesting a signature. A crash after that durable write but before signing, or after signing but before gossip, therefore leaves the exact target available for retry.
+- If a vote is first recorded in a round higher than every previously recorded round, the next persisted vote state could retain only intents for that highest round. On restart, ensureHeight() would still choose that highest signed round (or a later lock-derived round), not a lower one.
+- If the process advanced in memory but did not sign in the new round before crashing, the persisted highest signed round remains available. Any retry in that older round must replay the exact durable target; it must not be treated as a new signing opportunity.
+
+This is a candidate invariant, not implementation approval. Before compaction, all production paths must be proven to satisfy the monotonic-round assumptions, including signer timeouts, failed persistence, restart after setLock() but before precommit, and any future caller of vote(). The storage API should also reject a request to create a new intent below its durable high-water mark, rather than relying only on Consensus.ensureHeight() discipline. Existing same-round intents must remain immutable and replayable.
+
+A focused crash matrix is required:
+1. crash after persisting prevote intent but before signer invocation;
+2. crash after signature generation but before gossip;
+3. crash after setLock() but before precommit intent;
+4. crash after persisting one vote type in a new round but before the other;
+5. crash after a timeout's two NIL intents but before the in-memory round advance;
+6. crash after maybeSkip() advances the live round but before any local vote in that round;
+7. signer timeout with an unknown completion outcome;
+8. persistence failure during compaction.
+
+For every row, restart must either replay an identical already-durable vote or safely start at a round in which no lower-round conflicting signature can be produced. No recovery path may silently discard an intent that could still be signed again.
+
+## Consequence for implementation sequencing
+
+The safe order is not "add a byte cap first." It is:
+
+1. establish protocol-wide maximum validator-set and locked-block/polka payload bounds, or a rigorously enforced per-chain equivalent;
+2. prove and test the vote high-water-mark/compaction invariant without changing production behavior;
+3. specify how oversized V1 journals are handled before enforcing a smaller load cap;
+4. implement an offline, non-destructive migration/recovery path with crash-safe output and explicit operator review;
+5. only then add the bounded descriptor read and exact-boundary/growth/race tests.
+
+Until these prerequisites are satisfied, the correct validator behavior remains fail-closed on ambiguous state, and no existing journal may be truncated, deleted, reset, or automatically rewritten merely to fit a new cap.

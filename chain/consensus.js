@@ -233,9 +233,12 @@ export class Consensus {
         { timeoutMs: this.signerTimeoutMs },
       );
     } catch (error) {
-      // The durable intent makes an exact retry safe after an ambiguous signer timeout.
-      // Clear only the in-memory scheduling guard; never clear or alter the persisted intent.
-      this.proposed.delete(round);
+      // Retry only when a durable intent proves the exact preimage is fixed for this round.
+      // Legacy/in-memory-only nodes must keep the round consumed after an ambiguous outcome.
+      const persistedIntent = this.node.consensusSafety?.getProposal?.(height, round);
+      if (persistedIntent?.message === message && persistedIntent?.hash === block.hash) {
+        this.proposed.delete(round);
+      }
       throw error;
     }
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };

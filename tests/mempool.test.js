@@ -89,3 +89,33 @@ test("serialized concurrent SNN submissions cannot accept the same sender nonce 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("block producer honors the configured SNN transaction-count limit", async () => {
+  const chainId = "snn-mempool-block-limit";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-limit-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+    blockLimits: { maxTxs: 1, maxBytes: 1_000_000 },
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const first = await signedTransfer(alice, bob.address, "1", 0);
+    const second = await signedTransfer(alice, bob.address, "2", 1);
+    await node.submitTx(first);
+    await node.submitTx(second);
+    const block = await node.assemble([]);
+    assert.equal(block.txs.length, 1);
+    assert.equal(block.txs[0].nonce, 0);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

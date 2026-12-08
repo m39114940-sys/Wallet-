@@ -245,3 +245,24 @@ has begun its durable intent/signing sequence, cancellation cannot roll back tha
 or guarantee that cryptographic signing stops; the durable record remains authoritative
 and any late completion must be treated as an ambiguous outcome, never as permission to
 sign a different preimage for the same consensus tuple.
+
+
+## Local filesystem trust boundary
+
+The local journal's lock-file inode checks are defense in depth, not a complete
+defense against an attacker who can modify the journal directory concurrently.
+The implementation checks the lock path with `lstat` and then unlinks it; Node's
+current path-based filesystem calls do not make that check-and-unlink sequence
+atomic against a hostile directory writer. The deployment must therefore place
+`dataDir` in a directory owned by the signer operator and not writable by any
+untrusted user or process. Do not use a shared, group-writable, world-writable,
+attacker-controlled, or otherwise untrusted directory.
+
+The constructor requests mode `0700` when it creates a new directory, but
+`mkdir({ recursive: true, mode })` does not repair permissions or ownership
+on a directory that already exists. Operators must provision and verify the
+directory's owner, permissions, filesystem behavior, and backup/restore policy
+before startup. The local prototype does not currently enforce or repair those
+properties. If the directory trust boundary cannot be established, do not run
+this signer there. This is an additional production blocker, not a claim that
+inode comparison alone eliminates filesystem races.

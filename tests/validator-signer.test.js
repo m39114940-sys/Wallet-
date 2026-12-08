@@ -698,6 +698,11 @@ test("durable signer journal implements the Consensus sign(message) interface", 
     };
     const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
     consensus.height = 4;
+    // vote() is exercised without ensureHeight() because this focused adapter fixture
+    // intentionally has no full chain state; initialize the per-height vote maps it owns.
+    consensus.sent = new Set();
+    consensus.votes = new Map();
+    consensus.outbox = new Map();
     await consensus.vote("prevote", 0, "e".repeat(64));
     assert.equal(sent.length, 1);
     assert.equal(sent[0].message.payload.validator, publicKey);

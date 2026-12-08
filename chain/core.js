@@ -15,6 +15,7 @@ import { EvmAccounts } from "../evm/state.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { EVM_CHAIN_IDS } from "../evm/params.js";
 import { EvmError } from "../evm/errors.js";
+import { checkBlockGas } from "../evm/gas.js";
 import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINATOR, EconError } from "../econ/rules.js";
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
@@ -825,10 +826,13 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // Testnet default when the genesis names no EVM chain id. The id is part of every signature, so a transfer
     // signed for another chain cannot be replayed here.
     const evmChainId = evmChainIdOf(config);
+    let blockGasLimit = 0n;
     for (const entry of block.evmTxs) {
       checkEvmEntryShape(entry);
       try {
         applyTransferEntry(next.evm, entry, evmChainId);
+        // Enforce the Testnet cap on the sum of declared gas limits across this block.
+        blockGasLimit = checkBlockGas(blockGasLimit + BigInt(entry.gasLimit));
       } catch (err) {
         if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", `معاملة EVM غير صالحة داخل الكتلة: ${err.message}`);
         throw err;

@@ -780,6 +780,47 @@ test("durable signer skips a request aborted while waiting in its queue", async 
   }
 });
 
+test("signer initialization failure removes only its newly-created lock", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-init-failure-"));
+  const config = {
+    dataDir, chainId: "signer-init-failure", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  let fsyncCalls = 0;
+  const lockIo = {
+    ...fs,
+    fsyncSync(fd) {
+      fsyncCalls += 1;
+      if (fsyncCalls === 1) throw new Error("injected lock fsync failure");
+      return fs.fsyncSync(fd);
+    },
+  };
+  let signer;
+  try {
+    assert.throws(
+      () => new ValidatorSignerJournal({ ...config, lockIo }),
+      /injected lock fsync failure/,
+    );
+    assert.equal(fs.existsSync(join(dataDir, "validator-signer-journal.lock")), false);
+
+    // The failed constructor must not strand the exclusive lock or block recovery.
+    signer = new ValidatorSignerJournal(config);
+    assert.equal(typeof await signer.sign({
+      version: 1, chainId: config.chainId, validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "a".repeat(64),
+    }), "string");
+  } finally {
+    await signer?.closeAsync();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("signer lock is retained until queued signing completes during close", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

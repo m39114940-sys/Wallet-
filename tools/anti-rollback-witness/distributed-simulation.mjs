@@ -14,15 +14,33 @@ export function evaluateWitnessSet({
     throw new TypeError("SIMULATION_CONFIGURATION_INVALID");
   }
 
+  const witnessIds = new Set();
+  const witnessStores = new Set();
+  for (const witness of witnesses) {
+    if (!witness || typeof witness.id !== "string" || witness.id.length === 0 ||
+        !(witness.store instanceof InMemoryWitnessReferenceModel)) {
+      throw new TypeError("SIMULATION_WITNESS_INVALID");
+    }
+    if (witnessIds.has(witness.id)) {
+      throw new TypeError("SIMULATION_WITNESS_ID_DUPLICATE");
+    }
+    if (witnessStores.has(witness.store)) {
+      throw new TypeError("SIMULATION_WITNESS_STORE_NOT_INDEPENDENT");
+    }
+    witnessIds.add(witness.id);
+    witnessStores.add(witness.store);
+  }
+
+  if (reachableWitnessIds.some((id) => typeof id !== "string" ||
+      !witnessIds.has(id)) || new Set(reachableWitnessIds).size !== reachableWitnessIds.length) {
+    throw new TypeError("SIMULATION_REACHABLE_SET_INVALID");
+  }
+
   const reachable = new Set(reachableWitnessIds);
   const accepted = [];
   const rejected = [];
 
   for (const witness of witnesses) {
-    if (!witness || typeof witness.id !== "string" ||
-        !(witness.store instanceof InMemoryWitnessReferenceModel)) {
-      throw new TypeError("SIMULATION_WITNESS_INVALID");
-    }
     if (!reachable.has(witness.id)) continue;
 
     try {

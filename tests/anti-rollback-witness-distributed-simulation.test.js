@@ -88,6 +88,74 @@ test("restoring an old internally consistent witness snapshot demonstrates the u
   // a local snapshot cannot prove that a newer state existed elsewhere.
 });
 
+test("overlapping witness subsets cannot both reach the fixture quorum for conflicting reservations", () => {
+  const witnesses = createWitnessFleet({
+    ids: ["host-a", "host-b", "host-c", "host-d"],
+    policyGeneration: 5,
+  });
+  const first = evaluateWitnessSet({
+    witnesses,
+    request: request(),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"],
+    quorum: 3,
+  });
+  const second = evaluateWitnessSet({
+    witnesses,
+    request: request({
+      payloadDigest: "d".repeat(64),
+      requestId: "e".repeat(64),
+    }),
+    reachableWitnessIds: ["host-b", "host-c", "host-d"],
+    quorum: 3,
+  });
+  assert.equal(first.ready, true);
+  assert.equal(second.ready, false);
+  assert.deepEqual(second.acceptedWitnessIds, ["host-d"]);
+  assert.deepEqual(second.rejected, [
+    { witnessId: "host-b", code: "WITNESS_SLOT_CONFLICT" },
+    { witnessId: "host-c", code: "WITNESS_SLOT_CONFLICT" },
+  ]);
+});
+
+test("duplicate witness identities cannot inflate the simulated quorum", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b"], policyGeneration: 5 });
+  assert.throws(() => evaluateWitnessSet({
+    witnesses: [witnesses[0], { ...witnesses[1], id: "host-a" }],
+    request: request(),
+    reachableWitnessIds: ["host-a"],
+    quorum: 1,
+  }), { message: "SIMULATION_WITNESS_ID_DUPLICATE" });
+});
+
+test("one in-memory store cannot impersonate two independent witness hosts", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  assert.throws(() => evaluateWitnessSet({
+    witnesses: [
+      witnesses[0],
+      { id: "host-b", store: witnesses[0].store },
+    ],
+    request: request(),
+    reachableWitnessIds: ["host-a", "host-b"],
+    quorum: 2,
+  }), { message: "SIMULATION_WITNESS_STORE_NOT_INDEPENDENT" });
+});
+
+test("unknown or duplicate reachable witness IDs are rejected", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a", "host-b"], policyGeneration: 5 });
+  assert.throws(() => evaluateWitnessSet({
+    witnesses,
+    request: request(),
+    reachableWitnessIds: ["host-a", "unknown-host"],
+    quorum: 1,
+  }), { message: "SIMULATION_REACHABLE_SET_INVALID" });
+  assert.throws(() => evaluateWitnessSet({
+    witnesses,
+    request: request(),
+    reachableWitnessIds: ["host-a", "host-a"],
+    quorum: 1,
+  }), { message: "SIMULATION_REACHABLE_SET_INVALID" });
+});
+
 test("duplicate delivery is idempotent across independent witness models", () => {
   const witnesses = createWitnessFleet({ ids: ["host-a", "host-b"], policyGeneration: 5 });
   const first = evaluateWitnessSet({

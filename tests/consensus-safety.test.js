@@ -847,3 +847,45 @@ test("V2 proposal journal compacts obsolete rounds while preserving the durable 
     assert.throws(() => reopened.recordProposal(1, 4, -1, "f".repeat(64), proposalMessage(chainId, 1, 4, -1, "f".repeat(64)), { height: 1, hash: "f".repeat(64), txs: [] }, []), { code: "CONSENSUS_ROUND_REGRESSION" });
   });
 });
+
+
+test("V2 legacy journals compact many proposal intents on the next higher-round proposal", async () => {
+  await withDir(async (dir) => {
+    const chainId = "legacy-proposal-compaction-v2";
+    const proposals = {};
+    for (const round of [0, 1, 3]) {
+      const hash = String.fromCharCode(97 + round).repeat(64);
+      const block = { height: 1, hash, timestamp: round + 1, txs: [] };
+      proposals[String(round)] = {
+        hash,
+        polkaRound: -1,
+        message: proposalMessage(chainId, 1, round, -1, hash),
+        block,
+        polka: [],
+      };
+    }
+    writeFileSync(join(dir, "consensus-safety.json"), JSON.stringify({
+      version: 2,
+      chainId,
+      validator: "validator-key",
+      height: 1,
+      committedHeight: 0,
+      committedHash: null,
+      votes: {},
+      proposals,
+      lock: null,
+    }));
+
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [] });
+    const hash = "f".repeat(64);
+    const block = { height: 1, hash, timestamp: 5, txs: [] };
+    store.recordProposal(1, 4, -1, hash, proposalMessage(chainId, 1, 4, -1, hash), block, []);
+    assert.deepEqual(Object.keys(store.state.proposals), ["4"]);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(Object.keys(reopened.state.proposals), ["4"]);
+    assert.throws(() => reopened.recordProposal(1, 3, -1, "e".repeat(64), proposalMessage(chainId, 1, 3, -1, "e".repeat(64)), { height: 1, hash: "e".repeat(64), txs: [] }, []), { code: "CONSENSUS_ROUND_REGRESSION" });
+  });
+});

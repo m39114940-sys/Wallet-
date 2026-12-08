@@ -61,6 +61,7 @@ export class ValidatorSignerJournal {
     this.publicKey = publicKey;
     this.privateKeyDer = privateKeyDer;
     this.fault = null;
+    this.signingQueue = Promise.resolve();
     this.path = join(dataDir, "validator-signer-journal.json");
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -143,7 +144,16 @@ export class ValidatorSignerJournal {
     }
   }
 
-  async sign(envelope) {
+  sign(envelope) {
+    // Serialize the entire intent -> signature -> durable-result sequence. Otherwise
+    // concurrent requests for increasing heights could overlap while a prior signer
+    // operation is still awaiting its signature result.
+    const result = this.signingQueue.then(() => this.signOne(envelope));
+    this.signingQueue = result.catch(() => {});
+    return result;
+  }
+
+  async signOne(envelope) {
     if (this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
     if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
     const message = validateEnvelope(envelope, this.chainId, this.publicKey);
@@ -151,17 +161,25 @@ export class ValidatorSignerJournal {
     const requestId = sha256(canonicalJson(normalized));
     const key = tupleKey(normalized);
 
-    // The signer is an independent anti-equivocation boundary. Do not rely only
-    // on the node journal to prevent a request from moving back to an older round.
-    // Include every operation (proposal, prevote, precommit) in the same height floor.
+    // The signer independently enforces monotonic height and round floors across
+    // every operation. The node journal is not the signer's only anti-equivocation layer.
+    let highestHeight = -1;
     let highestRound = -1;
     for (const record of Object.values(this.state.records)) {
       const priorEnvelope = record.envelope;
-      if (priorEnvelope.height === normalized.height && priorEnvelope.round > highestRound) {
+      if (priorEnvelope.height > highestHeight) {
+        highestHeight = priorEnvelope.height;
+        highestRound = priorEnvelope.round;
+      } else if (priorEnvelope.height === highestHeight && priorEnvelope.round > highestRound) {
         highestRound = priorEnvelope.round;
       }
     }
-    if (normalized.round < highestRound) {
+    if (normalized.height < highestHeight) {
+      const error = new Error("SIGNER_HEIGHT_REGRESSION");
+      error.code = "SIGNER_HEIGHT_REGRESSION";
+      throw error;
+    }
+    if (normalized.height === highestHeight && normalized.round < highestRound) {
       const error = new Error("SIGNER_ROUND_REGRESSION");
       error.code = "SIGNER_ROUND_REGRESSION";
       throw error;

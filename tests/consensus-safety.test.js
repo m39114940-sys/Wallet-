@@ -823,10 +823,12 @@ test("V2 proposal journal compacts obsolete rounds while preserving the durable 
     store.recordProposal(1, 9, -1, latest.hash, latest.message, latest.block, []);
     assert.deepEqual(Object.keys(store.state.proposals), ["9"]);
     assert.equal(store.getProposal(1, 9).hash, latest.hash);
+    assert.throws(() => store.getProposal(1, 8), { code: "CONSENSUS_ROUND_REGRESSION" });
 
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.deepEqual(Object.keys(reopened.state.proposals), ["9"]);
+    assert.throws(() => reopened.getProposal(1, 8), { code: "CONSENSUS_ROUND_REGRESSION" });
     assert.throws(() => reopened.recordProposal(1, 8, -1, "c".repeat(64), proposalMessage(chainId, 1, 8, -1, "c".repeat(64)), { height: 1, hash: "c".repeat(64), txs: [] }, []), { code: "CONSENSUS_ROUND_REGRESSION" });
   });
 

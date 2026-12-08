@@ -152,6 +152,15 @@ export class ConsensusSafetyStore {
 
   getProposal(height, round) {
     if (height !== this.state.height) return undefined;
+    if (!Number.isSafeInteger(round) || round < 0) {
+      throw new Error("طلب استرجاع نية الاقتراح غير صالح.");
+    }
+    const highWaterRound = highestDurableRound(this.state);
+    if (round < highWaterRound) {
+      const error = new Error("رفض استرجاع نية اقتراح من جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
+      error.code = "CONSENSUS_ROUND_REGRESSION";
+      throw error;
+    }
     const intent = this.state.proposals[String(round)];
     return intent ? structuredClone(intent) : undefined;
   }

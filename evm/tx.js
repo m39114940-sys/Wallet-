@@ -15,6 +15,9 @@ const hexToBytes = (hex) => Uint8Array.from(Buffer.from(hex.slice(2), "hex"));
 
 // Builds and signs a transfer. `chainId` selects the Common used for EIP-155 binding.
 export function signTransfer({ privateKey, nonce, gasLimit, to, value, chainId = EVM_CHAIN_IDS.testnet }) {
+  if (chainId !== EVM_CHAIN_IDS.testnet && chainId !== Number(EVM_CHAIN_IDS.testnet)) {
+    throw new EvmError("EVM_GAS_POLICY_UNAVAILABLE", "EVM gas policy is not configured for this chain");
+  }
   if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
     throw new EvmError("BAD_KEY", "private key must be 32 bytes");
   }

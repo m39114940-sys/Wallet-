@@ -28,7 +28,7 @@ function entryFor(nonce, chainId = Number(EVM_CHAIN_IDS.testnet)) {
 }
 
 function rawTxFor(chainId) {
-  const tx = signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId });
+  const tx = signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId, ...(chainId === Number(EVM_CHAIN_IDS.testnet) ? {} : { gasPrice: TESTNET_GAS_POLICY.gasPriceBase }) });
   return "0x" + Buffer.from(tx.serialize()).toString("hex");
 }
 

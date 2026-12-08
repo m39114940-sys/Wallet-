@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
-import { applyBlock, createGenesisConfig } from "../chain/core.js";
+import { applyBlock, attachStateRoot, buildBlock, createGenesisConfig } from "../chain/core.js";
 import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
 import { signTransfer } from "../evm/tx.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
@@ -16,8 +16,8 @@ KEY1[31] = 1;
 const KEY1_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 const RECIPIENT = "0x1111111111111111111111111111111111111111";
 
-function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN) {
-  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to, value });
+function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN, gasLimit = INTRINSIC_GAS) {
+  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit, to, value });
   return {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),
@@ -29,7 +29,7 @@ function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN) {
   };
 }
 
-async function withNode({ stateRoot = true, stateRootVersion = 1 }, fn) {
+async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n, evmChainId = Number(EVM_CHAIN_IDS.testnet) }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-evm-node-"));
   try {
     const keys = [];
@@ -43,7 +43,7 @@ async function withNode({ stateRoot = true, stateRootVersion = 1 }, fn) {
       rules: "hybrid-v1",
       powTarget: "0000" + "f".repeat(60),
       ...(stateRoot
-        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() } }
+        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId, evmAllocations: { [KEY1_ADDRESS]: (initialBalance * BASE_PER_SNN).toString() } }
         : {}),
     });
     const node = new ChainNode({ dataDir: dir, genesis });
@@ -135,4 +135,64 @@ test("a block with no EVM entries carries no evmTxs field", async () => {
     const block = await node.assemble([]);
     assert.equal(block.evmTxs, undefined);
   });
+});
+
+test("producer and validators enforce the cumulative declared EVM block gas limit", async () => {
+  await withNode({ initialBalance: 20n }, async (node, genesis) => {
+    const entries = Array.from({ length: 11 }, (_, nonce) => entryFor(nonce, RECIPIENT, BASE_PER_SNN, 3_000_000n));
+    for (const entry of entries) await node.submitEvmTx(entry);
+
+    const block = await node.assemble([]);
+    assert.equal(block.evmTxs.length, 10, "producer includes only entries within the 30M block gas cap");
+    assert.equal(block.evmTxs.reduce((sum, entry) => sum + BigInt(entry.gasLimit), 0n), 30_000_000n);
+    await assert.doesNotReject(applyBlock(node.state, block, node.tip, genesis, node.blocks));
+
+    const overLimit = buildBlock({
+      height: block.height,
+      timestamp: block.timestamp,
+      prevHash: block.prevHash,
+      txs: block.txs,
+      evidence: block.evidence,
+      evmTxs: entries,
+    });
+    await assert.rejects(
+      attachStateRoot(node.state, overLimit, node.tip, genesis, node.blocks),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("block cap"),
+    );
+  });
+});
+
+
+test("Mainnet EVM remains disabled until a Mainnet gas policy is explicitly configured", async () => {
+  await withNode({ evmChainId: Number(EVM_CHAIN_IDS.mainnet) }, async (node, genesis) => {
+    const entry = entryFor(0);
+    await assert.rejects(
+      node.submitEvmTx(entry),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("gas policy is not configured"),
+    );
+
+    const block = buildBlock({
+      height: node.tip.height + 1,
+      timestamp: Math.max(Date.now(), node.tip.timestamp + 1),
+      prevHash: node.tip.hash,
+      txs: [],
+      evmTxs: [entry],
+    });
+    await assert.rejects(
+      attachStateRoot(node.state, block, node.tip, genesis, node.blocks),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("gas policy is not configured"),
+    );
+  });
+
+  assert.throws(
+    () => signTransfer({
+      privateKey: KEY1,
+      nonce: 0,
+      gasLimit: INTRINSIC_GAS,
+      to: RECIPIENT,
+      value: BASE_PER_SNN,
+      chainId: EVM_CHAIN_IDS.mainnet,
+    }),
+    { code: "EVM_GAS_POLICY_UNAVAILABLE" },
+  );
 });

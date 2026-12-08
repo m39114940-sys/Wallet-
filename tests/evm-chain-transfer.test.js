@@ -13,7 +13,7 @@ import {
   withWork,
 } from "../chain/core.js";
 import { compositeStateRoot } from "../chain/stateroot.js";
-import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
+import { BASE_PER_SNN, EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { signTransfer } from "../evm/tx.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 
@@ -26,7 +26,7 @@ const RECIPIENT = "0x1111111111111111111111111111111111111111";
 const TESTNET_ID = Number(EVM_CHAIN_IDS.testnet);
 
 function entryFor({ nonce = 0, value = BASE_PER_SNN, chainId = EVM_CHAIN_IDS.testnet } = {}) {
-  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value, chainId });
+  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value, chainId, ...(chainId === EVM_CHAIN_IDS.testnet || chainId === Number(EVM_CHAIN_IDS.testnet) ? {} : { gasPrice: TESTNET_GAS_POLICY.gasPriceBase }) });
   return {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),

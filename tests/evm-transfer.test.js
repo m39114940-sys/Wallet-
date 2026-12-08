@@ -64,7 +64,7 @@ test("a gas limit below the intrinsic gas is refused", () => {
 test("an entry signed for another chain does not verify on this chain", () => {
   const accounts = EvmAccounts.fromAllocations({ [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() });
   const entry = toEntry(
-    signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId: EVM_CHAIN_IDS.mainnet }),
+    signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN, chainId: EVM_CHAIN_IDS.mainnet, gasPrice: TESTNET_GAS_POLICY.gasPriceBase }),
   );
   assert.throws(() => applyTransferEntry(accounts, entry, EVM_CHAIN_IDS.testnet), EvmError);
   assert.equal(accounts.get(RECIPIENT).balance, 0n);

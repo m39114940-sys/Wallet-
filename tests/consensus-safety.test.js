@@ -1044,3 +1044,76 @@ test("a durable proposal intent is re-signed and gossiped after restart without 
     }
   });
 });
+
+
+test("a durable proposal intent can be retried in-process after an ambiguous signer timeout", async () => {
+  await withDir(async (dir) => {
+    const { Consensus } = await import("../chain/consensus.js");
+    const { signText, verifyText } = await import("../chain/crypto.js");
+    const { buildBlock, createGenesisConfig, genesisBlock, genesisState } = await import("../chain/core.js");
+    const { createAccount, toHex } = await import("../js/signing.js");
+
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    const chainId = "proposal-intent-timeout-retry";
+    const genesis = createGenesisConfig({
+      chainId,
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+      maxShareBps: 10_000,
+    });
+    const parent = genesisBlock(genesis);
+    const block = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: publicKey });
+    store.load({ chainHeight: 0, blocks: [parent], allowInitialize: true });
+    store.beginHeight(1);
+    const message = proposalMessage(chainId, 1, 0, -1, block.hash);
+    store.recordProposal(1, 0, -1, block.hash, message, block, []);
+
+    let signerCalls = 0;
+    const gossiped = [];
+    const node = {
+      genesis,
+      tip: parent,
+      blocks: [parent],
+      state: genesisState(genesis),
+      storageLock: {},
+      consensusSafety: store,
+      hasPendingWork: () => false,
+      pendingEvidence: async () => [],
+      assemble: async () => { throw new Error("the persisted proposal must be reused"); },
+      gossip: (_route, payload) => gossiped.push(payload),
+      stop() {},
+    };
+    const consensus = new Consensus({
+      node,
+      keys: {
+        publicKey,
+        sign: async (preimage) => {
+          signerCalls++;
+          if (signerCalls === 1) throw new Error("simulated ambiguous signer timeout");
+          return signText(privateKeyDer, preimage);
+        },
+      },
+      roundMs: 60_000,
+    });
+    consensus.step = async () => {};
+
+    await assert.rejects(consensus.tick(), /simulated ambiguous signer timeout/);
+    assert.equal(consensus.proposed.has(0), false, "failed signer attempt must release only the in-memory retry guard");
+    assert.equal(store.getProposal(1, 0).message, message, "the durable signing intent must remain unchanged");
+
+    await consensus.tick();
+    assert.equal(signerCalls, 2);
+    assert.ok(gossiped.length >= 1);
+    assert.equal(gossiped.at(-1).payload.block.hash, block.hash);
+    assert.equal(await verifyText(publicKey, message, gossiped.at(-1).payload.signature), true);
+  });
+});

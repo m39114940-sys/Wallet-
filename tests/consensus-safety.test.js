@@ -971,3 +971,74 @@ test("V2 vote replay rejects a lower round before invoking the validator signer 
     assert.equal(consensus.sent.has("6|prevote"), false);
   });
 });
+
+
+test("a durable proposal intent is re-signed and gossiped after restart without mempool work", async () => {
+  await withDir(async (dir) => {
+    const { Consensus } = await import("../chain/consensus.js");
+    const { signText, verifyText } = await import("../chain/crypto.js");
+    const { buildBlock, createGenesisConfig, genesisBlock, genesisState } = await import("../chain/core.js");
+    const { createAccount, toHex } = await import("../js/signing.js");
+
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    const chainId = "proposal-intent-restart-replay";
+    const genesis = createGenesisConfig({
+      chainId,
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+      maxShareBps: 10_000,
+    });
+    const parent = genesisBlock(genesis);
+    const block = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: publicKey });
+    store.load({ chainHeight: 0, blocks: [parent], allowInitialize: true });
+    store.beginHeight(1);
+    const message = proposalMessage(chainId, 1, 0, -1, block.hash);
+    store.recordProposal(1, 0, -1, block.hash, message, block, []);
+
+    let assembleCalls = 0;
+    const gossiped = [];
+    const node = {
+      genesis,
+      tip: parent,
+      blocks: [parent],
+      state: genesisState(genesis),
+      storageLock: {},
+      consensusSafety: store,
+      hasPendingWork: () => false,
+      pendingEvidence: async () => [],
+      assemble: async () => {
+        assembleCalls++;
+        throw new Error("recovered proposal must not be reassembled");
+      },
+      gossip: (_route, payload) => gossiped.push(payload),
+      stop() {},
+    };
+    const consensus = new Consensus({
+      node,
+      keys: {
+        publicKey,
+        sign: (preimage) => signText(privateKeyDer, preimage),
+      },
+      roundMs: 60_000,
+    });
+    consensus.step = async () => {};
+
+    await consensus.tick();
+
+    assert.equal(assembleCalls, 0, "restart must reuse the persisted block, not build a new preimage");
+    assert.equal(gossiped.length, 1);
+    assert.equal(gossiped[0].kind, "proposal");
+    assert.equal(gossiped[0].payload.block.hash, block.hash);
+    assert.equal(gossiped[0].payload.round, 0);
+    assert.equal(await verifyText(publicKey, message, gossiped[0].payload.signature), true);
+  });
+});

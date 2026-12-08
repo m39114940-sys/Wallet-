@@ -1,5 +1,6 @@
 // Isolated test-only model for distributed witness availability and failure cases.
 // This is NOT a network protocol, cryptographic verifier, quorum policy, or signer gate.
+import { isDeepStrictEqual } from "node:util";
 import { InMemoryWitnessReferenceModel } from "./reference-model.mjs";
 
 export function evaluateWitnessSet({
@@ -108,6 +109,9 @@ export function restoreWitnessFromSnapshot({ id, snapshot }) {
     } catch (error) {
       if (error?.code !== "WITNESS_SLOT_CONFLICT") throw error;
     }
+  }
+  if (!isDeepStrictEqual(store.conflicts, snapshot.conflicts)) {
+    throw new TypeError("SIMULATION_SNAPSHOT_INVALID");
   }
   return Object.freeze({ id, store });
 }

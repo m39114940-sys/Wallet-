@@ -143,6 +143,24 @@ export class ConsensusSafetyStore {
         !block || typeof block !== "object" || Array.isArray(block) || block.hash !== hash || !Array.isArray(polka)) {
       throw new Error("نية اقتراح الكتلة غير صالحة أو لا تطابق الارتفاع الحالي.");
     }
+    // A proposal intent is itself a signing commitment. Enforce the same durable
+    // round floor here as recordVote(), including after restart, before allowing
+    // an exact old intent to be replayed to the signer.
+    let highWaterRound = this.state.lock?.round ?? -1;
+    for (const voteKey of Object.keys(this.state.votes)) {
+      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
+      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
+      const persistedRound = Number(proposalRound);
+      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    if (round < highWaterRound) {
+      const error = new Error("رفض اقتراح في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
+      error.code = "CONSENSUS_ROUND_REGRESSION";
+      throw error;
+    }
+
     const key = String(round);
     const prior = this.state.proposals[key];
     if (prior !== undefined) {

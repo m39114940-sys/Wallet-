@@ -176,7 +176,10 @@ export class ConsensusSafetyStore {
       error.code = "CONSENSUS_PROPOSAL_JOURNAL_FULL";
       throw error;
     }
-    const nextState = { ...this.state, proposals: { ...this.state.proposals, [key]: { hash, polkaRound, message, block: structuredClone(block), polka: structuredClone(polka) } } };
+    // The durable round floor makes older proposal intents unusable once a higher-round
+    // proposal is recorded. Keep only the current highest-round intent; locks remain separate
+    // because they carry the proof needed to safely re-propose a locked value after restart.
+    const nextState = { ...this.state, proposals: { [key]: { hash, polkaRound, message, block: structuredClone(block), polka: structuredClone(polka) } } };
     this.persist(nextState);
     this.state = nextState;
     return true;
@@ -221,7 +224,12 @@ export class ConsensusSafetyStore {
 
     // Persist compaction and the new intent atomically in the same journal replacement.
     if (Object.keys(retainedVotes).length !== Object.keys(this.state.votes).length || prior === undefined) {
-      const nextState = { ...this.state, votes: retainedVotes };
+      // A higher-round vote makes all lower-round proposal intents permanently unusable.
+      // Retain a same-round proposal for restart recovery, but discard obsolete lower rounds.
+      const retainedProposals = Object.fromEntries(
+        Object.entries(this.state.proposals ?? {}).filter(([proposalRound]) => Number(proposalRound) === round),
+      );
+      const nextState = { ...this.state, votes: retainedVotes, proposals: retainedProposals };
       this.persist(nextState);
       this.state = nextState;
     }

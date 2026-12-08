@@ -61,6 +61,67 @@ test("vote journal retains only the highest durable round and rejects round regr
   });
 });
 
+test("legacy multi-round vote journals compact on the next durable vote write", async () => {
+  await withDir(async (dir) => {
+    const journal = join(dir, "consensus-safety.json");
+    writeFileSync(journal, JSON.stringify({
+      version: 1,
+      chainId: "legacy-round-compaction",
+      validator: "validator-key",
+      height: 1,
+      committedHeight: 0,
+      committedHash: null,
+      votes: {
+        "0|prevote": "a".repeat(64),
+        "0|precommit": "nil",
+        "2|prevote": "b".repeat(64),
+        "2|precommit": "nil",
+      },
+      lock: null,
+    }));
+
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "legacy-round-compaction", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [] });
+    assert.equal(Object.keys(store.state.votes).length, 4, "loading a legacy journal must not mutate it");
+    store.recordVote(1, 2, "prevote", "b".repeat(64));
+    assert.deepEqual(store.state.votes, {
+      "2|prevote": "b".repeat(64),
+      "2|precommit": "nil",
+    });
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "legacy-round-compaction", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(reopened.state.votes, store.state.votes);
+  });
+});
+
+test("failed round compaction preserves the complete prior durable journal", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    initial.beginHeight(1);
+    initial.recordVote(1, 0, "prevote", "a".repeat(64));
+    initial.recordVote(1, 0, "precommit", "nil");
+    const before = structuredClone(initial.state);
+
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync() { throw new Error("simulated compaction fsync failure"); },
+    };
+    const failing = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure", validator: "validator-key", io });
+    failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(
+      () => failing.recordVote(1, 3, "prevote", "b".repeat(64)),
+      /simulated compaction fsync failure/,
+    );
+    assert.deepEqual(failing.state, before, "failed compaction must not publish a higher round in memory");
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.state, before, "failed compaction must preserve the prior journal on disk");
+  });
+});
+
 test("a durable lock also prevents recording a vote in an older round", async () => {
   await withDir(async (dir) => {
     const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-round-floor", validator: "validator-key" });

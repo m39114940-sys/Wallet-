@@ -170,3 +170,45 @@ test("duplicate delivery is idempotent across independent witness models", () =>
   assert.equal(second.ready, true);
   assert.deepEqual(second.acceptedWitnessIds, ["host-a", "host-b"]);
 });
+
+
+test("every pair of 3-of-4 reachable partitions rejects a second conflicting reservation", () => {
+  const ids = ["host-a", "host-b", "host-c", "host-d"];
+  const subsets = [];
+  for (let a = 0; a < ids.length; a += 1) {
+    for (let b = a + 1; b < ids.length; b += 1) {
+      for (let c = b + 1; c < ids.length; c += 1) {
+        subsets.push([ids[a], ids[b], ids[c]]);
+      }
+    }
+  }
+
+  let cases = 0;
+  for (const firstReachable of subsets) {
+    for (const secondReachable of subsets) {
+      const witnesses = createWitnessFleet({ ids, policyGeneration: 5 });
+      const first = evaluateWitnessSet({
+        witnesses,
+        request: request(),
+        reachableWitnessIds: firstReachable,
+        quorum: 3,
+      });
+      const second = evaluateWitnessSet({
+        witnesses,
+        request: request({
+          payloadDigest: "d".repeat(64),
+          requestId: "e".repeat(64),
+        }),
+        reachableWitnessIds: secondReachable,
+        quorum: 3,
+      });
+
+      assert.equal(first.ready, true);
+      assert.equal(second.ready, false);
+      assert.ok(second.acceptedWitnessIds.length < 3);
+      cases += 1;
+    }
+  }
+
+  assert.equal(cases, 16);
+});

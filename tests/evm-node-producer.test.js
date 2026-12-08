@@ -29,7 +29,7 @@ function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN, gasLimit = IN
   };
 }
 
-async function withNode({ stateRoot = true, stateRootVersion = 1 }, fn) {
+async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-evm-node-"));
   try {
     const keys = [];
@@ -43,7 +43,7 @@ async function withNode({ stateRoot = true, stateRootVersion = 1 }, fn) {
       rules: "hybrid-v1",
       powTarget: "0000" + "f".repeat(60),
       ...(stateRoot
-        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() } }
+        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (initialBalance * BASE_PER_SNN).toString() } }
         : {}),
     });
     const node = new ChainNode({ dataDir: dir, genesis });
@@ -138,8 +138,8 @@ test("a block with no EVM entries carries no evmTxs field", async () => {
 });
 
 test("producer and validators enforce the cumulative declared EVM block gas limit", async () => {
-  await withNode({}, async (node, genesis) => {
-    const entries = Array.from({ length: 11 }, (_, nonce) => entryFor(nonce, RECIPIENT, 1n, 3_000_000n));
+  await withNode({ initialBalance: 20n }, async (node, genesis) => {
+    const entries = Array.from({ length: 11 }, (_, nonce) => entryFor(nonce, RECIPIENT, BASE_PER_SNN, 3_000_000n));
     for (const entry of entries) await node.submitEvmTx(entry);
 
     const block = await node.assemble([]);

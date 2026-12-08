@@ -24,6 +24,33 @@ The journal is safety-critical: it stores validator vote intent, lock/polka info
 
 The current node/storage-lock.js also uses bounded reads for its small owner file (4 KiB), demonstrating that the repository already uses size limits for another local control file. The production consensus-safety journal should have an explicit, separately justified bound.
 
+## Retention analysis: a fixed byte cap is not yet justified
+
+Inspection of chain/consensus.js and node/consensus-safety.js shows why simply copying the witness prototype's 1 MiB cap would be unsafe without further design work:
+
+- MAX_ROUND_AHEAD = 100 is a relative admission window (incoming round <= current round + 100), not a lifetime or per-height maximum.
+- timeout() advances the current round by one, and maybeSkip() can advance it when sufficient validator weight has spoken. There is no absolute per-height round ceiling in this path.
+- Each locally signed round can persist up to two intent entries (prevote and precommit). recordVote() retains entries from prior rounds until the height changes. Therefore a prolonged non-finalizing height can grow the vote map over time.
+- ensureHeight() reconstructs the starting round from the highest persisted vote round and the durable lock round. The source search found the persisted vote map consumed for this purpose in chain/consensus.js, while getVote()/recordVote() use exact round/type keys for anti-equivocation.
+- The durable lock also retains a block and its polka. A valid byte budget must account for the maximum legitimate serialized block and certificate, not only the vote-map entry count.
+
+Consequently, MAX_ROUND_AHEAD does not justify a fixed journal-size cap, and a cap copied from another local prototype could reject a legitimate long-lived validator state. This audit does not select a cap.
+
+### Candidate direction for a separately reviewed design
+
+A possible way to make the vote portion bounded is to formalize a monotonic per-height signing-round high-water mark and retain only the vote intents needed to resume safely at that high-water mark (including both vote types for that round), instead of retaining every earlier round forever. The current restart logic already derives its resume round from the highest persisted vote round, but this observation alone is not a proof that compaction is safe.
+
+Before adopting this direction, a design review must prove all of the following against every signing and restart path:
+
+1. a validator can never legitimately sign again in a round lower than its durable high-water mark;
+2. a crash after advancing in memory but before recording a vote cannot cause an unsafe lower-round replay after restart;
+3. compaction is persisted atomically before any later-round signature is requested;
+4. the retained vote intents still prevent a conflicting retry in the resumed round;
+5. the durable lock and its polka remain sufficient for safe re-proposal and lock handling;
+6. no recovery, migration, sync, or test path depends on historical per-round vote entries.
+
+If the proof is accepted, the implementation still needs a separately justified maximum for the retained lock/block/polka and a hard byte bound on the resulting canonical serialized record. If it is not accepted, the protocol needs another explicit bounded-history policy; silently dropping vote intents is prohibited.
+
 ## Required remediation proposal (not implemented here)
 
 Before changing runtime code, determine a defensible maximum serialized journal size from supported vote-history and lock/polka retention behavior. Do not select an arbitrary low cap that could reject legitimate validator state.
@@ -51,6 +78,7 @@ The bound must account for UTF-8 byte length, not JavaScript character count.
 8. The failed load does not initialize or replace the in-memory safety state.
 9. The canonical journal remains untouched on every rejected-load path.
 10. Existing restart, lock restoration, anti-double-sign, and crash-reconciliation tests remain green.
+11. If vote compaction is selected, add crash-point tests around high-water-mark advancement, compaction persistence, and signing in the resumed round; verify that an old conflicting vote can never be signed after restart.
 
 ## Relationship to existing prototype work
 

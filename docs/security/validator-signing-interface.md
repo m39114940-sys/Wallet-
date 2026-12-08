@@ -128,7 +128,7 @@ and polka round/proof in the intent. The intent is fsynced before the signer is 
 After a timeout, lost response, or process restart, the node may request a signature only
 for the identical preimage already recorded for that round. A different block hash or
 polka round is rejected before invoking the signer. Proposal intents remain until the
-height advances; the journal caps them at 512 entries per height and fails closed if full.
+height advances. The current implementation compacts proposal intents to the highest durable round and retains lock evidence separately. This bounds record count, not serialized bytes: block payloads and polka proofs can still make the journal large. There is no protocol-derived byte ceiling or checkpoint/retention scheme yet, so treat storage exhaustion and unbounded load size as unresolved production blockers.
 
 **Migration gate:** version 1 safety journals do not contain proposal intents and cannot
 prove that an earlier process did not sign a proposal. They are rejected with

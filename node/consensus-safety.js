@@ -3,6 +3,19 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { proposalMessage } from "../chain/core.js";
 
+function highestDurableRound(state) {
+  let highWaterRound = state.lock?.round ?? -1;
+  for (const voteKey of Object.keys(state.votes ?? {})) {
+    const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
+    if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
+  }
+  for (const proposalRound of Object.keys(state.proposals ?? {})) {
+    const persistedRound = Number(proposalRound);
+    if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
+  }
+  return highWaterRound;
+}
+
 function syncDirectory(path, io) {
   if (process.platform === "win32") return;
   const fd = io.openSync(path, "r");
@@ -125,6 +138,15 @@ export class ConsensusSafetyStore {
 
   getVote(height, round, type) {
     if (height !== this.state.height) return undefined;
+    if (!Number.isSafeInteger(round) || round < 0 || !["prevote", "precommit"].includes(type)) {
+      throw new Error("طلب استرجاع نية التصويت غير صالح.");
+    }
+    const highWaterRound = highestDurableRound(this.state);
+    if (round < highWaterRound) {
+      const error = new Error("رفض استرجاع نية تصويت من جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
+      error.code = "CONSENSUS_ROUND_REGRESSION";
+      throw error;
+    }
     return this.state.votes[`${round}|${type}`];
   }
 
@@ -146,15 +168,7 @@ export class ConsensusSafetyStore {
     // A proposal intent is itself a signing commitment. Enforce the same durable
     // round floor here as recordVote(), including after restart, before allowing
     // an exact old intent to be replayed to the signer.
-    let highWaterRound = this.state.lock?.round ?? -1;
-    for (const voteKey of Object.keys(this.state.votes)) {
-      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
-      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
-    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
-      const persistedRound = Number(proposalRound);
-      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
+    const highWaterRound = highestDurableRound(this.state);
     if (round < highWaterRound) {
       const error = new Error("رفض اقتراح في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
       error.code = "CONSENSUS_ROUND_REGRESSION";
@@ -198,15 +212,7 @@ export class ConsensusSafetyStore {
 
     // The V2 proposal-intent journal is also a durable round high-water mark:
     // a proposal may have reached the signer even when no vote was recorded yet.
-    let highWaterRound = this.state.lock?.round ?? -1;
-    for (const voteKey of Object.keys(this.state.votes)) {
-      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
-      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
-    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
-      const persistedRound = Number(proposalRound);
-      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
+    const highWaterRound = highestDurableRound(this.state);
     if (round < highWaterRound) {
       const error = new Error("رفض التصويت في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
       error.code = "CONSENSUS_ROUND_REGRESSION";
@@ -241,15 +247,7 @@ export class ConsensusSafetyStore {
     }
     // A lock is part of the durable consensus safety state. It must never move
     // behind a proposal or vote round already recorded, even if no lock exists yet.
-    let highWaterRound = this.state.lock?.round ?? -1;
-    for (const voteKey of Object.keys(this.state.votes)) {
-      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
-      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
-    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
-      const persistedRound = Number(proposalRound);
-      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
-    }
+    const highWaterRound = highestDurableRound(this.state);
     if (round < highWaterRound) {
       const error = new Error("رفض قفل إجماع في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
       error.code = "CONSENSUS_ROUND_REGRESSION";

@@ -919,3 +919,53 @@ test("V2 durable locks reject rounds below proposal and vote high-water marks", 
     assert.equal(store.state.lock, null);
   });
 });
+
+
+test("V2 vote replay rejects a lower round before invoking the validator signer after restart", async () => {
+  await withDir(async (dir) => {
+    const chainId = "vote-replay-round-floor-v2";
+    const first = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "1".repeat(64) });
+    first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    first.beginHeight(1);
+    first.recordVote(1, 7, "prevote", "a".repeat(64));
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "1".repeat(64) });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.throws(
+      () => reopened.getVote(1, 6, "prevote"),
+      { code: "CONSENSUS_ROUND_REGRESSION" },
+    );
+
+    const { Consensus } = await import("../chain/consensus.js");
+    let signerCalls = 0;
+    let stopped = false;
+    const node = {
+      genesis: { chainId },
+      storageLock: {},
+      consensusSafety: reopened,
+      gossip() { throw new Error("must not gossip a rejected lower-round vote"); },
+      stop() { stopped = true; },
+    };
+    const consensus = new Consensus({
+      node,
+      keys: {
+        publicKey: "1".repeat(64),
+        sign: async () => {
+          signerCalls++;
+          return "b".repeat(128);
+        },
+      },
+      roundMs: 100,
+    });
+    consensus.height = 1;
+    consensus.sent = new Set();
+
+    await assert.rejects(
+      consensus.vote("prevote", 6, "c".repeat(64)),
+      { code: "STORAGE_FAULT" },
+    );
+    assert.equal(signerCalls, 0, "the external signer must never see a lower-round replay");
+    assert.equal(stopped, true, "the validator must fail-stop on an ambiguous safety-journal request");
+    assert.equal(consensus.sent.has("6|prevote"), false);
+  });
+});

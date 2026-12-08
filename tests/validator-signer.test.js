@@ -725,6 +725,61 @@ test("durable signer journal implements the Consensus sign(message) interface", 
 });
 
 
+test("durable signer skips a request aborted while waiting in its queue", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-queued-abort-"));
+  const config = {
+    dataDir, chainId: "signer-queued-abort", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  let signer;
+  try {
+    signer = new ValidatorSignerJournal(config);
+    const firstEnvelope = {
+      version: 1, chainId: config.chainId, validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "1".repeat(64),
+    };
+    const cancelledEnvelope = {
+      ...firstEnvelope, round: 1, targetHash: "2".repeat(64),
+    };
+    const originalSignOne = signer.signOne.bind(signer);
+    let releaseFirst;
+    let markFirstStarted;
+    const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
+    const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+    signer.signOne = async (envelope) => {
+      if (envelope.round === 0) {
+        markFirstStarted();
+        await firstGate;
+      }
+      return originalSignOne(envelope);
+    };
+
+    const first = signer.sign(firstEnvelope);
+    await firstStarted;
+    const controller = new AbortController();
+    const cancelled = signer.sign(cancelledEnvelope, { signal: controller.signal });
+    controller.abort();
+    releaseFirst();
+
+    assert.equal(typeof await first, "string");
+    await assert.rejects(cancelled, { message: "SIGNER_REQUEST_ABORTED" });
+    assert.equal(
+      Object.values(signer.state.records).some((record) => record.envelope.round === 1),
+      false,
+      "an aborted queued request must not persist an intent or reach private-key signing",
+    );
+  } finally {
+    await signer?.closeAsync();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("signer lock is retained until queued signing completes during close", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

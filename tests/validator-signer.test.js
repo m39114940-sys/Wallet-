@@ -606,3 +606,48 @@ test("newly assembled proposal is validated before the signer is called", async 
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("durable signer enforces a cross-operation round high-water mark after restart", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "signer-round-high-water-test";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-round-floor-"));
+  const round3 = {
+    version: 1, chainId, validator: publicKey,
+    height: 12, round: 3, operation: "prevote", targetHash: "3".repeat(64),
+  };
+  const round5 = { ...round3, round: 5, targetHash: "5".repeat(64) };
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await first.sign(round3);
+    await first.sign(round5);
+    first.close();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await assert.rejects(restarted.sign(round3), { code: "SIGNER_ROUND_REGRESSION" },
+      "even an exact old retry must not be replayed after a higher round was signed");
+    await assert.rejects(restarted.sign({
+      version: 1, chainId, validator: publicKey, height: 12, round: 4,
+      operation: "proposal", polkaRound: -1, targetHash: "4".repeat(64),
+    }), { code: "SIGNER_ROUND_REGRESSION" },
+    "the high-water mark must apply across proposal and vote operation types");
+    const sameRoundPrecommit = {
+      version: 1, chainId, validator: publicKey, height: 12, round: 5,
+      operation: "precommit", targetHash: "5".repeat(64),
+    };
+    const signature = await restarted.sign(sameRoundPrecommit);
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).voteMessage(chainId, "precommit", 12, 5, sameRoundPrecommit.targetHash),
+      signature), true,
+    "the signer must still permit a different consensus operation in the current round");
+    restarted.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

@@ -150,6 +150,23 @@ export class ValidatorSignerJournal {
     const normalized = structuredClone(envelope);
     const requestId = sha256(canonicalJson(normalized));
     const key = tupleKey(normalized);
+
+    // The signer is an independent anti-equivocation boundary. Do not rely only
+    // on the node journal to prevent a request from moving back to an older round.
+    // Include every operation (proposal, prevote, precommit) in the same height floor.
+    let highestRound = -1;
+    for (const record of Object.values(this.state.records)) {
+      const priorEnvelope = record.envelope;
+      if (priorEnvelope.height === normalized.height && priorEnvelope.round > highestRound) {
+        highestRound = priorEnvelope.round;
+      }
+    }
+    if (normalized.round < highestRound) {
+      const error = new Error("SIGNER_ROUND_REGRESSION");
+      error.code = "SIGNER_ROUND_REGRESSION";
+      throw error;
+    }
+
     const prior = this.state.records[key];
     if (prior && (prior.requestId !== requestId || prior.message !== message ||
         canonicalJson(prior.envelope) !== canonicalJson(normalized))) {

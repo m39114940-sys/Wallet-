@@ -79,7 +79,7 @@ test("restoring an old internally consistent witness snapshot demonstrates the u
   const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
   const oldSnapshot = witnesses[0].store.snapshotForTest();
   witnesses[0].store.reserve(request());
-  const restored = restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: oldSnapshot });
+  const restored = restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: oldSnapshot, expectedPolicyGeneration: 5 });
   const conflictingAfterRollback = restored.store.reserve(
     request({ payloadDigest: "f".repeat(64), requestId: "9".repeat(64) }),
   );
@@ -272,8 +272,24 @@ test("snapshot restore rejects altered conflict evidence", () => {
     const tampered = structuredClone(validSnapshot);
     mutate(tampered);
     assert.throws(
-      () => restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: tampered }),
+      () => restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: tampered, expectedPolicyGeneration: 5 }),
       { message: "SIMULATION_SNAPSHOT_INVALID" },
     );
   }
+});
+
+
+test("snapshot from an older policy generation is rejected during restore", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  const snapshot = witnesses[0].store.snapshotForTest();
+
+  assert.throws(
+    () => restoreWitnessFromSnapshot({
+      id: "host-a-after-policy-change",
+      snapshot,
+      expectedPolicyGeneration: 6,
+    }),
+    { message: "SIMULATION_SNAPSHOT_INVALID" },
+  );
 });

@@ -223,3 +223,16 @@ or protect a journal on an unsafe shared filesystem. The code is disabled unless
 explicitly instantiated by a caller. Production use still requires the full remote
 protocol, signer-side durable reconciliation, key lifecycle controls, multi-machine
 fault injection, and independent review listed above.
+
+
+## Local signer journal adapter
+
+The local `ValidatorSignerJournal` accepts the exact canonical `SNN-VOTE-v1` and
+`SNN-PROPOSAL-v1` strings supplied by `signValidatorMessage`, and validates the
+decoded chain, operation, height, round, and target before recording or signing. It
+therefore implements the existing async `sign(message)` validator interface and may
+be supplied as the `validator` object to `ChainNode`. The caller remains responsible
+for constructing it with the correct chain/key identity and closing it during orderly
+shutdown. This is an in-process local journal adapter, not a remote signer, HSM, or
+production key-custody system; its storage growth and crash recovery still require a
+protocol-reviewed checkpoint/retention design.

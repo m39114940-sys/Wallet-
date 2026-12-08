@@ -680,17 +680,34 @@ test("durable signer journal implements the Consensus sign(message) interface", 
       dataDir, chainId: "signer-consensus-adapter", publicKey,
       privateKeyDer: toHex(account.privateKeyDer),
     });
-    const vote = voteMessage("signer-consensus-adapter", "prevote", 3, 2, "a".repeat(64));
-    const voteSignature = await signValidatorMessage(signer, vote);
-    assert.equal(await verifyText(publicKey, vote, voteSignature), true);
-
     const proposal = proposalMessage("signer-consensus-adapter", 3, 2, -1, "b".repeat(64));
     const proposalSignature = await signValidatorMessage(signer, proposal);
     assert.equal(await verifyText(publicKey, proposal, proposalSignature), true);
 
+    const sent = [];
+    const persistedVotes = new Map();
+    const node = {
+      genesis: { chainId: "signer-consensus-adapter" },
+      storageLock: {},
+      consensusSafety: {
+        getVote: (_height, round, type) => persistedVotes.get(`${round}|${type}`),
+        recordVote: (_height, round, type, hash) => persistedVotes.set(`${round}|${type}`, hash),
+      },
+      gossip: (route, message) => sent.push({ route, message }),
+      stop() {},
+    };
+    const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+    consensus.height = 4;
+    await consensus.vote("prevote", 0, "e".repeat(64));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].message.payload.validator, publicKey);
+    assert.equal(await verifyText(publicKey,
+      voteMessage("signer-consensus-adapter", "prevote", 4, 0, "e".repeat(64)),
+      sent[0].message.payload.signature), true);
+
     await assert.rejects(
       signValidatorMessage(signer, voteMessage("signer-consensus-adapter", "prevote", 3, 2, "c".repeat(64))),
-      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" },
+      { code: "SIGNER_HEIGHT_REGRESSION" },
     );
     await assert.rejects(
       signValidatorMessage(signer, "SNN-VOTE-v1|wrong-chain|prevote|3|2|" + "d".repeat(64)),

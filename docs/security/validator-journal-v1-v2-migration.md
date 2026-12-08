@@ -46,6 +46,15 @@ Any mismatch between chain history, preserved V1 evidence, new V2 state, or sign
 
 The V2 consensus-safety journal compacts proposal and vote intents as consensus height/round advances, while preserving the current high-water and lock evidence. This logical compaction is not a proven byte-size bound: retained block and proof payloads can still be large, and no protocol-derived maximum journal size or approved retention/checkpoint policy exists. The separate local validator-signer journal retains records across heights and likewise has no approved byte ceiling or pruning protocol. Do not infer a 512-intent-per-height cap; no such limit is established by the current implementation.
 
+The existing optional `blockLimits.maxBytes` and `maxTxs` settings do not establish a
+journal bound. They constrain a block's canonical serialized size and transaction count
+only when explicitly configured in Genesis; they do not bound validator-set cardinality
+or independently establish maximum sizes for retained polka/certificate evidence and
+signer records. A journal cap therefore cannot safely be calculated from current block
+limit fields. A valid bound requires protocol-level maxima for validator membership and
+every retained proof/evidence encoding, plus a defined relationship between those maxima
+and the checkpoint/retention format.
+
 Until a separately reviewed retention/compaction protocol exists:
 
 - Never prune, truncate, rotate away, or rewrite anti-equivocation records merely to reclaim disk space.

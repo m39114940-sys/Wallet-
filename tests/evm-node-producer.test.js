@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
-import { applyBlock, createGenesisConfig } from "../chain/core.js";
+import { applyBlock, attachStateRoot, buildBlock, createGenesisConfig } from "../chain/core.js";
 import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
 import { signTransfer } from "../evm/tx.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
@@ -16,8 +16,8 @@ KEY1[31] = 1;
 const KEY1_ADDRESS = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 const RECIPIENT = "0x1111111111111111111111111111111111111111";
 
-function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN) {
-  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit: INTRINSIC_GAS, to, value });
+function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN, gasLimit = INTRINSIC_GAS) {
+  const tx = signTransfer({ privateKey: KEY1, nonce, gasLimit, to, value });
   return {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),
@@ -134,5 +134,30 @@ test("a block with no EVM entries carries no evmTxs field", async () => {
   await withNode({}, async (node) => {
     const block = await node.assemble([]);
     assert.equal(block.evmTxs, undefined);
+  });
+});
+
+test("producer and validators enforce the cumulative declared EVM block gas limit", async () => {
+  await withNode({}, async (node, genesis) => {
+    const entries = Array.from({ length: 11 }, (_, nonce) => entryFor(nonce, RECIPIENT, 1n, 3_000_000n));
+    for (const entry of entries) await node.submitEvmTx(entry);
+
+    const block = await node.assemble([]);
+    assert.equal(block.evmTxs.length, 10, "producer includes only entries within the 30M block gas cap");
+    assert.equal(block.evmTxs.reduce((sum, entry) => sum + BigInt(entry.gasLimit), 0n), 30_000_000n);
+    await assert.doesNotReject(applyBlock(node.state, block, node.tip, genesis, node.blocks));
+
+    const overLimit = buildBlock({
+      height: block.height,
+      timestamp: block.timestamp,
+      prevHash: block.prevHash,
+      txs: block.txs,
+      evidence: block.evidence,
+      evmTxs: entries,
+    });
+    await assert.rejects(
+      attachStateRoot(node.state, overLimit, node.tip, genesis, node.blocks),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("block cap"),
+    );
   });
 });

@@ -178,6 +178,66 @@ test("directory fsync failure after rename is treated as unknown outcome and res
   } finally { f.cleanup(); }
 });
 
+test("retry after an ambiguous post-rename outcome is idempotent after restart", async () => {
+  const fs = await import("node:fs");
+  let fsyncCalls = 0;
+  let failDirectorySync = false;
+  const io = {
+    openSync: (...args) => fs.openSync(...args),
+    writeSync: (...args) => fs.writeSync(...args),
+    fsyncSync: (fd) => {
+      fsyncCalls += 1;
+      if (failDirectorySync && fsyncCalls === 2) {
+        throw new Error("simulated directory fsync failure");
+      }
+      return fs.fsyncSync(fd);
+    },
+    closeSync: (...args) => fs.closeSync(...args),
+    renameSync: (...args) => fs.renameSync(...args),
+  };
+  const f = fixture({ io });
+  try {
+    f.store.initialize({ createIfMissing: true });
+    fsyncCalls = 0;
+    failDirectorySync = true;
+    assert.throws(() => f.store.reserve(request()), {
+      code: "WITNESS_DURABILITY_UNKNOWN",
+    });
+
+    const restarted = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    restarted.initialize();
+    const retry = restarted.reserve(request());
+    assert.equal(retry.outcome, "duplicate");
+    assert.equal(retry.receipt.witnessSequence, 1);
+    assert.equal(restarted.snapshotForTest().sequence, 1);
+  } finally { f.cleanup(); }
+});
+
+test("restoring an older local file snapshot remains undetectable by this prototype", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    const oldSnapshot = readFileSync(f.filePath, "utf8");
+    f.store.reserve(request());
+
+    // Simulate restoring the witness host's disk/backup image to its older state.
+    writeFileSync(f.filePath, oldSnapshot);
+    const rolledBack = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9,
+    });
+    rolledBack.initialize();
+    const conflicting = rolledBack.reserve(request({
+      payloadDigest: "f".repeat(64),
+      requestId: "9".repeat(64),
+    }));
+    assert.equal(conflicting.outcome, "reserved");
+    assert.equal(rolledBack.snapshotForTest().sequence, 1);
+    // Expected limitation: a local file cannot prove that its newer version existed.
+  } finally { f.cleanup(); }
+});
+
 test("short writes are completed before the snapshot is acknowledged", () => {
   let writeCalls = 0;
   const io = {

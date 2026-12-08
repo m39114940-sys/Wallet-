@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
+import { proposalMessage } from "../chain/core.js";
 
 async function withDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-consensus-safety-"));
@@ -636,5 +637,121 @@ test("legacy v1 safety journals require explicit migration before validator star
       () => reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true }),
       { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
     );
+  });
+});
+
+
+test("V2 vote journal retains only the highest durable round and rejects regression", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-round-compaction-v2", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+
+    store.recordVote(1, 0, "prevote", "a".repeat(64));
+    store.recordVote(1, 0, "precommit", "nil");
+    store.recordVote(1, 4, "prevote", "b".repeat(64));
+    store.recordVote(1, 4, "precommit", "nil");
+
+    assert.deepEqual(store.state.votes, {
+      "4|prevote": "b".repeat(64),
+      "4|precommit": "nil",
+    });
+    assert.equal(store.getVote(1, 0, "prevote"), undefined);
+    assert.throws(() => store.recordVote(1, 3, "prevote", "c".repeat(64)), { code: "CONSENSUS_ROUND_REGRESSION" });
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-round-compaction-v2", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.state.votes, store.state.votes);
+    assert.throws(() => reopened.recordVote(1, 3, "precommit", "nil"), { code: "CONSENSUS_ROUND_REGRESSION" });
+    assert.doesNotThrow(() => reopened.recordVote(1, 4, "prevote", "b".repeat(64)));
+  });
+});
+
+test("V2 legacy multi-round vote journals compact on the next durable vote write", async () => {
+  await withDir(async (dir) => {
+    const journal = join(dir, "consensus-safety.json");
+    writeFileSync(journal, JSON.stringify({
+      version: 2,
+      chainId: "legacy-round-compaction-v2",
+      validator: "validator-key",
+      height: 1,
+      committedHeight: 0,
+      committedHash: null,
+      votes: {
+        "0|prevote": "a".repeat(64),
+        "0|precommit": "nil",
+        "2|prevote": "b".repeat(64),
+        "2|precommit": "nil",
+      },
+      proposals: {},
+      lock: null,
+    }));
+
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "legacy-round-compaction-v2", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [] });
+    assert.equal(Object.keys(store.state.votes).length, 4, "loading a legacy V2 journal must not mutate it");
+    store.recordVote(1, 2, "prevote", "b".repeat(64));
+    assert.deepEqual(store.state.votes, {
+      "2|prevote": "b".repeat(64),
+      "2|precommit": "nil",
+    });
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "legacy-round-compaction-v2", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [] });
+    assert.deepEqual(reopened.state.votes, store.state.votes);
+  });
+});
+
+test("failed V2 vote compaction preserves the complete prior durable journal", async () => {
+  await withDir(async (dir) => {
+    const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure-v2", validator: "validator-key" });
+    initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    initial.beginHeight(1);
+    initial.recordVote(1, 0, "prevote", "a".repeat(64));
+    initial.recordVote(1, 0, "precommit", "nil");
+    const before = structuredClone(initial.state);
+
+    const io = {
+      openSync, writeSync, closeSync, renameSync,
+      fsyncSync() { throw new Error("simulated compaction fsync failure"); },
+    };
+    const failing = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure-v2", validator: "validator-key", io });
+    failing.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => failing.recordVote(1, 3, "prevote", "b".repeat(64)), /simulated compaction fsync failure/);
+    assert.deepEqual(failing.state, before, "failed compaction must not publish a higher round in memory");
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "round-compaction-failure-v2", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.state, before, "failed compaction must preserve the prior journal on disk");
+  });
+});
+
+test("a durable lock prevents recording a V2 vote in an older round", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-round-floor-v2", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    store.setLock(1, 5, { height: 1, hash: "d".repeat(64), txs: [] }, []);
+    assert.throws(() => store.recordVote(1, 4, "prevote", "e".repeat(64)), { code: "CONSENSUS_ROUND_REGRESSION" });
+    assert.doesNotThrow(() => store.recordVote(1, 5, "precommit", "d".repeat(64)));
+    assert.deepEqual(Object.keys(store.state.votes), ["5|precommit"]);
+  });
+});
+
+test("a durable V2 proposal intent prevents lower-round vote recording after restart", async () => {
+  await withDir(async (dir) => {
+    const chainId = "proposal-round-floor-v2";
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    const hash = "f".repeat(64);
+    const block = { height: 1, hash, timestamp: 1, txs: [] };
+    const message = proposalMessage(chainId, 1, 7, -1, hash);
+    store.recordProposal(1, 7, -1, hash, message, block, []);
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId, validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.throws(() => reopened.recordVote(1, 6, "prevote", "a".repeat(64)), { code: "CONSENSUS_ROUND_REGRESSION" });
+    assert.deepEqual(reopened.state.votes, {});
+    assert.doesNotThrow(() => reopened.recordVote(1, 7, "prevote", "b".repeat(64)));
   });
 });

@@ -74,10 +74,12 @@ export function createWitnessFleet({ ids, policyGeneration = 1 }) {
   }));
 }
 
-export function restoreWitnessFromSnapshot({ id, snapshot }) {
+export function restoreWitnessFromSnapshot({ id, snapshot, expectedPolicyGeneration }) {
   // Reconstruct only through the public model operations available on this branch.
   // This remains a test-only replay helper, not a production snapshot restore API.
-  if (!snapshot || typeof snapshot !== "object" ||
+  if (!Number.isSafeInteger(expectedPolicyGeneration) || expectedPolicyGeneration < 1 ||
+      !snapshot || typeof snapshot !== "object" ||
+      snapshot.policyGeneration !== expectedPolicyGeneration ||
       !Number.isSafeInteger(snapshot.policyGeneration) ||
       !Number.isSafeInteger(snapshot.sequence) || snapshot.sequence < 0 ||
       !Array.isArray(snapshot.records) || !Array.isArray(snapshot.conflicts) ||

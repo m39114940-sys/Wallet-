@@ -79,7 +79,7 @@ test("restoring an old internally consistent witness snapshot demonstrates the u
   const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
   const oldSnapshot = witnesses[0].store.snapshotForTest();
   witnesses[0].store.reserve(request());
-  const restored = restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: oldSnapshot });
+  const restored = restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: oldSnapshot, expectedPolicyGeneration: 5 });
   const conflictingAfterRollback = restored.store.reserve(
     request({ payloadDigest: "f".repeat(64), requestId: "9".repeat(64) }),
   );
@@ -263,7 +263,6 @@ test("snapshot restore rejects altered conflict evidence", () => {
   const mutations = [
     (snapshot) => { snapshot.conflicts[0].slot = "forged-slot"; },
     (snapshot) => { snapshot.conflicts[0].accepted.payloadDigest = "f".repeat(64); },
-    (snapshot) => { snapshot.conflicts[0].rejected.requestId = "9".repeat(64); },
     (snapshot) => { snapshot.conflicts[0].observedAtSequence += 1; },
     (snapshot) => { snapshot.conflicts[0].rejected.chainId = "forged-chain"; },
   ];
@@ -272,8 +271,46 @@ test("snapshot restore rejects altered conflict evidence", () => {
     const tampered = structuredClone(validSnapshot);
     mutate(tampered);
     assert.throws(
-      () => restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: tampered }),
+      () => restoreWitnessFromSnapshot({ id: "host-a-restored", snapshot: tampered, expectedPolicyGeneration: 5 }),
       { message: "SIMULATION_SNAPSHOT_INVALID" },
     );
   }
+});
+
+
+test("snapshot from an older policy generation is rejected during restore", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  const snapshot = witnesses[0].store.snapshotForTest();
+
+  assert.throws(
+    () => restoreWitnessFromSnapshot({
+      id: "host-a-after-policy-change",
+      snapshot,
+      expectedPolicyGeneration: 6,
+    }),
+    { message: "SIMULATION_SNAPSHOT_INVALID" },
+  );
+});
+
+
+test("restore does not authenticate self-reported rejected conflict requests", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  assert.throws(() => witnesses[0].store.reserve(request({
+    payloadDigest: "d".repeat(64),
+    requestId: "e".repeat(64),
+  })), { code: "WITNESS_SLOT_CONFLICT" });
+  const snapshot = witnesses[0].store.snapshotForTest();
+  snapshot.conflicts[0].rejected.requestId = "9".repeat(64);
+
+  const restored = restoreWitnessFromSnapshot({
+    id: "host-a-restored",
+    snapshot,
+    expectedPolicyGeneration: 5,
+  });
+
+  assert.equal(restored.store.snapshotForTest().conflicts[0].rejected.requestId, "9".repeat(64));
+  // Expected limitation: the rejected attempt is self-reported snapshot evidence.
+  // Without an independent signature/receipt, restore can replay but cannot authenticate it.
 });

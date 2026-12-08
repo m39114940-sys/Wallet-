@@ -225,11 +225,19 @@ export class Consensus {
       this.node.stop?.();
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية اقتراح الكتلة؛ توقفت العقدة لحماية أمان الشبكة.");
     }
-    const signature = await signValidatorMessage(
-      this.keys,
-      message,
-      { timeoutMs: this.signerTimeoutMs },
-    );
+    let signature;
+    try {
+      signature = await signValidatorMessage(
+        this.keys,
+        message,
+        { timeoutMs: this.signerTimeoutMs },
+      );
+    } catch (error) {
+      // The durable intent makes an exact retry safe after an ambiguous signer timeout.
+      // Clear only the in-memory scheduling guard; never clear or alter the persisted intent.
+      this.proposed.delete(round);
+      throw error;
+    }
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };
     if ((await this.onProposal(proposal)) === "new") {
       const message = { kind: "proposal", payload: proposal };

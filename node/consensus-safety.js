@@ -234,13 +234,16 @@ export class ConsensusSafetyStore {
     }
     if (prior === undefined) retainedVotes[key] = hash;
 
-    // Persist compaction and the new intent atomically in the same journal replacement.
-    if (Object.keys(retainedVotes).length !== Object.keys(this.state.votes).length || prior === undefined) {
-      // A higher-round vote makes all lower-round proposal intents permanently unusable.
-      // Retain a same-round proposal for restart recovery, but discard obsolete lower rounds.
-      const retainedProposals = Object.fromEntries(
-        Object.entries(this.state.proposals ?? {}).filter(([proposalRound]) => Number(proposalRound) === round),
-      );
+    // A higher-round vote makes all lower-round proposal intents permanently unusable.
+    // Retain a same-round proposal for restart recovery, but discard obsolete lower rounds.
+    const retainedProposals = Object.fromEntries(
+      Object.entries(this.state.proposals ?? {}).filter(([proposalRound]) => Number(proposalRound) === round),
+    );
+
+    // Persist vote and proposal compaction atomically, including an idempotent vote replay.
+    if (Object.keys(retainedVotes).length !== Object.keys(this.state.votes).length ||
+        Object.keys(retainedProposals).length !== Object.keys(this.state.proposals ?? {}).length ||
+        prior === undefined) {
       const nextState = { ...this.state, votes: retainedVotes, proposals: retainedProposals };
       this.persist(nextState);
       this.state = nextState;

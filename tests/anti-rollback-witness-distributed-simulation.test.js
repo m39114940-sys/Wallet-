@@ -212,3 +212,40 @@ test("every pair of 3-of-4 reachable partitions rejects a second conflicting res
 
   assert.equal(cases, 16);
 });
+
+
+test("arbitrary per-host delivery order never gives both conflicting requests the fixture quorum", () => {
+  const ids = ["host-a", "host-b", "host-c", "host-d"];
+  const firstRequest = request();
+  const secondRequest = request({
+    payloadDigest: "d".repeat(64),
+    requestId: "e".repeat(64),
+  });
+  const fixtureQuorum = 3;
+
+  for (let deliveryMask = 0; deliveryMask < 16; deliveryMask += 1) {
+    const witnesses = createWitnessFleet({ ids, policyGeneration: 5 });
+    let firstAccepted = 0;
+    let secondAccepted = 0;
+
+    witnesses.forEach((witness, index) => {
+      const secondArrivesFirst = (deliveryMask & (1 << index)) !== 0;
+      const ordered = secondArrivesFirst
+        ? [secondRequest, firstRequest]
+        : [firstRequest, secondRequest];
+
+      for (const candidate of ordered) {
+        try {
+          witness.store.reserve(candidate);
+          if (candidate === firstRequest) firstAccepted += 1;
+          else secondAccepted += 1;
+        } catch (error) {
+          assert.equal(error.code, "WITNESS_SLOT_CONFLICT");
+        }
+      }
+    });
+
+    assert.ok(firstAccepted < fixtureQuorum || secondAccepted < fixtureQuorum);
+    assert.equal(firstAccepted >= fixtureQuorum && secondAccepted >= fixtureQuorum, false);
+  }
+});

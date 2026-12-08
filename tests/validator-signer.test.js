@@ -821,6 +821,58 @@ test("signer initialization failure removes only its newly-created lock", async 
   }
 });
 
+test("signer close releases its descriptor before unlinking the owned lock path", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-close-order-"));
+  const lockPath = join(dataDir, "validator-signer-journal.lock");
+  let signer = null;
+  let descriptorClosed = false;
+  const events = [];
+  const lockIo = {
+    openSync: (...args) => fs.openSync(...args),
+    writeFileSync: (...args) => fs.writeFileSync(...args),
+    fsyncSync: (...args) => fs.fsyncSync(...args),
+    fstatSync: (...args) => fs.fstatSync(...args),
+    lstatSync: (...args) => fs.lstatSync(...args),
+    closeSync(fd) {
+      if (signer && fd === signer.lockFd) {
+        assert.equal(fs.existsSync(lockPath), true, "lock path must remain present while descriptor is open");
+        events.push("close");
+        const result = fs.closeSync(fd);
+        descriptorClosed = true;
+        return result;
+      }
+      return fs.closeSync(fd);
+    },
+    unlinkSync(path) {
+      if (path === lockPath) {
+        assert.equal(descriptorClosed, true, "owned descriptor must close before lock path is unlinked");
+        events.push("unlink");
+      }
+      return fs.unlinkSync(path);
+    },
+  };
+  try {
+    signer = new ValidatorSignerJournal({
+      dataDir, chainId: "signer-close-order", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer), lockIo,
+    });
+    signer.close();
+    assert.deepEqual(events, ["close", "unlink"]);
+    assert.equal(fs.existsSync(lockPath), false);
+  } finally {
+    if (signer?.lockFd !== null && signer?.lockFd !== undefined) {
+      await signer.closeAsync();
+    }
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("signer close never removes a replacement lock inode", async () => {
   const fs = await import("node:fs");
   const { tmpdir } = await import("node:os");

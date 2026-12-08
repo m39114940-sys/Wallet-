@@ -1008,3 +1008,37 @@ test("signer close failure retains the lock and can be safely retried", async ()
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer rejects data directories accessible to group or other users", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-dir-mode-"));
+  const config = {
+    dataDir, chainId: "signer-dir-mode", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  let signer = null;
+  try {
+    fs.chmodSync(dataDir, 0o750);
+    assert.throws(
+      () => new ValidatorSignerJournal(config),
+      { code: "SIGNER_DATA_DIR_UNSAFE" },
+    );
+    assert.equal(fs.existsSync(join(dataDir, "validator-signer-journal.lock")), false);
+
+    fs.chmodSync(dataDir, 0o700);
+    signer = new ValidatorSignerJournal(config);
+    assert.equal(typeof await signer.sign({
+      version: 1, chainId: config.chainId, validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "c".repeat(64),
+    }), "string");
+  } finally {
+    await signer?.closeAsync();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

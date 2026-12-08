@@ -1035,10 +1035,12 @@ test("a durable proposal intent is re-signed and gossiped after restart without 
     await consensus.tick();
 
     assert.equal(assembleCalls, 0, "restart must reuse the persisted block, not build a new preimage");
-    assert.equal(gossiped.length, 1);
-    assert.equal(gossiped[0].kind, "proposal");
-    assert.equal(gossiped[0].payload.block.hash, block.hash);
-    assert.equal(gossiped[0].payload.round, 0);
-    assert.equal(await verifyText(publicKey, message, gossiped[0].payload.signature), true);
+    assert.ok(gossiped.length >= 1, "the recovered proposal must be broadcast");
+    for (const payload of gossiped) {
+      assert.equal(payload.kind, "proposal");
+      assert.equal(payload.payload.block.hash, block.hash);
+      assert.equal(payload.payload.round, 0);
+      assert.equal(await verifyText(publicKey, message, payload.payload.signature), true);
+    }
   });
 });

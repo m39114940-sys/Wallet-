@@ -44,6 +44,13 @@ Any mismatch between chain history, preserved V1 evidence, new V2 state, or sign
 
 ## 4. V2 journal retention and storage-exhaustion policy
 
+### Round advancement across restart
+
+The consensus engine may advance its in-memory round after observing network messages or a timeout. Such an advance is not, by itself, a durable consensus decision. On restart, `ensureHeight()` reconstructs the round from durable vote/proposal intents and the durable lock, rather than trusting the process's former in-memory round.
+
+Consequently, a restart can repeat some timeout or message-processing work when the former round advance had not yet produced a durable local intent. This is a liveness/efficiency consideration, not permission to sign a different message for a previously recorded height/round/type: the journal remains authoritative, and vote replay must reuse the recorded target. Do not add a standalone persisted round counter as a shortcut; any such design must define how it interacts atomically with vote/proposal intents, lock restoration, crash points, and round-regression checks. This behavior still requires multi-node restart/fault-injection review before production approval.
+
+
 The V2 consensus-safety journal compacts proposal and vote intents as consensus height/round advances, while preserving the current high-water and lock evidence. This logical compaction is not a proven byte-size bound: retained block and proof payloads can still be large, and no protocol-derived maximum journal size or approved retention/checkpoint policy exists. The separate local validator-signer journal retains records across heights and likewise has no approved byte ceiling or pruning protocol. Do not infer a 512-intent-per-height cap; no such limit is established by the current implementation.
 
 The existing optional `blockLimits.maxBytes` and `maxTxs` settings do not establish a

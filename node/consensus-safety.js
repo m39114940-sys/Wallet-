@@ -239,6 +239,22 @@ export class ConsensusSafetyStore {
         !Array.isArray(polka)) {
       throw new Error("قفل الإجماع أو إثبات الأغلبية غير صالح أو لا يطابق الارتفاع الحالي.");
     }
+    // A lock is part of the durable consensus safety state. It must never move
+    // behind a proposal or vote round already recorded, even if no lock exists yet.
+    let highWaterRound = this.state.lock?.round ?? -1;
+    for (const voteKey of Object.keys(this.state.votes)) {
+      const persistedRound = Number(voteKey.slice(0, voteKey.indexOf("|")));
+      if (persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    for (const proposalRound of Object.keys(this.state.proposals ?? {})) {
+      const persistedRound = Number(proposalRound);
+      if (Number.isSafeInteger(persistedRound) && persistedRound > highWaterRound) highWaterRound = persistedRound;
+    }
+    if (round < highWaterRound) {
+      const error = new Error("رفض قفل إجماع في جولة أقدم من أعلى جولة دائمة في سجل أمان الإجماع.");
+      error.code = "CONSENSUS_ROUND_REGRESSION";
+      throw error;
+    }
     if (this.state.lock && round < this.state.lock.round) return;
     if (this.state.lock && round === this.state.lock.round) {
       if (hash !== this.state.lock.hash) {

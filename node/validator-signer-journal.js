@@ -82,7 +82,7 @@ function envelopeFromMessage(message, chainId, publicKey) {
 }
 
 export class ValidatorSignerJournal {
-  constructor({ dataDir, chainId, publicKey, privateKeyDer }) {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, lockIo = null }) {
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
         typeof privateKeyDer !== "string" || !privateKeyDer) {
@@ -99,12 +99,47 @@ export class ValidatorSignerJournal {
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     this.lockContents = JSON.stringify({ pid: process.pid, chainId, publicKey });
+    this.lockFd = null;
+    // Injectable only for deterministic lock-creation failure tests.
+    this.lockIo = lockIo ?? { openSync, writeFileSync, fsyncSync, fstatSync, closeSync, lstatSync, unlinkSync };
     // A stale lock is intentionally not auto-removed: operator review is required after a crash.
-    this.lockFd = openSync(this.lockPath, "wx", 0o600);
-    writeFileSync(this.lockFd, this.lockContents);
-    fsyncSync(this.lockFd);
-    const lockDirFd = openSync(dataDir, "r");
-    try { fsyncSync(lockDirFd); } finally { closeSync(lockDirFd); }
+    // If this process creates the lock but cannot durably initialize it, remove only that
+    // exact inode. Never remove a pre-existing or replacement lock during recovery.
+    let lockIdentity = null;
+    let lockDirFd;
+    try {
+      this.lockFd = this.lockIo.openSync(this.lockPath, "wx", 0o600);
+      lockIdentity = this.lockIo.fstatSync(this.lockFd);
+      this.lockIo.writeFileSync(this.lockFd, this.lockContents);
+      this.lockIo.fsyncSync(this.lockFd);
+      lockDirFd = this.lockIo.openSync(dataDir, "r");
+      try { this.lockIo.fsyncSync(lockDirFd); } finally {
+        this.lockIo.closeSync(lockDirFd);
+        lockDirFd = undefined;
+      }
+    } catch (error) {
+      if (lockDirFd !== undefined) {
+        try { this.lockIo.closeSync(lockDirFd); } catch {}
+      }
+      if (this.lockFd !== null) {
+        try { this.lockIo.closeSync(this.lockFd); } catch {}
+        this.lockFd = null;
+      }
+      if (lockIdentity !== null) {
+        try {
+          const current = this.lockIo.lstatSync(this.lockPath);
+          if (current.isFile() && !current.isSymbolicLink() &&
+              current.dev === lockIdentity.dev && current.ino === lockIdentity.ino) {
+            this.lockIo.unlinkSync(this.lockPath);
+          }
+        } catch {}
+        try {
+          const cleanupDirFd = this.lockIo.openSync(dataDir, "r");
+          try { this.lockIo.fsyncSync(cleanupDirFd); } finally { this.lockIo.closeSync(cleanupDirFd); }
+        } catch {}
+      }
+      throw error;
+    }
     try {
       this.state = this.load();
     } catch (error) {

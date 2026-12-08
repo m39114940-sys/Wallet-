@@ -29,6 +29,53 @@ test("validator vote intent survives restart and permits only an identical re-si
   });
 });
 
+test("vote journal retains only the highest durable round and rejects round regression", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-round-compaction", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+
+    store.recordVote(1, 0, "prevote", "a".repeat(64));
+    store.recordVote(1, 0, "precommit", "nil");
+    store.recordVote(1, 4, "prevote", "b".repeat(64));
+    store.recordVote(1, 4, "precommit", "nil");
+
+    assert.deepEqual(store.state.votes, {
+      "4|prevote": "b".repeat(64),
+      "4|precommit": "nil",
+    });
+    assert.equal(store.getVote(1, 0, "prevote"), undefined);
+    assert.throws(
+      () => store.recordVote(1, 3, "prevote", "c".repeat(64)),
+      { code: "CONSENSUS_ROUND_REGRESSION" },
+    );
+
+    const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-round-compaction", validator: "validator-key" });
+    reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    assert.deepEqual(reopened.state.votes, store.state.votes);
+    assert.throws(
+      () => reopened.recordVote(1, 3, "precommit", "nil"),
+      { code: "CONSENSUS_ROUND_REGRESSION" },
+    );
+    assert.doesNotThrow(() => reopened.recordVote(1, 4, "prevote", "b".repeat(64)));
+  });
+});
+
+test("a durable lock also prevents recording a vote in an older round", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock-round-floor", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    store.beginHeight(1);
+    store.setLock(1, 5, { height: 1, hash: "d".repeat(64), txs: [] }, []);
+    assert.throws(
+      () => store.recordVote(1, 4, "prevote", "e".repeat(64)),
+      { code: "CONSENSUS_ROUND_REGRESSION" },
+    );
+    assert.doesNotThrow(() => store.recordVote(1, 5, "precommit", "d".repeat(64)));
+    assert.deepEqual(Object.keys(store.state.votes), ["5|precommit"]);
+  });
+});
+
 test("consensus lock survives restart", async () => {
   await withDir(async (dir) => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-lock", validator: "validator-key" });

@@ -88,6 +88,35 @@ test("restoring an old internally consistent witness snapshot demonstrates the u
   // a local snapshot cannot prove that a newer state existed elsewhere.
 });
 
+test("overlapping witness subsets cannot both reach the fixture quorum for conflicting reservations", () => {
+  const witnesses = createWitnessFleet({
+    ids: ["host-a", "host-b", "host-c", "host-d"],
+    policyGeneration: 5,
+  });
+  const first = evaluateWitnessSet({
+    witnesses,
+    request: request(),
+    reachableWitnessIds: ["host-a", "host-b", "host-c"],
+    quorum: 3,
+  });
+  const second = evaluateWitnessSet({
+    witnesses,
+    request: request({
+      payloadDigest: "d".repeat(64),
+      requestId: "e".repeat(64),
+    }),
+    reachableWitnessIds: ["host-b", "host-c", "host-d"],
+    quorum: 3,
+  });
+  assert.equal(first.ready, true);
+  assert.equal(second.ready, false);
+  assert.deepEqual(second.acceptedWitnessIds, ["host-d"]);
+  assert.deepEqual(second.rejected, [
+    { witnessId: "host-b", code: "WITNESS_SLOT_CONFLICT" },
+    { witnessId: "host-c", code: "WITNESS_SLOT_CONFLICT" },
+  ]);
+});
+
 test("duplicate witness identities cannot inflate the simulated quorum", () => {
   const witnesses = createWitnessFleet({ ids: ["host-a", "host-b"], policyGeneration: 5 });
   assert.throws(() => evaluateWitnessSet({

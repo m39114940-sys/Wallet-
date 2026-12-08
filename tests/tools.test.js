@@ -1,7 +1,7 @@
 // Network initialization must never overwrite an existing Genesis or validator key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
@@ -119,7 +119,8 @@ test("initNetwork rejects malformed block limits before generating validator key
       }),
       { code: "BAD_LIMITS" },
     );
-    assert.equal(readFileSync(join(dir, "genesis.json"), "utf8"), undefined);
+    assert.equal(existsSync(join(dir, "genesis.json")), false);
+    assert.equal(existsSync(join(dir, "validator-1.json")), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -143,12 +144,14 @@ test("tools CLI accepts both explicit block-limit environment variables and reje
     assert.deepEqual(genesis.blockLimits, { maxTxs: 300, maxBytes: 2_000_000 });
 
     const secondDir = join(dir, "partial");
+    const partialEnv = { ...env };
+    delete partialEnv.SNN_BLOCK_MAX_BYTES;
     const partial = spawnSync(process.execPath, [
       TOOLS_CLI, "init", secondDir, "snn-cli-partial-limits-test", account.address,
     ], {
       encoding: "utf8",
       timeout: 20_000,
-      env: { ...env, SNN_BLOCK_MAX_BYTES: undefined },
+      env: partialEnv,
     });
     assert.equal(partial.status, 2, partial.stderr);
     assert.match(partial.stderr, /set both SNN_BLOCK_MAX_TXS and SNN_BLOCK_MAX_BYTES/);

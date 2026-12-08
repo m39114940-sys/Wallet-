@@ -93,6 +93,8 @@ export class ValidatorSignerJournal {
     this.privateKeyDer = privateKeyDer;
     this.fault = null;
     this.signingQueue = Promise.resolve();
+    this.pendingSignings = 0;
+    this.closing = false;
     this.path = join(dataDir, "validator-signer-journal.json");
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -176,14 +178,23 @@ export class ValidatorSignerJournal {
   }
 
   sign(envelopeOrMessage) {
-    // Serialize the entire intent -> signature -> durable-result sequence. Otherwise
-    // concurrent requests for increasing heights could overlap while a prior signer
-    // operation is still awaiting its signature result.
-    const result = this.signingQueue.then(() => this.signOne(
-      typeof envelopeOrMessage === "string"
-        ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)
-        : envelopeOrMessage,
-    ));
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) {
+      return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));
+    }
+    // Count queued work immediately, not only when it starts: close() must never
+    // release the process lock while a signing request is waiting in this queue.
+    this.pendingSignings += 1;
+    const result = this.signingQueue.then(async () => {
+      try {
+        return await this.signOne(
+          typeof envelopeOrMessage === "string"
+            ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)
+            : envelopeOrMessage,
+        );
+      } finally {
+        this.pendingSignings -= 1;
+      }
+    });
     this.signingQueue = result.catch(() => {});
     return result;
   }
@@ -253,6 +264,10 @@ export class ValidatorSignerJournal {
   }
 
   close() {
+    this.closing = true;
+    if (this.pendingSignings > 0) {
+      throw new Error("SIGNER_JOURNAL_BUSY: await closeAsync() before releasing the signer lock");
+    }
     if (this.lockFd !== null && this.lockFd !== undefined) {
       closeSync(this.lockFd);
       this.lockFd = null;
@@ -260,5 +275,13 @@ export class ValidatorSignerJournal {
     try {
       if (readFileSync(this.lockPath, "utf8") === this.lockContents) unlinkSync(this.lockPath);
     } catch {}
+  }
+
+  async closeAsync() {
+    // Stop accepting new requests, then let every already-queued intent/signature
+    // sequence finish before releasing the exclusive process lock.
+    this.closing = true;
+    await this.signingQueue;
+    this.close();
   }
 }

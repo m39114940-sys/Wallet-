@@ -44,13 +44,13 @@ Any mismatch between chain history, preserved V1 evidence, new V2 state, or sign
 
 ## 4. V2 journal retention and storage-exhaustion policy
 
-The current V2 journal retains vote and proposal anti-equivocation evidence for the active height and advances only through the existing consensus lifecycle. Proposal intents are capped at 512 per height; reaching the cap fails closed. This cap is a safety stop, not permission to delete older entries or raise the cap automatically.
+The V2 consensus-safety journal compacts proposal and vote intents as consensus height/round advances, while preserving the current high-water and lock evidence. This logical compaction is not a proven byte-size bound: retained block and proof payloads can still be large, and no protocol-derived maximum journal size or approved retention/checkpoint policy exists. The separate local validator-signer journal retains records across heights and likewise has no approved byte ceiling or pruning protocol. Do not infer a 512-intent-per-height cap; no such limit is established by the current implementation.
 
 Until a separately reviewed retention/compaction protocol exists:
 
 - Never prune, truncate, rotate away, or rewrite anti-equivocation records merely to reclaim disk space.
 - Never delete a journal, lock file, temporary evidence, or signer record as an automatic recovery action.
-- Monitor free space, journal size, write/fsync/rename failures, and proximity to the per-height intent cap.
+- Monitor free space, both journal sizes, record growth, and write/fsync/rename failures; treat unbounded growth as an unresolved operational risk.
 - On write failure, cap exhaustion, uncertain durability, or storage exhaustion, stop signing and raise an operator alert. Do not continue with an in-memory-only journal.
 - Restore only from a verified, access-controlled backup whose freshness and anti-equivocation completeness can be established. If completeness cannot be established, keep the validator offline.
 - Do not use a shared/network filesystem for the local prototype unless its locking, atomic rename, and durability semantics have been independently validated.
@@ -64,7 +64,7 @@ A future retention design must specify a chain-anchored checkpoint format, proof
 | V1 journal detected | Stop validator; preserve V1; no same-key V2 initialization. |
 | V1 journal missing for an existing validator identity | Treat as missing safety evidence; stop and investigate. |
 | V2 journal corrupt, identity-mismatched, or chain-inconsistent | Fail closed; preserve evidence; no reset or hand repair. |
-| V2 journal write/fsync/rename failure or 512-intent cap reached | Stop signing; preserve journal and diagnostics; no pruning. |
+| V2 or signer journal write/fsync/rename failure, storage exhaustion, or unexpected growth | Stop signing; preserve journal and diagnostics; no pruning. |
 | Signer unavailable or reconciliation view incomplete | No signing; do not treat absence as an empty history. |
 | Signer has a record absent from node journal, or targets differ | Security incident; stop validator and preserve both sources. |
 | Approved new identity transition not yet active | New identity must not sign early; old identity remains disabled as specified by governance. |

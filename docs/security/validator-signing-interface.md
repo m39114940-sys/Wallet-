@@ -216,13 +216,14 @@ a process crash is deliberately not auto-cleared: preserve the lock and journal,
 the old signer process is stopped, investigate the last durable intent, and follow an
 operator-approved recovery procedure before reopening. Do not blindly delete the lock.
 
-This prototype is not wired into the node's `sign(message)` interface and is not an
-out-of-process signer, HSM, mTLS transport, or production deployment path. Its process
-lock is local-filesystem coordination only; it does not establish multi-host consensus
-or protect a journal on an unsafe shared filesystem. The code is disabled unless
-explicitly instantiated by a caller. Production use still requires the full remote
-protocol, signer-side durable reconciliation, key lifecycle controls, multi-machine
-fault injection, and independent review listed above.
+The prototype is not automatically constructed or lifecycle-managed by `ChainNode`.
+However, `ValidatorSignerJournal` implements the same asynchronous `sign(message)`
+contract and can be supplied explicitly as the validator signer object by the caller.
+It is not an out-of-process signer, HSM, mTLS transport, or production deployment path.
+Its process lock is local-filesystem coordination only; it does not establish multi-host
+consensus or protect a journal on an unsafe shared filesystem. Production use still
+requires the full remote protocol, signer-side durable reconciliation, key lifecycle
+controls, multi-machine fault injection, and independent review listed above.
 
 
 ## Local signer journal adapter

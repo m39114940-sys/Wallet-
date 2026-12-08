@@ -29,7 +29,7 @@ function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN, gasLimit = IN
   };
 }
 
-async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n }, fn) {
+async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n, evmChainId = Number(EVM_CHAIN_IDS.testnet) }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-evm-node-"));
   try {
     const keys = [];
@@ -43,7 +43,7 @@ async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance
       rules: "hybrid-v1",
       powTarget: "0000" + "f".repeat(60),
       ...(stateRoot
-        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId: Number(EVM_CHAIN_IDS.testnet), evmAllocations: { [KEY1_ADDRESS]: (initialBalance * BASE_PER_SNN).toString() } }
+        ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId, evmAllocations: { [KEY1_ADDRESS]: (initialBalance * BASE_PER_SNN).toString() } }
         : {}),
     });
     const node = new ChainNode({ dataDir: dir, genesis });
@@ -160,4 +160,39 @@ test("producer and validators enforce the cumulative declared EVM block gas limi
       (err) => err.code === "BAD_EVM_TX" && err.message.includes("block cap"),
     );
   });
+});
+
+
+test("Mainnet EVM remains disabled until a Mainnet gas policy is explicitly configured", async () => {
+  await withNode({ evmChainId: Number(EVM_CHAIN_IDS.mainnet) }, async (node, genesis) => {
+    const entry = entryFor(0);
+    await assert.rejects(
+      node.submitEvmTx(entry),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("gas policy is not configured"),
+    );
+
+    const block = buildBlock({
+      height: node.tip.height + 1,
+      timestamp: Math.max(Date.now(), node.tip.timestamp + 1),
+      prevHash: node.tip.hash,
+      txs: [],
+      evmTxs: [entry],
+    });
+    await assert.rejects(
+      attachStateRoot(node.state, block, node.tip, genesis, node.blocks),
+      (err) => err.code === "BAD_EVM_TX" && err.message.includes("gas policy is not configured"),
+    );
+  });
+
+  assert.throws(
+    () => signTransfer({
+      privateKey: KEY1,
+      nonce: 0,
+      gasLimit: INTRINSIC_GAS,
+      to: RECIPIENT,
+      value: BASE_PER_SNN,
+      chainId: EVM_CHAIN_IDS.mainnet,
+    }),
+    { code: "EVM_GAS_POLICY_UNAVAILABLE" },
+  );
 });

@@ -406,7 +406,7 @@ test("safety journal rejects malformed vote and committed hashes before persiste
 
     assert.throws(() => store.recordVote(1, 0, "prevote", "not-a-hash"), /نية التصويت غير صالحة/);
     assert.throws(() => store.markCommitted(1, "not-a-hash"), { code: "CONSENSUS_SAFETY_ROLLBACK" });
-    assert.equal(store.getVote(1, 0, "prevote"), undefined);
+    assert.throws(() => store.getVote(1, 0, "prevote"), { code: "CONSENSUS_ROUND_REGRESSION" });
     assert.equal(store.state.committedHeight, 0);
 
     store.recordVote(1, 0, "prevote", "nil");

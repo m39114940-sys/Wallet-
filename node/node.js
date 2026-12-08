@@ -52,6 +52,8 @@ import { Consensus } from "../chain/consensus.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { receiptsOfBlock } from "../chain/receipts.js";
 import { EvmError } from "../evm/errors.js";
+import { TESTNET_GAS_POLICY } from "../evm/params.js";
+import { checkBlockGas } from "../evm/gas.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 const PEER_TIMEOUT_MS = 3000;
@@ -685,7 +687,10 @@ export class ChainNode {
     const trial = await cloneState(this.state);
     const included = [];
     const fee = this.nextFee();
+    const maxTxs = this.genesis.blockLimits?.maxTxs;
     for (const tx of this.mempool.values()) {
+      // Honor the configured SNN transaction-count limit while preserving mempool order.
+      if (maxTxs !== undefined && included.length >= maxTxs) break;
       try {
         await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
         included.push(tx);
@@ -739,7 +744,17 @@ export class ChainNode {
   // entries does not need another full account-state clone or signature verification pass.
   selectEvmTxs() {
     if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return [];
-    return [...this.evmMempool.values()];
+    const selected = [];
+    let blockGasLimit = 0n;
+    for (const entry of this.evmMempool.values()) {
+      const nextTotal = blockGasLimit + BigInt(entry.gasLimit);
+      // Preserve mempool order and sender nonce order: stop at the first entry
+      // that cannot fit instead of skipping ahead to a later transaction.
+      if (nextTotal > TESTNET_GAS_POLICY.blockGasLimit) break;
+      blockGasLimit = checkBlockGas(nextTotal);
+      selected.push(entry);
+    }
+    return selected;
   }
 
   // ---------- Evidence ----------

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EvmError } from "../evm/errors.js";
-import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
+import { BASE_PER_SNN, EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { signTransfer, senderOf, EVM_TX_ENABLED } from "../evm/tx.js";
 
 // Private key 1 (secp256k1). Its address is a public reference value.
@@ -41,6 +41,7 @@ test("the same transaction on another chain has a different signing hash (replay
     to: RECIPIENT,
     value: BASE_PER_SNN,
     chainId: EVM_CHAIN_IDS.mainnet,
+    gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
   });
   assert.notDeepEqual(Buffer.from(testnet.getHashedMessageToSign()), Buffer.from(mainnet.getHashedMessageToSign()));
   assert.equal(senderOf(mainnet), KEY1_ADDRESS);

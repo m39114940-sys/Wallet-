@@ -13,7 +13,7 @@ const message = Buffer.from("SmartNode hybrid signature interoperability test v1
 
 execFileSync("mvn", [
   "-q", "-f", resolve(project, "pom.xml"),
-  "-DskipTests", "package", "dependency:build-classpath",
+  "-DskipTests", "package", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath",
   `-Dmdep.outputFile=${classpathFile}`,
 ], { stdio: "inherit" });
 

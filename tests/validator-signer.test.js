@@ -951,3 +951,60 @@ test("signer lock is retained until queued signing completes during close", asyn
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer close failure retains the lock and can be safely retried", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-close-failure-"));
+  const lockPath = join(dataDir, "validator-signer-journal.lock");
+  let signer = null;
+  let failOwnedClose = true;
+  const lockIo = {
+    openSync: (...args) => fs.openSync(...args),
+    writeFileSync: (...args) => fs.writeFileSync(...args),
+    fsyncSync: (...args) => fs.fsyncSync(...args),
+    fstatSync: (...args) => fs.fstatSync(...args),
+    lstatSync: (...args) => fs.lstatSync(...args),
+    unlinkSync: (...args) => fs.unlinkSync(...args),
+    closeSync(fd) {
+      if (signer && fd === signer.lockFd && failOwnedClose) {
+        failOwnedClose = false;
+        throw new Error("injected owned lock close failure");
+      }
+      return fs.closeSync(fd);
+    },
+  };
+  const config = {
+    dataDir, chainId: "signer-close-failure", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  let reopened = null;
+  try {
+    signer = new ValidatorSignerJournal({ ...config, lockIo });
+    const ownedFd = signer.lockFd;
+
+    assert.throws(() => signer.close(), /injected owned lock close failure/);
+    assert.equal(signer.lockFd, ownedFd, "failed close must retain the descriptor for retry");
+    assert.equal(fs.existsSync(lockPath), true, "failed close must retain the exclusive lock path");
+    assert.throws(() => new ValidatorSignerJournal(config), { code: "EEXIST" });
+
+    signer.close();
+    assert.equal(signer.lockFd, null);
+    assert.equal(fs.existsSync(lockPath), false);
+
+    reopened = new ValidatorSignerJournal(config);
+    assert.equal(typeof await reopened.sign({
+      version: 1, chainId: config.chainId, validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "b".repeat(64),
+    }), "string");
+  } finally {
+    await reopened?.closeAsync();
+    if (signer?.lockFd !== null && signer?.lockFd !== undefined) await signer.closeAsync();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

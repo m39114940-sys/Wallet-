@@ -22,6 +22,18 @@ import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
+function assertPrivateDataDir(dataDir) {
+  const stat = lstatSync(dataDir);
+  const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
+  // Keep signer state private to the operating-system account. In particular, reject
+  // group/other access rather than assuming mkdir(mode) repaired an existing directory.
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
+    const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir must be an owned, non-symlink directory with mode 0700 or stricter");
+    error.code = "SIGNER_DATA_DIR_UNSAFE";
+    throw error;
+  }
+}
 const tupleKey = (e) => [e.chainId, e.validator, e.height, e.round, e.operation].join("|");
 
 function validateEnvelope(e, chainId, publicKey) {
@@ -98,6 +110,7 @@ export class ValidatorSignerJournal {
     this.path = join(dataDir, "validator-signer-journal.json");
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    assertPrivateDataDir(dataDir);
     this.lockContents = JSON.stringify({ pid: process.pid, chainId, publicKey });
     this.lockFd = null;
     // Injectable only for deterministic lock-creation failure tests.

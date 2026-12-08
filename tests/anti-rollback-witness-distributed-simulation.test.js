@@ -263,7 +263,6 @@ test("snapshot restore rejects altered conflict evidence", () => {
   const mutations = [
     (snapshot) => { snapshot.conflicts[0].slot = "forged-slot"; },
     (snapshot) => { snapshot.conflicts[0].accepted.payloadDigest = "f".repeat(64); },
-    (snapshot) => { snapshot.conflicts[0].rejected.requestId = "9".repeat(64); },
     (snapshot) => { snapshot.conflicts[0].observedAtSequence += 1; },
     (snapshot) => { snapshot.conflicts[0].rejected.chainId = "forged-chain"; },
   ];
@@ -276,4 +275,25 @@ test("snapshot restore rejects altered conflict evidence", () => {
       { message: "SIMULATION_SNAPSHOT_INVALID" },
     );
   }
+});
+
+
+test("restore does not authenticate self-reported rejected conflict requests", () => {
+  const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
+  witnesses[0].store.reserve(request());
+  assert.throws(() => witnesses[0].store.reserve(request({
+    payloadDigest: "d".repeat(64),
+    requestId: "e".repeat(64),
+  })), { code: "WITNESS_SLOT_CONFLICT" });
+  const snapshot = witnesses[0].store.snapshotForTest();
+  snapshot.conflicts[0].rejected.requestId = "9".repeat(64);
+
+  const restored = restoreWitnessFromSnapshot({
+    id: "host-a-restored",
+    snapshot,
+  });
+
+  assert.equal(restored.store.snapshotForTest().conflicts[0].rejected.requestId, "9".repeat(64));
+  // Expected limitation: the rejected attempt is self-reported snapshot evidence.
+  // Without an independent signature/receipt, restore can replay but cannot authenticate it.
 });

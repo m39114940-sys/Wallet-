@@ -140,6 +140,7 @@ export class ValidatorSignerJournal {
       }
       throw error;
     }
+    this.lockIdentity = lockIdentity;
     try {
       this.state = this.load();
     } catch (error) {
@@ -308,13 +309,25 @@ export class ValidatorSignerJournal {
     if (this.pendingSignings > 0) {
       throw new Error("SIGNER_JOURNAL_BUSY: await closeAsync() before releasing the signer lock");
     }
-    if (this.lockFd !== null && this.lockFd !== undefined) {
-      closeSync(this.lockFd);
-      this.lockFd = null;
-    }
+    if (this.lockFd === null || this.lockFd === undefined) return;
+
+    // Remove only the directory entry that still names the inode acquired at startup.
+    // Matching file contents is not ownership: another lock may have replaced this path.
     try {
-      if (readFileSync(this.lockPath, "utf8") === this.lockContents) unlinkSync(this.lockPath);
+      const opened = fstatSync(this.lockFd);
+      const current = lstatSync(this.lockPath);
+      const identity = this.lockIdentity;
+      if (identity &&
+          opened.isFile() && opened.dev === identity.dev && opened.ino === identity.ino &&
+          current.isFile() && !current.isSymbolicLink() &&
+          current.dev === identity.dev && current.ino === identity.ino) {
+        unlinkSync(this.lockPath);
+      }
     } catch {}
+
+    closeSync(this.lockFd);
+    this.lockFd = null;
+    this.lockIdentity = null;
   }
 
   async closeAsync() {

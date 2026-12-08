@@ -6,7 +6,7 @@ import { EvmError } from "./errors.js";
 import { createTestnetCommon } from "./engine.js";
 import { checkGasLimit } from "./gas.js";
 import { isEvmAddress } from "./accounts.js";
-import { TESTNET_GAS_POLICY } from "./params.js";
+import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "./params.js";
 
 export const INTRINSIC_GAS = 21_000n; // a plain value transfer always uses exactly this much gas
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
@@ -14,6 +14,9 @@ const SIGNED_FIELDS = ["nonce", "gasLimit", "value", "v", "r", "s"];
 
 // entry: { nonce, gasLimit, to, value, v, r, s } where numbers are decimal strings and `to` is a 0x address.
 export function applyTransferEntry(accounts, entry, chainId) {
+  if (chainId !== EVM_CHAIN_IDS.testnet && chainId !== Number(EVM_CHAIN_IDS.testnet)) {
+    throw new EvmError("EVM_GAS_POLICY_UNAVAILABLE", "EVM gas policy is not configured for this chain");
+  }
   if (entry === null || typeof entry !== "object") throw new EvmError("BAD_ENTRY", "transfer entry must be an object");
   for (const field of SIGNED_FIELDS) {
     if (typeof entry[field] !== "string" || !DECIMAL.test(entry[field])) {

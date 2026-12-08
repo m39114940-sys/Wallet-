@@ -1,17 +1,33 @@
 import {
   constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync,
-  openSync, readFileSync, renameSync, unlinkSync, writeSync,
+  openSync, readSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { InMemoryWitnessReferenceModel } from "./reference-model.mjs";
 
 const FORMAT_VERSION = 1;
+const MAX_WITNESS_FILE_BYTES = 1024 * 1024;
 const fail = (code) => {
   const error = new Error(code);
   error.code = code;
   return error;
 };
+
+function readBounded(fd, io) {
+  const buffer = Buffer.allocUnsafe(MAX_WITNESS_FILE_BYTES + 1);
+  let offset = 0;
+  while (offset < buffer.length) {
+    const count = io.readSync(fd, buffer, offset, buffer.length - offset, null);
+    if (!Number.isSafeInteger(count) || count < 0) {
+      throw fail("WITNESS_FILE_READ_FAILED");
+    }
+    if (count === 0) break;
+    offset += count;
+  }
+  if (offset > MAX_WITNESS_FILE_BYTES) throw fail("WITNESS_FILE_INVALID");
+  return buffer.subarray(0, offset).toString("utf8");
+}
 
 function syncDirectory(path, io) {
   if (process.platform === "win32") return;
@@ -32,7 +48,7 @@ export class DurableFileWitnessPrototype {
     }
     this.filePath = filePath;
     this.policyGeneration = policyGeneration;
-    this.io = io ?? { openSync, writeSync, fsyncSync, closeSync, renameSync };
+    this.io = io ?? { openSync, readSync, writeSync, fsyncSync, closeSync, renameSync };
     this.model = null;
     this.poisoned = false;
   }
@@ -49,16 +65,19 @@ export class DurableFileWitnessPrototype {
     }
 
     const stat = lstatSync(this.filePath);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw fail("WITNESS_FILE_INVALID");
-    const fd = openSync(this.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_WITNESS_FILE_BYTES) {
+      throw fail("WITNESS_FILE_INVALID");
+    }
+    const fd = this.io.openSync(this.filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let raw;
     try {
       const opened = fstatSync(fd);
-      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
-        throw fail("WITNESS_FILE_CHANGED_DURING_OPEN");
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino ||
+          opened.size > MAX_WITNESS_FILE_BYTES) {
+        throw fail("WITNESS_FILE_INVALID");
       }
-      raw = readFileSync(fd, "utf8");
-    } finally { closeSync(fd); }
+      raw = readBounded(fd, this.io);
+    } finally { this.io.closeSync(fd); }
 
     let parsed;
     try { parsed = JSON.parse(raw); } catch { throw fail("WITNESS_FILE_CORRUPT"); }

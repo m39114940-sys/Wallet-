@@ -295,6 +295,60 @@ test("rename failure preserves the previous snapshot and poisons current instanc
   } finally { f.cleanup(); }
 });
 
+test("file growth between lstat and open is rejected using the opened descriptor size", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    let replaced = false;
+    const io = {
+      openSync: (path, ...args) => {
+        if (path === f.filePath && !replaced) {
+          replaced = true;
+          writeFileSync(path, "x".repeat(1024 * 1024 + 1));
+        }
+        return fsSync.openSync(path, ...args);
+      },
+      readSync: (...args) => fsSync.readSync(...args),
+      writeSync: (...args) => fsSync.writeSync(...args),
+      fsyncSync: (...args) => fsSync.fsyncSync(...args),
+      closeSync: (...args) => fsSync.closeSync(...args),
+      renameSync: (...args) => fsSync.renameSync(...args),
+    };
+    const raced = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9, io,
+    });
+    assert.throws(() => raced.initialize(), { code: "WITNESS_FILE_INVALID" });
+  } finally { f.cleanup(); }
+});
+
+test("bounded descriptor read rejects growth after the opened-file size check", () => {
+  const f = fixture();
+  try {
+    f.store.initialize({ createIfMissing: true });
+    let reads = 0;
+    const io = {
+      openSync: (...args) => fsSync.openSync(...args),
+      readSync: (fd, buffer, offset, length, position) => {
+        reads += 1;
+        if (reads === 1) {
+          // Extend the already-open inode after fstat but before its first read.
+          writeFileSync(f.filePath, "x".repeat(1024 * 1024 + 1));
+        }
+        return fsSync.readSync(fd, buffer, offset, length, position);
+      },
+      writeSync: (...args) => fsSync.writeSync(...args),
+      fsyncSync: (...args) => fsSync.fsyncSync(...args),
+      closeSync: (...args) => fsSync.closeSync(...args),
+      renameSync: (...args) => fsSync.renameSync(...args),
+    };
+    const raced = new DurableFileWitnessPrototype({
+      filePath: f.filePath, policyGeneration: 9, io,
+    });
+    assert.throws(() => raced.initialize(), { code: "WITNESS_FILE_INVALID" });
+    assert.ok(reads > 0);
+  } finally { f.cleanup(); }
+});
+
 test("symbolic-link witness path is rejected", async () => {
   const fs = await import("node:fs");
   const f = fixture();

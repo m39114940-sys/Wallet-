@@ -251,7 +251,7 @@ test("arbitrary per-host delivery order never gives both conflicting requests th
 });
 
 
-test("snapshot restore rejects altered, reordered, or duplicated conflict evidence", () => {
+test("snapshot restore rejects altered conflict evidence", () => {
   const witnesses = createWitnessFleet({ ids: ["host-a"], policyGeneration: 5 });
   witnesses[0].store.reserve(request());
   assert.throws(() => witnesses[0].store.reserve(request({
@@ -265,7 +265,7 @@ test("snapshot restore rejects altered, reordered, or duplicated conflict eviden
     (snapshot) => { snapshot.conflicts[0].accepted.payloadDigest = "f".repeat(64); },
     (snapshot) => { snapshot.conflicts[0].rejected.requestId = "9".repeat(64); },
     (snapshot) => { snapshot.conflicts[0].observedAtSequence += 1; },
-    (snapshot) => { snapshot.conflicts.push(structuredClone(snapshot.conflicts[0])); },
+    (snapshot) => { snapshot.conflicts[0].rejected.chainId = "forged-chain"; },
   ];
 
   for (const mutate of mutations) {

@@ -177,15 +177,20 @@ export class ValidatorSignerJournal {
     }
   }
 
-  sign(envelopeOrMessage) {
+  sign(envelopeOrMessage, { signal } = {}) {
     if (this.closing || this.lockFd === null || this.lockFd === undefined) {
       return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));
     }
+    if (signal?.aborted) return Promise.reject(new Error("SIGNER_REQUEST_ABORTED"));
     // Count queued work immediately, not only when it starts: close() must never
     // release the process lock while a signing request is waiting in this queue.
     this.pendingSignings += 1;
     const result = this.signingQueue.then(async () => {
       try {
+        // A deadline may expire while this request waits behind another signing
+        // operation. Do not begin a new durable intent or private-key operation
+        // for a request that was cancelled before it reached the queue head.
+        if (signal?.aborted) throw new Error("SIGNER_REQUEST_ABORTED");
         return await this.signOne(
           typeof envelopeOrMessage === "string"
             ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)

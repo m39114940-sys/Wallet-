@@ -28,7 +28,8 @@ function validateRequest(request) {
   }
 }
 
-function slotKey(request) {
+export function witnessSlotKey(request) {
+  validateRequest(request);
   // Internal map key only; this model does not define production wire encoding.
   return JSON.stringify([
     request.chainId, request.validatorId, request.keyEpoch,
@@ -64,7 +65,7 @@ export class InMemoryWitnessReferenceModel {
     if (!this.available) fail("WITNESS_UNAVAILABLE");
     if (request.policyGeneration !== this.policyGeneration) fail("WITNESS_POLICY_GENERATION_STALE");
 
-    const key = slotKey(request);
+    const key = witnessSlotKey(request);
     const prior = this.records.get(key);
     if (prior) {
       if (sameReservation(prior, request)) {
@@ -94,7 +95,7 @@ export class InMemoryWitnessReferenceModel {
     validateRequest(request);
     if (!this.available) fail("WITNESS_UNAVAILABLE");
     if (request.policyGeneration !== this.policyGeneration) fail("WITNESS_POLICY_GENERATION_STALE");
-    const receipt = this.records.get(slotKey(request));
+    const receipt = this.records.get(witnessSlotKey(request));
     if (!receipt) fail("WITNESS_RESERVATION_NOT_FOUND");
     if (!sameReservation(receipt, request)) fail("WITNESS_RECONCILIATION_CONFLICT");
     return structuredClone(receipt);

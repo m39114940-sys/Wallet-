@@ -236,3 +236,11 @@ for constructing it with the correct chain/key identity and closing it during or
 shutdown. This is an in-process local journal adapter, not a remote signer, HSM, or
 production key-custody system; its storage growth and crash recovery still require a
 protocol-reviewed checkpoint/retention design.
+
+The adapter honors an already-aborted `AbortSignal` and rechecks cancellation when a
+request reaches the head of its serialized signing queue, so a timed-out request that
+was still queued cannot create a new intent or reach private-key signing. Once a request
+has begun its durable intent/signing sequence, cancellation cannot roll back that intent
+or guarantee that cryptographic signing stops; the durable record remains authoritative
+and any late completion must be treated as an ambiguous outcome, never as permission to
+sign a different preimage for the same consensus tuple.

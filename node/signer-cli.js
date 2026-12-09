@@ -4,7 +4,6 @@
 import {
   constants, closeSync, fstatSync, lstatSync, openSync, readFileSync,
 } from "node:fs";
-import { ChainError } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
@@ -145,11 +144,9 @@ async function main() {
     throw error;
   }
 
-  let closing = false;
   let closePromise;
   const shutdown = () => {
     if (closePromise) return closePromise;
-    closing = true;
     closePromise = (async () => {
       try {
         await new Promise((resolve, reject) => {
@@ -165,8 +162,6 @@ async function main() {
     })();
     return closePromise;
   };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
   const address = server.address();
   console.log(JSON.stringify({
     event: "signer-ready",
@@ -177,15 +172,13 @@ async function main() {
     authorizedClients: args.clientFingerprints.length,
     tls: "TLSv1.3+mTLS",
   }));
-  // Keep the top-level process alive while the HTTPS server is listening.
+  // Keep the service alive while listening; a signal closes HTTP first, then drains
+  // in-flight signer work and releases the exclusive journal lock.
   await new Promise((resolve) => {
-    const done = () => resolve();
-    process.once("beforeExit", done);
-    const onSignal = () => { void shutdown().finally(done); };
+    const onSignal = () => { void shutdown().finally(resolve); };
     process.once("SIGINT", onSignal);
     process.once("SIGTERM", onSignal);
   });
-  if (!closing) await shutdown();
 }
 
 try {

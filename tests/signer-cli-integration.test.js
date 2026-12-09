@@ -36,7 +36,10 @@ async function startSigner({ args, env }) {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
 
   const ready = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("signer CLI startup timed out: " + stderr)), 15_000);
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error("signer CLI startup timed out: " + stderr));
+    }, 15_000);
     const inspect = () => {
       const line = stdout.split("\n").find((value) => value.includes('"event":"signer-ready"'));
       if (!line) return;
@@ -146,9 +149,12 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     const conflicting = `SNN-VOTE-v1|${genesis.chainId}|prevote|1|0|${"e".repeat(64)}`;
     await assert.rejects(client.sign(conflicting), /remote signer request failed/);
   } finally {
-    if (runtime) await stopSigner(runtime);
-    if (restarted) await stopSigner(restarted);
-    rmSync(root, { recursive: true, force: true });
+    try {
+      if (runtime) await stopSigner(runtime);
+      if (restarted) await stopSigner(restarted);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 

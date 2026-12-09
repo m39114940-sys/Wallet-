@@ -733,6 +733,42 @@ test("durable signer enforces a cross-operation round high-water mark after rest
 });
 
 
+test("durable signer keeps the high-water mark after an intent is persisted but signing fails", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const chainId = "signer-intent-failure-high-water";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-intent-failure-"));
+  const signer = new ValidatorSignerJournal({
+    dataDir, chainId, publicKey, privateKeyDer: "not-a-valid-private-key",
+  });
+  try {
+    const failedIntent = {
+      version: 1, chainId, validator: publicKey,
+      height: 9, round: 6, operation: "prevote", targetHash: "6".repeat(64),
+    };
+    await assert.rejects(signer.sign(failedIntent));
+    assert.equal(signer.highWater.height, 9);
+    assert.equal(signer.highWater.round, 6);
+    assert.equal(
+      Object.values(signer.state.records).some((record) => record.status === "intent"),
+      true,
+      "the write-ahead intent must remain durable after private-key signing fails",
+    );
+    await assert.rejects(
+      signer.sign({ ...failedIntent, round: 5, targetHash: "5".repeat(64) }),
+      { code: "SIGNER_ROUND_REGRESSION" },
+      "an unresolved intent must advance the in-memory anti-regression floor",
+    );
+  } finally {
+    signer.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("durable signer journal implements the Consensus sign(message) interface", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

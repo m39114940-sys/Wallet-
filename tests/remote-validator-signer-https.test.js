@@ -16,7 +16,7 @@ function signingIdentity() {
   };
 }
 
-function post({ port, identity, body, path = "/v1/sign", headers = {} }) {
+function post({ port, identity, ca, body, path = "/v1/sign", headers = {} }) {
   return new Promise((resolve, reject) => {
     const payload = typeof body === "string" ? body : JSON.stringify(body);
     const req = https.request({
@@ -26,9 +26,9 @@ function post({ port, identity, body, path = "/v1/sign", headers = {} }) {
       method: "POST",
       key: identity?.key,
       cert: identity?.cert,
+      ca,
       minVersion: "TLSv1.3",
       maxVersion: "TLSv1.3",
-      rejectUnauthorized: false,
       headers: { "content-type": "application/json", ...(payload === undefined ? {} : { "content-length": Buffer.byteLength(payload) }), ...headers },
     }, (res) => {
       const chunks = [];
@@ -71,7 +71,7 @@ test("mTLS signer transport authenticates the socket certificate and returns a v
       operation: "prevote",
       targetHash: "a".repeat(64),
     });
-    const result = await post({ port: server.address().port, identity: clientIdentity, body: request });
+    const result = await post({ port: server.address().port, identity: clientIdentity, ca: serverIdentity.cert, body: request });
     assert.equal(result.status, 200);
     assert.equal(result.body.requestId, request.requestId);
     assert.equal(await verifyText(signer.publicKey, request.message, result.body.signature), true);
@@ -99,7 +99,7 @@ test("mTLS signer transport rejects missing client certificates before request p
   try {
     // With mandatory TLS client authentication, anonymous peers fail during
     // the handshake and never reach the HTTP request handler.
-    await assert.rejects(post({ port: server.address().port, body: "{}" }));
+    await assert.rejects(post({ port: server.address().port, ca: serverIdentity.cert, body: "{}" }));
     assert.equal(signed, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -125,14 +125,14 @@ test("mTLS signer transport rejects oversized declared bodies and wrong routes",
   try {
     const port = server.address().port;
     const tooLarge = await post({
-      port, identity: clientIdentity, body: "x".repeat(16 * 1024 + 1),
+      port, identity: clientIdentity, ca: serverIdentity.cert, body: "x".repeat(16 * 1024 + 1),
       headers: { "content-type": "application/json" },
     });
     assert.equal(tooLarge.status, 413);
-    const duplicateKeys = await post({ port, identity: clientIdentity, body: '{"requestId":"a","requestId":"b"}' });
+    const duplicateKeys = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, body: '{"requestId":"a","requestId":"b"}' });
     assert.equal(duplicateKeys.status, 400);
     assert.equal(duplicateKeys.body.error, "BAD_JSON");
-    const wrongRoute = await post({ port, identity: clientIdentity, path: "/other", body: {} });
+    const wrongRoute = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, path: "/other", body: {} });
     assert.equal(wrongRoute.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));

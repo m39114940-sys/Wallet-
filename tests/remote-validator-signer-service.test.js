@@ -109,3 +109,35 @@ test("invalid backend signatures fail closed", async () => {
   );
   await service.close();
 });
+
+
+test("global pending work is bounded across authorized clients", async () => {
+  const first = identity();
+  const second = identity();
+  const firstFingerprint = "b".repeat(64);
+  const secondFingerprint = "c".repeat(64);
+  let release;
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const journalFor = (key) => ({
+    async sign(message) {
+      await blocked;
+      return signText(key.privateKeyDer, message);
+    },
+  });
+  const service = new RemoteValidatorSignerService({
+    maxPendingPerClient: 2,
+    maxPendingTotal: 1,
+    authorizations: [
+      { clientFingerprint: firstFingerprint, chainId: "snn-remote-signer-test", validator: first.publicKey, journal: journalFor(first) },
+      { clientFingerprint: secondFingerprint, chainId: "snn-remote-signer-test", validator: second.publicKey, journal: journalFor(second) },
+    ],
+  });
+  const pending = service.sign({ clientFingerprint: firstFingerprint, request: requestFor(first.publicKey) });
+  await assert.rejects(
+    service.sign({ clientFingerprint: secondFingerprint, request: requestFor(second.publicKey) }),
+    { code: "SIGNER_OVERLOADED" },
+  );
+  release();
+  await pending;
+  await service.close();
+});

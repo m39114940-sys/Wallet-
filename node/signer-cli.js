@@ -6,6 +6,8 @@ import {
 } from "node:fs";
 import { validateGenesis } from "../chain/core.js";
 import { signText, verifyText } from "../chain/crypto.js";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";

@@ -1,7 +1,7 @@
 // Network initialization must never overwrite an existing Genesis or validator key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, statSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
@@ -9,6 +9,7 @@ import { assembleGenesisFromPublicRoster } from "../node/genesis-roster.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
+import { decryptKeyfile } from "../node/keyfile.js";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const TOOLS_CLI = fileURLToPath(new URL("../node/tools.js", import.meta.url));
@@ -274,4 +275,58 @@ test("public validator roster requires enough identities for the configured weig
     () => assembleGenesisFromPublicRoster(template, roster),
     /VALIDATOR_ROSTER_TOO_SMALL_FOR_WEIGHT_CAP:minimum=10/,
   );
+});
+
+
+test("validator-identity command creates one encrypted operator-local key without enrolling it", async () => {
+  const dir = tempDir();
+  const file = join(dir, "validator-identity.json");
+  const passphrase = "independent-validator-test-passphrase";
+  try {
+    chmodSync(dir, 0o750);
+    const unsafeDir = spawnSync(process.execPath, [
+      TOOLS_CLI, "validator-identity", file, "snn-validator-operator-a",
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: passphrase },
+    });
+    assert.equal(unsafeDir.status, 2);
+    assert.match(unsafeDir.stderr, /VALIDATOR_KEY_DIR_UNSAFE/);
+    chmodSync(dir, 0o700);
+
+    const result = spawnSync(process.execPath, [
+      TOOLS_CLI, "validator-identity", file, "snn-validator-operator-a",
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: passphrase },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const metadata = JSON.parse(result.stdout);
+    const sealed = JSON.parse(readFileSync(file, "utf8"));
+    const opened = decryptKeyfile(sealed, passphrase);
+    assert.equal(metadata.publicKey, opened.publicKey);
+    assert.match(metadata.publicKey, /^[0-9a-f]{64}$/);
+    assert.match(metadata.tlsFingerprint, /^[0-9a-f]{64}$/);
+    assert.equal(metadata.enrollment, "not-enrolled");
+    assert.equal(metadata.proofOfPossession, "not-generated");
+    assert.equal(sealed.format, "snn-validator-key");
+    assert.equal(Object.hasOwn(sealed, "privateKeyDer"), false);
+    assert.equal(Object.hasOwn(sealed, "tlsKey"), false);
+    assert.equal(statSync(file).mode & 0o077, 0);
+
+    const before = readFileSync(file, "utf8");
+    const retry = spawnSync(process.execPath, [
+      TOOLS_CLI, "validator-identity", file, "snn-validator-operator-a",
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: passphrase },
+    });
+    assert.equal(retry.status, 2);
+    assert.equal(readFileSync(file, "utf8"), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,6 +1,8 @@
 # Signer anti-rollback witness contract
 
-**Status:** proposed implementation contract; documentation only.
+**Status:** contract plus provider-neutral pinned HTTPS client; independent witness server and signer integration remain unimplemented.
+
+**Wire API:** see [External signer witness HTTPS API](signer-witness-http-api.md). Client implementation: `node/signer-anti-rollback-witness.js`; focused contract tests: `tests/signer-anti-rollback-witness.test.js`.
 **Scope:** first enrollment, signer-journal freshness, and rollback detection for the remote validator signer.
 **Non-goals:** selecting a vendor, deploying a witness service, changing consensus, or enabling production signing.
 

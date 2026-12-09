@@ -59,7 +59,7 @@ test("mTLS signer transport authenticates the socket certificate and returns a v
     }],
   });
   const server = createRemoteValidatorSignerHttpsServer({
-    service, key: serverIdentity.key, cert: serverIdentity.cert,
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
@@ -93,7 +93,7 @@ test("mTLS signer transport rejects missing client certificates before request p
     }],
   });
   const server = createRemoteValidatorSignerHttpsServer({
-    service, key: serverIdentity.key, cert: serverIdentity.cert,
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: serverIdentity.cert,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
@@ -119,7 +119,7 @@ test("mTLS signer transport rejects oversized declared bodies and wrong routes",
     }],
   });
   const server = createRemoteValidatorSignerHttpsServer({
-    service, key: serverIdentity.key, cert: serverIdentity.cert,
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {

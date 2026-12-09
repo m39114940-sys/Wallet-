@@ -580,6 +580,17 @@ test("durable signer rejects non-canonical journal record and top-level fields",
       { message: "SIGNER_JOURNAL_CORRUPT" },
       "an intent record cannot smuggle a signature field",
     );
+
+    // JSON.parse silently accepts duplicate object keys and keeps only the last value.
+    // The durable format is emitted by JSON.stringify, so reject ambiguous encodings.
+    const duplicateKeyJournal = canonical.replace('"version":1,', '"version":1,"version":1,');
+    assert.notEqual(duplicateKeyJournal, canonical);
+    fs.writeFileSync(journalPath, duplicateKeyJournal);
+    assert.throws(
+      () => new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" },
+      "duplicate JSON keys must not be silently normalized by JSON.parse",
+    );
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

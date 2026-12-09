@@ -135,6 +135,8 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
 
   let runtime;
   let restarted;
+  let providerRuntime;
+  let providerRestart;
   try {
     runtime = await startSigner({ args, env });
     assert.equal(runtime.ready.chainId, genesis.chainId);
@@ -179,20 +181,24 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
       "--client-ca", clientCaPath,
       "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
     ];
-    const providerRuntime = await startSigner({ args: providerArgs, env });
+    providerRuntime = await startSigner({ args: providerArgs, env });
     const providerMessage = `SNN-VOTE-v1|${genesis.chainId}|prevote|2|0|${"f".repeat(64)}`;
     const providerSignature = await client.sign(providerMessage);
     assert.equal(await verifyText(genesis.validators[0].publicKey, providerMessage, providerSignature), true);
     await stopSigner(providerRuntime);
+    providerRuntime = null;
 
-    const providerRestart = await startSigner({ args: providerArgs, env });
+    providerRestart = await startSigner({ args: providerArgs, env });
     assert.equal(await client.sign(providerMessage), providerSignature,
       "external provider mode must recover the durable signature after restart");
     await stopSigner(providerRestart);
+    providerRestart = null;
   } finally {
     try {
       if (runtime) await stopSigner(runtime);
       if (restarted) await stopSigner(restarted);
+      if (providerRuntime) await stopSigner(providerRuntime);
+      if (providerRestart) await stopSigner(providerRestart);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

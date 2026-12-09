@@ -87,6 +87,24 @@ The current TLS helper creates self-signed Ed25519 certificates and fingerprints
 
 The enrollment proof is separate from the live mutual-TLS handshake. Runtime peer authentication must continue to enforce the configured TLS pins and TLS 1.3 policy. Certificate rotation requires a new approved roster/identity transition; it must not be silently inferred from a new certificate.
 
+### 6.1 Key-format boundary for implementation
+
+The existing helper APIs do not accept PEM certificate/key strings directly:
+
+- `verifyText(publicKeyHex, message, signatureHex)` imports a 32-byte raw Ed25519 public key from hex.
+- `signText(privateKeyDerHex, message)` imports a DER-encoded Ed25519 private key from hex (PKCS#8 as used by the repository signing helpers).
+- `createTlsIdentity()` returns a PEM TLS private key and PEM X.509 certificate. The certificate fingerprint is SHA-256 over DER SubjectPublicKeyInfo, which is not the same byte representation as the 32-byte raw Ed25519 public key expected by `verifyText`.
+
+Therefore an implementation must explicitly and testably:
+
+1. Parse the submitted certificate as an X.509 certificate and require an Ed25519 public key.
+2. Derive the 32-byte raw Ed25519 public key from the certificate public-key object (for example, via its JWK `x` member), then verify that its SPKI fingerprint equals the roster fingerprint.
+3. Import the TLS PEM private key as a private KeyObject and either sign using Node's Ed25519 signing API, or export it as PKCS#8 DER and pass that DER to `signText`. Never treat the certificate's SPKI DER bytes as a raw Ed25519 public key.
+4. Verify that the certificate public key corresponds to the private key by verifying the TLS proof signature against the extracted raw public key.
+5. Test the conversion path using the exact certificate and key formats emitted by `createTlsIdentity()`, plus mismatched-key and non-Ed25519 cases.
+
+The current `fingerprintOfPem()` helper checks the SPKI fingerprint but does not itself enforce certificate validity dates or a certificate trust policy. The enrollment verifier must apply the certificate policy approved for the ceremony; a matching fingerprint alone is not certificate validation. The exact policy remains an owner/reviewer decision, not an implicit change in this proposal.
+
 ## 7. Approval and Genesis boundary
 
 A valid dual-key proof is necessary but not sufficient for enrollment.

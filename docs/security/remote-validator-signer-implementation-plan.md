@@ -19,6 +19,14 @@
 - The repository has no third-party runtime dependency requirement for this work; Node's built-in `https`, `tls`, and `crypto` are sufficient for the transport layer.
 - The current node startup and legacy encrypted keyfile path must remain available for development/test compatibility, but production remote-signer mode must not load or decrypt the consensus private key in the node process.
 
+## 1.1 External anti-rollback witness client (partial implementation)
+
+- Added `node/signer-anti-rollback-witness.js`, a provider-neutral HTTPS client using the repository's TLS 1.3 mutual-authentication and SPKI-pinned transport.
+- The client requires a dedicated witness mTLS identity and an explicit witness server SPKI pin; its identity is bound to `(chainId, validatorPublicKey, signerInstanceId)`.
+- It implements strict response validation for read, audited create-if-absent enrollment, and one-generation digest compare-and-set advance. Network errors, non-success responses, identity mismatch, malformed state/receipts, and unknown service errors fail closed.
+- Added focused tests in `tests/signer-anti-rollback-witness.test.js` and the wire contract in `docs/security/signer-witness-http-api.md`.
+- **Not yet integrated:** the signer journal/CLI do not call this client, there is no witness server implementation or operator enrollment workflow, and the startup signing gate/three-way reconciliation remain absent. This is a transport/client foundation only, not active anti-rollback protection.
+
 ## 2. Security boundary and assets
 
 ### Protected assets

@@ -29,19 +29,41 @@ export async function generateValidatorKey() {
  // This does NOT create a proof of possession or enroll the identity into any Genesis.
 function assertPrivateKeyDirectory(file) {
   const dir = resolve(dirname(file));
-  const stat = lstatSync(dir);
+  const unsafe = (reason) => {
+    const error = new Error(`VALIDATOR_KEY_DIR_UNSAFE: ${reason}`);
+    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
+    throw error;
+  };
   // Reject symlinked ancestors too, not only a symlink at the final directory component.
-  if (realpathSync(dir) !== dir) {
-    const error = new Error("VALIDATOR_KEY_DIR_UNSAFE: parent path must not traverse symlinks");
-    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
-    throw error;
+  if (realpathSync(dir) !== dir) unsafe("parent path must not traverse symlinks");
+
+  const finalStat = lstatSync(dir);
+  const ownerMatches = typeof process.getuid !== "function" || finalStat.uid === process.getuid();
+  if (!finalStat.isDirectory() || finalStat.isSymbolicLink() || !ownerMatches ||
+      (process.platform !== "win32" && (finalStat.mode & 0o077) !== 0)) {
+    unsafe("parent directory must be owned by this user, non-symlink, and private (0700 or stricter)");
   }
-  const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches ||
-      (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
-    const error = new Error("VALIDATOR_KEY_DIR_UNSAFE: parent directory must be owned by this user, non-symlink, and private (0700 or stricter)");
-    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
-    throw error;
+
+  // A private leaf is not sufficient if an ancestor can be replaced by another user.
+  // Sticky shared directories (for example /tmp) are allowed; writable non-sticky
+  // ancestors are rejected. This is a path-hardening check, not an openat-style
+  // race-free filesystem transaction.
+  if (process.platform !== "win32") {
+    let current = dir;
+    for (;;) {
+      const stat = lstatSync(current);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        unsafe("every parent path component must be a real directory");
+      }
+      const writableByOthers = (stat.mode & 0o022) !== 0;
+      const sticky = (stat.mode & 0o1000) !== 0;
+      if (writableByOthers && !sticky) {
+        unsafe("writable ancestor directories must have the sticky bit set");
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
   }
 }
 

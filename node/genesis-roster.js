@@ -56,6 +56,10 @@ export function assembleGenesisFromPublicRoster(template, roster) {
 
   const config = createGenesisConfig({ ...template, validators: normalized });
   validateGenesis(config);
+  const minimumValidators = Math.ceil(10_000 / config.maxShareBps);
+  if (config.validators.length < minimumValidators) {
+    throw new Error(`VALIDATOR_ROSTER_TOO_SMALL_FOR_WEIGHT_CAP:minimum=${minimumValidators}`);
+  }
   return {
     config,
     genesisHash: genesisBlock(config).hash,

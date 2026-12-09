@@ -128,6 +128,8 @@ Before production use, the design MUST choose and validate one explicit deployme
 
 A freshness witness MUST live outside the rollback domain it is intended to detect. Merely storing a generation counter beside the signer journal is insufficient because both can be rolled back together.
 
+The proposed external witness API, first-enrollment ceremony, compare-and-set semantics, local-write ordering, startup matrix, and focused acceptance cases are specified in [signer-anti-rollback-witness-contract.md](./signer-anti-rollback-witness-contract.md). That contract remains design-only until a concrete independently administered backend and trust root are selected and validated.
+
 Two signer instances MUST NOT be allowed to sign for the same validator identity concurrently unless the chosen coordination mechanism proves single-writer/fencing semantics under partitions, process pauses, host restart, and storage failover.
 
 ## 10. Retention, pagination, and bounded responses

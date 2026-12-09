@@ -24,7 +24,7 @@ The current implementation does **not** expose a read-only signer-history API, d
 
 **Additional first-enrollment/rollback ambiguity:** `ValidatorSignerJournal.load()` currently treats a missing `validator-signer-journal.json` as a valid empty journal. The code cannot distinguish a genuinely new signer deployment from deletion, storage loss, or restoration to a state predating the first record. Because the journal is the source of the signer's local high-water mark, accepting that absence can reset the in-process anti-regression floor. This is a concrete fail-closed gap, not merely a future multi-host concern. Production design must require an explicit, auditable first-enrollment state anchored outside the journal rollback domain; after enrollment, a missing journal or enrollment marker MUST halt signing. A local marker stored beside the journal is insufficient if both can be rolled back together.
 
-Consequently, this document specifies a required future protocol. It does not claim that PR #183 currently meets it.
+The provider-neutral external witness HTTPS client and wire contract are now specified in [signer-witness-http-api.md](signer-witness-http-api.md). The client is not yet wired into the journal or CLI, and this document still specifies a required future startup protocol. PR #183 does not yet meet it.
 
 ## 3. Trust and identity binding
 

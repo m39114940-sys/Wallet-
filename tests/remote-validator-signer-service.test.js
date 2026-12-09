@@ -173,7 +173,6 @@ test("remote signer service preserves anti-equivocation across durable journal r
     const first = await runtime.service.sign({ clientFingerprint: fingerprint, request });
     assert.equal(first.requestId, request.requestId);
     await runtime.service.close();
-    await runtime.journal.closeAsync();
 
     runtime = authorization();
     const replay = await runtime.service.sign({ clientFingerprint: fingerprint, request });
@@ -193,7 +192,6 @@ test("remote signer service preserves anti-equivocation across durable journal r
     );
   } finally {
     await runtime.service.close();
-    await runtime.journal.closeAsync();
     rmSync(dataDir, { recursive: true, force: true });
   }
 });

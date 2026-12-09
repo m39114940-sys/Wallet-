@@ -60,6 +60,14 @@ export class ConsensusSafetyStore {
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);
+    // JSON.parse silently accepts duplicate object keys and keeps only the last value.
+    // Journals are written as compact JSON.stringify output, so require an exact
+    // canonical round-trip before trusting any anti-equivocation evidence.
+    if (JSON.stringify(parsed) !== raw) {
+      const error = new Error("سجل أمان الإجماع يحتوي ترميزاً غير قياسي أو مفاتيح JSON مكررة.");
+      error.code = "CONSENSUS_SAFETY_JOURNAL_CORRUPT";
+      throw error;
+    }
     if (parsed?.version === 1) {
       const error = new Error("سجل أمان الإجماع القديم لا يحفظ نوايا الاقتراحات؛ يلزم ترحيل آمن صريح قبل تشغيل المدقق.");
       error.code = "CONSENSUS_SAFETY_MIGRATION_REQUIRED";

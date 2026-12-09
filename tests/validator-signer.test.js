@@ -763,6 +763,22 @@ test("durable signer keeps the high-water mark after an intent is persisted but 
       { code: "SIGNER_ROUND_REGRESSION" },
       "an unresolved intent must advance the in-memory anti-regression floor",
     );
+
+    // The durable intent must reconstruct the same anti-regression floor after restart.
+    signer.close();
+    const restarted = new ValidatorSignerJournal({
+      dataDir, chainId, publicKey, privateKeyDer: "not-a-valid-private-key",
+    });
+    try {
+      assert.deepEqual(restarted.highWater, { height: 9, round: 6 });
+      await assert.rejects(
+        restarted.sign({ ...failedIntent, round: 5, targetHash: "5".repeat(64) }),
+        { code: "SIGNER_ROUND_REGRESSION" },
+        "restart must not forget a persisted intent whose signing outcome was uncertain",
+      );
+    } finally {
+      restarted.close();
+    }
   } finally {
     signer.close();
     rmSync(dataDir, { recursive: true, force: true });

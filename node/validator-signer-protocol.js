@@ -99,10 +99,13 @@ export function createSignerResponse(request, signature) {
 }
 
 export function validateSignerResponse(response, request) {
+  // Treat the caller-supplied request as untrusted too: a correlated response
+  // must never validate against a malformed or tampered request object.
+  validateSignerRequest(request);
   if (!exactKeys(response, ["version", "requestId", "validator", "signature", "outcome"]) ||
       response.version !== SIGNER_PROTOCOL_VERSION ||
-      response.requestId !== request?.requestId ||
-      response.validator !== request?.validator ||
+      response.requestId !== request.requestId ||
+      response.validator !== request.validator ||
       response.outcome !== "signed" ||
       typeof response.signature !== "string" || !SIGNATURE.test(response.signature)) {
     fail("SIGNER_RESPONSE_INVALID");

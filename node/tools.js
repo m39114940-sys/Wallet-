@@ -112,7 +112,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
     process.exit(0);
   }
-process.argv[1]}`) {
   if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
     const command = process.argv[2];
     const file = process.argv[3];

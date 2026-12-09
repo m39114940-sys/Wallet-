@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +73,7 @@ async function stopSigner(runtime) {
 
 test("standalone signer CLI serves verified mTLS signatures and preserves anti-equivocation across restart", async () => {
   const root = mkdtempSync(join(tmpdir(), "snn-signer-cli-e2e-"));
-  chmodDirectory(root);
+  chmodSync(root, 0o700);
   const networkDir = join(root, "network");
   const signerData = join(root, "signer-data");
   mkdirSync(networkDir, { mode: 0o700 });
@@ -103,7 +103,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
 
   const port = await freePort();
   const args = [
-    "--host", "127.0.0.1",
+    "--host", "localhost",
     "--port", String(port),
     "--data", signerData,
     "--genesis", join(networkDir, "genesis.json"),
@@ -152,8 +152,3 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
   }
 });
 
-function chmodDirectory(path) {
-  // mkdtemp creates a private 0700 directory on supported platforms; this explicit
-  // chmod keeps the signer journal's private-directory precondition deterministic.
-  import("node:fs").then(({ chmodSync }) => chmodSync(path, 0o700));
-}

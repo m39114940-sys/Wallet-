@@ -118,7 +118,31 @@ export class RemoteValidatorSignerService {
   }
 
   async close() {
+    if (this.closePromise) return this.closePromise;
     this.closed = true;
-    await Promise.allSettled([...this.inFlight]);
+    this.closePromise = (async () => {
+      await Promise.allSettled([...this.inFlight]);
+      const journals = new Set([...this.authorizations.values()].map((authorization) => authorization.journal));
+      const failures = [];
+      for (const journal of journals) {
+        try {
+          if (typeof journal.closeAsync === "function") await journal.closeAsync();
+          else if (typeof journal.close === "function") await journal.close();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) {
+        throw new AggregateError(failures, "one or more remote signer journals failed to close safely");
+      }
+    })();
+    try {
+      await this.closePromise;
+    } catch (error) {
+      // Preserve fail-closed service state while allowing an operator to retry
+      // journal cleanup after a transient filesystem/descriptor failure.
+      this.closePromise = null;
+      throw error;
+    }
   }
 }

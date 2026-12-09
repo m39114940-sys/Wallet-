@@ -201,7 +201,7 @@ The normative design is now documented in [remote-signer-startup-reconciliation-
 This is a **specification only**. The current `POST /v1/sign` endpoint and local signer journal do not implement the reconciliation view, freshness witness, snapshot completeness proof, node startup gate, or durable reconciliation receipt. Do not interpret this documentation commit as implementation completion or production approval.
 
 Implementation remains blocked on explicit decisions for:
-1. the external anti-rollback witness and its trust root;
+1. the external anti-rollback witness and its trust root, including an independently anchored first-enrollment record that distinguishes a new signer from a missing/rolled-back journal; after enrollment, missing journal state must halt rather than initialize empty;
 2. signer single-writer/fencing semantics across process and host failures;
 3. complete history horizon, retention, and snapshot pagination proof;
 4. reconciliation receipt persistence/invalidation;

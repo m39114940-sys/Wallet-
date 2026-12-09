@@ -64,4 +64,6 @@ test("response is correlated to exact request and key identity", () => {
     { code: "SIGNER_RESPONSE_INVALID" });
   assert.throws(() => validateSignerResponse({ ...response, extra: true }, request),
     { code: "SIGNER_RESPONSE_INVALID" });
+  assert.throws(() => validateSignerResponse(response, { ...request, targetHash: "c".repeat(64) }),
+    { code: "SIGNER_MESSAGE_MISMATCH" });
 });

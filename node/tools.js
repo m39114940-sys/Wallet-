@@ -1,5 +1,6 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
+// Usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>
+//        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
@@ -19,6 +20,25 @@ export const DEFAULT_STAKE = "1000000000"; // 1000 SNN in micro-units
 export async function generateValidatorKey() {
   const account = await createAccount();
   return { privateKeyDer: toHex(account.privateKeyDer), publicKey: toHex(account.publicKey) };
+}
+
+// Generate one operator-local validator identity. Only the encrypted keyfile is persisted;
+// the public key and TLS fingerprint are safe to publish for a later, separately approved roster.
+// This does NOT create a proof of possession or enroll the identity into any Genesis.
+export async function createValidatorIdentityFile(file, commonName, passphrase) {
+  if (typeof file !== "string" || file.length === 0) throw new Error("مسار ملف هوية المدقق مطلوب.");
+  const key = await generateValidatorKey();
+  const tls = createTlsIdentity(commonName);
+  const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
+  // Exclusive creation prevents accidental replacement of an existing validator identity.
+  writeFileSync(file, JSON.stringify(encrypted, null, 2), { flag: "wx", mode: 0o600 });
+  return {
+    publicKey: key.publicKey,
+    tlsFingerprint: tls.fingerprint,
+    file,
+    enrollment: "not-enrolled",
+    proofOfPossession: "not-generated",
+  };
 }
 
 // passphrase: when set, every validator file is encrypted with it. When null, files are plaintext (tests only).
@@ -86,6 +106,22 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === "validator-identity") {
+    const [, , command, file, commonName] = process.argv;
+    const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
+    if (!file || !commonName || !passphrase) {
+      console.error("usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>");
+      process.exit(2);
+    }
+    try {
+      const identity = await createValidatorIdentityFile(file, commonName, passphrase);
+      console.log(JSON.stringify(identity));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
   if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
     const command = process.argv[2];
     const file = process.argv[3];

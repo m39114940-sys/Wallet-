@@ -97,9 +97,9 @@ test("mTLS signer transport rejects missing client certificates before request p
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    const result = await post({ port: server.address().port, body: "{}" });
-    assert.equal(result.status, 403);
-    assert.equal(result.body.error, "SIGNER_CLIENT_UNAUTHORIZED");
+    // With mandatory TLS client authentication, anonymous peers fail during
+    // the handshake and never reach the HTTP request handler.
+    await assert.rejects(post({ port: server.address().port, body: "{}" }));
     assert.equal(signed, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));

@@ -215,6 +215,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       nodeId: identity.nodeId,
       publicKey: identity.publicKey,
       ...(identity.tls ? { tlsFingerprint: identity.tls.fingerprint } : {}),
+      ...(command === "signer-identity" && identity.tls ? { tlsCertificate: identity.tls.cert } : {}),
       file,
     }));
     process.exit(0);

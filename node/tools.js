@@ -14,6 +14,7 @@ import { createTlsIdentity } from "./tls.js";
 import { encryptKeyfile } from "./keyfile.js";
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
 import { assembleGenesisFromPublicRoster } from "./genesis-roster.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 export const DEFAULT_VALIDATORS = 4;
 export const DEFAULT_MAX_SHARE_BPS = 4000; // 40%, for a 4-validator test network
@@ -176,8 +177,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       process.exit(2);
     }
     try {
-      const template = JSON.parse(readFileSync(templatePath, "utf8"));
-      const roster = JSON.parse(readFileSync(rosterPath, "utf8"));
+      const template = parseJsonWithoutDuplicateKeys(readFileSync(templatePath, "utf8"));
+      const roster = parseJsonWithoutDuplicateKeys(readFileSync(rosterPath, "utf8"));
       const result = assembleGenesisFromPublicRoster(template, roster);
       writeFileSync(outputPath, JSON.stringify(result.config, null, 2), { flag: "wx", mode: 0o600 });
       console.log(JSON.stringify({

@@ -24,12 +24,15 @@ function positiveLimit(value, name) {
 }
 
 export class RemoteValidatorSignerService {
-  constructor({ authorizations, maxPendingPerClient = 16 }) {
+  constructor({ authorizations, maxPendingPerClient = 16, maxPendingTotal = 64 }) {
     if (!Array.isArray(authorizations) || authorizations.length === 0) {
       throw new TypeError("signer authorizations are required");
     }
     positiveLimit(maxPendingPerClient, "maxPendingPerClient");
+    positiveLimit(maxPendingTotal, "maxPendingTotal");
     this.maxPendingPerClient = maxPendingPerClient;
+    this.maxPendingTotal = maxPendingTotal;
+    this.pendingTotal = 0;
     this.authorizations = new Map();
     this.pendingByClient = new Map();
     this.inFlight = new Set();
@@ -65,10 +68,11 @@ export class RemoteValidatorSignerService {
     }
 
     const pending = this.pendingByClient.get(clientFingerprint) ?? 0;
-    if (pending >= this.maxPendingPerClient) {
+    if (this.pendingTotal >= this.maxPendingTotal || pending >= this.maxPendingPerClient) {
       return Promise.reject(new RemoteSignerServiceError("SIGNER_OVERLOADED"));
     }
     this.pendingByClient.set(clientFingerprint, pending + 1);
+    this.pendingTotal += 1;
 
     const operation = (async () => {
       try {
@@ -88,6 +92,7 @@ export class RemoteValidatorSignerService {
         // Do not expose filesystem, key-provider, or journal internals to the caller.
         throw new RemoteSignerServiceError("SIGNER_BACKEND_FAILURE");
       } finally {
+        this.pendingTotal -= 1;
         const remaining = (this.pendingByClient.get(clientFingerprint) ?? 1) - 1;
         if (remaining === 0) this.pendingByClient.delete(clientFingerprint);
         else this.pendingByClient.set(clientFingerprint, remaining);

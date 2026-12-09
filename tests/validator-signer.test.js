@@ -1217,3 +1217,56 @@ test("signer rejects data directories accessible to group or other users", async
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer rejects a symlinked ancestor in its data directory path", { skip: process.platform === "win32" }, async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const root = fs.mkdtempSync(join(tmpdir(), "snn-signer-symlink-parent-"));
+  const realParent = join(root, "real-parent");
+  const linkedParent = join(root, "linked-parent");
+  const dataDir = join(linkedParent, "private");
+  fs.mkdirSync(realParent, { mode: 0o700 });
+  fs.mkdirSync(join(realParent, "private"), { mode: 0o700 });
+  fs.symlinkSync(realParent, linkedParent, "dir");
+  const config = {
+    dataDir, chainId: "signer-symlink-parent", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  try {
+    assert.throws(() => new ValidatorSignerJournal(config), { code: "SIGNER_DATA_DIR_UNSAFE" });
+    assert.equal(fs.existsSync(join(realParent, "private", "validator-signer-journal.lock")), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("signer rejects a private data directory beneath a writable non-sticky ancestor", { skip: process.platform === "win32" }, async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const root = fs.mkdtempSync(join(tmpdir(), "snn-signer-writable-parent-"));
+  const shared = join(root, "shared");
+  const dataDir = join(shared, "private");
+  fs.mkdirSync(shared, { mode: 0o700 });
+  fs.mkdirSync(dataDir, { mode: 0o700 });
+  fs.chmodSync(shared, 0o777);
+  const config = {
+    dataDir, chainId: "signer-writable-parent", publicKey,
+    privateKeyDer: toHex(account.privateKeyDer),
+  };
+  try {
+    assert.throws(() => new ValidatorSignerJournal(config), { code: "SIGNER_DATA_DIR_UNSAFE" });
+    assert.equal(fs.existsSync(join(dataDir, "validator-signer-journal.lock")), false);
+  } finally {
+    fs.chmodSync(shared, 0o700);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

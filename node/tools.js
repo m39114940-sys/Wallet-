@@ -56,6 +56,7 @@ export async function createValidatorIdentityFile(file, commonName, passphrase) 
   return {
     publicKey: key.publicKey,
     tlsFingerprint: tls.fingerprint,
+    tlsCertificate: tls.cert,
     file,
     enrollment: "not-enrolled",
     proofOfPossession: "not-generated",

@@ -3,6 +3,7 @@
 // operator approval, validator independence, or authorize a network launch.
 
 import { createGenesisConfig, genesisBlock, validateGenesis } from "../chain/core.js";
+import { isValidAddress } from "../js/ledger.js";
 
 const TEMPLATE_FIELDS = new Set([
   "chainId", "timestamp", "allocations", "maxShareBps", "rules", "powTarget",

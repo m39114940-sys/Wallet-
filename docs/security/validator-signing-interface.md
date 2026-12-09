@@ -275,3 +275,7 @@ between checks and later filesystem operations. Use a dedicated directory
 controlled by the signer OS account, keep its parent path non-writable by
 untrusted users, and apply filesystem/backup review. If that trust boundary
 cannot be established, do not run this signer there.
+
+## Detailed startup reconciliation specification
+
+The implementation-level contract, outcome matrix, anti-rollback requirements, recovery rules, and focused acceptance plan are maintained in [remote-signer-startup-reconciliation-protocol.md](./remote-signer-startup-reconciliation-protocol.md). This is design documentation only; the authenticated reconciliation endpoint and startup signing gate remain unimplemented.

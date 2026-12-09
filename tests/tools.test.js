@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
 import { decryptKeyfile } from "../node/keyfile.js";
+import { fingerprintOfPem } from "../node/tls.js";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const TOOLS_CLI = fileURLToPath(new URL("../node/tools.js", import.meta.url));
@@ -309,6 +310,10 @@ test("validator-identity command creates one encrypted operator-local key withou
     assert.equal(metadata.publicKey, opened.publicKey);
     assert.match(metadata.publicKey, /^[0-9a-f]{64}$/);
     assert.match(metadata.tlsFingerprint, /^[0-9a-f]{64}$/);
+    assert.equal(typeof metadata.tlsCertificate, "string");
+    assert.match(metadata.tlsCertificate, /-----BEGIN CERTIFICATE-----/);
+    assert.equal(fingerprintOfPem(metadata.tlsCertificate), metadata.tlsFingerprint);
+    assert.equal(sealed.tls.cert, metadata.tlsCertificate);
     assert.equal(metadata.enrollment, "not-enrolled");
     assert.equal(metadata.proofOfPossession, "not-generated");
     assert.equal(sealed.format, "snn-validator-key");

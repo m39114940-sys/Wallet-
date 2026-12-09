@@ -1,5 +1,6 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>\n//        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
+// Usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
+//        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 

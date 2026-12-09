@@ -158,6 +158,10 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     // Exercise the provider-module path without passing --validator-key or
     // SNN_VALIDATOR_PASSPHRASE to the signer CLI. This fixture is software-backed
     // only for integration testing; it is not an HSM implementation.
+    await stopSigner(restarted);
+    restarted = null;
+    const providerEnv = { ...env };
+    delete providerEnv.SNN_VALIDATOR_PASSPHRASE;
     const providerModulePath = join(root, "test-signer-provider.mjs");
     const cryptoModuleUrl = new URL("../chain/crypto.js", import.meta.url).href;
     writeFileSync(providerModulePath, `
@@ -181,14 +185,14 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
       "--client-ca", clientCaPath,
       "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
     ];
-    providerRuntime = await startSigner({ args: providerArgs, env });
+    providerRuntime = await startSigner({ args: providerArgs, env: providerEnv });
     const providerMessage = `SNN-VOTE-v1|${genesis.chainId}|prevote|2|0|${"f".repeat(64)}`;
     const providerSignature = await client.sign(providerMessage);
     assert.equal(await verifyText(genesis.validators[0].publicKey, providerMessage, providerSignature), true);
     await stopSigner(providerRuntime);
     providerRuntime = null;
 
-    providerRestart = await startSigner({ args: providerArgs, env });
+    providerRestart = await startSigner({ args: providerArgs, env: providerEnv });
     assert.equal(await client.sign(providerMessage), providerSignature,
       "external provider mode must recover the durable signature after restart");
     await stopSigner(providerRestart);

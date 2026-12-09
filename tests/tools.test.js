@@ -362,3 +362,27 @@ test("validator identity export rejects a symlinked ancestor directory", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("validator identity export rejects a writable non-sticky ancestor directory", () => {
+  const root = tempDir();
+  const shared = join(root, "shared");
+  const privateDir = join(shared, "private");
+  try {
+    mkdirSync(privateDir, { recursive: true, mode: 0o700 });
+    chmodSync(shared, 0o777);
+    chmodSync(privateDir, 0o700);
+    const output = join(privateDir, "validator.json");
+    const result = spawnSync(process.execPath, [
+      TOOLS_CLI, "validator-identity", output, "snn-validator-writable-ancestor",
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: "writable-ancestor-test-passphrase" },
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /VALIDATOR_KEY_DIR_UNSAFE/);
+    assert.equal(existsSync(output), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

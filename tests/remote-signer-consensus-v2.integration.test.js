@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
@@ -68,6 +68,7 @@ test("remote mTLS signer replays the exact durable V2 proposal after node and si
   const root = mkdtempSync(join(tmpdir(), "snn-remote-consensus-v2-"));
   const safetyDir = join(root, "node-safety");
   const signerDir = join(root, "signer-journal");
+  mkdirSync(safetyDir, { recursive: true, mode: 0o700 });
   const signer = consensusIdentity();
   const chainId = "remote-consensus-v2-restart-test";
   const clientIdentity = createTlsIdentity("snn-consensus-client");

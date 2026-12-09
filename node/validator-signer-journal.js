@@ -1,0 +1,432 @@
+// Durable anti-equivocation journal for a single-process validator signer.
+// This is a local reference implementation, not a remote/HSM signer transport.
+import {
+  constants,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
+import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
+function assertPrivateDataDir(dataDir) {
+  const resolved = resolve(dataDir);
+  // A private leaf directory is not enough if an ancestor is a symlink or can be
+  // replaced by another account. Resolve the complete path before trusting it.
+  if (process.platform !== "win32" && realpathSync(resolved) !== resolved) {
+    const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir path must not traverse symlinks");
+    error.code = "SIGNER_DATA_DIR_UNSAFE";
+    throw error;
+  }
+  const stat = lstatSync(resolved);
+  const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
+    const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir must be an owned, non-symlink directory with mode 0700 or stricter");
+    error.code = "SIGNER_DATA_DIR_UNSAFE";
+    throw error;
+  }
+
+  // Permit sticky shared ancestors such as /tmp, but reject writable non-sticky
+  // ancestors that could let another user replace the private directory. This
+  // check narrows path attacks; it is not an openat-style race-free transaction.
+  if (process.platform !== "win32") {
+    let current = resolved;
+    for (;;) {
+      const ancestor = lstatSync(current);
+      if (!ancestor.isDirectory() || ancestor.isSymbolicLink()) {
+        const error = new Error("SIGNER_DATA_DIR_UNSAFE: every ancestor must be a real directory");
+        error.code = "SIGNER_DATA_DIR_UNSAFE";
+        throw error;
+      }
+      const writableByOthers = (ancestor.mode & 0o022) !== 0;
+      const sticky = (ancestor.mode & 0o1000) !== 0;
+      if (writableByOthers && !sticky) {
+        const error = new Error("SIGNER_DATA_DIR_UNSAFE: writable ancestors must have the sticky bit set");
+        error.code = "SIGNER_DATA_DIR_UNSAFE";
+        throw error;
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+}
+const tupleKey = (e) => [e.chainId, e.validator, e.height, e.round, e.operation].join("|");
+
+function validateEnvelope(e, chainId, publicKey) {
+  const expectedKeys = e?.operation === "proposal"
+    ? ["chainId", "height", "operation", "polkaRound", "round", "targetHash", "validator", "version"]
+    : ["chainId", "height", "operation", "round", "targetHash", "validator", "version"];
+  if (!e || typeof e !== "object" || Array.isArray(e) ||
+      Object.keys(e).sort().join("|") !== expectedKeys.join("|") ||
+      e.version !== 1 || typeof e.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(e.chainId) ||
+      e.chainId !== chainId || e.validator !== publicKey ||
+      !Number.isSafeInteger(e.height) || e.height < 1 ||
+      !Number.isSafeInteger(e.round) || e.round < 0 ||
+      !OPERATIONS.has(e.operation)) {
+    throw new Error("SIGNER_ENVELOPE_INVALID");
+  }
+  if (e.operation === "proposal") {
+    if (!Number.isSafeInteger(e.polkaRound) || e.polkaRound < -1 || e.polkaRound >= e.round ||
+        typeof e.targetHash !== "string" || !HASH.test(e.targetHash)) {
+      throw new Error("SIGNER_ENVELOPE_INVALID");
+    }
+    return proposalMessage(e.chainId, e.height, e.round, e.polkaRound, e.targetHash);
+  }
+  if (e.polkaRound !== undefined || !(e.targetHash === NIL || (typeof e.targetHash === "string" && HASH.test(e.targetHash)))) {
+    throw new Error("SIGNER_ENVELOPE_INVALID");
+  }
+  return voteMessage(e.chainId, e.operation, e.height, e.round, e.targetHash);
+}
+
+
+function envelopeFromMessage(message, chainId, publicKey) {
+  if (typeof message !== "string") throw new Error("SIGNER_MESSAGE_INVALID");
+  const parts = message.split("|");
+  const parseInteger = (value) => {
+    if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) throw new Error("SIGNER_MESSAGE_INVALID");
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed)) throw new Error("SIGNER_MESSAGE_INVALID");
+    return parsed;
+  };
+  let envelope;
+  if (parts.length === 6 && parts[0] === "SNN-PROPOSAL-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      height: parseInteger(parts[2]), round: parseInteger(parts[3]),
+      operation: "proposal", polkaRound: parts[4] === "-1" ? -1 : parseInteger(parts[4]),
+      targetHash: parts[5],
+    };
+  } else if (parts.length === 6 && parts[0] === "SNN-VOTE-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      operation: parts[2], height: parseInteger(parts[3]),
+      round: parseInteger(parts[4]), targetHash: parts[5],
+    };
+  } else {
+    throw new Error("SIGNER_MESSAGE_INVALID");
+  }
+  if (envelope.chainId !== chainId) throw new Error("SIGNER_MESSAGE_INVALID");
+  return envelope;
+}
+
+export class ValidatorSignerJournal {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, lockIo = null }) {
+    if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
+        typeof publicKey !== "string" || !HASH.test(publicKey) ||
+        typeof privateKeyDer !== "string" || !privateKeyDer) {
+      throw new TypeError("validator signer journal configuration is invalid");
+    }
+    this.chainId = chainId;
+    this.publicKey = publicKey;
+    this.privateKeyDer = privateKeyDer;
+    this.fault = null;
+    this.signingQueue = Promise.resolve();
+    this.pendingSignings = 0;
+    this.closing = false;
+    this.path = join(dataDir, "validator-signer-journal.json");
+    this.lockPath = join(dataDir, "validator-signer-journal.lock");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    assertPrivateDataDir(dataDir);
+    this.lockContents = JSON.stringify({ pid: process.pid, chainId, publicKey });
+    this.lockFd = null;
+    // Injectable only for deterministic lock-creation failure tests.
+    this.lockIo = lockIo ?? { openSync, writeFileSync, fsyncSync, fstatSync, closeSync, lstatSync, unlinkSync };
+    // A stale lock is intentionally not auto-removed: operator review is required after a crash.
+    // If this process creates the lock but cannot durably initialize it, remove only that
+    // exact inode. Never remove a pre-existing or replacement lock during recovery.
+    let lockIdentity = null;
+    let lockDirFd;
+    try {
+      this.lockFd = this.lockIo.openSync(this.lockPath, "wx", 0o600);
+      lockIdentity = this.lockIo.fstatSync(this.lockFd);
+      this.lockIo.writeFileSync(this.lockFd, this.lockContents);
+      this.lockIo.fsyncSync(this.lockFd);
+      lockDirFd = this.lockIo.openSync(dataDir, "r");
+      try { this.lockIo.fsyncSync(lockDirFd); } finally {
+        this.lockIo.closeSync(lockDirFd);
+        lockDirFd = undefined;
+      }
+    } catch (error) {
+      if (lockDirFd !== undefined) {
+        try { this.lockIo.closeSync(lockDirFd); } catch {}
+      }
+      let lockDescriptorClosed = this.lockFd === null;
+      if (this.lockFd !== null) {
+        try {
+          this.lockIo.closeSync(this.lockFd);
+          lockDescriptorClosed = true;
+          this.lockFd = null;
+        } catch {
+          // If close fails, retain the lock path. Unlinking it could let another
+          // process acquire a second lock while this descriptor may still be open.
+          lockDescriptorClosed = false;
+        }
+      }
+      if (lockIdentity !== null && lockDescriptorClosed) {
+        try {
+          const current = this.lockIo.lstatSync(this.lockPath);
+          if (current.isFile() && !current.isSymbolicLink() &&
+              current.dev === lockIdentity.dev && current.ino === lockIdentity.ino) {
+            this.lockIo.unlinkSync(this.lockPath);
+          }
+        } catch {}
+        try {
+          const cleanupDirFd = this.lockIo.openSync(dataDir, "r");
+          try { this.lockIo.fsyncSync(cleanupDirFd); } finally { this.lockIo.closeSync(cleanupDirFd); }
+        } catch {}
+      }
+      throw error;
+    }
+    this.lockIdentity = lockIdentity;
+    try {
+      this.state = this.load();
+      // Derive the anti-regression floor once from the fully validated durable journal.
+      // It is intentionally not persisted as a second source of truth.
+      this.highWater = this.computeHighWater(this.state.records);
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  computeHighWater(records) {
+    let height = -1;
+    let round = -1;
+    for (const record of Object.values(records)) {
+      const envelope = record.envelope;
+      if (envelope.height > height) {
+        height = envelope.height;
+        round = envelope.round;
+      } else if (envelope.height === height && envelope.round > round) {
+        round = envelope.round;
+      }
+    }
+    return { height, round };  }
+
+  advanceHighWater(envelope) {
+    if (envelope.height > this.highWater.height ||
+        (envelope.height === this.highWater.height && envelope.round > this.highWater.round)) {
+      this.highWater = { height: envelope.height, round: envelope.round };
+    }
+  }
+
+  load() {
+    if (!existsSync(this.path)) {
+      return { version: 1, chainId: this.chainId, publicKey: this.publicKey, records: {} };
+    }
+    let parsed;
+    let fd;
+    try {
+      const stat = lstatSync(this.path);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      const serialized = readFileSync(fd, "utf8");
+      parsed = JSON.parse(serialized);
+      // JSON.parse accepts duplicate keys and silently keeps the last occurrence.
+      // Persisted journals are compact JSON.stringify output; require an unambiguous
+      // round-trip so duplicate-key encodings cannot conceal conflicting state.
+      if (JSON.stringify(parsed) !== serialized) {
+        throw new Error("SIGNER_JOURNAL_NON_CANONICAL_ENCODING");
+      }
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new Error("SIGNER_JOURNAL_MISSING_DURING_READ");
+      if (error?.message === "SIGNER_JOURNAL_UNSAFE_FILE") throw error;
+      throw new Error("SIGNER_JOURNAL_CORRUPT");
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    if (!parsed || Object.keys(parsed).sort().join("|") !== "chainId|publicKey|records|version") {
+      throw new Error("SIGNER_JOURNAL_CORRUPT");
+    }
+    if (parsed.version !== 1 || parsed.chainId !== this.chainId ||
+        parsed.publicKey !== this.publicKey || !parsed.records ||
+        typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
+      throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");
+    }
+    for (const [key, record] of Object.entries(parsed.records)) {
+      const expectedRecordKeys = record?.status === "signed"
+        ? "envelope|message|requestId|signature|status"
+        : "envelope|message|requestId|status";
+      if (!record || typeof record !== "object" || Array.isArray(record) ||
+          Object.keys(record).sort().join("|") !== expectedRecordKeys ||
+          !record.envelope || key !== tupleKey(record.envelope) ||
+          record.requestId !== sha256(canonicalJson(record.envelope)) ||
+          typeof record.message !== "string" ||
+          record.message !== validateEnvelope(record.envelope, this.chainId, this.publicKey) ||
+          !["intent", "signed"].includes(record.status) ||
+          (record.status === "signed" && (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
+        throw new Error("SIGNER_JOURNAL_CORRUPT");
+      }
+    }
+    return parsed;
+  }
+
+  persist(nextState) {
+    const directory = dirname(this.path);
+    const temporary = join(directory, `.validator-signer-journal.${process.pid}.${randomUUID()}.tmp`);
+    let fd;
+    try {
+      fd = openSync(temporary, "wx", 0o600);
+      writeFileSync(fd, JSON.stringify(nextState));
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
+      renameSync(temporary, this.path);
+      const dirFd = openSync(directory, "r");
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    } catch (error) {
+      this.fault = error;
+      if (fd !== undefined) closeSync(fd);
+      try { unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
+
+  sign(envelopeOrMessage, { signal } = {}) {
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) {
+      return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));
+    }
+    if (signal?.aborted) return Promise.reject(new Error("SIGNER_REQUEST_ABORTED"));
+    // Count queued work immediately, not only when it starts: close() must never
+    // release the process lock while a signing request is waiting in this queue.
+    this.pendingSignings += 1;
+    const result = this.signingQueue.then(async () => {
+      try {
+        // A deadline may expire while this request waits behind another signing
+        // operation. Do not begin a new durable intent or private-key operation
+        // for a request that was cancelled before it reached the queue head.
+        if (signal?.aborted) throw new Error("SIGNER_REQUEST_ABORTED");
+        return await this.signOne(
+          typeof envelopeOrMessage === "string"
+            ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)
+            : envelopeOrMessage,
+        );
+      } finally {
+        this.pendingSignings -= 1;
+      }
+    });
+    this.signingQueue = result.catch(() => {});
+    return result;
+  }
+
+  async signOne(envelope) {
+    if (this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    const message = validateEnvelope(envelope, this.chainId, this.publicKey);
+    const normalized = structuredClone(envelope);
+    const requestId = sha256(canonicalJson(normalized));
+    const key = tupleKey(normalized);
+
+    // The signer independently enforces monotonic height and round floors across
+    // every operation. The node journal is not the signer's only anti-equivocation layer.
+    const { height: highestHeight, round: highestRound } = this.highWater;
+    if (normalized.height < highestHeight) {
+      const error = new Error("SIGNER_HEIGHT_REGRESSION");
+      error.code = "SIGNER_HEIGHT_REGRESSION";
+      throw error;
+    }
+    if (normalized.height === highestHeight && normalized.round < highestRound) {
+      const error = new Error("SIGNER_ROUND_REGRESSION");
+      error.code = "SIGNER_ROUND_REGRESSION";
+      throw error;
+    }
+
+    const prior = this.state.records[key];
+    if (prior && (prior.requestId !== requestId || prior.message !== message ||
+        canonicalJson(prior.envelope) !== canonicalJson(normalized))) {
+      const error = new Error("SIGNER_ANTI_EQUIVOCATION_CONFLICT");
+      error.code = "SIGNER_ANTI_EQUIVOCATION_CONFLICT";
+      throw error;
+    }
+    if (prior?.status === "signed") {
+      if (!(await verifyText(this.publicKey, message, prior.signature))) {
+        throw new Error("SIGNER_JOURNAL_SIGNATURE_INVALID");
+      }
+      return prior.signature;
+    }
+
+    if (!prior) {
+      const intent = { envelope: normalized, requestId, message, status: "intent" };
+      const next = { ...this.state, records: { ...this.state.records, [key]: intent } };
+      this.persist(next); // durable write-ahead intent before private-key use
+      this.state = next;
+      // Advance only after the intent is durably committed. An ambiguous signing
+      // outcome must still prevent any lower height/round from being signed.
+      this.advanceHighWater(normalized);
+    }
+
+    const signature = await signText(this.privateKeyDer, message);
+    if (!(await verifyText(this.publicKey, message, signature))) {
+      throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
+    }
+    const signed = { ...this.state.records[key], status: "signed", signature };
+    const next = { ...this.state, records: { ...this.state.records, [key]: signed } };
+    this.persist(next);
+    this.state = next;
+    return signature;
+  }
+
+  close() {
+    this.closing = true;
+    if (this.pendingSignings > 0) {
+      throw new Error("SIGNER_JOURNAL_BUSY: await closeAsync() before releasing the signer lock");
+    }
+    if (this.lockFd === null || this.lockFd === undefined) return;
+
+    const fd = this.lockFd;
+    const identity = this.lockIdentity;
+    let ownsDescriptor = false;
+    try {
+      const opened = this.lockIo.fstatSync(fd);
+      ownsDescriptor = Boolean(identity && opened.isFile() &&
+        opened.dev === identity.dev && opened.ino === identity.ino);
+    } catch {}
+
+    // Keep the directory entry in place until the owned descriptor is closed.
+    // Otherwise another process could create a second lock in the unlink/close window.
+    // If close fails, retain the path and descriptor reference: fail closed.
+    this.lockIo.closeSync(fd);
+    this.lockFd = null;
+
+    if (ownsDescriptor) {
+      try {
+        const current = this.lockIo.lstatSync(this.lockPath);
+        if (current.isFile() && !current.isSymbolicLink() &&
+            current.dev === identity.dev && current.ino === identity.ino) {
+          this.lockIo.unlinkSync(this.lockPath);
+        }
+      } catch {}
+    }
+    this.lockIdentity = null;
+  }
+
+  async closeAsync() {
+    // Stop accepting new requests, then let every already-queued intent/signature
+    // sequence finish before releasing the exclusive process lock.
+    this.closing = true;
+    await this.signingQueue;
+    this.close();
+  }
+}

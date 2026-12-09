@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
 import { decryptKeyfile } from "../node/keyfile.js";
 import { fingerprintOfPem } from "../node/tls.js";
+import { parseJsonWithoutDuplicateKeys } from "../node/strict-json.js";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const TOOLS_CLI = fileURLToPath(new URL("../node/tools.js", import.meta.url));
@@ -384,5 +385,57 @@ test("validator identity export rejects a writable non-sticky ancestor directory
     assert.equal(existsSync(output), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test("strict JSON parser rejects duplicate keys at every depth, including escaped-equivalent names", () => {
+  assert.deepEqual(parseJsonWithoutDuplicateKeys('{\n  "outer": [{"safe": true}],\n  "text": "escaped quote: \\" ok"\n}'), {
+    outer: [{ safe: true }],
+    text: 'escaped quote: " ok',
+  });
+  assert.throws(() => parseJsonWithoutDuplicateKeys('{"chainId":"first","chainId":"second"}'), {
+    code: "JSON_DUPLICATE_OBJECT_KEY",
+  });
+  assert.throws(() => parseJsonWithoutDuplicateKeys('{"outer":{"stake":"1","stake":"2"}}'), {
+    code: "JSON_DUPLICATE_OBJECT_KEY",
+  });
+  assert.throws(() => parseJsonWithoutDuplicateKeys('{"chainId":"first","chain\\u0049d":"second"}'), {
+    code: "JSON_DUPLICATE_OBJECT_KEY",
+  });
+});
+
+test("assemble-genesis CLI rejects duplicate keys in template and roster JSON", () => {
+  const dir = tempDir();
+  const templatePath = join(dir, "template.json");
+  const rosterPath = join(dir, "roster.json");
+  const outputPath = join(dir, "candidate-genesis.json");
+  const invoke = () => spawnSync(process.execPath, [
+    TOOLS_CLI, "assemble-genesis", templatePath, rosterPath, outputPath,
+  ], { encoding: "utf8", timeout: 20_000 });
+  try {
+    writeFileSync(templatePath, '{"chainId":"first","chainId":"second","timestamp":1800000000,"allocations":[],"maxShareBps":5000}');
+    writeFileSync(rosterPath, JSON.stringify([
+      { publicKey: "a".repeat(64), stake: "1000000", tlsFingerprint: "1".repeat(64) },
+      { publicKey: "b".repeat(64), stake: "1000000", tlsFingerprint: "2".repeat(64) },
+    ]));
+    const badTemplate = invoke();
+    assert.equal(badTemplate.status, 2);
+    assert.match(badTemplate.stderr, /JSON_DUPLICATE_OBJECT_KEY/);
+    assert.equal(existsSync(outputPath), false);
+
+    writeFileSync(templatePath, JSON.stringify({
+      chainId: "snn-strict-json-cli",
+      timestamp: 1_800_000_000,
+      allocations: [],
+      maxShareBps: 5000,
+    }));
+    writeFileSync(rosterPath, '[{"publicKey":"' + "a".repeat(64) + '","stake":"1000000","tlsFingerprint":"' + "1".repeat(64) + '","stake":"2000000"},{"publicKey":"' + "b".repeat(64) + '","stake":"1000000","tlsFingerprint":"' + "2".repeat(64) + '"}]');
+    const badRoster = invoke();
+    assert.equal(badRoster.status, 2);
+    assert.match(badRoster.stderr, /JSON_DUPLICATE_OBJECT_KEY/);
+    assert.equal(existsSync(outputPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

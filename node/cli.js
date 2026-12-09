@@ -2,6 +2,11 @@
 // Starts a validator or a standalone relay. Validator example (validator 1 of a 4-validator network):
 //   node node/cli.js --port 8001 --data ./data/1 --genesis ./net/genesis.json \
 //     --validator-key ./net/validator-1.json --peer https://127.0.0.1:8002 --round-ms 1000
+// Remote signer mode (no local consensus key is loaded into this process):
+//   node node/cli.js --port 8001 --data ./data/1 --genesis ./net/genesis.json \
+//     --identity ./net/validator-node-identity.json --validator-public-key <64-hex-public-key> \
+//     --signer-endpoint https://signer.example:9443 --signer-ca ./net/signer-ca.pem \
+//     --signer-fingerprint <64-hex-SPKI-fingerprint> --signer-identity ./net/signer-client-identity.json
 //
 // Relay mode verifies and forwards certified chain data without validator signing keys.
 
@@ -80,9 +85,6 @@ if (mode === "validator" && remoteSignerOptionsPresent && !remoteSignerOptionsCo
 if (mode === "validator" && remoteSignerOptionsPresent && args["validator-key"]) {
   fail("remote signer mode and --validator-key are mutually exclusive; local fallback is not permitted");
 }
-if (mode === "validator" && !remoteSignerOptionsPresent && !args["validator-key"]) {
-  fail("validator mode requires --validator-key or the complete remote signer configuration");
-}
 if (mode === "relay" && remoteSignerOptionsPresent) {
   fail("relay mode cannot be configured with a validator remote signer");
 }
@@ -90,6 +92,9 @@ const host = args.host ?? "127.0.0.1";
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
   fail("--port must be an integer between 1 and 65535; --data and --genesis are required");
+}
+if (mode === "validator" && !remoteSignerOptionsPresent && !args["validator-key"]) {
+  fail("validator mode requires --validator-key or the complete remote signer configuration");
 }
 
 let genesis;
@@ -126,6 +131,9 @@ if (mode === "validator" && remoteSignerOptionsPresent) {
   if (!signerIdentity.tls?.key || !signerIdentity.tls?.cert ||
       fingerprintOfPem(signerIdentity.tls.cert) !== signerIdentity.tls.fingerprint) {
     fail("remote signer client identity must contain a valid encrypted TLS identity");
+  }
+  if (signerIdentity.tls.fingerprint === nodeIdentity.tls.fingerprint) {
+    fail("remote signer mTLS identity must be separate from the validator node TLS identity");
   }
   let signerCa;
   try {

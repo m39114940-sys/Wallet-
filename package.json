@@ -4,10 +4,13 @@
   "description": "Testnet web wallet for SmartNode Network (SNN). Prototype, not for real funds.",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node --test --test-concurrency=1 tests/*.test.js"
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "signer": "node node/signer-cli.js"
   },
   "dependencies": {
     "@ethereumjs/common": "10.1.3",

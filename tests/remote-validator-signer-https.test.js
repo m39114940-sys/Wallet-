@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { createTlsIdentity } from "../node/tls.js";
 import { signText, verifyText } from "../chain/crypto.js";
 import { createSignerRequest } from "../node/validator-signer-protocol.js";
@@ -16,7 +16,7 @@ function signingIdentity() {
   };
 }
 
-function post({ port, identity, ca, body, path = "/v1/sign", headers = {} }) {
+function post({ port, identity, ca, serverFingerprint, body, path = "/v1/sign", headers = {} }) {
   return new Promise((resolve, reject) => {
     const payload = typeof body === "string" ? body : JSON.stringify(body);
     const req = https.request({
@@ -27,6 +27,12 @@ function post({ port, identity, ca, body, path = "/v1/sign", headers = {} }) {
       key: identity?.key,
       cert: identity?.cert,
       ca,
+      checkServerIdentity: (_hostname, certificate) => {
+        const x509 = new X509Certificate(certificate.raw);
+        const spki = x509.publicKey.export({ type: "spki", format: "der" });
+        const fingerprint = createHash("sha256").update(spki).digest("hex");
+        return fingerprint === serverFingerprint ? undefined : new Error("server certificate pin mismatch");
+      },
       minVersion: "TLSv1.3",
       maxVersion: "TLSv1.3",
       headers: { "content-type": "application/json", ...(payload === undefined ? {} : { "content-length": Buffer.byteLength(payload) }), ...headers },
@@ -71,7 +77,7 @@ test("mTLS signer transport authenticates the socket certificate and returns a v
       operation: "prevote",
       targetHash: "a".repeat(64),
     });
-    const result = await post({ port: server.address().port, identity: clientIdentity, ca: serverIdentity.cert, body: request });
+    const result = await post({ port: server.address().port, identity: clientIdentity, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, body: request });
     assert.equal(result.status, 200);
     assert.equal(result.body.requestId, request.requestId);
     assert.equal(await verifyText(signer.publicKey, request.message, result.body.signature), true);
@@ -99,7 +105,7 @@ test("mTLS signer transport rejects missing client certificates before request p
   try {
     // With mandatory TLS client authentication, anonymous peers fail during
     // the handshake and never reach the HTTP request handler.
-    await assert.rejects(post({ port: server.address().port, ca: serverIdentity.cert, body: "{}" }));
+    await assert.rejects(post({ port: server.address().port, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, body: "{}" }));
     assert.equal(signed, false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -125,14 +131,14 @@ test("mTLS signer transport rejects oversized declared bodies and wrong routes",
   try {
     const port = server.address().port;
     const tooLarge = await post({
-      port, identity: clientIdentity, ca: serverIdentity.cert, body: "x".repeat(16 * 1024 + 1),
+      port, identity: clientIdentity, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, body: "x".repeat(16 * 1024 + 1),
       headers: { "content-type": "application/json" },
     });
     assert.equal(tooLarge.status, 413);
-    const duplicateKeys = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, body: '{"requestId":"a","requestId":"b"}' });
+    const duplicateKeys = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, body: '{"requestId":"a","requestId":"b"}' });
     assert.equal(duplicateKeys.status, 400);
     assert.equal(duplicateKeys.body.error, "BAD_JSON");
-    const wrongRoute = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, path: "/other", body: {} });
+    const wrongRoute = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, path: "/other", body: {} });
     assert.equal(wrongRoute.status, 404);
   } finally {
     await new Promise((resolve) => server.close(resolve));

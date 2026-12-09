@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -227,6 +227,27 @@ test("an existing validator chain without a journal requires explicit migration"
       () => store.load({ chainHeight: 8, blocks: [] }),
       { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" },
     );
+  });
+});
+
+test("consensus safety journal rejects duplicate JSON keys and non-canonical encodings", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-canonical-json", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const journal = join(dir, "consensus-safety.json");
+    const canonical = readFileSync(journal, "utf8");
+
+    writeFileSync(journal, canonical.replace('"version":2,', '"version":2,"version":2,'));
+    const duplicate = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-canonical-json", validator: "validator-key" });
+    assert.throws(() => duplicate.load({ chainHeight: 0, blocks: [], allowInitialize: true }), {
+      code: "CONSENSUS_SAFETY_JOURNAL_CORRUPT",
+    });
+
+    writeFileSync(journal, ` ${canonical}`);
+    const nonCanonical = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-canonical-json", validator: "validator-key" });
+    assert.throws(() => nonCanonical.load({ chainHeight: 0, blocks: [], allowInitialize: true }), {
+      code: "CONSENSUS_SAFETY_JOURNAL_CORRUPT",
+    });
   });
 });
 

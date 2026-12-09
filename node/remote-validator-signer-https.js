@@ -2,6 +2,7 @@
 // Client identity is taken only from the completed TLS socket, never from HTTP headers.
 import https from "node:https";
 import { peerFingerprintOf, TLS_VERSION_OPTIONS } from "./tls.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 4 * 1024;
@@ -60,6 +61,8 @@ export function createRemoteValidatorSignerHttpsServer({
     requestCert: true,
     // Validator certificates are self-issued. Trust is established by exact
     // SPKI pin-to-authorization mapping in the service, not a public CA.
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
+    // CA trust is deliberately replaced by the exact peer-certificate SPKI authorization check below.
     rejectUnauthorized: false,
     minVersion: "TLSv1.3",
     maxVersion: "TLSv1.3",
@@ -126,7 +129,7 @@ export function createRemoteValidatorSignerHttpsServer({
       settled = true;
       let request;
       try {
-        request = JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+        request = parseJsonWithoutDuplicateKeys(Buffer.concat(chunks, size).toString("utf8"));
       } catch {
         sendJson(res, 400, { error: "BAD_JSON" });
         return;

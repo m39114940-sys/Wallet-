@@ -134,11 +134,19 @@ export class ValidatorSignerJournal {
       if (lockDirFd !== undefined) {
         try { this.lockIo.closeSync(lockDirFd); } catch {}
       }
+      let lockDescriptorClosed = this.lockFd === null;
       if (this.lockFd !== null) {
-        try { this.lockIo.closeSync(this.lockFd); } catch {}
-        this.lockFd = null;
+        try {
+          this.lockIo.closeSync(this.lockFd);
+          lockDescriptorClosed = true;
+          this.lockFd = null;
+        } catch {
+          // If close fails, retain the lock path. Unlinking it could let another
+          // process acquire a second lock while this descriptor may still be open.
+          lockDescriptorClosed = false;
+        }
       }
-      if (lockIdentity !== null) {
+      if (lockIdentity !== null && lockDescriptorClosed) {
         try {
           const current = this.lockIo.lstatSync(this.lockPath);
           if (current.isFile() && !current.isSymbolicLink() &&

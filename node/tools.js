@@ -5,7 +5,7 @@
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { mkdirSync, writeFileSync, readFileSync, lstatSync, unlinkSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
@@ -30,6 +30,12 @@ export async function generateValidatorKey() {
 function assertPrivateKeyDirectory(file) {
   const dir = resolve(dirname(file));
   const stat = lstatSync(dir);
+  // Reject symlinked ancestors too, not only a symlink at the final directory component.
+  if (realpathSync(dir) !== dir) {
+    const error = new Error("VALIDATOR_KEY_DIR_UNSAFE: parent path must not traverse symlinks");
+    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
+    throw error;
+  }
   const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
   if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches ||
       (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {

@@ -186,8 +186,10 @@ export class ValidatorSignerJournal {
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
-    if (!parsed || Object.keys(parsed).sort().join("|") !== "chainId|publicKey|records|version" ||
-        parsed.version !== 1 || parsed.chainId !== this.chainId ||
+    if (!parsed || Object.keys(parsed).sort().join("|") !== "chainId|publicKey|records|version") {
+      throw new Error("SIGNER_JOURNAL_CORRUPT");
+    }
+    if (parsed.version !== 1 || parsed.chainId !== this.chainId ||
         parsed.publicKey !== this.publicKey || !parsed.records ||
         typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
       throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");

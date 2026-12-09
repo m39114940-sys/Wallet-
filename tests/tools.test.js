@@ -5,6 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
+import { assembleGenesisFromPublicRoster } from "../node/genesis-roster.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
@@ -155,6 +156,82 @@ test("tools CLI accepts both explicit block-limit environment variables and reje
     });
     assert.equal(partial.status, 2, partial.stderr);
     assert.match(partial.stderr, /set both SNN_BLOCK_MAX_TXS and SNN_BLOCK_MAX_BYTES/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("public validator roster assembles a deterministic candidate Genesis without private material", () => {
+  const template = {
+    chainId: "snn-roster-preview-test",
+    timestamp: 1_800_000_000,
+    allocations: [],
+    maxShareBps: 1000,
+  };
+  const roster = [
+    { publicKey: "b".repeat(64), stake: "1000000", tlsFingerprint: "2".repeat(64) },
+    { publicKey: "a".repeat(64), stake: "2000000", tlsFingerprint: "1".repeat(64) },
+  ];
+  const first = assembleGenesisFromPublicRoster(template, roster);
+  const second = assembleGenesisFromPublicRoster(template, [...roster].reverse());
+  assert.deepEqual(first.config.validators.map((v) => v.publicKey), ["a".repeat(64), "b".repeat(64)]);
+  assert.equal(first.genesisHash, second.genesisHash);
+  assert.equal(first.enrollmentVerification, "not-performed");
+  assert.equal(first.launchAuthorization, "not-granted");
+  assert.equal(Object.hasOwn(first.config.validators[0], "privateKey"), false);
+});
+
+test("public validator roster rejects duplicate TLS identities and private-key fields", () => {
+  const template = {
+    chainId: "snn-roster-invalid-test",
+    timestamp: 1_800_000_000,
+    allocations: [],
+    maxShareBps: 1000,
+  };
+  const one = { publicKey: "a".repeat(64), stake: "1000000", tlsFingerprint: "1".repeat(64) };
+  const duplicateTls = { publicKey: "b".repeat(64), stake: "1000000", tlsFingerprint: "1".repeat(64) };
+  assert.throws(
+    () => assembleGenesisFromPublicRoster(template, [one, duplicateTls]),
+    /VALIDATOR_ROSTER_DUPLICATE_TLS_FINGERPRINT/,
+  );
+  assert.throws(
+    () => assembleGenesisFromPublicRoster(template, [{ ...one, privateKey: "never-accept-this" }]),
+    /VALIDATOR_ROSTER_ENTRY_SCHEMA_INVALID/,
+  );
+  assert.throws(
+    () => assembleGenesisFromPublicRoster({ ...template, validators: [one] }, [one]),
+    /GENESIS_TEMPLATE_FIELD_NOT_ALLOWED:validators/,
+  );
+});
+
+test("assemble-genesis CLI writes a candidate once and refuses to overwrite it", () => {
+  const dir = tempDir();
+  const templatePath = join(dir, "template.json");
+  const rosterPath = join(dir, "roster.json");
+  const outputPath = join(dir, "candidate-genesis.json");
+  try {
+    writeFileSync(templatePath, JSON.stringify({
+      chainId: "snn-roster-cli-test",
+      timestamp: 1_800_000_000,
+      allocations: [],
+      maxShareBps: 1000,
+    }));
+    writeFileSync(rosterPath, JSON.stringify([
+      { publicKey: "c".repeat(64), stake: "1000000", tlsFingerprint: "3".repeat(64) },
+      { publicKey: "d".repeat(64), stake: "1000000", tlsFingerprint: "4".repeat(64) },
+    ]));
+    const args = [TOOLS_CLI, "assemble-genesis", templatePath, rosterPath, outputPath];
+    const first = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
+    assert.equal(first.status, 0, first.stderr);
+    const summary = JSON.parse(first.stdout);
+    assert.equal(summary.validatorCount, 2);
+    assert.equal(summary.enrollmentVerification, "not-performed");
+    assert.equal(summary.launchAuthorization, "not-granted");
+    const genesisBefore = readFileSync(outputPath, "utf8");
+    const retry = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 20_000 });
+    assert.equal(retry.status, 2);
+    assert.equal(readFileSync(outputPath, "utf8"), genesisBefore);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

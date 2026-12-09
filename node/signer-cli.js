@@ -4,6 +4,8 @@
 import {
   constants, closeSync, fstatSync, lstatSync, openSync, readFileSync,
 } from "node:fs";
+import { validateGenesis } from "../chain/core.js";
+import { signText, verifyText } from "../chain/crypto.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
@@ -80,6 +82,7 @@ async function main() {
   const genesis = parseJsonWithoutDuplicateKeys(
     readRegularFile(args.genesis, MAX_GENESIS_BYTES, "Genesis file"),
   );
+  validateGenesis(genesis);
   const keyFile = parseJsonWithoutDuplicateKeys(
     readRegularFile(args["validator-key"], MAX_KEYFILE_BYTES, "validator key file"),
   );
@@ -90,6 +93,14 @@ async function main() {
   if (!validator.tls?.cert || fingerprintOfPem(validator.tls.cert) !== genesisEntry.tlsFingerprint) {
     throw new Error("validator keyfile TLS certificate does not match its Genesis fingerprint");
   }
+  if (typeof genesisEntry.tlsFingerprint !== "string" || !HASH.test(genesisEntry.tlsFingerprint)) {
+    throw new Error("remote signer requires a Genesis-registered validator TLS fingerprint");
+  }
+  const startupChallenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${validator.publicKey}`;
+  const startupSignature = await signText(validator.privateKeyDer, startupChallenge);
+  if (!(await verifyText(validator.publicKey, startupChallenge, startupSignature))) {
+    throw new Error("validator private key does not match its Genesis public key");
+  }
 
   const serverIdentity = loadNodeIdentity(args.identity, process.env.SNN_SIGNER_IDENTITY_PASSPHRASE);
   if (!serverIdentity.tls?.key || !serverIdentity.tls?.cert ||
@@ -99,6 +110,9 @@ async function main() {
   if (serverIdentity.tls.fingerprint === genesisEntry.tlsFingerprint ||
       args.clientFingerprints.includes(serverIdentity.tls.fingerprint)) {
     throw new Error("signer server TLS identity must be separate from validator peer and signer client identities");
+  }
+  if (args.clientFingerprints.includes(genesisEntry.tlsFingerprint)) {
+    throw new Error("signer client identity must be separate from the validator peer TLS identity");
   }
 
   const clientCa = readRegularFile(args["client-ca"], MAX_CA_BYTES, "signer client CA file");

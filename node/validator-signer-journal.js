@@ -10,11 +10,12 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
@@ -24,14 +25,45 @@ const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 function assertPrivateDataDir(dataDir) {
-  const stat = lstatSync(dataDir);
+  const resolved = resolve(dataDir);
+  // A private leaf directory is not enough if an ancestor is a symlink or can be
+  // replaced by another account. Resolve the complete path before trusting it.
+  if (process.platform !== "win32" && realpathSync(resolved) !== resolved) {
+    const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir path must not traverse symlinks");
+    error.code = "SIGNER_DATA_DIR_UNSAFE";
+    throw error;
+  }
+  const stat = lstatSync(resolved);
   const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
-  // Keep signer state private to the operating-system account. In particular, reject
-  // group/other access rather than assuming mkdir(mode) repaired an existing directory.
   if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
     const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir must be an owned, non-symlink directory with mode 0700 or stricter");
     error.code = "SIGNER_DATA_DIR_UNSAFE";
     throw error;
+  }
+
+  // Permit sticky shared ancestors such as /tmp, but reject writable non-sticky
+  // ancestors that could let another user replace the private directory. This
+  // check narrows path attacks; it is not an openat-style race-free transaction.
+  if (process.platform !== "win32") {
+    let current = resolved;
+    for (;;) {
+      const ancestor = lstatSync(current);
+      if (!ancestor.isDirectory() || ancestor.isSymbolicLink()) {
+        const error = new Error("SIGNER_DATA_DIR_UNSAFE: every ancestor must be a real directory");
+        error.code = "SIGNER_DATA_DIR_UNSAFE";
+        throw error;
+      }
+      const writableByOthers = (ancestor.mode & 0o022) !== 0;
+      const sticky = (ancestor.mode & 0o1000) !== 0;
+      if (writableByOthers && !sticky) {
+        const error = new Error("SIGNER_DATA_DIR_UNSAFE: writable ancestors must have the sticky bit set");
+        error.code = "SIGNER_DATA_DIR_UNSAFE";
+        throw error;
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
   }
 }
 const tupleKey = (e) => [e.chainId, e.validator, e.height, e.round, e.operation].join("|");

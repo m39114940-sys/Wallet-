@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { createNodeIdentity, saveNodeIdentity } from "../node/identity.js";
 import { createTlsIdentity, fingerprintOfPem } from "../node/tls.js";
 import { createRemoteValidatorSignerClient } from "../node/remote-validator-signer-client.js";
 import { verifyText } from "../chain/crypto.js";
+import { openValidatorKey } from "../node/keyfile.js";
 
 const CLI = fileURLToPath(new URL("../node/signer-cli.js", import.meta.url));
 
@@ -122,7 +123,10 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     SNN_SIGNER_IDENTITY_PASSPHRASE: identityPassphrase,
     // Test-only mock provider. Production providers must keep key material in an
     // approved external keystore/HSM and must not expose it through environment variables.
-    SNN_TEST_PROVIDER_PRIVATE_KEY: toHex(account.privateKeyDer),
+    SNN_TEST_PROVIDER_PRIVATE_KEY: openValidatorKey(
+      JSON.parse(readFileSync(validatorKeyPath, "utf8")),
+      validatorPassphrase,
+    ).privateKeyDer,
   };
   const client = createRemoteValidatorSignerClient({
     endpoint: `https://localhost:${port}`,

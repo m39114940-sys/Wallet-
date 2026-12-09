@@ -1,11 +1,12 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
+// Usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>
+//        node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
 //        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
 import { mkdirSync, writeFileSync, readFileSync, lstatSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { validateBlockLimits } from "../chain/blocklimits.js";
@@ -21,6 +22,38 @@ export const DEFAULT_STAKE = "1000000000"; // 1000 SNN in micro-units
 export async function generateValidatorKey() {
   const account = await createAccount();
   return { privateKeyDer: toHex(account.privateKeyDer), publicKey: toHex(account.publicKey) };
+}
+
+ // Generate one operator-local validator identity. Only the encrypted keyfile is persisted;
+ // the public key and TLS fingerprint are safe to publish for a later, separately approved roster.
+ // This does NOT create a proof of possession or enroll the identity into any Genesis.
+function assertPrivateKeyDirectory(file) {
+  const dir = resolve(dirname(file));
+  const stat = lstatSync(dir);
+  const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches ||
+      (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+    const error = new Error("VALIDATOR_KEY_DIR_UNSAFE: parent directory must be owned by this user, non-symlink, and private (0700 or stricter)");
+    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
+    throw error;
+  }
+}
+
+export async function createValidatorIdentityFile(file, commonName, passphrase) {
+  if (typeof file !== "string" || file.length === 0) throw new Error("مسار ملف هوية المدقق مطلوب.");
+  assertPrivateKeyDirectory(file);
+  const key = await generateValidatorKey();
+  const tls = createTlsIdentity(commonName);
+  const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
+  // Exclusive creation prevents accidental replacement of an existing validator identity.
+  writeFileSync(file, JSON.stringify(encrypted, null, 2), { flag: "wx", mode: 0o600 });
+  return {
+    publicKey: key.publicKey,
+    tlsFingerprint: tls.fingerprint,
+    file,
+    enrollment: "not-enrolled",
+    proofOfPossession: "not-generated",
+  };
 }
 
 // passphrase: when set, every validator file is encrypted with it. When null, files are plaintext (tests only).
@@ -88,6 +121,23 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === "validator-identity") {
+    const file = process.argv[3];
+    const commonName = process.argv[4];
+    const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
+    if (!file || !commonName || !passphrase) {
+      console.error("usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>");
+      process.exit(2);
+    }
+    try {
+      const identity = await createValidatorIdentityFile(file, commonName, passphrase);
+      console.log(JSON.stringify(identity));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
   if (process.argv[2] === "assemble-genesis") {
     const templatePath = process.argv[3];
     const rosterPath = process.argv[4];

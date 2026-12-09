@@ -403,6 +403,10 @@ test("strict JSON parser rejects duplicate keys at every depth, including escape
   assert.throws(() => parseJsonWithoutDuplicateKeys('{"chainId":"first","chain\\u0049d":"second"}'), {
     code: "JSON_DUPLICATE_OBJECT_KEY",
   });
+  const deeplyNested = "[".repeat(258) + "0" + "]".repeat(258);
+  assert.throws(() => parseJsonWithoutDuplicateKeys(deeplyNested), {
+    code: "JSON_NESTING_TOO_DEEP",
+  });
 });
 
 test("assemble-genesis CLI rejects duplicate keys in template and roster JSON", () => {

@@ -156,9 +156,34 @@ export class ValidatorSignerJournal {
     this.lockIdentity = lockIdentity;
     try {
       this.state = this.load();
+      // Derive the anti-regression floor once from the fully validated durable journal.
+      // It is intentionally not persisted as a second source of truth.
+      this.highWater = this.computeHighWater(this.state.records);
     } catch (error) {
       this.close();
       throw error;
+    }
+  }
+
+  computeHighWater(records) {
+    let height = -1;
+    let round = -1;
+    for (const record of Object.values(records)) {
+      const envelope = record.envelope;
+      if (envelope.height > height) {
+        height = envelope.height;
+        round = envelope.round;
+      } else if (envelope.height === height && envelope.round > round) {
+        round = envelope.round;
+      }
+    }
+    return { height, round };
+  }
+
+  advanceHighWater(envelope) {
+    if (envelope.height > this.highWater.height ||
+        (envelope.height === this.highWater.height && envelope.round > this.highWater.round)) {
+      this.highWater = { height: envelope.height, round: envelope.round };
     }
   }
 
@@ -277,17 +302,7 @@ export class ValidatorSignerJournal {
 
     // The signer independently enforces monotonic height and round floors across
     // every operation. The node journal is not the signer's only anti-equivocation layer.
-    let highestHeight = -1;
-    let highestRound = -1;
-    for (const record of Object.values(this.state.records)) {
-      const priorEnvelope = record.envelope;
-      if (priorEnvelope.height > highestHeight) {
-        highestHeight = priorEnvelope.height;
-        highestRound = priorEnvelope.round;
-      } else if (priorEnvelope.height === highestHeight && priorEnvelope.round > highestRound) {
-        highestRound = priorEnvelope.round;
-      }
-    }
+    const { height: highestHeight, round: highestRound } = this.highWater;
     if (normalized.height < highestHeight) {
       const error = new Error("SIGNER_HEIGHT_REGRESSION");
       error.code = "SIGNER_HEIGHT_REGRESSION";
@@ -318,6 +333,9 @@ export class ValidatorSignerJournal {
       const next = { ...this.state, records: { ...this.state.records, [key]: intent } };
       this.persist(next); // durable write-ahead intent before private-key use
       this.state = next;
+      // Advance only after the intent is durably committed. An ambiguous signing
+      // outcome must still prevent any lower height/round from being signed.
+      this.advanceHighWater(normalized);
     }
 
     const signature = await signText(this.privateKeyDer, message);

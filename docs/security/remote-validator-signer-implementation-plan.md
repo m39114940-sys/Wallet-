@@ -193,3 +193,18 @@ It must not:
 The PR #182 branch now contains a prototype end-to-end remote signer path: strict envelopes, TLS 1.3 mTLS transport, a single-process durable journal, a standalone signer CLI, peer-identity provisioning, and opt-in node CLI wiring. In remote mode, the node process does not load the validator consensus private key; it uses a separate mTLS client identity, explicit CA trust, and a pinned signer SPKI. Consensus independently verifies each returned Ed25519 signature, and the CLI forbids local-key fallback.
 
 The signer CLI validates Genesis and supports two mutually exclusive modes: an encrypted software keyfile, or a trusted provider module whose configured public key must match Genesis and whose signing ability is checked with a startup challenge. Provider mode avoids loading the validator keyfile and does not require the validator-key passphrase in the CLI environment. The module executes as trusted code inside the signer process and is not sandboxed. The repository still has no production HSM/PKCS#11/OS-keystore adapter, and the journal remains single-process only. Multi-process/multi-host anti-rollback, independent monotonic witness, certificate lifecycle, secure provisioning/rotation/revocation, backup/restore drills, broader fault injection, and independent security review remain required before real validators can use it. Remote mode remains opt-in; no consensus, Genesis, validator-set, Testnet/Mainnet, PQC runtime, or economic rule is changed.
+
+## 9. Startup reconciliation protocol (design specification added)
+
+The normative design is now documented in [remote-signer-startup-reconciliation-protocol.md](./remote-signer-startup-reconciliation-protocol.md). It defines the three-way comparison between the node V2 safety journal, replay-verified chain, and signer journal; authenticated complete-view requirements; fail-closed outcomes; anti-rollback/single-writer requirements; recovery evidence; and focused fault-injection acceptance cases.
+
+This is a **specification only**. The current `POST /v1/sign` endpoint and local signer journal do not implement the reconciliation view, freshness witness, snapshot completeness proof, node startup gate, or durable reconciliation receipt. Do not interpret this documentation commit as implementation completion or production approval.
+
+Implementation remains blocked on explicit decisions for:
+1. the external anti-rollback witness and its trust root;
+2. signer single-writer/fencing semantics across process and host failures;
+3. complete history horizon, retention, and snapshot pagination proof;
+4. reconciliation receipt persistence/invalidation;
+5. operator recovery authorization and evidence preservation.
+
+The required behavior matrix and focused acceptance list in the protocol document are the implementation contract. Once the above choices are settled, implement the protocol in staged, independently reviewable changes. No Genesis, consensus, or economic parameters are changed by this work.

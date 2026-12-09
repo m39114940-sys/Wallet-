@@ -12,6 +12,9 @@
 - Remote mode requires an explicit signer CA and server SPKI fingerprint; Consensus verifies each returned signature locally.
 - `node/tls.js` already provides TLS 1.3-only HTTPS, mutual client certificates, SPKI fingerprint pinning, bounded response bytes, and request timeouts for node-to-node traffic.
 - `node/validator-signer-journal.js` is integrated as the remote service's durable backend on this branch, but remains a local, single-process journal. It is not a multi-host lock or rollback witness.
+- `node/signer-cli.js` now starts one isolated signer service for one validator. It validates the supplied Genesis, requires an encrypted validator keyfile, verifies that the decrypted consensus key matches the Genesis public key, and requires a separate TLS server identity, explicit client CA, and explicit client SPKI allowlist.
+- `node/tools.js validator-node-identity` provisions a node identity using the Genesis-registered validator peer TLS certificate but a distinct node Ed25519 identity. The output identity contains no validator consensus private key; the provisioning step must be run offline because it decrypts the validator keyfile temporarily.
+- `node/tools.js signer-identity` creates separate TLS identities for signer clients and the signer server. Its public certificate is emitted for explicit CA trust setup.
 - The repository has no third-party runtime dependency requirement for this work; Node's built-in `https`, `tls`, and `crypto` are sufficient for the transport layer.
 - The current node startup and legacy encrypted keyfile path must remain available for development/test compatibility, but production remote-signer mode must not load or decrypt the consensus private key in the node process.
 
@@ -165,9 +168,9 @@ These are separate gated capabilities, not implied by implementing the HTTPS end
 | Stage | Deliverable | Gate |
 | --- | --- | --- |
 | A | Strict envelope module and canonical request/response schemas | Prototype implemented; protocol tests pass on prior CI head |
-| B | Signer service with injected journal backend | Single-process durable journal and restart/idempotency prototype implemented |
-| C | TLS 1.3 mTLS transport, pins, client authorization, bounded HTTP | Prototype implemented; negative transport tests and security scans |
-| D | Node RemoteSignerClient and opt-in CLI configuration | Implemented on PR #182 branch; exact-head CI must pass; no fallback |
+| B | Signer service with injected journal backend and isolated service CLI | Implemented as a single-process durable reference service; still not multi-host safe |
+| C | TLS 1.3 mTLS transport, pins, client authorization, bounded HTTP | Implemented with negative transport tests and security scans |
+| D | Node RemoteSignerClient, peer-identity provisioning, and opt-in CLI configuration | Implemented on PR #182 branch; remote mode forbids local fallback and locally verifies signatures |
 | E | Multi-process concurrency, restart, and fault injection | No conflicting signatures under tested races |
 | F | Key lifecycle, backup/restore, operator runbooks | Drills and dual-control evidence |
 | G | Independent protocol/security review | Explicit approval before production enablement |
@@ -186,6 +189,6 @@ It must not:
 
 ## 11. Current conclusion
 
-The PR #182 branch now contains a prototype end-to-end remote signer client path, TLS 1.3 mTLS transport, strict envelope validation, a single-process durable signer journal backend, and opt-in node CLI wiring. In remote mode, the node process does not load the validator consensus private key; it uses a separate mTLS client identity, explicit CA trust, and a pinned signer SPKI. Consensus independently verifies the returned Ed25519 signature, and the CLI forbids local-key fallback.
+The PR #182 branch now contains a prototype end-to-end remote signer path: strict envelopes, TLS 1.3 mTLS transport, a single-process durable journal, a standalone signer CLI, peer-identity provisioning, and opt-in node CLI wiring. In remote mode, the node process does not load the validator consensus private key; it uses a separate mTLS client identity, explicit CA trust, and a pinned signer SPKI. Consensus independently verifies each returned Ed25519 signature, and the CLI forbids local-key fallback.
 
-This is not a production deployment. The service still lacks a supervised standalone process/configuration and hardened key-provider implementation. Multi-process/multi-host anti-rollback, independent monotonic witness, certificate lifecycle, provisioning/rotation/revocation, backup/restore drills, fault injection, and independent security review remain required before enabling it for real validators. Remote mode remains opt-in; no consensus, Genesis, validator-set, Testnet/Mainnet, PQC runtime, or economic rule is changed.
+The signer CLI validates Genesis and proves at startup that the encrypted keyfile's private key matches the Genesis validator public key. It is still a reference service, not production key custody: the private key is decrypted into the signer process, there is no HSM/OS keystore provider, and the journal is single-process only. Multi-process/multi-host anti-rollback, independent monotonic witness, certificate lifecycle, secure provisioning/rotation/revocation, backup/restore drills, broader fault injection, and independent security review remain required before real validators can use it. Remote mode remains opt-in; no consensus, Genesis, validator-set, Testnet/Mainnet, PQC runtime, or economic rule is changed.

@@ -529,6 +529,63 @@ test("durable signer rejects non-canonical envelopes and unsafe chain identifier
 });
 
 
+test("durable signer rejects non-canonical journal record and top-level fields", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "strict-journal-schema-test";
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-strict-journal-schema-"));
+  const journalPath = join(dataDir, "validator-signer-journal.json");
+  const envelope = {
+    version: 1, chainId, validator: publicKey,
+    height: 1, round: 0, operation: "prevote", targetHash: "f".repeat(64),
+  };
+  try {
+    const signer = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await signer.sign(envelope);
+    signer.close();
+    const canonical = fs.readFileSync(journalPath, "utf8");
+
+    const mutations = [
+      (parsed) => { parsed.unrecognized = true; },
+      (parsed) => { Object.values(parsed.records)[0].unrecognized = true; },
+      (parsed) => {
+        const record = Object.values(parsed.records)[0];
+        record.status = "intent";
+        // An intent must never carry a signature: it records an unknown signing outcome.
+      },
+    ];
+
+    for (const mutate of mutations) {
+      const parsed = JSON.parse(canonical);
+      mutate(parsed);
+      fs.writeFileSync(journalPath, JSON.stringify(parsed));
+      assert.throws(
+        () => new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer }),
+        { message: "SIGNER_JOURNAL_CORRUPT" },
+      );
+    }
+
+    const parsed = JSON.parse(canonical);
+    const record = Object.values(parsed.records)[0];
+    record.status = "intent";
+    record.signature = "0".repeat(128);
+    fs.writeFileSync(journalPath, JSON.stringify(parsed));
+    assert.throws(
+      () => new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" },
+      "an intent record cannot smuggle a signature field",
+    );
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
 test("durable signer refuses a symlinked journal file", async () => {
   const { mkdtempSync, rmSync, writeFileSync, symlinkSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

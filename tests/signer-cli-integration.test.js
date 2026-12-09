@@ -99,8 +99,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
 
   const clientIdentity = await createNodeIdentity();
   clientIdentity.tls = createTlsIdentity("snn-signer-client");
-  const clientIdentityPath = join(root, "signer-client-identity.json");
-  saveNodeIdentity(clientIdentityPath, clientIdentity, identityPassphrase);
+  saveNodeIdentity(join(root, "signer-client-identity.json"), clientIdentity, identityPassphrase);
   const clientCaPath = join(root, "signer-client-ca.pem");
   writeFileSync(clientCaPath, clientIdentity.tls.cert, { flag: "wx", mode: 0o600 });
 

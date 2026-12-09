@@ -167,7 +167,7 @@ test("public validator roster assembles a deterministic candidate Genesis withou
     chainId: "snn-roster-preview-test",
     timestamp: 1_800_000_000,
     allocations: [],
-    maxShareBps: 1000,
+    maxShareBps: 5000,
   };
   const roster = [
     { publicKey: "b".repeat(64), stake: "1000000", tlsFingerprint: "2".repeat(64) },
@@ -215,7 +215,7 @@ test("assemble-genesis CLI writes a candidate once and refuses to overwrite it",
       chainId: "snn-roster-cli-test",
       timestamp: 1_800_000_000,
       allocations: [],
-      maxShareBps: 1000,
+      maxShareBps: 5000,
     }));
     writeFileSync(rosterPath, JSON.stringify([
       { publicKey: "c".repeat(64), stake: "1000000", tlsFingerprint: "3".repeat(64) },
@@ -255,5 +255,23 @@ test("public roster Genesis rejects duplicate or malformed initial allocations",
   assert.throws(
     () => assembleGenesisFromPublicRoster({ ...template, allocations: [], timestamp: -1 }, roster),
     /GENESIS_TEMPLATE_BASE_FIELDS_INVALID/,
+  );
+});
+
+
+test("public validator roster requires enough identities for the configured weight cap", () => {
+  const template = {
+    chainId: "snn-roster-weight-cap-test",
+    timestamp: 1_800_000_000,
+    allocations: [],
+    maxShareBps: 1000,
+  };
+  const roster = [
+    { publicKey: "f".repeat(64), stake: "1000000", tlsFingerprint: "6".repeat(64) },
+    { publicKey: "0".repeat(64), stake: "1000000", tlsFingerprint: "7".repeat(64) },
+  ];
+  assert.throws(
+    () => assembleGenesisFromPublicRoster(template, roster),
+    /VALIDATOR_ROSTER_TOO_SMALL_FOR_WEIGHT_CAP:minimum=10/,
   );
 });

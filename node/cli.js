@@ -12,9 +12,11 @@ import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
+import { createRemoteValidatorSignerClient } from "./remote-validator-signer-client.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
+const MAX_SIGNER_CA_FILE_BYTES = 256 * 1024;
 
 // Read security-sensitive startup files without following symlinks on platforms that support
 // O_NOFOLLOW. lstat + fstat also require a regular file and bound memory use.
@@ -41,6 +43,7 @@ function parseArgs(argv) {
   const valueOptions = new Set([
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self",
+    "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -68,6 +71,21 @@ try { args = parseArgs(process.argv.slice(2)); }
 catch (error) { fail(error.message); }
 const mode = args.mode ?? "validator";
 if (mode !== "validator" && mode !== "relay") fail("--mode must be validator or relay");
+const remoteSignerOptionNames = ["signer-endpoint", "signer-ca", "signer-fingerprint", "signer-identity", "validator-public-key"];
+const remoteSignerOptionsPresent = remoteSignerOptionNames.some((name) => args[name] !== undefined);
+const remoteSignerOptionsComplete = remoteSignerOptionNames.every((name) => args[name] !== undefined);
+if (mode === "validator" && remoteSignerOptionsPresent && !remoteSignerOptionsComplete) {
+  fail("remote signer mode requires --signer-endpoint, --signer-ca, --signer-fingerprint, --signer-identity, and --validator-public-key together");
+}
+if (mode === "validator" && remoteSignerOptionsPresent && args["validator-key"]) {
+  fail("remote signer mode and --validator-key are mutually exclusive; local fallback is not permitted");
+}
+if (mode === "validator" && !remoteSignerOptionsPresent && !args["validator-key"]) {
+  fail("validator mode requires --validator-key or the complete remote signer configuration");
+}
+if (mode === "relay" && remoteSignerOptionsPresent) {
+  fail("relay mode cannot be configured with a validator remote signer");
+}
 const host = args.host ?? "127.0.0.1";
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
@@ -84,8 +102,54 @@ try {
 let validator = null;
 let nodeIdentity = null;
 let tlsIdentity = null;
-if (mode === "validator") {
-  if (!args["validator-key"]) fail("validator mode requires --validator-key");
+if (mode === "validator" && remoteSignerOptionsPresent) {
+  if (!args.identity) fail("remote signer validator mode requires --identity for the validator node TLS identity");
+  if (!/^[0-9a-f]{64}$/.test(args["validator-public-key"])) fail("--validator-public-key must be a lowercase 32-byte hex public key");
+  const entry = genesis.validators.find((v) => v.publicKey === args["validator-public-key"]);
+  if (!entry) fail("remote signer public key is not in the genesis validator set");
+  try {
+    nodeIdentity = loadNodeIdentity(args.identity, process.env.SNN_IDENTITY_PASSPHRASE);
+  } catch (err) {
+    fail(`cannot open validator node identity: ${err.message}`);
+  }
+  if (!nodeIdentity.tls?.key || !nodeIdentity.tls?.cert ||
+      fingerprintOfPem(nodeIdentity.tls.cert) !== entry.tlsFingerprint ||
+      nodeIdentity.tls.fingerprint !== entry.tlsFingerprint) {
+    fail("validator node TLS identity does not match the validator certificate fingerprint in Genesis");
+  }
+  let signerIdentity;
+  try {
+    signerIdentity = loadNodeIdentity(args["signer-identity"], process.env.SNN_SIGNER_IDENTITY_PASSPHRASE);
+  } catch (err) {
+    fail(`cannot open remote signer client identity: ${err.message}`);
+  }
+  if (!signerIdentity.tls?.key || !signerIdentity.tls?.cert ||
+      fingerprintOfPem(signerIdentity.tls.cert) !== signerIdentity.tls.fingerprint) {
+    fail("remote signer client identity must contain a valid encrypted TLS identity");
+  }
+  let signerCa;
+  try {
+    signerCa = readStartupFile(args["signer-ca"], MAX_SIGNER_CA_FILE_BYTES, "remote signer CA file");
+  } catch (err) {
+    fail(`cannot read remote signer CA file: ${err.message}`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(args["signer-fingerprint"])) {
+    fail("--signer-fingerprint must be a lowercase SHA-256 SPKI fingerprint");
+  }
+  try {
+    validator = createRemoteValidatorSignerClient({
+      endpoint: args["signer-endpoint"],
+      chainId: genesis.chainId,
+      validator: args["validator-public-key"],
+      identity: { key: signerIdentity.tls.key, cert: signerIdentity.tls.cert },
+      ca: signerCa,
+      serverFingerprint: args["signer-fingerprint"],
+    });
+  } catch (err) {
+    fail(`cannot configure remote validator signer: ${err.message}`);
+  }
+  tlsIdentity = { key: nodeIdentity.tls.key, cert: nodeIdentity.tls.cert };
+} else if (mode === "validator") {
   let keyFile;
   try {
     keyFile = JSON.parse(readStartupFile(args["validator-key"], MAX_VALIDATOR_KEY_FILE_BYTES, "validator key file"));
@@ -150,7 +214,10 @@ try {
 const node = new ChainNode({
   dataDir: args.data,
   genesis,
-  validator: validator ? { publicKey: validator.publicKey, privateKeyDer: validator.privateKeyDer } : null,
+  // Preserve the remote signer interface; never silently downgrade to a local private key.
+  validator: validator
+    ? (typeof validator.sign === "function" ? validator : { publicKey: validator.publicKey, privateKeyDer: validator.privateKeyDer })
+    : null,
   tlsIdentity,
   nodeIdentity,
   lossRate,

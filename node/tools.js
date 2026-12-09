@@ -1,5 +1,5 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
+// Usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>\n//        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
@@ -87,6 +87,32 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === "assemble-genesis") {
+    const templatePath = process.argv[3];
+    const rosterPath = process.argv[4];
+    const outputPath = process.argv[5];
+    if (!templatePath || !rosterPath || !outputPath) {
+      console.error("usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>");
+      process.exit(2);
+    }
+    try {
+      const template = JSON.parse(readFileSync(templatePath, "utf8"));
+      const roster = JSON.parse(readFileSync(rosterPath, "utf8"));
+      const result = assembleGenesisFromPublicRoster(template, roster);
+      writeFileSync(outputPath, JSON.stringify(result.config, null, 2), { flag: "wx", mode: 0o600 });
+      console.log(JSON.stringify({
+        genesisHash: result.genesisHash,
+        validatorCount: result.validatorCount,
+        enrollmentVerification: result.enrollmentVerification,
+        launchAuthorization: result.launchAuthorization,
+      }));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
+process.argv[1]}`) {
   if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
     const command = process.argv[2];
     const file = process.argv[3];

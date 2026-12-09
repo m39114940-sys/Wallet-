@@ -129,6 +129,9 @@ test("mTLS signer transport rejects oversized declared bodies and wrong routes",
       headers: { "content-type": "application/json" },
     });
     assert.equal(tooLarge.status, 413);
+    const duplicateKeys = await post({ port, identity: clientIdentity, body: '{"requestId":"a","requestId":"b"}' });
+    assert.equal(duplicateKeys.status, 400);
+    assert.equal(duplicateKeys.body.error, "BAD_JSON");
     const wrongRoute = await post({ port, identity: clientIdentity, path: "/other", body: {} });
     assert.equal(wrongRoute.status, 404);
   } finally {

@@ -383,9 +383,24 @@ export class ChainNode {
     this.stop();
     await Promise.allSettled([...this.activeSyncs]);
     await this.queue.catch(() => {});
-    if (this.storageLock.token !== null) this.storageLock.release();
+
+    const shutdownErrors = [];
+    // A durable signer may own a separate process lock and queued signing work.
+    // Drain and close it before releasing the node's storage lock; plain key objects
+    // keep the existing lifecycle because they do not expose closeAsync().
+    if (typeof this.validator?.closeAsync === "function") {
+      try { await this.validator.closeAsync(); } catch (error) { shutdownErrors.push(error); }
+    }
+    try {
+      if (this.storageLock.token !== null) this.storageLock.release();
+    } catch (error) {
+      shutdownErrors.push(error);
+    }
     this.initialized = false;
     this.closed = true;
+    if (shutdownErrors.length > 0) {
+      throw new AggregateError(shutdownErrors, "تعذر إغلاق جميع موارد العقدة بأمان.");
+    }
   }
 
   persist(blocks = this.blocks) {

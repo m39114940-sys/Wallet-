@@ -207,9 +207,12 @@ async function main() {
       server.listen(port, host);
     });
   } catch (error) {
-    if (service) await service.close();
-    else if (journal) await journal.closeAsync();
-    if (provider && typeof provider.close === "function") await provider.close();
+    try {
+      if (service) await service.close();
+      else if (journal) await journal.closeAsync();
+    } finally {
+      if (provider && typeof provider.close === "function") await provider.close();
+    }
     throw error;
   }
 

@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, statSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initNetwork } from "../node/tools.js";
+import { initNetwork, createValidatorNodeIdentityFile } from "../node/tools.js";
 import { assembleGenesisFromPublicRoster } from "../node/genesis-roster.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createAccount } from "../js/signing.js";
-import { decryptKeyfile } from "../node/keyfile.js";
+import { decryptKeyfile, openValidatorKey } from "../node/keyfile.js";
+import { loadNodeIdentity } from "../node/identity.js";
 import { fingerprintOfPem } from "../node/tls.js";
 import { parseJsonWithoutDuplicateKeys } from "../node/strict-json.js";
 
@@ -279,6 +280,37 @@ test("public validator roster requires enough identities for the configured weig
   );
 });
 
+
+test("validator-node-identity exports only a separate node key plus Genesis peer TLS identity", async () => {
+  const dir = tempDir();
+  const validatorPassphrase = "validator-node-export-test-passphrase";
+  const identityPassphrase = "node-identity-export-test-passphrase";
+  try {
+    const account = await createAccount();
+    const { genesis } = await initNetwork(dir, "snn-validator-node-identity-test", [account.address], {
+      count: 1,
+      maxShareBps: 10_000,
+      passphrase: validatorPassphrase,
+    });
+    const validatorKeyPath = join(dir, "validator-1.json");
+    const outputPath = join(dir, "validator-node-identity.json");
+    const metadata = await createValidatorNodeIdentityFile(
+      validatorKeyPath, outputPath, validatorPassphrase, identityPassphrase,
+    );
+    const validator = openValidatorKey(
+      JSON.parse(readFileSync(validatorKeyPath, "utf8")), validatorPassphrase,
+    );
+    const nodeIdentity = loadNodeIdentity(outputPath, identityPassphrase);
+    assert.equal(metadata.tlsFingerprint, genesis.validators[0].tlsFingerprint);
+    assert.equal(nodeIdentity.tls.fingerprint, genesis.validators[0].tlsFingerprint);
+    assert.notEqual(nodeIdentity.publicKey, validator.publicKey);
+    assert.notEqual(nodeIdentity.privateKeyDer, validator.privateKeyDer);
+    assert.equal(metadata.consensusPrivateKeyPersisted, false);
+    assert.equal(statSync(outputPath).mode & 0o077, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("validator-identity command creates one encrypted operator-local key without enrolling it", async () => {
   const dir = tempDir();

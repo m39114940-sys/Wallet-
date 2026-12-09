@@ -1270,3 +1270,68 @@ test("signer rejects a private data directory beneath a writable non-sticky ance
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test("durable signer journal accepts an external key provider without retaining private key material", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-provider-signer-"));
+  const message = {
+    version: 1, chainId: "provider-signer-test", validator: publicKey,
+    height: 2, round: 1, operation: "precommit", targetHash: "f".repeat(64),
+  };
+  let providerCalls = 0;
+  const signMessage = async (preimage) => {
+    providerCalls += 1;
+    return signText(privateKeyDer, preimage);
+  };
+  try {
+    const signer = new ValidatorSignerJournal({
+      dataDir, chainId: message.chainId, publicKey, signMessage,
+    });
+    assert.equal(Object.hasOwn(signer, "privateKeyDer"), false);
+    const signature = await signer.sign(message);
+    assert.equal(providerCalls, 1);
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).voteMessage(message.chainId, "precommit", message.height, message.round, message.targetHash),
+      signature), true);
+    assert.equal(await signer.sign(message), signature, "replayed signed intent must not call the provider again");
+    assert.equal(providerCalls, 1);
+    await signer.closeAsync();
+
+    const restarted = new ValidatorSignerJournal({
+      dataDir, chainId: message.chainId, publicKey, signMessage,
+    });
+    assert.equal(await restarted.sign(message), signature, "restart must recover the exact provider signature");
+    assert.equal(providerCalls, 1, "recovered signature must be verified without re-signing");
+    await restarted.closeAsync();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer journal rejects ambiguous or mixed software/external key configuration", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-provider-config-"));
+  const config = {
+    dataDir, chainId: "provider-config-test",
+    publicKey: toHex(account.publicKey), privateKeyDer: toHex(account.privateKeyDer),
+  };
+  try {
+    assert.throws(() => new ValidatorSignerJournal({ ...config, privateKeyDer: undefined }), /configuration is invalid/);
+    assert.throws(() => new ValidatorSignerJournal({
+      ...config, signMessage: async () => "0".repeat(128),
+    }), /configuration is invalid/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

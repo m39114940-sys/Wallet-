@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAccount } from "../js/signing.js";
+import { createAccount, toHex } from "../js/signing.js";
 import { initNetwork } from "../node/tools.js";
 import { createNodeIdentity, saveNodeIdentity } from "../node/identity.js";
 import { createTlsIdentity, fingerprintOfPem } from "../node/tls.js";
@@ -79,8 +79,10 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
   chmodSync(root, 0o700);
   const networkDir = join(root, "network");
   const signerData = join(root, "signer-data");
+  const providerSignerData = join(root, "provider-signer-data");
   mkdirSync(networkDir, { mode: 0o700 });
   mkdirSync(signerData, { mode: 0o700 });
+  mkdirSync(providerSignerData, { mode: 0o700 });
 
   const validatorPassphrase = "validator-cli-integration-passphrase";
   const identityPassphrase = "signer-cli-integration-passphrase";
@@ -118,6 +120,9 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     ...process.env,
     SNN_VALIDATOR_PASSPHRASE: validatorPassphrase,
     SNN_SIGNER_IDENTITY_PASSPHRASE: identityPassphrase,
+    // Test-only mock provider. Production providers must keep key material in an
+    // approved external keystore/HSM and must not expose it through environment variables.
+    SNN_TEST_PROVIDER_PRIVATE_KEY: toHex(account.privateKeyDer),
   };
   const client = createRemoteValidatorSignerClient({
     endpoint: `https://localhost:${port}`,
@@ -147,6 +152,43 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
 
     const conflicting = `SNN-VOTE-v1|${genesis.chainId}|prevote|1|0|${"e".repeat(64)}`;
     await assert.rejects(client.sign(conflicting), /remote signer request failed/);
+
+    // Exercise the provider-module path without passing --validator-key or
+    // SNN_VALIDATOR_PASSPHRASE to the signer CLI. This fixture is software-backed
+    // only for integration testing; it is not an HSM implementation.
+    const providerModulePath = join(root, "test-signer-provider.mjs");
+    const cryptoModuleUrl = new URL("../chain/crypto.js", import.meta.url).href;
+    writeFileSync(providerModulePath, `
+      import { signText } from ${JSON.stringify(cryptoModuleUrl)};
+      export async function createSignerProvider({ validator }) {
+        const privateKeyDer = process.env.SNN_TEST_PROVIDER_PRIVATE_KEY;
+        return {
+          publicKey: validator,
+          async signMessage(preimage) { return signText(privateKeyDer, preimage); },
+        };
+      }
+    `, { flag: "wx", mode: 0o600 });
+    const providerArgs = [
+      "--host", "localhost",
+      "--port", String(port),
+      "--data", providerSignerData,
+      "--genesis", join(networkDir, "genesis.json"),
+      "--provider-module", providerModulePath,
+      "--validator-public-key", genesis.validators[0].publicKey,
+      "--identity", serverIdentityPath,
+      "--client-ca", clientCaPath,
+      "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
+    ];
+    const providerRuntime = await startSigner({ args: providerArgs, env });
+    const providerMessage = `SNN-VOTE-v1|${genesis.chainId}|prevote|2|0|${"f".repeat(64)}`;
+    const providerSignature = await client.sign(providerMessage);
+    assert.equal(await verifyText(genesis.validators[0].publicKey, providerMessage, providerSignature), true);
+    await stopSigner(providerRuntime);
+
+    const providerRestart = await startSigner({ args: providerArgs, env });
+    assert.equal(await client.sign(providerMessage), providerSignature,
+      "external provider mode must recover the durable signature after restart");
+    await stopSigner(providerRestart);
   } finally {
     try {
       if (runtime) await stopSigner(runtime);

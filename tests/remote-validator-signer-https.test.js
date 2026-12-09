@@ -7,6 +7,7 @@ import { signText, verifyText } from "../chain/crypto.js";
 import { createSignerRequest } from "../node/validator-signer-protocol.js";
 import { RemoteValidatorSignerService } from "../node/remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "../node/remote-validator-signer-https.js";
+import { createRemoteValidatorSignerClient } from "../node/remote-validator-signer-client.js";
 
 function signingIdentity() {
   const pair = generateKeyPairSync("ed25519");
@@ -140,6 +141,41 @@ test("mTLS signer transport rejects oversized declared bodies and wrong routes",
     assert.equal(duplicateKeys.body.error, "BAD_JSON");
     const wrongRoute = await post({ port, identity: clientIdentity, ca: serverIdentity.cert, serverFingerprint: serverIdentity.fingerprint, path: "/other", body: {} });
     assert.equal(wrongRoute.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});
+
+
+test("remote signer client plugs into the Consensus signer interface over verified mTLS", async () => {
+  const serverIdentity = createTlsIdentity("localhost");
+  const clientIdentity = createTlsIdentity("snn-remote-client");
+  const signer = signingIdentity();
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId: "snn-remote-client-test",
+      validator: signer.publicKey,
+      journal: { sign: (message) => signText(signer.privateKeyDer, message) },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  try {
+    const client = createRemoteValidatorSignerClient({
+      endpoint: `https://localhost:${server.address().port}`,
+      chainId: "snn-remote-client-test",
+      validator: signer.publicKey,
+      identity: clientIdentity,
+      ca: serverIdentity.cert,
+      serverFingerprint: serverIdentity.fingerprint,
+    });
+    const message = "SNN-VOTE-v1|snn-remote-client-test|prevote|1|0|" + "d".repeat(64);
+    const signature = await client.sign(message);
+    assert.equal(await verifyText(signer.publicKey, message, signature), true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await service.close();

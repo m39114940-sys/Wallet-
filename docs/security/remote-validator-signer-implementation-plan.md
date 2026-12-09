@@ -1,15 +1,17 @@
 # Production remote validator signer — implementation plan
 
-**Status:** implementation plan only; no signer transport is implemented by this document.
+**Status:** prototype implementation across PRs #181/#182; not production-ready. This document records the remaining gates.
 **Tracking:** Issue #124.
 **Base inspected:** `main` at `cc331063a309477ffb167b1c915c20c455d38882`.
 
 ## 1. Current repository facts
 
 - `Consensus` accepts an asynchronous signer callback and locally verifies every returned Ed25519 signature before gossip.
-- `node/cli.js` still decrypts the validator keyfile inside the node process and passes `privateKeyDer` into `ChainNode`. This is the current key-exposure boundary to remove for remote mode.
+- The legacy local-key CLI path still decrypts its encrypted validator keyfile inside the node process.
+- On the PR #182 branch, opt-in remote mode instead loads the validator's Genesis-registered node TLS identity and a separate signer-client TLS identity, then injects `createRemoteValidatorSignerClient()` into `ChainNode`. It does not read or decrypt `--validator-key` in remote mode, and the two modes are mutually exclusive.
+- Remote mode requires an explicit signer CA and server SPKI fingerprint; Consensus verifies each returned signature locally.
 - `node/tls.js` already provides TLS 1.3-only HTTPS, mutual client certificates, SPKI fingerprint pinning, bounded response bytes, and request timeouts for node-to-node traffic.
-- `node/validator-signer-journal.js` on PR #125 is a local, single-process reference journal. It is not a network service, not wired to the node, and not a multi-host lock.
+- `node/validator-signer-journal.js` is integrated as the remote service's durable backend on this branch, but remains a local, single-process journal. It is not a multi-host lock or rollback witness.
 - The repository has no third-party runtime dependency requirement for this work; Node's built-in `https`, `tls`, and `crypto` are sufficient for the transport layer.
 - The current node startup and legacy encrypted keyfile path must remain available for development/test compatibility, but production remote-signer mode must not load or decrypt the consensus private key in the node process.
 
@@ -100,7 +102,7 @@ The signer serializes requests by tuple:
 - Require a client certificate and validate the client's pinned SPKI identity before parsing an HTTP request body.
 - The client must pin the signer SPKI identity before sending the request body. Never disable identity verification without an explicit pin check.
 - Map each authorized client certificate to an allowlist of permitted `chainId` and validator public keys. A valid TLS certificate alone is not authorization to sign for arbitrary validators.
-- Use a dedicated signer transport identity, separate from node-to-node TLS identity and consensus signing key.
+- Use a dedicated signer transport identity, separate from node-to-node TLS identity and consensus signing key. The current CLI rejects reuse of the same TLS certificate fingerprint for node and signer-client identities.
 - Support controlled certificate overlap for rotation: old and new pins may coexist only during a documented, bounded transition window; record activation and retirement.
 - Enforce a strict request body byte limit (initial target 16 KiB), response byte limit (initial target 4 KiB), JSON content type, exact route/method, and finite socket/request deadlines.
 - Bound active signing requests and queue depth. Reject overload explicitly; never create an unbounded promise/request queue.
@@ -162,10 +164,10 @@ These are separate gated capabilities, not implied by implementing the HTTPS end
 
 | Stage | Deliverable | Gate |
 | --- | --- | --- |
-| A | Strict envelope module and canonical request/response schemas | Unit tests; no transport |
-| B | Signer service with injected KeyProvider and durable journal | Fail-closed persistence and idempotency tests |
-| C | TLS 1.3 mTLS transport, pins, client authorization, bounded HTTP | Negative TLS/auth/size/deadline tests |
-| D | Node RemoteSignerClient and opt-in CLI configuration | Node verifies response; no fallback |
+| A | Strict envelope module and canonical request/response schemas | Prototype implemented; protocol tests pass on prior CI head |
+| B | Signer service with injected journal backend | Single-process durable journal and restart/idempotency prototype implemented |
+| C | TLS 1.3 mTLS transport, pins, client authorization, bounded HTTP | Prototype implemented; negative transport tests and security scans |
+| D | Node RemoteSignerClient and opt-in CLI configuration | Implemented on PR #182 branch; exact-head CI must pass; no fallback |
 | E | Multi-process concurrency, restart, and fault injection | No conflicting signatures under tested races |
 | F | Key lifecycle, backup/restore, operator runbooks | Drills and dual-control evidence |
 | G | Independent protocol/security review | Explicit approval before production enablement |
@@ -184,4 +186,6 @@ It must not:
 
 ## 11. Current conclusion
 
-The repository already has reusable TLS 1.3 and SPKI-pinning primitives, but its validator CLI still decrypts the consensus key in the node process. The next code change should therefore begin with the strict protocol/envelope boundary and injected key-provider contract, not by exposing a generic signing HTTP endpoint. Transport authorization, durable idempotency, and key lifecycle must be implemented and tested as one security boundary before production use.
+The PR #182 branch now contains a prototype end-to-end remote signer client path, TLS 1.3 mTLS transport, strict envelope validation, a single-process durable signer journal backend, and opt-in node CLI wiring. In remote mode, the node process does not load the validator consensus private key; it uses a separate mTLS client identity, explicit CA trust, and a pinned signer SPKI. Consensus independently verifies the returned Ed25519 signature, and the CLI forbids local-key fallback.
+
+This is not a production deployment. The service still lacks a supervised standalone process/configuration and hardened key-provider implementation. Multi-process/multi-host anti-rollback, independent monotonic witness, certificate lifecycle, provisioning/rotation/revocation, backup/restore drills, fault injection, and independent security review remain required before enabling it for real validators. Remote mode remains opt-in; no consensus, Genesis, validator-set, Testnet/Mainnet, PQC runtime, or economic rule is changed.

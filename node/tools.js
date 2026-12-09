@@ -1,5 +1,6 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
 // Usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>
+//        SNN_SIGNER_IDENTITY_PASSPHRASE=... node node/tools.js signer-identity <file> <commonName>
 //        node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
 //        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
@@ -193,17 +194,21 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
     process.exit(0);
   }
-  if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
+  if (["identity", "relay-identity", "signer-identity"].includes(process.argv[2])) {
     const command = process.argv[2];
     const file = process.argv[3];
-    const passphrase = process.env.SNN_IDENTITY_PASSPHRASE;
+    const commonName = process.argv[4] ?? `snn-${command}-${Date.now()}`;
+    const passphrase = command === "signer-identity"
+      ? process.env.SNN_SIGNER_IDENTITY_PASSPHRASE
+      : process.env.SNN_IDENTITY_PASSPHRASE;
     if (!file || !passphrase) {
-      console.error(`usage: SNN_IDENTITY_PASSPHRASE=... node node/tools.js ${command} <file>`);
+      const variable = command === "signer-identity" ? "SNN_SIGNER_IDENTITY_PASSPHRASE" : "SNN_IDENTITY_PASSPHRASE";
+      console.error(`usage: ${variable}=... node node/tools.js ${command} <file> [commonName]`);
       process.exit(2);
     }
     const identity = await createNodeIdentity();
-    if (command === "relay-identity") {
-      identity.tls = createTlsIdentity(`snn-relay-${identity.nodeId.slice(0, 8)}`);
+    if (command === "relay-identity" || command === "signer-identity") {
+      identity.tls = createTlsIdentity(`snn-${command}-${identity.nodeId.slice(0, 8)}`);
     }
     saveNodeIdentity(file, identity, passphrase);
     console.log(JSON.stringify({

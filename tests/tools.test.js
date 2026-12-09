@@ -1,7 +1,7 @@
 // Network initialization must never overwrite an existing Genesis or validator key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
@@ -186,7 +186,7 @@ test("validator-identity command creates one encrypted operator-local key withou
     assert.equal(sealed.format, "snn-validator-key");
     assert.equal(Object.hasOwn(sealed, "privateKeyDer"), false);
     assert.equal(Object.hasOwn(sealed, "tlsKey"), false);
-    assert.equal((readFileSync(file), (await import("node:fs")).statSync(file).mode & 0o077), 0);
+    assert.equal(statSync(file).mode & 0o077, 0);
 
     const before = readFileSync(file, "utf8");
     const retry = spawnSync(process.execPath, [

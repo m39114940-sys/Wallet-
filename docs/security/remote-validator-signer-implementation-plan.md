@@ -1,6 +1,6 @@
 # Production remote validator signer — implementation plan
 
-**Status:** prototype implementation across PRs #181/#182; not production-ready. This document records the remaining gates.
+**Status:** prototype implementation integrated in PR #183; not production-ready. This document records the remaining gates.
 **Tracking:** Issue #124.
 **Base inspected:** `main` at `cc331063a309477ffb167b1c915c20c455d38882`.
 
@@ -12,6 +12,7 @@
 - Remote mode requires an explicit signer CA and server SPKI fingerprint; Consensus verifies each returned signature locally.
 - `node/tls.js` already provides TLS 1.3-only HTTPS, mutual client certificates, SPKI fingerprint pinning, bounded response bytes, and request timeouts for node-to-node traffic.
 - `node/validator-signer-journal.js` is integrated as the remote service's durable backend on this branch, but remains a local, single-process journal. It is not a multi-host lock or rollback witness.
+- The journal now accepts an injected asynchronous `signMessage(preimage)` callback and verifies the returned Ed25519 signature before persisting it. This is only a provider seam: `node/signer-cli.js` still decrypts the encrypted validator keyfile and passes `privateKeyDer` to the journal. No HSM, PKCS#11, OS-keystore adapter, provider-module loader, or production key-custody integration is implemented.
 - `node/signer-cli.js` now starts one isolated signer service for one validator. It validates the supplied Genesis, requires an encrypted validator keyfile, verifies that the decrypted consensus key matches the Genesis public key, and requires a separate TLS server identity, explicit client CA, and explicit client SPKI allowlist.
 - `node/tools.js validator-node-identity` provisions a node identity using the Genesis-registered validator peer TLS certificate but a distinct node Ed25519 identity. The output identity contains no validator consensus private key; the provisioning step must be run offline because it decrypts the validator keyfile temporarily.
 - `node/tools.js signer-identity` creates separate TLS identities for signer clients and the signer server. Its public certificate is emitted for explicit CA trust setup.

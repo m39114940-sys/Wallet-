@@ -33,7 +33,8 @@ export function parseJsonWithoutDuplicateKeys(source) {
     fail("JSON_STRING_UNTERMINATED");
   };
 
-  const parseValue = () => {
+  const parseValue = (depth = 0) => {
+    if (depth > 256) fail("JSON_NESTING_TOO_DEEP");
     whitespace();
     const char = source[index];
     if (char === "{") {
@@ -52,7 +53,7 @@ export function parseJsonWithoutDuplicateKeys(source) {
         whitespace();
         if (source[index] !== ":") fail("JSON_OBJECT_COLON_EXPECTED");
         index += 1;
-        parseValue();
+        parseValue(depth + 1);
         whitespace();
         if (source[index] === "}") {
           index += 1;
@@ -70,7 +71,7 @@ export function parseJsonWithoutDuplicateKeys(source) {
         return;
       }
       for (;;) {
-        parseValue();
+        parseValue(depth + 1);
         whitespace();
         if (source[index] === "]") {
           index += 1;

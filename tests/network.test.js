@@ -888,3 +888,35 @@ test("sync crash recovery uses real ChainNode startup replay (append-only log st
   await verifySyncCrashRecovery("log");
 });
 
+test("node shutdown releases its storage lock and reports signer shutdown failure", async () => {
+  const node = Object.create(ChainNode.prototype);
+  const signerFailure = new Error("injected signer shutdown failure");
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => { throw signerFailure; },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  await assert.rejects(node.close(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.ok(error.errors.includes(signerFailure));
+    return true;
+  });
+  assert.equal(storageReleased, true, "node storage lock must be released even when signer shutdown fails");
+  assert.equal(node.closed, true);
+  assert.equal(node.initialized, false);
+});

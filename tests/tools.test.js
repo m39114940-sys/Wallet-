@@ -236,3 +236,24 @@ test("assemble-genesis CLI writes a candidate once and refuses to overwrite it",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("public roster Genesis rejects duplicate or malformed initial allocations", () => {
+  const template = {
+    chainId: "snn-roster-allocation-validation",
+    timestamp: 1_800_000_000,
+    allocations: ["snn1" + "a".repeat(40), "snn1" + "a".repeat(40)],
+    maxShareBps: 1000,
+  };
+  const roster = [
+    { publicKey: "e".repeat(64), stake: "1000000", tlsFingerprint: "5".repeat(64) },
+  ];
+  assert.throws(
+    () => assembleGenesisFromPublicRoster(template, roster),
+    /GENESIS_TEMPLATE_BASE_FIELDS_INVALID/,
+  );
+  assert.throws(
+    () => assembleGenesisFromPublicRoster({ ...template, allocations: [], timestamp: -1 }, roster),
+    /GENESIS_TEMPLATE_BASE_FIELDS_INVALID/,
+  );
+});

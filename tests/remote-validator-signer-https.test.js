@@ -1,0 +1,138 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import https from "node:https";
+import { generateKeyPairSync } from "node:crypto";
+import { createTlsIdentity } from "../node/tls.js";
+import { signText, verifyText } from "../chain/crypto.js";
+import { createSignerRequest } from "../node/validator-signer-protocol.js";
+import { RemoteValidatorSignerService } from "../node/remote-validator-signer-service.js";
+import { createRemoteValidatorSignerHttpsServer } from "../node/remote-validator-signer-https.js";
+
+function signingIdentity() {
+  const pair = generateKeyPairSync("ed25519");
+  return {
+    publicKey: pair.publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex"),
+    privateKeyDer: pair.privateKey.export({ type: "pkcs8", format: "der" }).toString("hex"),
+  };
+}
+
+function post({ port, identity, body, path = "/v1/sign", headers = {} }) {
+  return new Promise((resolve, reject) => {
+    const payload = typeof body === "string" ? body : JSON.stringify(body);
+    const req = https.request({
+      hostname: "127.0.0.1",
+      port,
+      path,
+      method: "POST",
+      key: identity?.key,
+      cert: identity?.cert,
+      minVersion: "TLSv1.3",
+      maxVersion: "TLSv1.3",
+      rejectUnauthorized: false,
+      headers: { "content-type": "application/json", ...(payload === undefined ? {} : { "content-length": Buffer.byteLength(payload) }), ...headers },
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let parsed;
+        try { parsed = text ? JSON.parse(text) : null; } catch { parsed = text; }
+        resolve({ status: res.statusCode, body: parsed });
+      });
+    });
+    req.on("error", reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+test("mTLS signer transport authenticates the socket certificate and returns a verified signature", async () => {
+  const serverIdentity = createTlsIdentity("snn-signer-server");
+  const clientIdentity = createTlsIdentity("snn-signer-client");
+  const signer = signingIdentity();
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId: "snn-https-transport-test",
+      validator: signer.publicKey,
+      journal: { sign: (message) => signText(signer.privateKeyDer, message) },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const request = createSignerRequest({
+      chainId: "snn-https-transport-test",
+      validator: signer.publicKey,
+      height: 1,
+      round: 0,
+      operation: "prevote",
+      targetHash: "a".repeat(64),
+    });
+    const result = await post({ port: server.address().port, identity: clientIdentity, body: request });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.requestId, request.requestId);
+    assert.equal(await verifyText(signer.publicKey, request.message, result.body.signature), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});
+
+test("mTLS signer transport rejects missing client certificates before request processing", async () => {
+  const serverIdentity = createTlsIdentity("snn-signer-no-client");
+  let signed = false;
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: "b".repeat(64),
+      chainId: "snn-https-transport-test",
+      validator: "a".repeat(64),
+      journal: { sign: async () => { signed = true; return "c".repeat(128); } },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = await post({ port: server.address().port, body: "{}" });
+    assert.equal(result.status, 403);
+    assert.equal(result.body.error, "SIGNER_CLIENT_UNAUTHORIZED");
+    assert.equal(signed, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});
+
+test("mTLS signer transport rejects oversized declared bodies and wrong routes", async () => {
+  const serverIdentity = createTlsIdentity("snn-signer-bounds");
+  const clientIdentity = createTlsIdentity("snn-signer-bounds-client");
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId: "snn-https-transport-test",
+      validator: "a".repeat(64),
+      journal: { sign: async () => "c".repeat(128) },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = server.address().port;
+    const tooLarge = await post({
+      port, identity: clientIdentity, body: "x".repeat(16 * 1024 + 1),
+      headers: { "content-type": "application/json" },
+    });
+    assert.equal(tooLarge.status, 413);
+    const wrongRoute = await post({ port, identity: clientIdentity, path: "/other", body: {} });
+    assert.equal(wrongRoute.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});

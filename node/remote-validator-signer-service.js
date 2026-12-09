@@ -71,15 +71,23 @@ export class RemoteValidatorSignerService {
     if (this.pendingTotal >= this.maxPendingTotal || pending >= this.maxPendingPerClient) {
       return Promise.reject(new RemoteSignerServiceError("SIGNER_OVERLOADED"));
     }
+    let validated;
+    try {
+      // Validate caller-controlled protocol data before entering the backend
+      // failure boundary, so malformed requests retain their precise error.
+      validated = validateSignerRequest(request, {
+        chainId: authorization.chainId,
+        validator: authorization.validator,
+      });
+    } catch (error) {
+      return Promise.reject(error);
+    }
+
     this.pendingByClient.set(clientFingerprint, pending + 1);
     this.pendingTotal += 1;
 
     const operation = (async () => {
       try {
-        const validated = validateSignerRequest(request, {
-          chainId: authorization.chainId,
-          validator: authorization.validator,
-        });
         // The journal independently parses and validates the consensus preimage,
         // persists the write-ahead intent, and enforces anti-equivocation.
         const signature = await authorization.journal.sign(validated.message);

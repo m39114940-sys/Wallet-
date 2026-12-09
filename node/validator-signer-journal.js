@@ -217,7 +217,8 @@ export class ValidatorSignerJournal {
         round = envelope.round;
       }
     }
-    return { height, round };  }
+    return { height, round };
+  }
 
   advanceHighWater(envelope) {
     if (envelope.height > this.highWater.height ||

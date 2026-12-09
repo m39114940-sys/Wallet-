@@ -44,3 +44,32 @@ test("signer CLI rejects unknown options before opening key material", () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /unknown option: --disable-tls/);
 });
+
+test("signer CLI accepts exactly one external provider mode with a Genesis validator public key", () => {
+  const providerArgs = required.filter((value, index, all) =>
+    value !== "--validator-key" && value !== "./validator.json"
+  );
+  const missingKey = runCli([
+    ...providerArgs,
+    "--provider-module", "./trusted-provider.mjs",
+    "--validator-public-key", "a".repeat(64),
+  ]);
+  assert.equal(missingKey.status, 2);
+  assert.match(missingKey.stderr, /unique lowercase --client-fingerprint values are required/,
+    "provider mode must pass argument validation without a software keyfile");
+
+  const mixed = runCli([
+    ...required,
+    "--provider-module", "./trusted-provider.mjs",
+    "--validator-public-key", "a".repeat(64),
+  ]);
+  assert.equal(mixed.status, 2);
+  assert.match(mixed.stderr, /exactly one of --validator-key or --provider-module is required/);
+
+  const missingPublicKey = runCli([
+    ...providerArgs,
+    "--provider-module", "./trusted-provider.mjs",
+  ]);
+  assert.equal(missingPublicKey.status, 2);
+  assert.match(missingPublicKey.stderr, /requires a valid --validator-public-key/);
+});

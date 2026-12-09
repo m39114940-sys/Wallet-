@@ -40,12 +40,15 @@ export function createRemoteValidatorSignerHttpsServer({
   service,
   key,
   cert,
+  clientCa,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxRequestBytes = MAX_REQUEST_BYTES,
 }) {
   if (!service || typeof service.sign !== "function") throw new TypeError("signer service is required");
-  if (typeof key !== "string" || !key || typeof cert !== "string" || !cert) {
-    throw new TypeError("server TLS key and certificate are required");
+  if (typeof key !== "string" || !key || typeof cert !== "string" || !cert ||
+      !(typeof clientCa === "string" && clientCa.length > 0) &&
+      !(Array.isArray(clientCa) && clientCa.length > 0 && clientCa.every((pem) => typeof pem === "string" && pem.length > 0))) {
+    throw new TypeError("server TLS key, certificate, and explicit client CA trust anchors are required");
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60_000) {
     throw new TypeError("timeoutMs must be between 1 and 60000");
@@ -59,11 +62,10 @@ export function createRemoteValidatorSignerHttpsServer({
     cert,
     ...TLS_VERSION_OPTIONS,
     requestCert: true,
-    // Validator certificates are self-issued. Trust is established by exact
-    // SPKI pin-to-authorization mapping in the service, not a public CA.
-    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification
-    // CA trust is deliberately replaced by the exact peer-certificate SPKI authorization check below.
-    rejectUnauthorized: false,
+    ca: clientCa,
+    // Trust only the explicitly supplied validator certificate/CA set. The
+    // service still applies the independent SPKI-to-validator authorization map.
+    rejectUnauthorized: true,
     minVersion: "TLSv1.3",
     maxVersion: "TLSv1.3",
   }, async (req, res) => {
@@ -74,7 +76,7 @@ export function createRemoteValidatorSignerHttpsServer({
       return;
     }
     const clientFingerprint = peerFingerprintOf(req.socket);
-    if (!clientFingerprint) {
+    if (!clientFingerprint || !service.isAuthorizedClient?.(clientFingerprint)) {
       req.resume();
       sendJson(res, 403, { error: "SIGNER_CLIENT_UNAUTHORIZED" });
       return;

@@ -1,7 +1,7 @@
 // Network initialization must never overwrite an existing Genesis or validator key.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, statSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, existsSync, statSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
@@ -328,5 +328,32 @@ test("validator-identity command creates one encrypted operator-local key withou
     assert.equal(readFileSync(file, "utf8"), before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("validator identity export rejects a symlinked ancestor directory", () => {
+  const root = tempDir();
+  const realParent = join(root, "real-parent");
+  const realDir = join(realParent, "private");
+  const alias = join(root, "alias");
+  try {
+    mkdirSync(realDir, { recursive: true, mode: 0o700 });
+    chmodSync(realParent, 0o700);
+    chmodSync(realDir, 0o700);
+    symlinkSync(realParent, alias, "dir");
+    const output = join(alias, "private", "validator.json");
+    const result = spawnSync(process.execPath, [
+      TOOLS_CLI, "validator-identity", output, "snn-validator-symlink-test",
+    ], {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: "symlink-parent-test-passphrase" },
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /VALIDATOR_KEY_DIR_UNSAFE/);
+    assert.equal(existsSync(join(realDir, "validator.json")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

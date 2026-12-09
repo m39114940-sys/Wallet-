@@ -4,14 +4,14 @@
 export function parseJsonWithoutDuplicateKeys(source) {
   if (typeof source !== "string") throw new TypeError("JSON_SOURCE_INVALID");
   let index = 0;
-
+  const isWhitespace = (char) => char === " " || char === "\t" || char === "\n" || char === "\r";
   const fail = (code) => {
     const error = new SyntaxError(code);
     error.code = code;
     throw error;
   };
   const whitespace = () => {
-    while (index < source.length && /[\\u0009\\u000a\\u000d\\u0020]/.test(source[index])) index += 1;
+    while (index < source.length && isWhitespace(source[index])) index += 1;
   };
   const parseString = () => {
     const start = index;
@@ -27,11 +27,8 @@ export function parseJsonWithoutDuplicateKeys(source) {
           fail("JSON_STRING_INVALID");
         }
       }
-      if (char === "\\\\") {
-        index += 2;
-      } else {
-        index += 1;
-      }
+      if (char === String.fromCharCode(92)) index += 2;
+      else index += 1;
     }
     fail("JSON_STRING_UNTERMINATED");
   };
@@ -88,7 +85,10 @@ export function parseJsonWithoutDuplicateKeys(source) {
       return;
     }
     const start = index;
-    while (index < source.length && !/[\\u0009\\u000a\\u000d\\u0020,\\]}}]/.test(source[index])) index += 1;
+    while (index < source.length && !isWhitespace(source[index]) &&
+      source[index] !== "," && source[index] !== "]" && source[index] !== "}") {
+      index += 1;
+    }
     if (start === index) fail("JSON_VALUE_EXPECTED");
   };
 

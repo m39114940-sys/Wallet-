@@ -57,6 +57,11 @@ export class RemoteValidatorSignerService {
     }
   }
 
+  isAuthorizedClient(clientFingerprint) {
+    return typeof clientFingerprint === "string" && HASH.test(clientFingerprint) &&
+      this.authorizations.has(clientFingerprint);
+  }
+
   sign({ clientFingerprint, request }) {
     if (this.closed) return Promise.reject(new RemoteSignerServiceError("SIGNER_SERVICE_CLOSED"));
     if (typeof clientFingerprint !== "string" || !HASH.test(clientFingerprint)) {

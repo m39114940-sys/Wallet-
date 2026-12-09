@@ -126,15 +126,20 @@ function envelopeFromMessage(message, chainId, publicKey) {
 }
 
 export class ValidatorSignerJournal {
-  constructor({ dataDir, chainId, publicKey, privateKeyDer, lockIo = null }) {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null }) {
+    const hasSoftwareKey = typeof privateKeyDer === "string" && privateKeyDer.length > 0;
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
-        typeof privateKeyDer !== "string" || !privateKeyDer) {
+        (signMessage !== null && typeof signMessage !== "function") ||
+        (typeof signMessage !== "function" && !hasSoftwareKey) ||
+        (typeof signMessage === "function" && privateKeyDer !== undefined)) {
       throw new TypeError("validator signer journal configuration is invalid");
     }
     this.chainId = chainId;
     this.publicKey = publicKey;
-    this.privateKeyDer = privateKeyDer;
+    // External providers keep private-key material outside this journal process.
+    // The callback must return a lowercase Ed25519 signature for the exact message.
+    this.signMessage = signMessage ?? ((message) => signText(privateKeyDer, message));
     this.fault = null;
     this.signingQueue = Promise.resolve();
     this.pendingSignings = 0;
@@ -378,7 +383,7 @@ export class ValidatorSignerJournal {
       this.advanceHighWater(normalized);
     }
 
-    const signature = await signText(this.privateKeyDer, message);
+    const signature = await this.signMessage(message);
     if (!(await verifyText(this.publicKey, message, signature))) {
       throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
     }

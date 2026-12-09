@@ -27,6 +27,13 @@ export function assembleGenesisFromPublicRoster(template, roster) {
   for (const key of ["chainId", "timestamp", "allocations", "maxShareBps"]) {
     if (!Object.hasOwn(template, key)) throw new Error(`GENESIS_TEMPLATE_FIELD_REQUIRED:${key}`);
   }
+  if (typeof template.chainId !== "string" || template.chainId.length === 0 ||
+      !Number.isSafeInteger(template.timestamp) || template.timestamp < 0 ||
+      !Array.isArray(template.allocations) ||
+      !template.allocations.every(isValidAddress) ||
+      new Set(template.allocations).size !== template.allocations.length) {
+    throw new Error("GENESIS_TEMPLATE_BASE_FIELDS_INVALID");
+  }
   if (!Array.isArray(roster) || roster.length === 0) throw new Error("VALIDATOR_ROSTER_REQUIRED");
 
   const keys = new Set();

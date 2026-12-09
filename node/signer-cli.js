@@ -39,8 +39,8 @@ function readRegularFile(path, maxBytes, label) {
 function parseArgs(argv) {
   const args = { clientFingerprints: [] };
   const values = new Set([
-    "--host", "--port", "--data", "--genesis", "--validator-key",
-    "--identity", "--client-ca", "--client-fingerprint",
+    "--host", "--port", "--data", "--genesis", "--validator-key", "--provider-module",
+    "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
@@ -59,8 +59,19 @@ function parseArgs(argv) {
 }
 
 function validateArgs(args) {
-  for (const name of ["data", "genesis", "validator-key", "identity", "client-ca", "port"]) {
+  for (const name of ["data", "genesis", "identity", "client-ca", "port"]) {
     if (!args[name]) throw new Error(`--${name} is required`);
+  }
+  const hasKeyfile = Boolean(args["validator-key"]);
+  const hasProvider = Boolean(args["provider-module"]);
+  if (hasKeyfile === hasProvider) {
+    throw new Error("exactly one of --validator-key or --provider-module is required");
+  }
+  if (hasProvider && (!args["validator-public-key"] || !HASH.test(args["validator-public-key"]))) {
+    throw new Error("--provider-module requires a valid --validator-public-key");
+  }
+  if (hasKeyfile && args["validator-public-key"]) {
+    throw new Error("--validator-public-key is only valid with --provider-module");
   }
   const port = Number(args.port);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
@@ -83,23 +94,35 @@ async function main() {
     readRegularFile(args.genesis, MAX_GENESIS_BYTES, "Genesis file"),
   );
   validateGenesis(genesis);
-  const keyFile = parseJsonWithoutDuplicateKeys(
-    readRegularFile(args["validator-key"], MAX_KEYFILE_BYTES, "validator key file"),
-  );
-  if (!isEncryptedKeyfile(keyFile)) throw new Error("signer process accepts encrypted validator keyfiles only");
-  const validator = openValidatorKey(keyFile, process.env.SNN_VALIDATOR_PASSPHRASE);
-  const genesisEntry = genesis.validators?.find((entry) => entry.publicKey === validator.publicKey);
-  if (!genesisEntry) throw new Error("validator public key is not present in the supplied Genesis");
-  if (!validator.tls?.cert || fingerprintOfPem(validator.tls.cert) !== genesisEntry.tlsFingerprint) {
-    throw new Error("validator keyfile TLS certificate does not match its Genesis fingerprint");
+  let validator = null;
+  let publicKey;
+  let genesisEntry;
+  if (args["provider-module"]) {
+    publicKey = args["validator-public-key"];
+    genesisEntry = genesis.validators?.find((entry) => entry.publicKey === publicKey);
+    if (!genesisEntry) throw new Error("provider public key is not present in the supplied Genesis");
+  } else {
+    const keyFile = parseJsonWithoutDuplicateKeys(
+      readRegularFile(args["validator-key"], MAX_KEYFILE_BYTES, "validator key file"),
+    );
+    if (!isEncryptedKeyfile(keyFile)) throw new Error("signer process accepts encrypted validator keyfiles only");
+    validator = openValidatorKey(keyFile, process.env.SNN_VALIDATOR_PASSPHRASE);
+    publicKey = validator.publicKey;
+    genesisEntry = genesis.validators?.find((entry) => entry.publicKey === publicKey);
+    if (!genesisEntry) throw new Error("validator public key is not present in the supplied Genesis");
+    if (!validator.tls?.cert || fingerprintOfPem(validator.tls.cert) !== genesisEntry.tlsFingerprint) {
+      throw new Error("validator keyfile TLS certificate does not match its Genesis fingerprint");
+    }
   }
   if (typeof genesisEntry.tlsFingerprint !== "string" || !HASH.test(genesisEntry.tlsFingerprint)) {
     throw new Error("remote signer requires a Genesis-registered validator TLS fingerprint");
   }
-  const startupChallenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${validator.publicKey}`;
-  const startupSignature = await signText(validator.privateKeyDer, startupChallenge);
-  if (!(await verifyText(validator.publicKey, startupChallenge, startupSignature))) {
-    throw new Error("validator private key does not match its Genesis public key");
+  if (validator) {
+    const startupChallenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${publicKey}`;
+    const startupSignature = await signText(validator.privateKeyDer, startupChallenge);
+    if (!(await verifyText(publicKey, startupChallenge, startupSignature))) {
+      throw new Error("validator private key does not match its Genesis public key");
+    }
   }
 
   const serverIdentity = loadNodeIdentity(args.identity, process.env.SNN_SIGNER_IDENTITY_PASSPHRASE);
@@ -116,20 +139,49 @@ async function main() {
   }
 
   const clientCa = readRegularFile(args["client-ca"], MAX_CA_BYTES, "signer client CA file");
-  const journal = new ValidatorSignerJournal({
-    dataDir: args.data,
-    chainId: genesis.chainId,
-    publicKey: validator.publicKey,
-    privateKeyDer: validator.privateKeyDer,
-  });
+  let provider = null;
+  let journal = null;
   let service;
   let server;
   try {
+    let journalConfig = {
+      dataDir: args.data,
+      chainId: genesis.chainId,
+      publicKey,
+    };
+    if (args["provider-module"]) {
+      const providerPath = resolve(args["provider-module"]);
+      const providerStat = lstatSync(providerPath);
+      if (!providerStat.isFile() || providerStat.isSymbolicLink()) {
+        throw new Error("provider module must be a regular, non-symlink file");
+      }
+      const providerModule = await import(pathToFileURL(providerPath).href);
+      if (typeof providerModule.createSignerProvider !== "function") {
+        throw new Error("provider module must export createSignerProvider()");
+      }
+      provider = await providerModule.createSignerProvider({
+        chainId: genesis.chainId,
+        validator: publicKey,
+        genesis: structuredClone(genesis),
+      });
+      if (!provider || provider.publicKey !== publicKey || typeof provider.signMessage !== "function") {
+        throw new Error("signer provider must expose the configured publicKey and signMessage(preimage)");
+      }
+      const challenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${publicKey}`;
+      const challengeSignature = await provider.signMessage(challenge);
+      if (!(await verifyText(publicKey, challenge, challengeSignature))) {
+        throw new Error("signer provider failed its startup key-identity challenge");
+      }
+      journalConfig.signMessage = (message) => provider.signMessage(message);
+    } else {
+      journalConfig.privateKeyDer = validator.privateKeyDer;
+    }
+    journal = new ValidatorSignerJournal(journalConfig);
     service = new RemoteValidatorSignerService({
       authorizations: args.clientFingerprints.map((clientFingerprint) => ({
         clientFingerprint,
         chainId: genesis.chainId,
-        validator: validator.publicKey,
+        validator: publicKey,
         journal,
       })),
     });
@@ -154,7 +206,8 @@ async function main() {
     });
   } catch (error) {
     if (service) await service.close();
-    else journal.close();
+    else if (journal) await journal.closeAsync();
+    if (provider && typeof provider.close === "function") await provider.close();
     throw error;
   }
 
@@ -168,6 +221,7 @@ async function main() {
           server.close((error) => error ? reject(error) : resolve());
         });
         await service.close();
+        if (provider && typeof provider.close === "function") await provider.close();
         process.exitCode = 0;
       } catch (error) {
         console.error(JSON.stringify({ event: "signer-shutdown-error", message: error.message }));
@@ -182,7 +236,7 @@ async function main() {
     host: typeof address === "object" && address ? address.address : host,
     port: typeof address === "object" && address ? address.port : port,
     chainId: genesis.chainId,
-    validator: validator.publicKey,
+    validator: publicKey,
     authorizedClients: args.clientFingerprints.length,
     tls: "TLSv1.3+mTLS",
   }));

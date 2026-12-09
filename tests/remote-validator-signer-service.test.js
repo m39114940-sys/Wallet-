@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { signText } from "../chain/crypto.js";
 import { createSignerRequest } from "../node/validator-signer-protocol.js";
+import { ValidatorSignerJournal } from "../node/validator-signer-journal.js";
 import {
   RemoteValidatorSignerService,
 } from "../node/remote-validator-signer-service.js";
@@ -140,4 +144,56 @@ test("global pending work is bounded across authorized clients", async () => {
   release();
   await pending;
   await service.close();
+});
+
+
+test("remote signer service preserves anti-equivocation across durable journal restart", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-remote-signer-journal-"));
+  const chainId = "snn-remote-signer-test";
+  const authorization = () => {
+    const journal = new ValidatorSignerJournal({
+      dataDir,
+      chainId,
+      publicKey: key.publicKey,
+      privateKeyDer: key.privateKeyDer,
+    });
+    return {
+      journal,
+      service: new RemoteValidatorSignerService({
+        authorizations: [{ clientFingerprint: fingerprint, chainId, validator: key.publicKey, journal }],
+      }),
+    };
+  };
+
+  let runtime = authorization();
+  try {
+    const request = requestFor(key.publicKey);
+    const first = await runtime.service.sign({ clientFingerprint: fingerprint, request });
+    assert.equal(first.requestId, request.requestId);
+    await runtime.service.close();
+    await runtime.journal.closeAsync();
+
+    runtime = authorization();
+    const replay = await runtime.service.sign({ clientFingerprint: fingerprint, request });
+    assert.equal(replay.signature, first.signature);
+
+    const conflicting = createSignerRequest({
+      chainId,
+      validator: key.publicKey,
+      height: 1,
+      round: 0,
+      operation: "prevote",
+      targetHash: "c".repeat(64),
+    });
+    await assert.rejects(
+      runtime.service.sign({ clientFingerprint: fingerprint, request: conflicting }),
+      { code: "SIGNER_BACKEND_FAILURE" },
+    );
+  } finally {
+    await runtime.service.close();
+    await runtime.journal.closeAsync();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

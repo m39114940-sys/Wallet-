@@ -186,14 +186,19 @@ export class ValidatorSignerJournal {
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
-    if (!parsed || parsed.version !== 1 || parsed.chainId !== this.chainId ||
+    if (!parsed || Object.keys(parsed).sort().join("|") !== "chainId|publicKey|records|version" ||
+        parsed.version !== 1 || parsed.chainId !== this.chainId ||
         parsed.publicKey !== this.publicKey || !parsed.records ||
         typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
       throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");
     }
     for (const [key, record] of Object.entries(parsed.records)) {
-      if (!record || typeof record !== "object" || !record.envelope ||
-          key !== tupleKey(record.envelope) ||
+      const expectedRecordKeys = record?.status === "signed"
+        ? "envelope|message|requestId|signature|status"
+        : "envelope|message|requestId|status";
+      if (!record || typeof record !== "object" || Array.isArray(record) ||
+          Object.keys(record).sort().join("|") !== expectedRecordKeys ||
+          !record.envelope || key !== tupleKey(record.envelope) ||
           record.requestId !== sha256(canonicalJson(record.envelope)) ||
           typeof record.message !== "string" ||
           record.message !== validateEnvelope(record.envelope, this.chainId, this.publicKey) ||

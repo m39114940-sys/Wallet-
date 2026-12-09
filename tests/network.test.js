@@ -19,6 +19,44 @@ import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
 import { RecordLog } from "../js/record-log.js";
 
+test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
+  const node = Object.create(ChainNode.prototype);
+  let releaseSigner;
+  let signerClosed = false;
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => {
+      await new Promise((resolve) => { releaseSigner = resolve; });
+      signerClosed = true;
+    },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      assert.equal(signerClosed, true, "signer must finish closing before node storage is unlocked");
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  const closing = node.close();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storageReleased, false, "node storage remains locked while signer shutdown is pending");
+  releaseSigner();
+  await closing;
+  assert.equal(signerClosed, true);
+  assert.equal(storageReleased, true);
+  assert.equal(node.closed, true);
+});
+
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
   node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));

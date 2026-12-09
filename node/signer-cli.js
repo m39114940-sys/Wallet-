@@ -217,17 +217,33 @@ async function main() {
   const shutdown = () => {
     if (closePromise) return closePromise;
     closePromise = (async () => {
+      const failures = [];
       try {
         await new Promise((resolve, reject) => {
           if (!server.listening) return resolve();
           server.close((error) => error ? reject(error) : resolve());
         });
-        await service.close();
-        if (provider && typeof provider.close === "function") await provider.close();
-        process.exitCode = 0;
       } catch (error) {
-        console.error(JSON.stringify({ event: "signer-shutdown-error", message: error.message }));
+        failures.push(error);
+      }
+      try {
+        await service.close();
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        if (provider && typeof provider.close === "function") await provider.close();
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) {
+        console.error(JSON.stringify({
+          event: "signer-shutdown-error",
+          failures: failures.map((error) => error.message),
+        }));
         process.exitCode = 1;
+      } else {
+        process.exitCode = 0;
       }
     })();
     return closePromise;

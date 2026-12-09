@@ -1,16 +1,20 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
-// Usage: SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
+// Usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>
+//        node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
+//        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { mkdirSync, writeFileSync, lstatSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { validateBlockLimits } from "../chain/blocklimits.js";
 import { createTlsIdentity } from "./tls.js";
 import { encryptKeyfile } from "./keyfile.js";
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
+import { assembleGenesisFromPublicRoster } from "./genesis-roster.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 export const DEFAULT_VALIDATORS = 4;
 export const DEFAULT_MAX_SHARE_BPS = 4000; // 40%, for a 4-validator test network
@@ -19,6 +23,67 @@ export const DEFAULT_STAKE = "1000000000"; // 1000 SNN in micro-units
 export async function generateValidatorKey() {
   const account = await createAccount();
   return { privateKeyDer: toHex(account.privateKeyDer), publicKey: toHex(account.publicKey) };
+}
+
+ // Generate one operator-local validator identity. Only the encrypted keyfile is persisted;
+ // the public key and TLS fingerprint are safe to publish for a later, separately approved roster.
+ // This does NOT create a proof of possession or enroll the identity into any Genesis.
+function assertPrivateKeyDirectory(file) {
+  const dir = resolve(dirname(file));
+  const unsafe = (reason) => {
+    const error = new Error(`VALIDATOR_KEY_DIR_UNSAFE: ${reason}`);
+    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
+    throw error;
+  };
+  // Reject symlinked ancestors too, not only a symlink at the final directory component.
+  if (realpathSync(dir) !== dir) unsafe("parent path must not traverse symlinks");
+
+  const finalStat = lstatSync(dir);
+  const ownerMatches = typeof process.getuid !== "function" || finalStat.uid === process.getuid();
+  if (!finalStat.isDirectory() || finalStat.isSymbolicLink() || !ownerMatches ||
+      (process.platform !== "win32" && (finalStat.mode & 0o077) !== 0)) {
+    unsafe("parent directory must be owned by this user, non-symlink, and private (0700 or stricter)");
+  }
+
+  // A private leaf is not sufficient if an ancestor can be replaced by another user.
+  // Sticky shared directories (for example /tmp) are allowed; writable non-sticky
+  // ancestors are rejected. This is a path-hardening check, not an openat-style
+  // race-free filesystem transaction.
+  if (process.platform !== "win32") {
+    let current = dir;
+    for (;;) {
+      const stat = lstatSync(current);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        unsafe("every parent path component must be a real directory");
+      }
+      const writableByOthers = (stat.mode & 0o022) !== 0;
+      const sticky = (stat.mode & 0o1000) !== 0;
+      if (writableByOthers && !sticky) {
+        unsafe("writable ancestor directories must have the sticky bit set");
+      }
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+}
+
+export async function createValidatorIdentityFile(file, commonName, passphrase) {
+  if (typeof file !== "string" || file.length === 0) throw new Error("مسار ملف هوية المدقق مطلوب.");
+  assertPrivateKeyDirectory(file);
+  const key = await generateValidatorKey();
+  const tls = createTlsIdentity(commonName);
+  const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
+  // Exclusive creation prevents accidental replacement of an existing validator identity.
+  writeFileSync(file, JSON.stringify(encrypted, null, 2), { flag: "wx", mode: 0o600 });
+  return {
+    publicKey: key.publicKey,
+    tlsFingerprint: tls.fingerprint,
+    tlsCertificate: tls.cert,
+    file,
+    enrollment: "not-enrolled",
+    proofOfPossession: "not-generated",
+  };
 }
 
 // passphrase: when set, every validator file is encrypted with it. When null, files are plaintext (tests only).
@@ -86,6 +151,48 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === "validator-identity") {
+    const file = process.argv[3];
+    const commonName = process.argv[4];
+    const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
+    if (!file || !commonName || !passphrase) {
+      console.error("usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>");
+      process.exit(2);
+    }
+    try {
+      const identity = await createValidatorIdentityFile(file, commonName, passphrase);
+      console.log(JSON.stringify(identity));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
+  if (process.argv[2] === "assemble-genesis") {
+    const templatePath = process.argv[3];
+    const rosterPath = process.argv[4];
+    const outputPath = process.argv[5];
+    if (!templatePath || !rosterPath || !outputPath) {
+      console.error("usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>");
+      process.exit(2);
+    }
+    try {
+      const template = parseJsonWithoutDuplicateKeys(readFileSync(templatePath, "utf8"));
+      const roster = parseJsonWithoutDuplicateKeys(readFileSync(rosterPath, "utf8"));
+      const result = assembleGenesisFromPublicRoster(template, roster);
+      writeFileSync(outputPath, JSON.stringify(result.config, null, 2), { flag: "wx", mode: 0o600 });
+      console.log(JSON.stringify({
+        genesisHash: result.genesisHash,
+        validatorCount: result.validatorCount,
+        enrollmentVerification: result.enrollmentVerification,
+        launchAuthorization: result.launchAuthorization,
+      }));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
   if (process.argv[2] === "identity" || process.argv[2] === "relay-identity") {
     const command = process.argv[2];
     const file = process.argv[3];

@@ -259,11 +259,19 @@ untrusted user or process. Do not use a shared, group-writable, world-writable,
 attacker-controlled, or otherwise untrusted directory.
 
 The constructor requests mode `0700` when it creates a new directory, then checks
-the final directory path with `lstat` before creating the lock. It rejects a
-symlink or non-directory, a directory not owned by the current OS user where
-`process.getuid()` is available, and any group/other permission bits. It does not
-silently chmod or repair an existing directory: operators must provision it with
-private permissions before startup. This check narrows the local trust boundary
-but does not make path operations atomic, validate every ancestor directory, or
-replace filesystem/backup review. If the directory trust boundary cannot be
-established, do not run this signer there.
+the resolved final directory and its ancestor path before creating the lock. On
+POSIX systems it rejects symlink traversal, non-directory ancestors, and writable
+ancestor directories unless the sticky bit is set (to permit protected shared
+locations such as `/tmp`). It also rejects a final directory not owned by the
+current OS user where `process.getuid()` is available, or any group/other
+permission bits on that final directory. It does not silently chmod or repair an
+existing directory: operators must provision it with private permissions before
+startup.
+
+These path checks narrow the local trust boundary; they are not an
+`openat`-style race-free filesystem transaction and do not protect against a
+privileged or concurrently authorized attacker who can replace path components
+between checks and later filesystem operations. Use a dedicated directory
+controlled by the signer OS account, keep its parent path non-writable by
+untrusted users, and apply filesystem/backup review. If that trust boundary
+cannot be established, do not run this signer there.

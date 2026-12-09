@@ -1,18 +1,19 @@
 // Creates the files a network needs: a genesis config and one key file per validator.
 // Usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>
-//        SNN_SIGNER_IDENTITY_PASSPHRASE=... node node/tools.js signer-identity <file> <commonName>
+//        SNN_VALIDATOR_PASSPHRASE=... SNN_IDENTITY_PASSPHRASE=... node node/tools.js validator-node-identity <validator-keyfile> <output-file>
+ //        SNN_SIGNER_IDENTITY_PASSPHRASE=... node node/tools.js signer-identity <file> <commonName>
 //        node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>
 //        SNN_VALIDATOR_PASSPHRASE=... [SNN_BLOCK_MAX_TXS=... SNN_BLOCK_MAX_BYTES=...] node node/tools.js init <dir> <chainId> <address> [<address> ...]
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
+import { constants, mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { validateBlockLimits } from "../chain/blocklimits.js";
-import { createTlsIdentity } from "./tls.js";
-import { encryptKeyfile } from "./keyfile.js";
+import { createTlsIdentity, fingerprintOfPem } from "./tls.js";
+import { encryptKeyfile, isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
 import { assembleGenesisFromPublicRoster } from "./genesis-roster.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
@@ -67,6 +68,54 @@ function assertPrivateKeyDirectory(file) {
       current = parent;
     }
   }
+}
+
+function readEncryptedValidatorKeyfile(path) {
+  let fd;
+  try {
+    const before = lstatSync(path);
+    if (!before.isFile() || before.isSymbolicLink() || before.size < 1 || before.size > 256 * 1024) {
+      throw new Error("validator keyfile must be a regular file no larger than 256 KiB");
+    }
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size !== before.size || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error("validator keyfile changed or is not a regular file");
+    }
+    return parseJsonWithoutDuplicateKeys(readFileSync(fd, "utf8"));
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// Create a node identity that carries only the Genesis-registered peer TLS key,
+// not the validator consensus private key. Run this provisioning step offline.
+export async function createValidatorNodeIdentityFile(validatorKeyPath, outputFile, validatorPassphrase, identityPassphrase) {
+  if (typeof validatorKeyPath !== "string" || !validatorKeyPath ||
+      typeof outputFile !== "string" || !outputFile ||
+      typeof validatorPassphrase !== "string" || !validatorPassphrase ||
+      typeof identityPassphrase !== "string" || !identityPassphrase) {
+    throw new Error("validator keyfile, output file, and both passphrases are required");
+  }
+  assertPrivateKeyDirectory(outputFile);
+  const keyFile = readEncryptedValidatorKeyfile(validatorKeyPath);
+  if (!isEncryptedKeyfile(keyFile)) throw new Error("validator-node-identity requires an encrypted validator keyfile");
+  const validator = openValidatorKey(keyFile, validatorPassphrase);
+  if (!validator.tls?.key || !validator.tls?.cert) throw new Error("validator keyfile has no TLS identity");
+  const identity = await createNodeIdentity();
+  identity.tls = {
+    key: validator.tls.key,
+    cert: validator.tls.cert,
+    fingerprint: fingerprintOfPem(validator.tls.cert),
+  };
+  saveNodeIdentity(outputFile, identity, identityPassphrase);
+  return {
+    nodeId: identity.nodeId,
+    publicKey: identity.publicKey,
+    tlsFingerprint: identity.tls.fingerprint,
+    file: outputFile,
+    consensusPrivateKeyPersisted: false,
+  };
 }
 
 export async function createValidatorIdentityFile(file, commonName, passphrase) {
@@ -152,6 +201,26 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv[2] === "validator-node-identity") {
+    const validatorKeyPath = process.argv[3];
+    const outputFile = process.argv[4];
+    const validatorPassphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
+    const identityPassphrase = process.env.SNN_IDENTITY_PASSPHRASE;
+    if (!validatorKeyPath || !outputFile || !validatorPassphrase || !identityPassphrase) {
+      console.error("usage: SNN_VALIDATOR_PASSPHRASE=... SNN_IDENTITY_PASSPHRASE=... node node/tools.js validator-node-identity <validator-keyfile> <output-file>");
+      process.exit(2);
+    }
+    try {
+      const identity = await createValidatorNodeIdentityFile(
+        validatorKeyPath, outputFile, validatorPassphrase, identityPassphrase,
+      );
+      console.log(JSON.stringify(identity));
+    } catch (error) {
+      console.error(error.message);
+      process.exit(2);
+    }
+    process.exit(0);
+  }
   if (process.argv[2] === "validator-identity") {
     const file = process.argv[3];
     const commonName = process.argv[4];

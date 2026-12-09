@@ -160,7 +160,10 @@ operation must identify the exact validator key and chain domain and return dura
 signing records with a consistency guarantee strong enough to distinguish a committed
 record from a temporarily unavailable or stale view. An unavailable, unauthenticated,
 stale, or ambiguous response is a startup failure for that validator; it is never
-interpreted as an empty signer history.
+interpreted as an empty signer history. Likewise, a missing signer journal must never be
+treated as a fresh empty journal after enrollment. First enrollment requires an explicit
+auditable record anchored outside the journal rollback domain; after that record exists,
+loss of either the journal or its required enrollment evidence halts signing.
 
 Reconciliation is a three-way comparison of (1) the node's V2 safety journal,
 (2) the replay-verified local chain and its committed tip, and (3) the signer's durable

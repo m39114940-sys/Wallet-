@@ -1,0 +1,111 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { signText } from "../chain/crypto.js";
+import { createSignerRequest } from "../node/validator-signer-protocol.js";
+import {
+  RemoteValidatorSignerService,
+} from "../node/remote-validator-signer-service.js";
+
+function identity() {
+  const pair = generateKeyPairSync("ed25519");
+  const publicKey = pair.publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("hex");
+  const privateKeyDer = pair.privateKey.export({ type: "pkcs8", format: "der" }).toString("hex");
+  return { publicKey, privateKeyDer };
+}
+
+function requestFor(publicKey) {
+  return createSignerRequest({
+    chainId: "snn-remote-signer-test",
+    validator: publicKey,
+    height: 1,
+    round: 0,
+    operation: "prevote",
+    targetHash: "a".repeat(64),
+  });
+}
+
+test("service authorizes the TLS client fingerprint and signs only its bound identity", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const journal = { sign: (message) => signText(key.privateKeyDer, message) };
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{ clientFingerprint: fingerprint, chainId: "snn-remote-signer-test", validator: key.publicKey, journal }],
+  });
+  const request = requestFor(key.publicKey);
+  const response = await service.sign({ clientFingerprint: fingerprint, request });
+  assert.equal(response.requestId, request.requestId);
+  assert.equal(response.validator, key.publicKey);
+  assert.equal(response.outcome, "signed");
+  await service.close();
+});
+
+test("unknown client certificates and mismatched validator identities are rejected", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: fingerprint,
+      chainId: "snn-remote-signer-test",
+      validator: key.publicKey,
+      journal: { sign: (message) => signText(key.privateKeyDer, message) },
+    }],
+  });
+  await assert.rejects(
+    service.sign({ clientFingerprint: "c".repeat(64), request: requestFor(key.publicKey) }),
+    { code: "SIGNER_CLIENT_UNAUTHORIZED" },
+  );
+  const other = identity();
+  await assert.rejects(
+    service.sign({ clientFingerprint: fingerprint, request: requestFor(other.publicKey) }),
+    { code: "SIGNER_ENVELOPE_INVALID" },
+  );
+  await service.close();
+});
+
+test("per-client pending work is bounded and service shutdown rejects new work", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  let release;
+  const blocked = new Promise((resolve) => { release = resolve; });
+  const journal = {
+    async sign(message) {
+      await blocked;
+      return signText(key.privateKeyDer, message);
+    },
+  };
+  const service = new RemoteValidatorSignerService({
+    maxPendingPerClient: 1,
+    authorizations: [{ clientFingerprint: fingerprint, chainId: "snn-remote-signer-test", validator: key.publicKey, journal }],
+  });
+  const pending = service.sign({ clientFingerprint: fingerprint, request: requestFor(key.publicKey) });
+  await assert.rejects(
+    service.sign({ clientFingerprint: fingerprint, request: requestFor(key.publicKey) }),
+    { code: "SIGNER_OVERLOADED" },
+  );
+  release();
+  await pending;
+  await service.close();
+  await assert.rejects(
+    service.sign({ clientFingerprint: fingerprint, request: requestFor(key.publicKey) }),
+    { code: "SIGNER_SERVICE_CLOSED" },
+  );
+});
+
+test("invalid backend signatures fail closed", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: fingerprint,
+      chainId: "snn-remote-signer-test",
+      validator: key.publicKey,
+      journal: { sign: async () => "d".repeat(128) },
+    }],
+  });
+  await assert.rejects(
+    service.sign({ clientFingerprint: fingerprint, request: requestFor(key.publicKey) }),
+    { code: "SIGNER_BACKEND_SIGNATURE_INVALID" },
+  );
+  await service.close();
+});

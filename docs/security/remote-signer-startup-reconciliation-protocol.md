@@ -22,6 +22,8 @@ The current HTTPS signer exposes `POST /v1/sign`. The signer journal persists a 
 
 The current implementation does **not** expose a read-only signer-history API, does not perform a three-way startup reconciliation, and does not provide a multi-host anti-rollback witness or a proof that a signer history view is complete and current. A local lock file and a valid journal digest do not prove that an older valid journal was not restored.
 
+**Additional first-enrollment/rollback ambiguity:** `ValidatorSignerJournal.load()` currently treats a missing `validator-signer-journal.json` as a valid empty journal. The code cannot distinguish a genuinely new signer deployment from deletion, storage loss, or restoration to a state predating the first record. Because the journal is the source of the signer's local high-water mark, accepting that absence can reset the in-process anti-regression floor. This is a concrete fail-closed gap, not merely a future multi-host concern. Production design must require an explicit, auditable first-enrollment state anchored outside the journal rollback domain; after enrollment, a missing journal or enrollment marker MUST halt signing. A local marker stored beside the journal is insufficient if both can be rolled back together.
+
 Consequently, this document specifies a required future protocol. It does not claim that PR #183 currently meets it.
 
 ## 3. Trust and identity binding

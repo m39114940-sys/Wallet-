@@ -1,0 +1,106 @@
+// Authenticated request dispatcher for a remote validator signer.
+// The TLS server is a separate Stage C boundary. Callers must supply the verified
+// client-certificate SPKI fingerprint from an established TLS 1.3 mTLS socket.
+import {
+  createSignerResponse,
+  validateSignerRequest,
+} from "./validator-signer-protocol.js";
+import { verifyText } from "../chain/crypto.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+
+export class RemoteSignerServiceError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "RemoteSignerServiceError";
+    this.code = code;
+  }
+}
+
+function positiveLimit(value, name) {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new TypeError(`${name} must be a positive safe integer`);
+  }
+}
+
+export class RemoteValidatorSignerService {
+  constructor({ authorizations, maxPendingPerClient = 16 }) {
+    if (!Array.isArray(authorizations) || authorizations.length === 0) {
+      throw new TypeError("signer authorizations are required");
+    }
+    positiveLimit(maxPendingPerClient, "maxPendingPerClient");
+    this.maxPendingPerClient = maxPendingPerClient;
+    this.authorizations = new Map();
+    this.pendingByClient = new Map();
+    this.inFlight = new Set();
+    this.closed = false;
+
+    for (const entry of authorizations) {
+      if (!entry || typeof entry !== "object" ||
+          typeof entry.clientFingerprint !== "string" || !HASH.test(entry.clientFingerprint) ||
+          typeof entry.chainId !== "string" || entry.chainId.length < 1 ||
+          typeof entry.validator !== "string" || !HASH.test(entry.validator) ||
+          !entry.journal || typeof entry.journal.sign !== "function") {
+        throw new TypeError("invalid signer authorization");
+      }
+      if (this.authorizations.has(entry.clientFingerprint)) {
+        throw new TypeError("duplicate signer client certificate authorization");
+      }
+      this.authorizations.set(entry.clientFingerprint, Object.freeze({
+        chainId: entry.chainId,
+        validator: entry.validator,
+        journal: entry.journal,
+      }));
+    }
+  }
+
+  sign({ clientFingerprint, request }) {
+    if (this.closed) return Promise.reject(new RemoteSignerServiceError("SIGNER_SERVICE_CLOSED"));
+    if (typeof clientFingerprint !== "string" || !HASH.test(clientFingerprint)) {
+      return Promise.reject(new RemoteSignerServiceError("SIGNER_CLIENT_UNAUTHORIZED"));
+    }
+    const authorization = this.authorizations.get(clientFingerprint);
+    if (!authorization) {
+      return Promise.reject(new RemoteSignerServiceError("SIGNER_CLIENT_UNAUTHORIZED"));
+    }
+
+    const pending = this.pendingByClient.get(clientFingerprint) ?? 0;
+    if (pending >= this.maxPendingPerClient) {
+      return Promise.reject(new RemoteSignerServiceError("SIGNER_OVERLOADED"));
+    }
+    this.pendingByClient.set(clientFingerprint, pending + 1);
+
+    const operation = (async () => {
+      try {
+        const validated = validateSignerRequest(request, {
+          chainId: authorization.chainId,
+          validator: authorization.validator,
+        });
+        // The journal independently parses and validates the consensus preimage,
+        // persists the write-ahead intent, and enforces anti-equivocation.
+        const signature = await authorization.journal.sign(validated.message);
+        if (!(await verifyText(authorization.validator, validated.message, signature))) {
+          throw new RemoteSignerServiceError("SIGNER_BACKEND_SIGNATURE_INVALID");
+        }
+        return createSignerResponse(validated, signature);
+      } catch (error) {
+        if (error instanceof RemoteSignerServiceError) throw error;
+        // Do not expose filesystem, key-provider, or journal internals to the caller.
+        throw new RemoteSignerServiceError("SIGNER_BACKEND_FAILURE");
+      } finally {
+        const remaining = (this.pendingByClient.get(clientFingerprint) ?? 1) - 1;
+        if (remaining === 0) this.pendingByClient.delete(clientFingerprint);
+        else this.pendingByClient.set(clientFingerprint, remaining);
+      }
+    })();
+
+    this.inFlight.add(operation);
+    operation.finally(() => this.inFlight.delete(operation)).catch(() => {});
+    return operation;
+  }
+
+  async close() {
+    this.closed = true;
+    await Promise.allSettled([...this.inFlight]);
+  }
+}

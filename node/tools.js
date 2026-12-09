@@ -3,7 +3,7 @@
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { mkdirSync, writeFileSync, lstatSync, unlinkSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
@@ -11,6 +11,7 @@ import { validateBlockLimits } from "../chain/blocklimits.js";
 import { createTlsIdentity } from "./tls.js";
 import { encryptKeyfile } from "./keyfile.js";
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
+import { assembleGenesisFromPublicRoster } from "./genesis-roster.js";
 
 export const DEFAULT_VALIDATORS = 4;
 export const DEFAULT_MAX_SHARE_BPS = 4000; // 40%, for a 4-validator test network

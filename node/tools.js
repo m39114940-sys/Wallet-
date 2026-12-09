@@ -5,7 +5,7 @@
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
 import { mkdirSync, writeFileSync, lstatSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { validateBlockLimits } from "../chain/blocklimits.js";
@@ -25,8 +25,21 @@ export async function generateValidatorKey() {
 // Generate one operator-local validator identity. Only the encrypted keyfile is persisted;
 // the public key and TLS fingerprint are safe to publish for a later, separately approved roster.
 // This does NOT create a proof of possession or enroll the identity into any Genesis.
+function assertPrivateKeyDirectory(file) {
+  const dir = resolve(dirname(file));
+  const stat = lstatSync(dir);
+  const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches ||
+      (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
+    const error = new Error("VALIDATOR_KEY_DIR_UNSAFE: parent directory must be owned by this user, non-symlink, and private (0700 or stricter)");
+    error.code = "VALIDATOR_KEY_DIR_UNSAFE";
+    throw error;
+  }
+}
+
 export async function createValidatorIdentityFile(file, commonName, passphrase) {
   if (typeof file !== "string" || file.length === 0) throw new Error("مسار ملف هوية المدقق مطلوب.");
+  assertPrivateKeyDirectory(file);
   const key = await generateValidatorKey();
   const tls = createTlsIdentity(commonName);
   const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
@@ -107,7 +120,8 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (process.argv[2] === "validator-identity") {
-    const [, , command, file, commonName] = process.argv;
+    const file = process.argv[3];
+    const commonName = process.argv[4];
     const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
     if (!file || !commonName || !passphrase) {
       console.error("usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>");

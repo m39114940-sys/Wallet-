@@ -10,7 +10,7 @@ The witness application orders only signer-safety records. It MUST NOT validate 
 
 The ABCI application is deterministic state-machine logic. CometBFT supplies replicated ordering and commit proofs. The signer MUST independently verify a commit proof against a separately pinned, versioned witness validator set. An RPC success response, TLS session, transaction hash, or local receipt hash is not proof of quorum commitment.
 
-This specification does not select a CometBFT release, ABCI transport version, Go module layout, operator credential format, or durable storage implementation. Those require separate prototype integration and exact-version review.
+The disposable prototype dependency baseline is selected separately in `witness-cometbft-prototype-decision.md`: CometBFT v0.40.1 and Go 1.25.0. This protocol does not freeze an operator credential format, a signer-consumed commit-proof envelope, or a durable storage implementation; those remain gated on exact-version integration and independent review.
 
 ## 2. Canonical encoding
 

@@ -1,0 +1,196 @@
+// Provider-neutral signer witness service.
+// The supplied backend MUST provide linearizable reads and durable, serializable
+// transactions. This module deliberately ships with no production backend.
+import { createHash } from "node:crypto";
+
+const HASH = /^[0-9a-f]{64}$/;
+const CHAIN_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const INSTANCE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function validIdentity(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
+      !CHAIN_ID.test(value.chainId ?? "") ||
+      !HASH.test(value.validatorPublicKey ?? "") ||
+      !INSTANCE_ID.test(value.signerInstanceId ?? "")) {
+    fail("WITNESS_IDENTITY_INVALID");
+  }
+  return Object.freeze({
+    chainId: value.chainId,
+    validatorPublicKey: value.validatorPublicKey,
+    signerInstanceId: value.signerInstanceId,
+  });
+}
+
+function identityKey(identity) {
+  return createHash("sha256").update(JSON.stringify([
+    identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+  ])).digest("hex");
+}
+
+function publicState(record, identity) {
+  if (!record) return { ...identity, status: "unenrolled" };
+  return {
+    ...identity,
+    status: record.status,
+    generation: record.generation,
+    journalDigest: record.journalDigest,
+    lastCommittedSequence: record.lastCommittedSequence,
+  };
+}
+
+function validateBackend(backend) {
+  if (!backend || typeof backend.read !== "function" ||
+      typeof backend.transact !== "function") {
+    throw new TypeError("witness backend must implement read(key) and transact(key, callback)");
+  }
+}
+
+function validateClients(clients) {
+  if (!clients || typeof clients !== "object" || Array.isArray(clients)) {
+    throw new TypeError("an explicit mTLS client fingerprint authorization map is required");
+  }
+  const entries = Object.entries(clients);
+  if (entries.length === 0 || entries.some(([fingerprint, allowed]) =>
+    !FINGERPRINT.test(fingerprint) || !Array.isArray(allowed) || allowed.length === 0 ||
+    allowed.some((key) => typeof key !== "string" || !HASH.test(key)))) {
+    throw new TypeError("client map must bind lowercase SHA-256 fingerprints to identity keys");
+  }
+  return new Map(entries.map(([fingerprint, keys]) => [fingerprint, new Set(keys)]));
+}
+
+function receipt({ operation, identity, oldGeneration, newGeneration,
+  oldJournalDigest, newJournalDigest, auditSequence }) {
+  const body = {
+    operation, identity, oldGeneration, newGeneration,
+    oldJournalDigest, newJournalDigest, auditSequence,
+  };
+  return Object.freeze({
+    ...body,
+    identity: Object.freeze({ ...identity }),
+    receiptId: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
+  });
+}
+
+function validRecord(record, identity) {
+  return Boolean(record && typeof record === "object" &&
+    record.chainId === identity.chainId &&
+    record.validatorPublicKey === identity.validatorPublicKey &&
+    record.signerInstanceId === identity.signerInstanceId &&
+    ["enrolled", "revoked"].includes(record.status) &&
+    Number.isSafeInteger(record.generation) && record.generation >= 0 &&
+    HASH.test(record.journalDigest ?? "") &&
+    Number.isSafeInteger(record.lastCommittedSequence) && record.lastCommittedSequence >= 1);
+}
+
+export function createSignerWitnessService({
+  backend,
+  clients,
+  authorizeEnrollment,
+}) {
+  validateBackend(backend);
+  const authorizedClients = validateClients(clients);
+  if (typeof authorizeEnrollment !== "function") {
+    throw new TypeError("an independent operator enrollment authorization callback is required");
+  }
+
+  function authorize(fingerprint, identity) {
+    if (typeof fingerprint !== "string" || !authorizedClients.get(fingerprint)?.has(identityKey(identity))) {
+      fail("WITNESS_UNAUTHORIZED");
+    }
+  }
+
+  async function read({ clientFingerprint, request }) {
+    const identity = validIdentity(request?.identity);
+    authorize(clientFingerprint, identity);
+    const record = await backend.read(identityKey(identity));
+    if (record !== null && !validRecord(record, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
+    return { state: publicState(record, identity) };
+  }
+
+  async function enroll({ clientFingerprint, request }) {
+    const identity = validIdentity(request?.identity);
+    authorize(clientFingerprint, identity);
+    if (request.expectedAbsent !== true || !HASH.test(request.initialJournalDigest ?? "") ||
+        typeof request.approval !== "string" || request.approval.length < 16 ||
+        request.approval.length > 4096) {
+      fail("WITNESS_ENROLLMENT_INVALID");
+    }
+    const approved = await authorizeEnrollment({
+      clientFingerprint, identity, approval: request.approval,
+    });
+    if (approved !== true) fail("WITNESS_UNAUTHORIZED");
+
+    return backend.transact(identityKey(identity), (current) => {
+      if (current !== null) {
+        if (!validRecord(current, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
+        if (current.status === "enrolled" && current.generation === 0 &&
+            current.journalDigest === request.initialJournalDigest &&
+            current.lastReceipt?.operation === "enroll") {
+          return { nextState: current, result: { receipt: current.lastReceipt } };
+        }
+        fail("WITNESS_ALREADY_ENROLLED");
+      }
+      const nextReceipt = receipt({
+        operation: "enroll", identity, oldGeneration: null, newGeneration: 0,
+        oldJournalDigest: null, newJournalDigest: request.initialJournalDigest,
+        auditSequence: 1,
+      });
+      const nextState = {
+        ...identity, status: "enrolled", generation: 0,
+        journalDigest: request.initialJournalDigest,
+        lastCommittedSequence: 1, lastReceipt: nextReceipt,
+      };
+      return { nextState, result: { receipt: nextReceipt } };
+    });
+  }
+
+  async function advance({ clientFingerprint, request }) {
+    const identity = validIdentity(request?.identity);
+    authorize(clientFingerprint, identity);
+    const { expectedGeneration, expectedDigest, nextGeneration, nextDigest } = request;
+    if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 ||
+        !Number.isSafeInteger(nextGeneration) || nextGeneration !== expectedGeneration + 1 ||
+        !HASH.test(expectedDigest ?? "") || !HASH.test(nextDigest ?? "")) {
+      fail("WITNESS_ADVANCE_INVALID");
+    }
+
+    return backend.transact(identityKey(identity), (current) => {
+      if (!validRecord(current, identity)) fail("WITNESS_UNENROLLED");
+      if (current.status === "revoked") fail("WITNESS_REVOKED");
+
+      // Resolve an exact retry after a lost HTTP response without incrementing twice.
+      const previous = current.lastReceipt;
+      if (current.generation === nextGeneration && current.journalDigest === nextDigest &&
+          previous?.operation === "advance" &&
+          previous.oldGeneration === expectedGeneration &&
+          previous.oldJournalDigest === expectedDigest) {
+        return { nextState: current, result: { receipt: previous } };
+      }
+      if (current.generation !== expectedGeneration || current.journalDigest !== expectedDigest) {
+        fail("WITNESS_CAS_CONFLICT");
+      }
+      const nextReceipt = receipt({
+        operation: "advance", identity,
+        oldGeneration: expectedGeneration, newGeneration: nextGeneration,
+        oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
+        auditSequence: current.lastCommittedSequence + 1,
+      });
+      const nextState = {
+        ...current, generation: nextGeneration, journalDigest: nextDigest,
+        lastCommittedSequence: nextReceipt.auditSequence,
+        lastReceipt: nextReceipt,
+      };
+      return { nextState, result: { receipt: nextReceipt } };
+    });
+  }
+
+  return Object.freeze({ read, enroll, advance });
+}

@@ -72,6 +72,6 @@ test("decoder rejects invalid optional tags and oversized proof length", () => {
   const [tag, command] = fixtures[4];
   const encoded = encodeWitnessCommandBody(tag, command);
   const invalidMarker = Buffer.from(encoded);
-  invalidMarker[100] = 2;
+  invalidMarker[84] = 2;
   assert.throws(() => decodeWitnessCommandBody(tag, invalidMarker));
 });

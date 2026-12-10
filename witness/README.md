@@ -7,7 +7,7 @@ Pinned prototype toolchain: Go 1.25.0. The ABCI interface scaffold is compiled a
 Run the codec tests from this directory:
 
 ```sh
-go mod download
+go mod tidy
 go test ./...
 ```
 

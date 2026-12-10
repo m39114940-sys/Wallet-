@@ -233,19 +233,42 @@ export function createRemoteValidatorSignerClient({
           snapshot.freshness !== "unproven-local") {
         throw new Error("remote signer history snapshot is invalid");
       }
+      const seenTuples = new Set();
+      let previousTuple = null;
       for (const record of snapshot.records) {
         const expectedRecordKeys = record?.status === "signed"
           ? "envelope|message|requestId|signature|status"
           : "envelope|message|requestId|status";
+        const envelope = record?.envelope;
         if (!record || typeof record !== "object" || Array.isArray(record) ||
             Object.keys(record).sort().join("|") !== expectedRecordKeys ||
-            !record.envelope || record.envelope.chainId !== chainId ||
-            record.envelope.validator !== validator ||
+            !envelope || envelope.chainId !== chainId || envelope.validator !== validator ||
             typeof record.message !== "string" || typeof record.requestId !== "string" ||
             !HASH.test(record.requestId) || !["intent", "signed"].includes(record.status) ||
             (record.status === "signed" &&
               (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
           throw new Error("remote signer history record is invalid");
+        }
+        const tuple = [chainId, validator, envelope.height, envelope.round, envelope.operation].join("|");
+        if (seenTuples.has(tuple) || (previousTuple !== null && previousTuple.localeCompare(tuple) > 0)) {
+          throw new Error("remote signer history ordering or tuple uniqueness is invalid");
+        }
+        seenTuples.add(tuple);
+        previousTuple = tuple;
+        if (createHash("sha256").update(canonicalJson(envelope)).digest("hex") !== record.requestId) {
+          throw new Error("remote signer history request ID mismatch");
+        }
+        const expectedMessage = createSignerRequest({
+          chainId,
+          validator,
+          height: envelope.height,
+          round: envelope.round,
+          operation: envelope.operation,
+          ...(envelope.operation === "proposal" ? { polkaRound: envelope.polkaRound } : {}),
+          targetHash: envelope.targetHash,
+        }).message;
+        if (record.message !== expectedMessage) {
+          throw new Error("remote signer history message does not match its envelope");
         }
         if (record.status === "signed" && !(await verifyText(validator, record.message, record.signature))) {
           throw new Error("remote signer history contains an invalid signature");

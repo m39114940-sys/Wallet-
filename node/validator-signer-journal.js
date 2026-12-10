@@ -310,41 +310,68 @@ export class ValidatorSignerJournal {
     }
   }
 
-  historySnapshot({ challenge, maxRecords = 128 } = {}) {
-    if (this.closing || this.lockFd === null || this.lockFd === undefined) {
-      throw new Error("SIGNER_JOURNAL_CLOSED");
-    }
+  historySnapshot({ challenge, maxRecords = 128, cursor = null } = {}) {
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
     if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
     if (typeof challenge !== "string" || !HASH.test(challenge) ||
-        !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 256) {
+        !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 256 ||
+        (cursor !== null && (typeof cursor !== "string" || cursor.length > 512))) {
       throw new Error("SIGNER_HISTORY_REQUEST_INVALID");
     }
-    // This is one synchronous in-memory snapshot: signOne cannot interleave
-    // between cloning records and calculating the commitment.
+    // Each request derives a fresh synchronous snapshot. Continuation cursors are
+    // bound to its challenge and full digest, so a write between pages invalidates
+    // the continuation rather than silently mixing two journal generations.
     const allRecords = Object.values(this.state.records)
       .sort((a, b) => {
         const left = tupleKey(a.envelope);
         const right = tupleKey(b.envelope);
         return left < right ? -1 : left > right ? 1 : 0;
       });
-    if (allRecords.length > 10_000) {
-      throw new Error("SIGNER_HISTORY_TOO_LARGE");
-    }
-    const records = allRecords.slice(0, maxRecords).map((record) => structuredClone(record));
+    if (allRecords.length > 10_000) throw new Error("SIGNER_HISTORY_TOO_LARGE");
     const stateDigest = sha256(canonicalJson({
       version: this.state.version,
       chainId: this.state.chainId,
       publicKey: this.state.publicKey,
       records: allRecords,
     }));
+    let offset = 0;
+    if (cursor !== null) {
+      let decoded;
+      try {
+        const bytes = Buffer.from(cursor, "base64url");
+        if (bytes.toString("base64url") !== cursor) throw new Error("invalid cursor encoding");
+        decoded = JSON.parse(bytes.toString("utf8"));
+      } catch {
+        throw new Error("SIGNER_HISTORY_CURSOR_INVALID");
+      }
+      if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) ||
+          Object.keys(decoded).sort().join("|") !== "challenge|offset|stateDigest|version" ||
+          decoded.version !== 1 || decoded.challenge !== challenge ||
+          decoded.stateDigest !== stateDigest ||
+          !Number.isSafeInteger(decoded.offset) || decoded.offset < 1 ||
+          decoded.offset >= allRecords.length) {
+        throw new Error(decoded?.stateDigest !== stateDigest
+          ? "SIGNER_HISTORY_SNAPSHOT_CHANGED"
+          : "SIGNER_HISTORY_CURSOR_INVALID");
+      }
+      offset = decoded.offset;
+    }
+    const records = allRecords.slice(offset, offset + maxRecords).map((record) => structuredClone(record));
+    const nextOffset = offset + records.length;
+    const complete = nextOffset === allRecords.length;
+    const nextCursor = complete ? null : Buffer.from(JSON.stringify({
+      version: 1, challenge, stateDigest, offset: nextOffset,
+    })).toString("base64url");
     return {
       version: 1,
       chainId: this.chainId,
       validator: this.publicKey,
       challenge,
       recordCount: allRecords.length,
+      offset,
       returnedCount: records.length,
-      complete: records.length === allRecords.length,
+      complete,
+      nextCursor,
       records,
       stateDigest,
       // A local digest and challenge do not establish anti-rollback freshness.

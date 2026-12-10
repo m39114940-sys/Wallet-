@@ -81,3 +81,13 @@ test("decoder copies input so callers cannot mutate the decoded body through the
   encoded[encoded.length - 1] ^= 0xff;
   assert.equal(decoded.body[0], original);
 });
+
+test("v1 envelope matches a fixed cross-language golden vector", () => {
+  const encoded = encodeWitnessCommandEnvelope({
+    commandTag: 2, chainId: "abc", body: Buffer.from([1, 2]),
+  });
+  assert.equal(
+    encoded.toString("hex"),
+    "534e4e2d5749544e45535300010200000003616263000000020102",
+  );
+});

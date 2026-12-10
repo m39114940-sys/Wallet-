@@ -197,7 +197,7 @@ test("remote signer service preserves anti-equivocation across durable journal r
 });
 
 
-test("authenticated signer history returns a bounded deterministic view and marks truncation", async () => {
+test("authenticated signer history pages are deterministic and bound to one journal snapshot", async () => {
   const key = identity();
   const fingerprint = "b".repeat(64);
   const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-history-"));
@@ -228,18 +228,34 @@ test("authenticated signer history returns a bounded deterministic view and mark
     await service.sign({ clientFingerprint: fingerprint, request: second });
 
     const challenge = "d".repeat(64);
-    const partial = service.history({
+    const first = service.history({
       clientFingerprint: fingerprint,
       request: { challenge, maxRecords: 1 },
     });
-    assert.equal(partial.challenge, challenge);
-    assert.equal(partial.chainId, "snn-remote-signer-test");
-    assert.equal(partial.validator, key.publicKey);
-    assert.equal(partial.recordCount, 2);
-    assert.equal(partial.returnedCount, 1);
-    assert.equal(partial.complete, false);
-    assert.equal(partial.freshness, "unproven-local");
-    assert.match(partial.stateDigest, /^[0-9a-f]{64}$/);
+    assert.equal(first.challenge, challenge);
+    assert.equal(first.chainId, "snn-remote-signer-test");
+    assert.equal(first.validator, key.publicKey);
+    assert.equal(first.recordCount, 2);
+    assert.equal(first.offset, 0);
+    assert.equal(first.returnedCount, 1);
+    assert.equal(first.complete, false);
+    assert.equal(typeof first.nextCursor, "string");
+    assert.equal(first.freshness, "unproven-local");
+    assert.match(first.stateDigest, /^[0-9a-f]{64}$/);
+
+    const last = service.history({
+      clientFingerprint: fingerprint,
+      request: { challenge, maxRecords: 1, cursor: first.nextCursor },
+    });
+    assert.equal(last.offset, 1);
+    assert.equal(last.returnedCount, 1);
+    assert.equal(last.complete, true);
+    assert.equal(last.nextCursor, null);
+    assert.deepEqual(
+      [...first.records, ...last.records].map((record) => record.envelope.operation),
+      ["precommit", "prevote"],
+    );
+    assert.equal(last.stateDigest, first.stateDigest);
 
     const complete = service.history({
       clientFingerprint: fingerprint,
@@ -247,16 +263,18 @@ test("authenticated signer history returns a bounded deterministic view and mark
     });
     assert.equal(complete.complete, true);
     assert.equal(complete.returnedCount, 2);
-    assert.deepEqual(
-      complete.records.map((record) => record.envelope.operation),
-      ["precommit", "prevote"],
-    );
+    assert.deepEqual(complete.records, [...first.records, ...last.records]);
     const repeated = service.history({
       clientFingerprint: fingerprint,
       request: { challenge, maxRecords: 2 },
     });
     assert.deepEqual(repeated.records, complete.records);
     assert.equal(repeated.stateDigest, complete.stateDigest);
+
+    assert.throws(
+      () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 1, cursor: "not-a-cursor" } }),
+      { code: "SIGNER_HISTORY_UNAVAILABLE" },
+    );
     assert.throws(
       () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 0 } }),
       { code: "SIGNER_HISTORY_REQUEST_INVALID" },
@@ -264,6 +282,28 @@ test("authenticated signer history returns a bounded deterministic view and mark
     assert.throws(
       () => service.history({ clientFingerprint: "c".repeat(64), request: { challenge, maxRecords: 2 } }),
       { code: "SIGNER_CLIENT_UNAUTHORIZED" },
+    );
+
+    const third = createSignerRequest({
+      chainId: "snn-remote-signer-test",
+      validator: key.publicKey,
+      height: 2,
+      round: 0,
+      operation: "prevote",
+      targetHash: "e".repeat(64),
+    });
+    const staleFirst = service.history({
+      clientFingerprint: fingerprint,
+      request: { challenge, maxRecords: 1 },
+    });
+    await service.sign({ clientFingerprint: fingerprint, request: third });
+    assert.throws(
+      () => service.history({
+        clientFingerprint: fingerprint,
+        request: { challenge, maxRecords: 1, cursor: staleFirst.nextCursor },
+      }),
+      { code: "SIGNER_HISTORY_UNAVAILABLE" },
+      "a continuation must not mix records after the journal changes",
     );
   } finally {
     await service.close();

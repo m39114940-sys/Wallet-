@@ -1,6 +1,6 @@
 # External signer witness HTTPS API
 
-**Status:** provider-neutral client protocol implemented; independent witness server and signer-journal integration are not yet implemented.
+**Status:** provider-neutral client protocol and TLS 1.3 mTLS server transport implemented; production backend, independent trust root, and signer-journal integration are not supplied.
 **Scope:** authenticated read, first enrollment, and generation/digest compare-and-set for one remote validator signer identity.
 **Transport:** HTTPS with TLS 1.3 mutual authentication, a dedicated signer-to-witness client identity, and a pinned witness-server SPKI fingerprint.
 
@@ -122,4 +122,4 @@ The protocol client does not make an ordinary database strongly consistent. The 
 
 ## 5. Implementation boundary
 
-The provider-neutral HTTPS client and focused schema/transport-contract tests are present. The independent witness server, operator enrollment ceremony, signer journal write-order integration, startup reconciliation, and production runbooks remain outstanding. Until those pieces are complete and independently reviewed, the client must not be treated as proof of anti-rollback protection and the remote signer must not be used with production validator keys or real funds.
+The provider-neutral HTTPS client and `node/signer-witness-https.js` transport are present, with local mTLS integration tests. The transport is only an adapter over the provider-neutral service; it does not supply a production backend or independently authenticated freshness. Operator enrollment ceremony, signer journal write-order integration, startup reconciliation, and production runbooks remain outstanding. Until those pieces are complete and independently reviewed, the client must not be treated as proof of anti-rollback protection and the remote signer must not be used with production validator keys or real funds.

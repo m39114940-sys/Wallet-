@@ -5,7 +5,7 @@ import { peerFingerprintOf, TLS_VERSION_OPTIONS } from "./tls.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_REQUEST_BYTES = 16 * 1024;
-const MAX_RESPONSE_BYTES = 4 * 1024;
+const MAX_RESPONSE_BYTES = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 3000;
 
 function sendJson(res, statusCode, value) {
@@ -29,6 +29,7 @@ function errorStatus(error) {
     case "SIGNER_CLIENT_UNAUTHORIZED": return 403;
     case "SIGNER_OVERLOADED": return 429;
     case "SIGNER_SERVICE_CLOSED": return 503;
+    case "SIGNER_HISTORY_REQUEST_INVALID":
     case "SIGNER_ENVELOPE_INVALID":
     case "SIGNER_MESSAGE_MISMATCH":
     case "SIGNER_REQUEST_ID_MISMATCH": return 400;
@@ -81,7 +82,7 @@ export function createRemoteValidatorSignerHttpsServer({
       sendJson(res, 403, { error: "SIGNER_CLIENT_UNAUTHORIZED" });
       return;
     }
-    if (req.method !== "POST" || req.url !== "/v1/sign") {
+    if (req.method !== "POST" || !["/v1/sign", "/v1/history"].includes(req.url)) {
       req.resume();
       sendJson(res, 404, { error: "NOT_FOUND" });
       return;
@@ -137,7 +138,9 @@ export function createRemoteValidatorSignerHttpsServer({
         return;
       }
       try {
-        const response = await service.sign({ clientFingerprint, request });
+        const response = req.url === "/v1/history"
+          ? service.history({ clientFingerprint, request })
+          : await service.sign({ clientFingerprint, request });
         sendJson(res, 200, response);
       } catch (error) {
         sendJson(res, errorStatus(error), { error: error?.code ?? "SIGNER_BACKEND_FAILURE" });

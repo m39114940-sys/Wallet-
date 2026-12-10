@@ -322,7 +322,11 @@ export class ValidatorSignerJournal {
     // This is one synchronous in-memory snapshot: signOne cannot interleave
     // between cloning records and calculating the commitment.
     const allRecords = Object.values(this.state.records)
-      .sort((a, b) => tupleKey(a.envelope).localeCompare(tupleKey(b.envelope)));
+      .sort((a, b) => {
+        const left = tupleKey(a.envelope);
+        const right = tupleKey(b.envelope);
+        return left < right ? -1 : left > right ? 1 : 0;
+      });
     if (allRecords.length > 10_000) {
       throw new Error("SIGNER_HISTORY_TOO_LARGE");
     }

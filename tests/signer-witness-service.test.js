@@ -1,0 +1,149 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createSignerWitnessService } from "../node/signer-witness-service.js";
+
+const identity = Object.freeze({
+  chainId: "snn-witness-service-test",
+  validatorPublicKey: "a".repeat(64),
+  signerInstanceId: "signer-01",
+});
+const fingerprint = "b".repeat(64);
+const digest0 = "c".repeat(64);
+const digest1 = "d".repeat(64);
+const key = (value) => JSON.stringify([
+  value.chainId, value.validatorPublicKey, value.signerInstanceId,
+]);
+
+function memoryBackend() {
+  const records = new Map();
+  return {
+    async read(id) { return records.get(id) ?? null; },
+    async transact(id, callback) {
+      const current = records.get(id) ?? null;
+      const { nextState, result } = await callback(current);
+      if (nextState !== current) records.set(id, nextState);
+      return result;
+    },
+  };
+}
+
+function setup(overrides = {}) {
+  const backend = overrides.backend ?? memoryBackend();
+  const service = createSignerWitnessService({
+    backend,
+    clients: { [fingerprint]: [key(identity)] },
+    authorizeEnrollment: async () => true,
+    ...overrides,
+  });
+  return { backend, service };
+}
+
+async function enroll(service) {
+  return service.enroll({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedAbsent: true,
+      initialJournalDigest: digest0,
+      approval: "operator-approval-token-0001",
+    },
+  });
+}
+
+test("witness service requires durable backend contract, explicit client map and approval gate", () => {
+  assert.throws(() => createSignerWitnessService({
+    backend: {}, clients: {}, authorizeEnrollment: async () => true,
+  }), /backend/);
+  assert.throws(() => createSignerWitnessService({
+    backend: memoryBackend(), clients: {}, authorizeEnrollment: async () => true,
+  }), /client fingerprint/);
+  assert.throws(() => createSignerWitnessService({
+    backend: memoryBackend(), clients: { [fingerprint]: [key(identity)] },
+  }), /authorization callback/);
+});
+
+test("read distinguishes unknown identity from enrolled state and binds mTLS client", async () => {
+  const { service } = setup();
+  const unknown = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(unknown.state.status, "unenrolled");
+  await assert.rejects(service.read({
+    clientFingerprint: "f".repeat(64), request: { identity },
+  }), (error) => error.code === "WITNESS_UNAUTHORIZED");
+  await enroll(service);
+  const enrolled = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(enrolled.state.status, "enrolled");
+  assert.equal(enrolled.state.generation, 0);
+  assert.equal(enrolled.state.journalDigest, digest0);
+  assert.equal(enrolled.state.lastCommittedSequence, 1);
+  assert.equal(Object.hasOwn(enrolled.state, "lastReceipt"), false);
+});
+
+test("first enrollment is create-if-absent and exact retry returns the same receipt", async () => {
+  let approvals = 0;
+  const { backend } = setup();
+  const service = createSignerWitnessService({
+    backend,
+    clients: { [fingerprint]: [key(identity)] },
+    authorizeEnrollment: async () => { approvals += 1; return true; },
+  });
+  const first = await enroll(service);
+  const retry = await enroll(service);
+  assert.deepEqual(retry, first);
+  assert.equal(approvals, 2);
+  await assert.rejects(service.enroll({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedAbsent: true,
+      initialJournalDigest: digest1,
+      approval: "operator-approval-token-0002",
+    },
+  }), (error) => error.code === "WITNESS_ALREADY_ENROLLED");
+});
+
+test("CAS has one winner and exact retry is idempotent after a lost response", async () => {
+  const { service } = setup();
+  await enroll(service);
+  const request = {
+    identity, expectedGeneration: 0, expectedDigest: digest0,
+    nextGeneration: 1, nextDigest: digest1,
+  };
+  const first = await service.advance({ clientFingerprint: fingerprint, request });
+  const retry = await service.advance({ clientFingerprint: fingerprint, request });
+  assert.deepEqual(retry, first);
+  assert.equal(first.receipt.auditSequence, 2);
+  await assert.rejects(service.advance({
+    clientFingerprint: fingerprint,
+    request: { ...request, nextDigest: "e".repeat(64) },
+  }), (error) => error.code === "WITNESS_CAS_CONFLICT");
+  const state = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(state.state.generation, 1);
+  assert.equal(state.state.journalDigest, digest1);
+  assert.equal(state.state.lastCommittedSequence, 2);
+});
+
+test("enrollment approval denial and revoked identities fail closed", async () => {
+  const backend = memoryBackend();
+  const denied = createSignerWitnessService({
+    backend,
+    clients: { [fingerprint]: [key(identity)] },
+    authorizeEnrollment: async () => false,
+  });
+  await assert.rejects(enroll(denied), (error) => error.code === "WITNESS_UNAUTHORIZED");
+  const { service } = setup({ backend });
+  await enroll(service);
+  await backend.transact(key(identity), (current) => ({
+    nextState: { ...current, status: "revoked" }, result: null,
+  }));
+  await assert.rejects(service.advance({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedGeneration: 0, expectedDigest: digest0,
+      nextGeneration: 1, nextDigest: digest1,
+    },
+  }), (error) => error.code === "WITNESS_REVOKED");
+});

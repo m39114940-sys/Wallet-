@@ -124,6 +124,17 @@ test("witness state is validator-scoped and a replacement signer cannot silently
     },
   }), (error) => error.code === "WITNESS_OWNER_MISMATCH");
 
+  await assert.rejects(service.advance({
+    clientFingerprint: fingerprint,
+    request: {
+      identity: replacement,
+      expectedGeneration: 0,
+      expectedDigest: digest0,
+      nextGeneration: 1,
+      nextDigest: digest1,
+    },
+  }), (error) => error.code === "WITNESS_OWNER_MISMATCH");
+
   const current = await service.read({
     clientFingerprint: fingerprint, request: { identity },
   });

@@ -2,13 +2,14 @@
 // Runs one isolated remote validator signer for one Genesis validator.
 // This is a reference deployment process, not an HSM or multi-host signer.
 import {
-  constants, closeSync, fstatSync, lstatSync, openSync, readFileSync,
+  constants, closeSync, fstatSync, lstatSync, openSync,
 } from "node:fs";
 import { validateGenesis } from "../chain/core.js";
 import { signText, verifyText } from "../chain/crypto.js";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { fingerprintOfPem } from "./tls.js";
@@ -21,6 +22,8 @@ const MAX_KEYFILE_BYTES = 256 * 1024;
 const MAX_CA_BYTES = 256 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 
+// Check the opened file identity and size, then enforce the byte ceiling during the
+// descriptor read itself so an in-place growth cannot bypass the startup limit.
 function readRegularFile(path, maxBytes, label) {
   let fd;
   try {
@@ -32,7 +35,7 @@ function readRegularFile(path, maxBytes, label) {
         opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error(`${label} is invalid or exceeds its size limit`);
     }
-    return readFileSync(fd, "utf8");
+    return readBoundedFileDescriptor(fd, maxBytes, label);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

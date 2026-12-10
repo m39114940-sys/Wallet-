@@ -1,0 +1,34 @@
+# Signer first-enrollment and ambiguous-recovery reference model
+
+**Status:** test-only executable decision model. It is not connected to the signer CLI, node startup, witness client, or private-key provider.
+
+## What this closes
+
+The witness contract already specifies that an absent local journal is not proof of first enrollment, and that a lost compare-and-set response must be resolved by an authenticated read-back. This file turns the startup/recovery decision matrix into executable reference cases:
+
+- A truly unenrolled identity plus verified operator approval enters a first-enrollment-only path.
+- That path explicitly keeps signing disabled while the empty journal is created durably, the witness create-if-absent receipt is verified, and chain/node-safety reconciliation remains outstanding.
+- An absent local journal for an already enrolled identity halts; it cannot silently enroll again.
+- A local journal without a matching witness enrollment halts.
+- A local journal and witness must match exact generation and digest.
+- Revoked, stale, unavailable, malformed, incomplete, or wrong-identity state halts.
+- A lost witness response is resolved only if authenticated read-back matches either the exact desired state (committed) or the exact prior state (retry only the same operation). Any third state or unavailable read-back halts.
+
+## Safety boundary
+
+This model does **not** implement durable writes, an authenticated witness transport, an independent trust root, a production backend, atomicity between journal and witness, a startup gate, HSM/PKCS#11 enforcement, or operator dual control. The fixtures are in-memory values. The model is not evidence that the current signer is protected against journal deletion, rollback, split-brain, or offline signing by a process that retains an exportable key.
+
+Do not connect this model to production signing as a substitute for those missing controls. The existing production integration blockers remain open, and PR #185 must remain Draft.
+
+## Required production work
+
+1. Select and independently administer a durable witness trust domain with proven linearizable reads and durable compare-and-set semantics across failover and restore.
+2. Define first-enrollment authorization and key-to-Genesis proof-of-possession ceremony.
+3. Integrate durable journal writes and witness transitions with explicit recovery for every crash boundary.
+4. Enforce validator-scoped ownership epochs at the actual key-custody/signing boundary; a witness-side check alone cannot stop a former process holding an exportable key.
+5. Integrate startup reconciliation with replay-verified chain state and the node consensus-safety journal.
+6. Exercise multi-host crash, timeout, partition, backup/restore, and operator recovery, then obtain independent security review.
+
+## Verification
+
+The accompanying test file covers the decision matrix only. CI success validates the reference model's behavior; it does not establish production safety or authorize Testnet/Mainnet activation.

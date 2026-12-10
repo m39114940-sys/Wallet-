@@ -95,10 +95,6 @@ func EncodeCommandBody(tag uint8, c CommandBody) ([]byte, error) {
 		if err := checkFixed("expected journal digest", c.ExpectedJournalDigest); err != nil { return nil, err }
 		if err := checkFixed("next journal digest", c.NextJournalDigest); err != nil { return nil, err }
 		writeU64(&w, c.ExpectedOwnerEpoch); writeU64(&w, c.ExpectedJournalGeneration)
-		// Rebuild this suffix in the protocol's exact field order.
-		body := w.Bytes()
-		w.Reset(); w.Write(body)
-		// The fixed digests follow the two u64 fields, so use a canonical helper below.
 		w.Write(c.ExpectedJournalDigest); w.Write(c.NextJournalDigest)
 	case CommandTransfer:
 		if err := checkFixed("expected journal digest", c.ExpectedJournalDigest); err != nil { return nil, err }

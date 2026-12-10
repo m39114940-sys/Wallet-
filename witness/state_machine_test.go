@@ -128,6 +128,14 @@ func TestStateMachineTransferFencesFormerOwner(t *testing.T) {
 	if _, err := m.Apply(commandEnvelope(t, CommandAdvance, oldOwner)); !errors.Is(err, ErrOwnerMismatch) {
 		t.Fatalf("former owner was not fenced: %v", err)
 	}
+	newOwner := oldOwner
+	newOwner.SignerInstanceID = "signer-b"
+	newOwner.OperationID = digestByte(0x18)
+	newOwner.NextJournalDigest = digestByte(0xee)
+	if result, err := m.Apply(commandEnvelope(t, CommandAdvance, newOwner)); err != nil ||
+		result.Receipt.OwnershipEpoch != 2 || result.Receipt.JournalGeneration != 1 {
+		t.Fatalf("new owner could not advance under the new epoch: result=%+v err=%v", result, err)
+	}
 }
 
 func TestStateMachineRevokeBlocksAdvanceAndRecoveryFailsClosed(t *testing.T) {

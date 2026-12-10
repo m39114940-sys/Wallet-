@@ -1,0 +1,179 @@
+package witness
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+)
+
+type testAuthorizationVerifier struct{}
+func (testAuthorizationVerifier) VerifyAuthorization(_ uint8, _ string, _ []byte, proof []byte) bool {
+	return bytes.Equal(proof, []byte{0x7f})
+}
+
+func machine(t *testing.T) *StateMachine {
+	t.Helper()
+	m, err := NewStateMachine("snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	return m
+}
+func digestByte(b byte) []byte { out := make([]byte, 32); for i := range out { out[i] = b }; return out }
+func commandEnvelope(t *testing.T, tag uint8, c CommandBody) []byte {
+	t.Helper()
+	body, err := EncodeCommandBody(tag, c); if err != nil { t.Fatal(err) }
+	envelope, err := EncodeEnvelope(CommandEnvelope{Version: 1, CommandTag: tag, ChainID: "snn-machine-test", Body: body})
+	if err != nil { t.Fatal(err) }
+	return envelope
+}
+func enrollCommand(t *testing.T, operationID []byte) []byte {
+	t.Helper()
+	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err != nil { t.Fatal(err) }
+	return commandEnvelope(t, CommandEnroll, CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: operationID, ExpectedStateVersion: 0,
+		InitialJournalDigest: empty, AuthorizationProof: []byte{0x7f},
+	})
+}
+
+func TestStateMachineEnrollAndExactRetryAreIdempotent(t *testing.T) {
+	m := machine(t)
+	tx := enrollCommand(t, digestByte(0x01))
+	first, err := m.Apply(tx); if err != nil { t.Fatal(err) }
+	if first.Receipt.AuditSequence != 1 || first.Receipt.OwnershipEpoch != 1 || first.Receipt.JournalGeneration != 0 || first.Receipt.Status != RecordActive {
+		t.Fatalf("unexpected enrollment receipt: %+v", first.Receipt)
+	}
+	second, err := m.Apply(tx); if err != nil { t.Fatal(err) }
+	if !second.Replayed || !bytes.Equal(first.AppHash, second.AppHash) ||
+		!bytes.Equal(first.Receipt.RecordCommitment, second.Receipt.RecordCommitment) {
+		t.Fatal("exact operation retry changed state or receipt")
+	}
+	record, ok := m.Record(digestByte(0xaa))
+	if !ok || record.OwnerSignerInstanceID != "signer-a" || record.AuditSequence != 1 { t.Fatalf("unexpected record: %+v", record) }
+}
+
+func TestStateMachineRejectsOperationIDEquivocation(t *testing.T) {
+	m := machine(t)
+	op := digestByte(0x02)
+	first := enrollCommand(t, op)
+	if _, err := m.Apply(first); err != nil { t.Fatal(err) }
+	changed := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: op, ExpectedStateVersion: 0,
+		InitialJournalDigest: digestByte(0xcc), AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := m.Apply(commandEnvelope(t, CommandEnroll, changed)); !errors.Is(err, ErrOperationIDReuse) {
+		t.Fatalf("expected operation ID reuse error, got %v", err)
+	}
+}
+
+func TestStateMachineAdvanceAndStaleVersionRejection(t *testing.T) {
+	m := machine(t)
+	if _, err := m.Apply(enrollCommand(t, digestByte(0x03))); err != nil { t.Fatal(err) }
+	oldDigest, err := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err != nil { t.Fatal(err) }
+	advance := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x04), ExpectedStateVersion: 1,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: oldDigest, NextJournalDigest: digestByte(0xdd),
+		AuthorizationProof: []byte{0x7f},
+	}
+	result, err := m.Apply(commandEnvelope(t, CommandAdvance, advance))
+	if err != nil { t.Fatal(err) }
+	if result.Receipt.AuditSequence != 2 || result.Receipt.JournalGeneration != 1 { t.Fatalf("unexpected advance: %+v", result.Receipt) }
+	advance.OperationID = digestByte(0x05)
+	if _, err := m.Apply(commandEnvelope(t, CommandAdvance, advance)); !errors.Is(err, ErrStateVersionConflict) {
+		t.Fatalf("expected stale state version rejection, got %v", err)
+	}
+}
+
+func TestStateMachineTransferFencesFormerOwner(t *testing.T) {
+	m := machine(t)
+	if _, err := m.Apply(enrollCommand(t, digestByte(0x06))); err != nil { t.Fatal(err) }
+	empty, _ := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	transfer := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x07), ExpectedStateVersion: 1,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, ProposedOwnerSignerInstanceID: "signer-b",
+		AuthorizationProof: []byte{0x7f},
+	}
+	result, err := m.Apply(commandEnvelope(t, CommandTransfer, transfer))
+	if err != nil { t.Fatal(err) }
+	if result.Receipt.OwnershipEpoch != 2 || result.Receipt.AuditSequence != 2 { t.Fatalf("unexpected transfer receipt: %+v", result.Receipt) }
+
+	oldOwner := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x08), ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: 2, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, NextJournalDigest: digestByte(0xee),
+		AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := m.Apply(commandEnvelope(t, CommandAdvance, oldOwner)); !errors.Is(err, ErrOwnerMismatch) {
+		t.Fatalf("former owner was not fenced: %v", err)
+	}
+}
+
+func TestStateMachineRevokeBlocksAdvanceAndRecoveryFailsClosed(t *testing.T) {
+	m := machine(t)
+	if _, err := m.Apply(enrollCommand(t, digestByte(0x09))); err != nil { t.Fatal(err) }
+	empty, _ := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	revoke := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x0a), ExpectedStateVersion: 1,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, ReasonCode: 1, AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := m.Apply(commandEnvelope(t, CommandRevoke, revoke)); err != nil { t.Fatal(err) }
+	advance := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x0b), ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, NextJournalDigest: digestByte(0xef),
+		AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := m.Apply(commandEnvelope(t, CommandAdvance, advance)); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("revoked record accepted advance: %v", err)
+	}
+	recover := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x0c), ExpectedStateVersion: 2,
+		ExpectedStateCommitment: nil, ProposedOwnerSignerInstanceID: "signer-c",
+		ProposedOwnershipEpoch: 3, RecoveredJournalGeneration: 0,
+		RecoveredJournalDigest: empty, RecoveryEvidenceCommitment: digestByte(0x99),
+		AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := m.Apply(commandEnvelope(t, CommandRecover, recover)); !errors.Is(err, ErrRecoveryNotConfigured) {
+		t.Fatalf("recovery did not fail closed: %v", err)
+	}
+}
+
+func TestStateMachineDeterministicAppHashAcrossReplicas(t *testing.T) {
+	left, right := machine(t), machine(t)
+	txs := [][]byte{enrollCommand(t, digestByte(0x0d))}
+	empty, _ := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	txs = append(txs, commandEnvelope(t, CommandAdvance, CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x0e), ExpectedStateVersion: 1,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, NextJournalDigest: digestByte(0xdd),
+		AuthorizationProof: []byte{0x7f},
+	}))
+	for _, tx := range txs {
+		if _, err := left.Apply(tx); err != nil { t.Fatal(err) }
+		if _, err := right.Apply(tx); err != nil { t.Fatal(err) }
+	}
+	if !bytes.Equal(left.AppHash(), right.AppHash()) { t.Fatal("replicas derived different app hashes") }
+}
+
+func TestStateMachineRequiresVerifierAndRejectsBadProof(t *testing.T) {
+	if _, err := NewStateMachine("snn-machine-test", nil); !errors.Is(err, ErrAuthorizationVerifierRequired) {
+		t.Fatalf("expected verifier requirement, got %v", err)
+	}
+	m, err := NewStateMachine("snn-machine-test", testAuthorizationVerifier{}); if err != nil { t.Fatal(err) }
+	tx := enrollCommand(t, digestByte(0x0f))
+	tx[len(tx)-1] = 0x00
+	if _, err := m.Apply(tx); err == nil { t.Fatal("invalid proof was accepted") }
+	if len(m.AppHash()) == 0 { t.Fatal("empty state hash must still be deterministic") }
+}

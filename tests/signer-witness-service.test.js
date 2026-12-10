@@ -142,6 +142,29 @@ test("CAS has one winner and exact retry is idempotent after a lost response", a
   assert.equal(state.state.lastCommittedSequence, 2);
 });
 
+test("concurrent advances with one expected generation have exactly one winner", async () => {
+  const { service } = setup();
+  await enroll(service);
+  const makeRequest = (nextDigest) => ({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedGeneration: 0, expectedDigest: digest0,
+      nextGeneration: 1, nextDigest,
+    },
+  });
+  const outcomes = await Promise.allSettled([
+    service.advance(makeRequest(digest1)),
+    service.advance(makeRequest("e".repeat(64))),
+  ]);
+  assert.equal(outcomes.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter((item) =>
+    item.status === "rejected" && item.reason.code === "WITNESS_CAS_CONFLICT").length, 1);
+  const state = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(state.state.generation, 1);
+});
+
 test("enrollment approval denial and revoked identities fail closed", async () => {
   const backend = memoryBackend();
   const denied = createSignerWitnessService({

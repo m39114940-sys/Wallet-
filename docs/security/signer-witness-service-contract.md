@@ -1,0 +1,38 @@
+# External signer witness service and backend contract
+
+**Status:** provider-neutral service logic implemented; no production backend, deployment, independent trust root, or signer-journal integration is supplied.
+
+Implementation: `node/signer-witness-service.js`. Focused tests use an in-memory, test-only backend in `tests/signer-witness-service.test.js`. The in-memory backend is not durable, not independent, and must never be configured for production.
+
+## Service boundary
+
+The service accepts an authenticated client fingerprint from the TLS transport and a JSON request. It authorizes the fingerprint against an explicit allowlist of immutable identity keys, then exposes:
+- `read({ clientFingerprint, request })`
+- `enroll({ clientFingerprint, request })`
+- `advance({ clientFingerprint, request })`
+
+The caller must obtain `clientFingerprint` from the verified TLS peer certificate. Never accept it from an HTTP header or request body. The service does not create an HTTPS listener and must be placed behind a TLS 1.3 mTLS transport that verifies client certificates and enforces request size/time limits.
+
+The enrollment approval callback is mandatory. It must validate a real operator approval/dual-control ceremony and the intended Genesis validator identity. The current module only enforces that this callback returns `true`; it does not implement operator credentials or a ceremony.
+
+## Required backend contract
+
+A backend passed to `createSignerWitnessService({ backend, clients, authorizeEnrollment })` must implement:
+
+- `read(key)`: linearizable read from the authoritative state; never serve stale replicas.
+- `transact(key, callback)`: a per-key serializable/linearizable transaction. The callback receives the current record and returns `{ nextState, result }`. The backend must atomically and durably commit `nextState` before resolving with `result`. A rejected callback must not mutate state.
+- Durable monotonic audit sequence and immutable receipt retention. The service stores the latest receipt in the record for exact retry; production audit retention must additionally be append-only and independently recoverable.
+- Failover, restore, partition, and concurrent-writer semantics that preserve one winner for a given expected generation/digest.
+
+A generic database, object-store conditional write, or process-local mutex is not automatically sufficient. A deployment must prove these semantics for its selected backend, including failover and restore behavior. The service deliberately provides no fallback or default backend.
+
+## Safety properties and limits
+
+- Identity is bound to the mTLS fingerprint allowlist and the complete tuple `(chainId, validatorPublicKey, signerInstanceId)`.
+- First enrollment is create-if-absent and requires the external approval callback.
+- An exact repeated enrollment returns the original receipt; conflicting enrollment is rejected.
+- Advance is a one-generation compare-and-set. A retry of the exact most recent transition returns the same receipt.
+- Revoked, unknown, unauthorized, malformed, or conflicting state fails closed.
+- The receipt ID is a deterministic digest of its receipt fields; it is not a digital signature or independent attestation.
+
+**Not yet implemented:** TLS listener for the witness endpoints, durable production backend, signed/fresh witness responses, immutable append-only audit service, operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.

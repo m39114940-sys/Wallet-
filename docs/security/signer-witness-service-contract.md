@@ -36,3 +36,11 @@ A generic database, object-store conditional write, or process-local mutex is no
 - The receipt ID is a deterministic digest of its receipt fields; it is not a digital signature or independent attestation.
 
 **Not yet implemented:** TLS listener for the witness endpoints, durable production backend, signed/fresh witness responses, immutable append-only audit service, operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.
+
+## Validator-scoped single-writer gap
+
+**Important:** the current identity key includes `signerInstanceId`. Two instances with different IDs therefore address different witness records. The per-identity CAS does not prevent both from enrolling and advancing independent records for the same `(chainId, validatorPublicKey)`. Existing in-memory tests do not establish cross-instance exclusion.
+
+Do not describe this service as providing single-writer fencing. A validator-scoped authoritative record, monotonically increasing ownership epoch, dual-controlled handoff, and enforcement at the actual signing-key custody boundary are required. A witness-side epoch check alone cannot stop a paused former process that still holds an exportable software key from signing offline.
+
+The design proposal and acceptance matrix are in [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). This is a design-only proposal; no production backend or custody model has been selected, and no implementation is implied.

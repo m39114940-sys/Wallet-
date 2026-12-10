@@ -199,4 +199,4 @@ The 3-of-4 fault target is not itself proof of a correct deployment. All gates r
 
 ## Prototype dependency decision
 
-The first disposable four-node prototype is pinned by `docs/security/witness-cometbft-prototype-decision.md` to CometBFT v0.40.1 and Go 1.25.0. This is a prototype-only baseline, not production approval. The exact ABCI API must be compiled and tested against that release; do not infer API compatibility from this protocol document.
+The first disposable four-node prototype is pinned by `docs/security/witness-cometbft-prototype-decision.md` to CometBFT v0.40.1 and Go 1.25.0. This is a prototype-only baseline, not production approval. The disabled interface-conformance scaffold in `witness/abci_disabled.go` is compiled against that release in CI. This proves API compatibility for the scaffold only; it does not mean the deterministic state machine is wired into ABCI or that the application can accept witness commands.

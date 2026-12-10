@@ -181,3 +181,55 @@ test("remote signer client plugs into the Consensus signer interface over verifi
     await service.close();
   }
 });
+
+
+test("mTLS transport exposes only the authorized client's bounded signer history", async () => {
+  const serverIdentity = createTlsIdentity("localhost");
+  const clientIdentity = createTlsIdentity("snn-history-client");
+  const signer = signingIdentity();
+  const challenge = "e".repeat(64);
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId: "snn-history-transport-test",
+      validator: signer.publicKey,
+      journal: {
+        sign: async () => "a".repeat(128),
+        historySnapshot: ({ challenge: received, maxRecords }) => ({
+          version: 1,
+          chainId: "snn-history-transport-test",
+          validator: signer.publicKey,
+          challenge: received,
+          recordCount: 0,
+          returnedCount: 0,
+          complete: true,
+          records: [],
+          stateDigest: "f".repeat(64),
+          freshness: "unproven-local",
+          maxRecords,
+        }),
+      },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const result = await post({
+      port: server.address().port,
+      identity: clientIdentity,
+      ca: serverIdentity.cert,
+      serverFingerprint: serverIdentity.fingerprint,
+      path: "/v1/history",
+      body: { challenge, maxRecords: 32 },
+    });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.challenge, challenge);
+    assert.equal(result.body.validator, signer.publicKey);
+    assert.equal(result.body.freshness, "unproven-local");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});

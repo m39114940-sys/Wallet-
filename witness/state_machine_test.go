@@ -214,3 +214,64 @@ func TestStateRootsAreDomainSeparatedByWitnessChainID(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if bytes.Equal(left.AppHash(), right.AppHash()) { t.Fatal("empty app hashes must bind the chain ID") }
 }
+
+
+func TestStateMachineAppHashIsIndependentOfValidatorInsertionOrder(t *testing.T) {
+	left, right := machine(t), machine(t)
+	txA := enrollCommand(t, digestByte(0x31))
+	txB := commandEnvelope(t, CommandEnroll, CommandBody{
+		ValidatorPublicKey: digestByte(0xbb), SignerInstanceID: "signer-b",
+		OperationID: digestByte(0x32), ExpectedStateVersion: 0,
+		InitialJournalDigest: func() []byte {
+			d, err := CanonicalEmptySignerJournalDigest("snn-machine-test", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+			if err != nil { t.Fatal(err) }
+			return d
+		}(),
+		AuthorizationProof: []byte{0x7f},
+	})
+	for _, tx := range [][]byte{txA, txB} {
+		if _, err := left.Apply(tx); err != nil { t.Fatal(err) }
+	}
+	for _, tx := range [][]byte{txB, txA} {
+		if _, err := right.Apply(tx); err != nil { t.Fatal(err) }
+	}
+	if !bytes.Equal(left.AppHash(), right.AppHash()) {
+		t.Fatal("identical validator records produced different app hashes when inserted in a different order")
+	}
+}
+
+func TestStateMachineReturnedValuesCannotMutateCommittedState(t *testing.T) {
+	m := machine(t)
+	tx := enrollCommand(t, digestByte(0x41))
+	first, err := m.Apply(tx)
+	if err != nil { t.Fatal(err) }
+	expectedHash := append([]byte(nil), first.AppHash...)
+	expectedCommitment := append([]byte(nil), first.Receipt.RecordCommitment...)
+
+	// Mutating caller-owned input and returned byte slices must not alter stored state.
+	tx[len(tx)-1] ^= 0xff
+	first.AppHash[0] ^= 0xff
+	first.Receipt.OperationID[0] ^= 0xff
+	first.Receipt.CommandDigest[0] ^= 0xff
+	first.Receipt.RecordCommitment[0] ^= 0xff
+	first.Receipt.TransitionDigest[0] ^= 0xff
+
+	record, ok := m.Record(digestByte(0xaa))
+	if !ok { t.Fatal("committed record disappeared") }
+	record.ValidatorPublicKey[0] ^= 0xff
+	record.JournalDigest[0] ^= 0xff
+	record.LastTransitionDigest[0] ^= 0xff
+	record.LastOperationID[0] ^= 0xff
+
+	if !bytes.Equal(m.AppHash(), expectedHash) {
+		t.Fatal("caller mutation changed the committed app hash")
+	}
+	replayed, err := m.Apply(enrollCommand(t, digestByte(0x41)))
+	if err != nil || !replayed.Replayed {
+		t.Fatalf("exact retry failed after caller mutation: result=%+v err=%v", replayed, err)
+	}
+	if !bytes.Equal(replayed.Receipt.RecordCommitment, expectedCommitment) ||
+		!bytes.Equal(replayed.AppHash, expectedHash) {
+		t.Fatal("caller mutation changed the stored receipt or committed state")
+	}
+}

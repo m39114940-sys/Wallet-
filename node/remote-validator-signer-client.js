@@ -240,9 +240,13 @@ export function createRemoteValidatorSignerClient({
           ? "envelope|message|requestId|signature|status"
           : "envelope|message|requestId|status";
         const envelope = record?.envelope;
+        const expectedEnvelopeKeys = envelope?.operation === "proposal"
+          ? "chainId|height|operation|polkaRound|round|targetHash|validator|version"
+          : "chainId|height|operation|round|targetHash|validator|version";
         if (!record || typeof record !== "object" || Array.isArray(record) ||
             Object.keys(record).sort().join("|") !== expectedRecordKeys ||
-            !envelope || envelope.chainId !== chainId || envelope.validator !== validator ||
+            !envelope || Object.keys(envelope).sort().join("|") !== expectedEnvelopeKeys ||
+            envelope.chainId !== chainId || envelope.validator !== validator ||
             typeof record.message !== "string" || typeof record.requestId !== "string" ||
             !HASH.test(record.requestId) || !["intent", "signed"].includes(record.status) ||
             (record.status === "signed" &&

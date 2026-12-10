@@ -32,6 +32,28 @@ Chain ID is 1–128 ASCII bytes matching [A-Za-z0-9._:-]+. The transaction hash 
 
 Cross-language test vectors are required before interoperability is claimed.
 
+### 2.1 Exact v1 command-body layout
+
+All command bodies are encoded in the following order. The common prefix is:
+1. validatorPublicKey: 32 raw bytes;
+2. signerInstanceId: u32 byte length followed by 1–128 ASCII identifier bytes;
+3. operationId: 32 raw bytes;
+4. expectedStateVersion: u64 big-endian. This equals the record's current auditSequence; it is zero for an absent record and must match exactly.
+
+Every variable byte field uses u32 length followed by bytes. Authorization proof is opaque at this layer, must be 1–4096 bytes, and is never accepted as valid merely because it parsed. Every command body is at most 16 KiB. All command bodies must be fully consumed; trailing bytes are invalid.
+
+Command-specific suffixes:
+- ENROLL: initialJournalDigest (32 bytes), authorizationProof (length-prefixed).
+- ADVANCE: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), nextJournalDigest (32), authorizationProof.
+- TRANSFER: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), authorizationProof.
+- REVOKE: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), reasonCode (u16), authorizationProof.
+- RECOVER: expectedStateCommitment (u8 optional marker 0 = absent, 1 = followed by 32 bytes), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), proposedOwnershipEpoch (u64), recoveredJournalGeneration (u64), recoveredJournalDigest (32), recoveryEvidenceCommitment (32), authorizationProof.
+
+All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and must not overflow. The JavaScript codec in `node/witness-command-body.js` is the reference parser/encoder for these byte layouts; its tests are in `tests/witness-command-body.test.js`. It intentionally does not verify authorization proofs or execute state transitions. A Go implementation must match the fixed vectors and malformed-input rejection before interoperability is claimed.
+
+The canonical empty-journal representation and its digest remain an explicit open item; implementations must not substitute an arbitrary empty byte string or invent a digest.
+
+
 ## 3. Common identity and replay fields
 
 Every state-changing command includes:

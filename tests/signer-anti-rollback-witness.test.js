@@ -114,6 +114,20 @@ test("enrollment rejects a receipt with a forged deterministic commitment", asyn
   );
 });
 
+test("enrollment rejects a self-consistent receipt with an invalid audit sequence", async () => {
+  const malformed = { ...receipt("enroll", null, 0, null, digest0), auditSequence: 9 };
+  malformed.receiptId = createHash("sha256").update(JSON.stringify([
+    malformed.operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    malformed.oldGeneration, malformed.newGeneration, malformed.oldJournalDigest,
+    malformed.newJournalDigest, malformed.auditSequence,
+  ])).digest("hex");
+  const client = makeClient(() => ({ status: 200, body: { receipt: malformed } }));
+  await assert.rejects(
+    client.enroll({ initialJournalDigest: digest0, approval: "operator-approval-0001" }),
+    /WITNESS_RECEIPT_INVALID/,
+  );
+});
+
 test("enrollment rejects a receipt for a different digest or identity", async () => {
   const client = makeClient(() => ({
     status: 200,

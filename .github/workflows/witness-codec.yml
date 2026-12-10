@@ -35,3 +35,6 @@ jobs:
       - name: Vet Witness module
         working-directory: witness
         run: go vet ./...
+      - name: Race-check Witness module
+        working-directory: witness
+        run: go test -race ./...

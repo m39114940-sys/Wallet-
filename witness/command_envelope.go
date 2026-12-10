@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 )
 
 var envelopeMagic = []byte("SNN-WITNESS")
@@ -45,7 +46,7 @@ func DecodeEnvelope(input []byte) (CommandEnvelope, error) {
 	if len(input) > MaxCommandBytes { return e, fmt.Errorf("%w: envelope too large", ErrNonCanonicalBody) }
 	r := bytes.NewReader(input)
 	magic := make([]byte, len(envelopeMagic))
-	if _, err := r.Read(magic); err != nil || !bytes.Equal(magic, envelopeMagic) {
+	if _, err := io.ReadFull(r, magic); err != nil || !bytes.Equal(magic, envelopeMagic) {
 		return e, errors.Join(ErrNonCanonicalBody, errors.New("invalid or truncated magic"))
 	}
 	if err := binary.Read(r, binary.BigEndian, &e.Version); err != nil { return e, ErrNonCanonicalBody }
@@ -53,12 +54,12 @@ func DecodeEnvelope(input []byte) (CommandEnvelope, error) {
 	var chainLen uint32
 	if err := binary.Read(r, binary.BigEndian, &chainLen); err != nil { return e, ErrNonCanonicalBody }
 	if chainLen < 1 || chainLen > 128 || uint64(chainLen) > uint64(r.Len()) { return e, ErrNonCanonicalBody }
-	chain := make([]byte, chainLen); if _, err := r.Read(chain); err != nil { return e, ErrNonCanonicalBody }
+	chain := make([]byte, chainLen); if _, err := io.ReadFull(r, chain); err != nil { return e, ErrNonCanonicalBody }
 	e.ChainID = string(chain)
 	var bodyLen uint32
 	if err := binary.Read(r, binary.BigEndian, &bodyLen); err != nil { return e, ErrNonCanonicalBody }
 	if bodyLen > MaxCommandBytes || uint64(bodyLen) != uint64(r.Len()) { return e, ErrNonCanonicalBody }
-	e.Body = make([]byte, bodyLen); if _, err := r.Read(e.Body); err != nil { return e, ErrNonCanonicalBody }
+	e.Body = make([]byte, bodyLen); if _, err := io.ReadFull(r, e.Body); err != nil { return e, ErrNonCanonicalBody }
 	canonical, err := EncodeEnvelope(e); if err != nil { return e, err }
 	if !bytes.Equal(canonical, input) { return e, ErrNonCanonicalBody }
 	return e, nil

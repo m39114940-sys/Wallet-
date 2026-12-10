@@ -15,8 +15,8 @@ test("bounded descriptor read detects file growth after the initial size check",
     assert.equal(checkedSize, 2);
     appendFileSync(path, " ".repeat(32));
     assert.throws(
-      () => readBoundedFileDescriptor(fd, checkedSize, "startup file"),
-      /startup file exceeds the size limit/,
+      () => readBoundedFileDescriptor(fd, 1024, "startup file", checkedSize),
+      /startup file changed size during read/,
     );
   } finally {
     closeSync(fd);

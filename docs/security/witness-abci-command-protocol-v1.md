@@ -154,3 +154,7 @@ The 3-of-4 fault target is not itself proof of a correct deployment. All gates r
 - No fallback signing occurs during quorum loss or ambiguous recovery.
 - No stale snapshot or unverified state transfer can authorize signing.
 - No production/Mainnet readiness claim precedes independent review and operational proof.
+
+## Prototype dependency decision
+
+The first disposable four-node prototype is pinned by `docs/security/witness-cometbft-prototype-decision.md` to CometBFT v0.40.1 and Go 1.25.0. This is a prototype-only baseline, not production approval. The exact ABCI API must be compiled and tested against that release; do not infer API compatibility from this protocol document.

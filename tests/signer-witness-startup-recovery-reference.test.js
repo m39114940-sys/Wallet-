@@ -45,9 +45,9 @@ export function decideWitnessStartupReference({ localJournal, witness, approvalV
         action: "first-enrollment-only",
         signingAllowed: false,
         next: Object.freeze([
-          "create-and-fsync-empty-journal",
-          "witness-create-if-absent",
+          "witness-create-if-absent-using-canonical-empty-journal-digest",
           "verify-authenticated-enrollment-receipt",
+          "create-and-fsync-empty-journal",
           "reconcile-chain-and-node-safety-state",
         ]),
       });

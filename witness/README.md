@@ -12,3 +12,9 @@ go test ./...
 ```
 
 The Go and JavaScript implementations share fixed byte-level golden vectors. The disabled ABCI scaffold is an API-conformance and fail-closed smoke layer only. Passing tests do not prove four-node consensus safety, proof verification, storage durability, or production readiness.
+
+## State-machine boundary
+
+`state_machine.go` is a deterministic in-memory transition reference. It covers ENROLL, ADVANCE, TRANSFER and REVOKE; RECOVER is always rejected. It requires an injected `AuthorizationVerifier` and ships no production authority policy. Operation-ID conflicts are retained as committed audit evidence, while accepted operation history is retained for exact idempotent retries.
+
+This engine is not yet wired into the CometBFT ABCI application and has no durable database, WAL, snapshot restore, or external anti-rollback anchor. The ABCI implementation remains `DisabledABCIApplication`, which accepts only empty proposals and rejects all transactions. Do not use this package to protect real validator keys or funds.

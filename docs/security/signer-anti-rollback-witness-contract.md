@@ -2,7 +2,7 @@
 
 **Status:** contract plus provider-neutral pinned HTTPS client; independent witness server and signer integration remain unimplemented.
 
-**Wire API:** see [External signer witness HTTPS API](signer-witness-http-api.md). Client implementation: `node/signer-anti-rollback-witness.js`; focused contract tests: `tests/signer-anti-rollback-witness.test.js`.
+**Wire API:** see [External signer witness HTTPS API](signer-witness-http-api.md). Client implementation: `node/signer-anti-rollback-witness.js`; focused contract tests: `tests/signer-anti-rollback-witness.test.js`. The client rejects unknown fields in successful response envelopes and nested receipt identities, so an adapter cannot silently extend or reinterpret the authenticated response schema.
 **Scope:** first enrollment, signer-journal freshness, and rollback detection for the remote validator signer.
 **Non-goals:** selecting a vendor, deploying a witness service, changing consensus, or enabling production signing.
 

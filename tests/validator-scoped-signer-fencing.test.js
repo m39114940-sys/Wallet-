@@ -265,6 +265,30 @@ test("journal advances require the current owner, epoch, generation and digest",
   assert.equal(state.auditSequence, 2);
 });
 
+test("competing journal advances from one generation have exactly one winner", async () => {
+  const { ownership, backend } = setup();
+  await ownership.enroll({
+    signerInstanceId: ownerA, initialJournalDigest: digest0,
+    operationId: "enroll-a", approvalEvidence: "external-approval-a",
+  });
+  const request = (nextDigest, operationId) => ({
+    signerInstanceId: ownerA, ownershipEpoch: 1,
+    expectedGeneration: 0, expectedDigest: digest0,
+    nextDigest, operationId,
+  });
+  const results = await Promise.allSettled([
+    ownership.advance(request(digest1, "advance-a")),
+    ownership.advance(request(digest2, "advance-b")),
+  ]);
+  assert.equal(results.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(results.filter((item) =>
+    item.status === "rejected" && item.reason.code === "FENCING_JOURNAL_CAS_CONFLICT").length, 1);
+  const state = await backend.read(validatorKey(chainId, validatorPublicKey));
+  assert.equal(state.journalGeneration, 1);
+  assert.equal(state.auditSequence, 2);
+  assert.ok([digest1, digest2].includes(state.journalDigest));
+});
+
 test("handoff increments the ownership epoch and rejects the former owner", async () => {
   const { ownership, backend } = setup();
   await ownership.enroll({

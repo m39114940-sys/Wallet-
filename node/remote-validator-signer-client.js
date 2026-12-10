@@ -5,9 +5,10 @@ import { checkServerIdentity as verifyHostname } from "node:tls";
 import { createHash, X509Certificate } from "node:crypto";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { createSignerRequest, validateSignerResponse } from "./validator-signer-protocol.js";
-import { verifyText } from "../chain/crypto.js";
+import { canonicalJson, verifyText } from "../chain/crypto.js";
 
 const MAX_RESPONSE_BYTES = 4 * 1024;
+const MAX_HISTORY_RESPONSE_BYTES = 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 
 function signerFields(message, { chainId, validator }) {
@@ -147,6 +148,118 @@ export function createRemoteValidatorSignerClient({
         throw new Error("remote signer returned an invalid signature");
       }
       return signature;
+    },
+    async readHistory({ challenge, maxRecords = 128, signal } = {}) {
+      if (signal?.aborted) throw new Error("remote signer history request aborted");
+      if (typeof challenge !== "string" || !HASH.test(challenge) ||
+          !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 256) {
+        throw new TypeError("remote signer history challenge and maxRecords are invalid");
+      }
+      const payload = Buffer.from(JSON.stringify({ challenge, maxRecords }));
+      const snapshot = await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          if (error) reject(error);
+          else resolve(value);
+        };
+        const req = https.request({
+          protocol: "https:",
+          hostname: url.hostname,
+          port: url.port || 443,
+          path: "/v1/history",
+          method: "POST",
+          key: identity.key,
+          cert: identity.cert,
+          ca,
+          rejectUnauthorized: true,
+          minVersion: "TLSv1.3",
+          maxVersion: "TLSv1.3",
+          checkServerIdentity,
+          agent: false,
+          timeout: timeoutMs,
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(payload.length),
+            connection: "close",
+          },
+        }, (res) => {
+          const chunks = [];
+          let size = 0;
+          res.on("data", (chunk) => {
+            size += chunk.length;
+            if (size > MAX_HISTORY_RESPONSE_BYTES) {
+              req.destroy(new Error("remote signer history response exceeds limit"));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          res.on("end", () => {
+            if (res.statusCode !== 200) {
+              finish(new Error("remote signer history request failed"));
+              return;
+            }
+            try {
+              finish(null, parseJsonWithoutDuplicateKeys(Buffer.concat(chunks, size).toString("utf8")));
+            } catch {
+              finish(new Error("remote signer returned invalid history JSON"));
+            }
+          });
+          res.on("error", (error) => finish(error));
+        });
+        const onAbort = () => req.destroy(new Error("remote signer history request aborted"));
+        signal?.addEventListener("abort", onAbort, { once: true });
+        req.on("timeout", () => req.destroy(new Error("remote signer history request timed out")));
+        req.on("error", (error) => finish(error));
+        req.end(payload);
+      });
+
+      const expectedKeys = [
+        "version", "chainId", "validator", "challenge", "recordCount",
+        "returnedCount", "complete", "records", "stateDigest", "freshness",
+      ].sort().join("|");
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) ||
+          Object.keys(snapshot).sort().join("|") !== expectedKeys ||
+          snapshot.version !== 1 || snapshot.chainId !== chainId ||
+          snapshot.validator !== validator || snapshot.challenge !== challenge ||
+          !Number.isSafeInteger(snapshot.recordCount) || snapshot.recordCount < 0 ||
+          !Number.isSafeInteger(snapshot.returnedCount) || snapshot.returnedCount < 0 ||
+          !Array.isArray(snapshot.records) || snapshot.records.length !== snapshot.returnedCount ||
+          snapshot.returnedCount > maxRecords || snapshot.returnedCount > snapshot.recordCount ||
+          snapshot.complete !== (snapshot.returnedCount === snapshot.recordCount) ||
+          typeof snapshot.stateDigest !== "string" || !HASH.test(snapshot.stateDigest) ||
+          snapshot.freshness !== "unproven-local") {
+        throw new Error("remote signer history snapshot is invalid");
+      }
+      for (const record of snapshot.records) {
+        const expectedRecordKeys = record?.status === "signed"
+          ? "envelope|message|requestId|signature|status"
+          : "envelope|message|requestId|status";
+        if (!record || typeof record !== "object" || Array.isArray(record) ||
+            Object.keys(record).sort().join("|") !== expectedRecordKeys ||
+            !record.envelope || record.envelope.chainId !== chainId ||
+            record.envelope.validator !== validator ||
+            typeof record.message !== "string" || typeof record.requestId !== "string" ||
+            !HASH.test(record.requestId) || !["intent", "signed"].includes(record.status) ||
+            (record.status === "signed" &&
+              (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
+          throw new Error("remote signer history record is invalid");
+        }
+        if (record.status === "signed" && !(await verifyText(validator, record.message, record.signature))) {
+          throw new Error("remote signer history contains an invalid signature");
+        }
+      }
+      if (snapshot.complete) {
+        const expectedDigest = createHash("sha256").update(canonicalJson({
+          version: 1, chainId, publicKey: validator, records: snapshot.records,
+        })).digest("hex");
+        if (expectedDigest !== snapshot.stateDigest) {
+          throw new Error("remote signer history digest mismatch");
+        }
+      }
+      return Object.freeze(snapshot);
     },
   });
 }

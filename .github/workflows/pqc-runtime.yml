@@ -1,0 +1,78 @@
+name: PQC runtime compatibility
+
+on:
+  pull_request:
+    paths:
+      - "scripts/pqc-runtime-probe.mjs"
+      - "scripts/pqc-acvp-mldsa65-sigver.mjs"
+      - "scripts/pqc-acvp-mldsa65-bc.mjs"
+      - "tools/pqc-bc-oracle/**"
+      - ".github/workflows/pqc-runtime.yml"
+      - ".github/workflows/pqc-acvp-kat.yml"
+      - "docs/security/post-quantum-readiness.md"
+      - "docs/security/pqc-acvp-kat-report.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node-version: "22"
+            mode: "--expect-unsupported"
+          - node-version: "24.8.0"
+            mode: "--require-all"
+          - node-version: "26"
+            mode: "--require-all"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - name: Probe native PQC support and correctness
+        run: node scripts/pqc-runtime-probe.mjs ${{ matrix.mode }}
+
+  mldsa65-acvp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["24.8.0", "26"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
+      - name: Verify official NIST ACVP ML-DSA-65 vectors
+        run: node scripts/pqc-acvp-mldsa65-sigver.mjs
+
+  mldsa65-bouncycastle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Java 21
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile pinned Bouncy Castle oracle
+        working-directory: tools/pqc-bc-oracle
+        run: mvn --batch-mode --no-transfer-progress package dependency:build-classpath -Dmdep.outputFile=target/pqc-classpath.txt
+      - name: Verify independent ML-DSA-65 ACVP vectors
+        run: node scripts/pqc-acvp-mldsa65-bc.mjs

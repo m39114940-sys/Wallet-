@@ -68,6 +68,14 @@ type ApplyResult struct {
 	Receipt WitnessReceipt
 	AppHash []byte
 	Replayed bool
+	ConflictRecorded bool
+}
+
+type conflictEntry struct {
+	RecordKey []byte
+	OperationID []byte
+	FirstCommandDigest []byte
+	ConflictingCommandDigest []byte
 }
 
 type operationEntry struct {
@@ -85,13 +93,14 @@ type StateMachine struct {
 	verifier AuthorizationVerifier
 	records map[string]WitnessRecord
 	operations map[string]operationEntry
+	conflicts map[string]conflictEntry
 }
 
 func NewStateMachine(chainID string, verifier AuthorizationVerifier) (*StateMachine, error) {
 	if !validChainID(chainID) { return nil, fmt.Errorf("%w: invalid chain ID", ErrNonCanonicalBody) }
 	if verifier == nil { return nil, ErrAuthorizationVerifierRequired }
 	return &StateMachine{chainID: chainID, verifier: verifier,
-		records: make(map[string]WitnessRecord), operations: make(map[string]operationEntry)}, nil
+		records: make(map[string]WitnessRecord), operations: make(map[string]operationEntry), conflicts: make(map[string]conflictEntry)}, nil
 }
 
 func hashDomain(domain string, parts ...[]byte) []byte {
@@ -178,7 +187,17 @@ func (m *StateMachine) appHashLocked() []byte {
 	}
 	recordsRoot := merkleRoot("RECORDS", recordLeaves)
 	operationsRoot := merkleRoot("OPERATIONS", opLeaves)
-	return hashDomain("SNN-WITNESS-APP-v1", recordsRoot, operationsRoot)
+	conflictKeys := make([]string, 0, len(m.conflicts))
+	for key := range m.conflicts { conflictKeys = append(conflictKeys, key) }
+	sort.Strings(conflictKeys)
+	conflictLeaves := make([][]byte, 0, len(conflictKeys))
+	for _, key := range conflictKeys {
+		e := m.conflicts[key]
+		conflictLeaves = append(conflictLeaves, hashDomain("SNN-WITNESS-CONFLICT-LEAF-v1",
+			e.RecordKey, e.OperationID, e.FirstCommandDigest, e.ConflictingCommandDigest))
+	}
+	conflictsRoot := merkleRoot("CONFLICTS", conflictLeaves)
+	return hashDomain("SNN-WITNESS-APP-v1", recordsRoot, operationsRoot, conflictsRoot)
 }
 
 func cloneRecord(r WitnessRecord) WitnessRecord {
@@ -210,7 +229,19 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 	opKey := recordKey + ":" + opIDHex
 
 	if prior, ok := m.operations[opKey]; ok {
-		if !bytes.Equal(prior.CommandBytes, envelopeBytes) { return ApplyResult{}, ErrOperationIDReuse }
+		if !bytes.Equal(prior.CommandBytes, envelopeBytes) {
+			conflictingDigest := commandDigest(envelopeBytes)
+			conflictKey := opKey + ":" + hex.EncodeToString(conflictingDigest)
+			if _, seen := m.conflicts[conflictKey]; !seen {
+				m.conflicts[conflictKey] = conflictEntry{
+					RecordKey: witnessRecordKey(envelope.ChainID, body.ValidatorPublicKey),
+					OperationID: append([]byte(nil), body.OperationID...),
+					FirstCommandDigest: append([]byte(nil), prior.CommandDigest...),
+					ConflictingCommandDigest: append([]byte(nil), conflictingDigest...),
+				}
+			}
+			return ApplyResult{AppHash: m.appHashLocked(), ConflictRecorded: true}, ErrOperationIDReuse
+		}
 		return ApplyResult{Receipt: cloneReceipt(prior.Receipt), AppHash: m.appHashLocked(), Replayed: true}, nil
 	}
 
@@ -247,7 +278,6 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 		switch envelope.CommandTag {
 		case CommandAdvance:
 			if current.JournalGeneration == ^uint64(0) { return ApplyResult{}, ErrCounterExhausted }
-			if body.ExpectedJournalGeneration+1 != current.JournalGeneration+1 { return ApplyResult{}, ErrGenerationConflict }
 			if bytes.Equal(body.NextJournalDigest, current.JournalDigest) { return ApplyResult{}, ErrDigestUnchanged }
 			current.JournalGeneration++
 			current.JournalDigest = append([]byte(nil), body.NextJournalDigest...)

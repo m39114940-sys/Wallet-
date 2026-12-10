@@ -29,7 +29,7 @@ Target production design: **four witness replicas operated by four independent a
 - Use small commodity virtual machines or community-operated infrastructure initially. Do not require dedicated HSM hardware for every replica in the first Testnet phase.
 - The witness group is shared across validators; do not deploy a separate four-node cluster for each validator.
 
-**Protocol gate:** the repository does not yet select or implement a distributed consensus protocol for this witness group. Do not implement an ad-hoc voting algorithm. Before production, select a mature, reviewed protocol and prove its safety, liveness assumptions, quorum intersection, membership-change procedure, and behavior under partitions, equivocation, crash, restore, and Byzantine replicas. The 3-of-4 target is a fault-model requirement, not proof that a protocol already exists.
+**Protocol gate:** the repository does not yet implement a distributed consensus protocol for this witness group. The candidate comparison and prototype recommendation are recorded in [witness-consensus-protocol-evaluation.md](./witness-consensus-protocol-evaluation.md); CometBFT is the preferred prototype candidate, not an approved production dependency. Do not implement an ad-hoc voting algorithm. Before production, select a mature, reviewed protocol and prove its safety, liveness assumptions, quorum intersection, membership-change procedure, and behavior under partitions, equivocation, crash, restore, and Byzantine replicas. The 3-of-4 target is a fault-model requirement, not proof that a protocol already exists.
 
 ### Why not one central server?
 

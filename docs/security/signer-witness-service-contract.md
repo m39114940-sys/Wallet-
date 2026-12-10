@@ -44,3 +44,10 @@ A generic database, object-store conditional write, or process-local mutex is no
 Do not describe this service as providing single-writer fencing. A validator-scoped authoritative record, monotonically increasing ownership epoch, dual-controlled handoff, and enforcement at the actual signing-key custody boundary are required. A witness-side epoch check alone cannot stop a paused former process that still holds an exportable software key from signing offline.
 
 The design proposal and acceptance matrix are in [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). This is a design-only proposal; no production backend or custody model has been selected, and no implementation is implied.
+
+
+## Validator identity versus signer-instance ownership
+
+The witness storage key is scoped to (chainId, validatorPublicKey), so two signer processes cannot create independent enrollment records for the same validator. The mTLS client authorization remains scoped to the exact (chainId, validatorPublicKey, signerInstanceId) tuple. The persisted record binds the active signer instance; requests from a different instance fail with WITNESS_OWNER_MISMATCH rather than being treated as a new validator.
+
+This deliberately fails closed. It does not implement signer-instance handoff or lease transfer. A replacement instance requires a separately specified, independently authorized ownership-transfer/fencing protocol with a monotonic epoch and durable compare-and-set. Do not rotate signer instances or treat this service as production-ready until that protocol exists.

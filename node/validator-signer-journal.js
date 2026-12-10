@@ -9,7 +9,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -18,6 +17,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
+import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -248,7 +248,7 @@ export class ValidatorSignerJournal {
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
         throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
       }
-      const serialized = readFileSync(fd, "utf8");
+      const serialized = readBoundedFileDescriptor(fd, opened.size, "SIGNER_JOURNAL", opened.size);
       parsed = JSON.parse(serialized);
       // JSON.parse accepts duplicate keys and silently keeps the last occurrence.
       // Persisted journals are compact JSON.stringify output; require an unambiguous

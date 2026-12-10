@@ -218,3 +218,9 @@ The proposed vendor-neutral interface and ordering contract are documented in [s
 5. operator recovery authorization and evidence preservation.
 
 The required behavior matrix and focused acceptance list in the protocol document are the implementation contract. Once the above choices are settled, implement the protocol in staged, independently reviewable changes. No Genesis, consensus, or economic parameters are changed by this work.
+
+## Additional blocker: validator-scoped single-writer fencing
+
+The current witness service is keyed by the full signer identity including `signerInstanceId`. Different instances for the same validator can therefore maintain independent witness generations. This does not provide validator-wide single-writer exclusion.
+
+A design-only proposal now exists at [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). It requires one validator-scoped authoritative record, monotonic ownership epochs, dual-controlled handoff, and enforcement at the actual signing-key custody boundary. The design is not implemented. Do not deploy multiple signer instances for one validator or describe the current witness prototype as providing cross-instance fencing.

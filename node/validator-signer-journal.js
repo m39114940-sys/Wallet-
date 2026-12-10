@@ -342,7 +342,9 @@ export class ValidatorSignerJournal {
         if (bytes.toString("base64url") !== cursor) throw new Error("invalid cursor encoding");
         decoded = JSON.parse(bytes.toString("utf8"));
       } catch {
-        throw new Error("SIGNER_HISTORY_CURSOR_INVALID");
+        const error = new Error("SIGNER_HISTORY_CURSOR_INVALID");
+        error.code = "SIGNER_HISTORY_CURSOR_INVALID";
+        throw error;
       }
       if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) ||
           Object.keys(decoded).sort().join("|") !== "challenge|offset|stateDigest|version" ||
@@ -350,9 +352,12 @@ export class ValidatorSignerJournal {
           decoded.stateDigest !== stateDigest ||
           !Number.isSafeInteger(decoded.offset) || decoded.offset < 1 ||
           decoded.offset >= allRecords.length) {
-        throw new Error(decoded?.stateDigest !== stateDigest
+        const code = decoded?.stateDigest !== stateDigest
           ? "SIGNER_HISTORY_SNAPSHOT_CHANGED"
-          : "SIGNER_HISTORY_CURSOR_INVALID");
+          : "SIGNER_HISTORY_CURSOR_INVALID";
+        const error = new Error(code);
+        error.code = code;
+        throw error;
       }
       offset = decoded.offset;
     }

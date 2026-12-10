@@ -198,7 +198,10 @@ func (m *StateMachine) appHashLocked() []byte {
 			e.RecordKey, e.OperationID, e.FirstCommandDigest, e.ConflictingCommandDigest))
 	}
 	conflictsRoot := merkleRoot("CONFLICTS", conflictLeaves)
-	return hashDomain("SNN-WITNESS-APP-v1", recordsRoot, operationsRoot, conflictsRoot)
+	var appState bytes.Buffer
+	appendField(&appState, []byte(m.chainID))
+	appState.Write(recordsRoot); appState.Write(operationsRoot); appState.Write(conflictsRoot)
+	return hashDomain("SNN-WITNESS-APP-v1", appState.Bytes())
 }
 
 func cloneRecord(r WitnessRecord) WitnessRecord {

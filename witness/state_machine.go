@@ -72,6 +72,7 @@ type ApplyResult struct {
 }
 
 type conflictEntry struct {
+	CommandBytes []byte
 	RecordKey []byte
 	OperationID []byte
 	FirstCommandDigest []byte
@@ -237,6 +238,7 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 			conflictKey := opKey + ":" + hex.EncodeToString(conflictingDigest)
 			if _, seen := m.conflicts[conflictKey]; !seen {
 				m.conflicts[conflictKey] = conflictEntry{
+					CommandBytes: append([]byte(nil), envelopeBytes...),
 					RecordKey: witnessRecordKey(envelope.ChainID, body.ValidatorPublicKey),
 					OperationID: append([]byte(nil), body.OperationID...),
 					FirstCommandDigest: append([]byte(nil), prior.CommandDigest...),

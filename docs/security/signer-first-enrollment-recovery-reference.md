@@ -7,7 +7,7 @@
 The witness contract already specifies that an absent local journal is not proof of first enrollment, and that a lost compare-and-set response must be resolved by an authenticated read-back. This file turns the startup/recovery decision matrix into executable reference cases:
 
 - A truly unenrolled identity plus verified operator approval enters a first-enrollment-only path.
-- That path explicitly keeps signing disabled while the empty journal is created durably, the witness create-if-absent receipt is verified, and chain/node-safety reconciliation remains outstanding.
+- That path explicitly keeps signing disabled while the canonical empty-journal digest is enrolled with the witness first, the authenticated receipt is verified, the local empty journal is then created and fsynced, and chain/node-safety reconciliation remains outstanding.
 - An absent local journal for an already enrolled identity halts; it cannot silently enroll again.
 - A local journal without a matching witness enrollment halts.
 - A local journal and witness must match exact generation and digest.

@@ -58,6 +58,8 @@ function validateWitnessState(state, identity) {
 function validateReceipt(receipt, expected) {
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) ||
       Object.keys(receipt).sort().join("|") !== "auditSequence|identity|newGeneration|newJournalDigest|oldGeneration|oldJournalDigest|operation|receiptId" ||
+      !receipt.identity || typeof receipt.identity !== "object" || Array.isArray(receipt.identity) ||
+      Object.keys(receipt.identity).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
       !HASH.test(receipt.receiptId ?? "") ||
       !Number.isSafeInteger(receipt.auditSequence) || receipt.auditSequence < 1 ||
       receipt.operation !== expected.operation ||
@@ -131,6 +133,9 @@ export function createRemoteSignerWitnessClient({
       throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
     }
     if (response.body.error) {
+      if (Object.keys(response.body).sort().join("|") !== "error") {
+        throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
+      }
       const allowed = new Set([
         "WITNESS_UNENROLLED", "WITNESS_ALREADY_ENROLLED", "WITNESS_CAS_CONFLICT",
         "WITNESS_REVOKED", "WITNESS_STALE", "WITNESS_UNAUTHORIZED",
@@ -140,10 +145,17 @@ export function createRemoteSignerWitnessClient({
     return response.body;
   }
 
+  function requireResponseKeys(body, expected) {
+    if (Object.keys(body).sort().join("|") !== expected) {
+      throw new SignerWitnessError("WITNESS_RESPONSE_SCHEMA_INVALID");
+    }
+  }
+
   return Object.freeze({
     identity: signerIdentity,
     async read() {
       const body = await call("/v1/witness/read", {});
+      requireResponseKeys(body, "state");
       return validateWitnessState(body.state, signerIdentity);
     },
     async enroll({ initialJournalDigest, approval }) {
@@ -156,6 +168,7 @@ export function createRemoteSignerWitnessClient({
         initialJournalDigest,
         approval,
       });
+      requireResponseKeys(body, "receipt");
       return validateReceipt(body.receipt, {
         operation: "enroll", identity: signerIdentity,
         oldGeneration: null, newGeneration: 0,
@@ -176,6 +189,7 @@ export function createRemoteSignerWitnessClient({
         nextGeneration,
         nextDigest,
       });
+      requireResponseKeys(body, "receipt");
       return validateReceipt(body.receipt, {
         operation: "advance", identity: signerIdentity,
         oldGeneration: expectedGeneration, newGeneration: nextGeneration,

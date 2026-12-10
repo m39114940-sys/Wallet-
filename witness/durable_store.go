@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
 const maxWALFrameBytes = MaxCommandBytes
+const MaxWALBytes int64 = 256 * 1024 * 1024
 var ErrWALCorrupt = errors.New("witness WAL checksum or record is corrupt")
 var ErrWALUnavailable = errors.New("witness WAL is unavailable after a durability error")
 
@@ -77,6 +79,14 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() { return fail(errors.New("witness WAL must be a regular file")) }
 	if info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness WAL permissions must not grant group or other access")) }
+	if info.Size() > MaxWALBytes { return fail(errors.New("witness WAL exceeds configured size limit; checkpoint/retention is required")) }
+	// Persist directory entries for the newly-created WAL and lock before accepting writes.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil { return fail(err) }
+	dirSyncErr := dir.Sync()
+	dirCloseErr := dir.Close()
+	if dirSyncErr != nil { return fail(dirSyncErr) }
+	if dirCloseErr != nil { return fail(dirCloseErr) }
 
 	var offset int64
 	for {
@@ -130,6 +140,12 @@ func (s *DurableStore) Apply(envelope []byte) (ApplyResult, error) {
 	_ = binary.Write(&frame, binary.BigEndian, uint32(len(envelope)))
 	frame.Write(walChecksum(envelope))
 	frame.Write(envelope)
+	info, statErr := s.file.Stat()
+	if statErr != nil { s.failed = statErr; return ApplyResult{}, fmt.Errorf("%w: stat failed: %v", ErrWALUnavailable, statErr) }
+	if info.Size()+int64(frame.Len()) > MaxWALBytes {
+		s.failed = errors.New("WAL size limit reached; checkpoint/retention is required")
+		return ApplyResult{}, fmt.Errorf("%w: %v", ErrWALUnavailable, s.failed)
+	}
 	if _, err := s.file.Write(frame.Bytes()); err != nil {
 		s.failed = err
 		return ApplyResult{}, fmt.Errorf("%w: append failed: %v", ErrWALUnavailable, err)

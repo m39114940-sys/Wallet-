@@ -10,7 +10,7 @@
 //
 // Relay mode verifies and forwards certified chain data without validator signing keys.
 
-import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
@@ -18,13 +18,16 @@ import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
 import { createRemoteValidatorSignerClient } from "./remote-validator-signer-client.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { readBoundedFileDescriptor } from "./bounded-file.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
 const MAX_SIGNER_CA_FILE_BYTES = 256 * 1024;
 
 // Read security-sensitive startup files without following symlinks on platforms that support
-// O_NOFOLLOW. lstat + fstat also require a regular file and bound memory use.
+// O_NOFOLLOW. lstat + fstat validate the opened object; the descriptor read independently
+// enforces the byte ceiling even if the file grows after those checks.
 function readStartupFile(path, maxBytes, label) {
   let fd;
   try {
@@ -37,7 +40,7 @@ function readStartupFile(path, maxBytes, label) {
     if (!opened.isFile() || opened.size > maxBytes || opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error(`${label} is not a regular file or exceeds the size limit`);
     }
-    return readFileSync(fd, "utf8");
+    return readBoundedFileDescriptor(fd, maxBytes, label);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -99,7 +102,7 @@ if (mode === "validator" && !remoteSignerOptionsPresent && !args["validator-key"
 
 let genesis;
 try {
-  genesis = JSON.parse(readStartupFile(args.genesis, MAX_GENESIS_FILE_BYTES, "Genesis file"));
+  genesis = parseJsonWithoutDuplicateKeys(readStartupFile(args.genesis, MAX_GENESIS_FILE_BYTES, "Genesis file"));
 } catch (err) {
   fail(`cannot read Genesis file: ${err.message}`);
 }
@@ -160,7 +163,9 @@ if (mode === "validator" && remoteSignerOptionsPresent) {
 } else if (mode === "validator") {
   let keyFile;
   try {
-    keyFile = JSON.parse(readStartupFile(args["validator-key"], MAX_VALIDATOR_KEY_FILE_BYTES, "validator key file"));
+    keyFile = parseJsonWithoutDuplicateKeys(
+      readStartupFile(args["validator-key"], MAX_VALIDATOR_KEY_FILE_BYTES, "validator key file"),
+    );
   } catch (err) {
     fail(`cannot read validator key file: ${err.message}`);
   }

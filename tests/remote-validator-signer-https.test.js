@@ -273,12 +273,17 @@ test("remote signer client validates complete history snapshots over pinned mTLS
       serverFingerprint: serverIdentity.fingerprint,
     });
     const message = `SNN-VOTE-v1|${chainId}|prevote|1|0|${"f".repeat(64)}`;
+    const secondMessage = `SNN-VOTE-v1|${chainId}|precommit|1|0|${"f".repeat(64)}`;
     await client.sign(message);
-    const snapshot = await client.readHistory({ challenge: "f".repeat(64), maxRecords: 16 });
+    await client.sign(secondMessage);
+    // A one-record page size forces the client to follow and validate a cursor.
+    const snapshot = await client.readHistory({ challenge: "f".repeat(64), maxRecords: 1 });
     assert.equal(snapshot.complete, true);
-    assert.equal(snapshot.recordCount, 1);
-    assert.equal(snapshot.records[0].status, "signed");
-    assert.equal(snapshot.records[0].message, message);
+    assert.equal(snapshot.recordCount, 2);
+    assert.equal(snapshot.returnedCount, 2);
+    assert.equal(snapshot.records.length, 2);
+    assert.deepEqual(snapshot.records.map((record) => record.message), [secondMessage, message]);
+    assert.ok(snapshot.records.every((record) => record.status === "signed"));
     assert.equal(snapshot.freshness, "unproven-local");
   } finally {
     await new Promise((resolve) => server.close(resolve));

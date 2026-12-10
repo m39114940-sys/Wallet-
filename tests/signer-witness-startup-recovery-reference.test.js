@@ -15,9 +15,10 @@ function halt(code) {
 }
 
 function sameIdentity(value) {
+  // Validator identity is stable across signer-instance replacement. Ownership
+  // and monotonic fencing epochs are enforced by the separate fencing contract.
   return value?.chainId === identity.chainId &&
-    value?.validatorPublicKey === identity.validatorPublicKey &&
-    value?.signerInstanceId === identity.signerInstanceId;
+    value?.validatorPublicKey === identity.validatorPublicKey;
 }
 
 function sameState(left, right) {
@@ -120,6 +121,15 @@ test("missing local journal after witness enrollment halts instead of re-enrolli
 
 test("matching local journal and witness still require chain reconciliation", () => {
   const result = decideWitnessStartupReference({ localJournal: local(), witness: witness() });
+  assert.equal(result.action, "chain-reconciliation-required");
+  assert.equal(result.signingAllowed, false);
+});
+
+test("validator witness identity remains stable across signer-instance replacement", () => {
+  const result = decideWitnessStartupReference({
+    localJournal: local(),
+    witness: { ...witness(), signerInstanceId: "replacement-instance" },
+  });
   assert.equal(result.action, "chain-reconciliation-required");
   assert.equal(result.signingAllowed, false);
 });

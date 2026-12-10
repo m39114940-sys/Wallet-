@@ -1,5 +1,6 @@
 // Provider-neutral HTTPS client for an independently operated signer anti-rollback witness.
 // The witness service must live outside the signer journal's backup/rollback domain.
+import { createHash } from "node:crypto";
 import { peerRequest } from "./tls.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -71,6 +72,20 @@ function validateReceipt(receipt, expected) {
       receipt.newGeneration !== expected.newGeneration ||
       receipt.oldJournalDigest !== expected.oldJournalDigest ||
       receipt.newJournalDigest !== expected.newJournalDigest) {
+    throw new Error("WITNESS_RECEIPT_INVALID");
+  }
+  const expectedReceiptId = createHash("sha256").update(JSON.stringify([
+    receipt.operation,
+    expected.identity.chainId,
+    expected.identity.validatorPublicKey,
+    expected.identity.signerInstanceId,
+    receipt.oldGeneration,
+    receipt.newGeneration,
+    receipt.oldJournalDigest,
+    receipt.newJournalDigest,
+    receipt.auditSequence,
+  ])).digest("hex");
+  if (receipt.receiptId !== expectedReceiptId) {
     throw new Error("WITNESS_RECEIPT_INVALID");
   }
   return Object.freeze({ ...receipt, identity: Object.freeze({ ...receipt.identity }) });

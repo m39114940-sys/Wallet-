@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import https from "node:https";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { createTlsIdentity } from "../node/tls.js";
-import { canonicalJson, signText, verifyText } from "../chain/crypto.js";
+import { signText, verifyText } from "../chain/crypto.js";
 import { createSignerRequest } from "../node/validator-signer-protocol.js";
 import { RemoteValidatorSignerService } from "../node/remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "../node/remote-validator-signer-https.js";

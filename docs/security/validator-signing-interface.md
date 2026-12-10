@@ -116,3 +116,123 @@ liveness until that signer-side protocol exists.
 This section is a production design contract, not evidence that a remote signer, HSM, key
 rotation, or recovery workflow has been implemented. Those capabilities require separate
 implementation, multi-machine tests, threat modeling, and independent security review.
+
+
+## Durable proposal intent journal
+
+Validator safety journal schema version 2 stores a write-ahead proposal intent for each
+(height, round). The record binds the validator and chain identity in the journal header,
+the height in the journal state, and the exact canonical proposal preimage, complete block payload, block hash,
+and polka round/proof in the intent. The intent is fsynced before the signer is invoked.
+
+After a timeout, lost response, or process restart, the node may request a signature only
+for the identical preimage already recorded for that round. A different block hash or
+polka round is rejected before invoking the signer. Proposal intents remain until the
+height advances. The current implementation compacts proposal intents to the highest durable round and retains lock evidence separately. This bounds record count, not serialized bytes: block payloads and polka proofs can still make the journal large. There is no protocol-derived byte ceiling or checkpoint/retention scheme yet, so treat storage exhaustion and unbounded load size as unresolved production blockers.
+
+**Migration gate:** version 1 safety journals do not contain proposal intents and cannot
+prove that an earlier process did not sign a proposal. They are rejected with
+`CONSENSUS_SAFETY_MIGRATION_REQUIRED`. Do not delete, reset, hand-edit, or automatically
+upgrade the journal to bypass this gate. Keep the original V1 journal preserved read-only
+for forensic review and keep that validator process stopped.
+
+There is currently no approved in-repository procedure that proves a V1 validator's
+proposal-signing history complete, and no implemented governance/key-rotation workflow
+that can safely establish a replacement signing identity. Therefore **a V1 validator
+must not be resumed with the same key by simply creating a fresh V2 journal**, even if
+its local chain appears synchronized. Chain state alone cannot prove that no conflicting
+proposal signature was previously produced or lost. Resumption requires a separately
+approved, chain-governed validator identity transition to a new signing key, plus an
+operator runbook that preserves and audits the old journal and signing records. Until
+those prerequisites exist and are independently reviewed, the safe action is to keep
+the affected validator offline. This is an intentional fail-closed compatibility break,
+not an automatic migration.
+
+This local journal is only one layer. It does not replace durable signer-side idempotency
+and anti-equivocation in a future remote signer, nor multi-machine crash/restart testing
+or independent security review.
+
+## Startup reconciliation contract (design only; not implemented)
+
+A production remote signer must expose an authenticated, read-only reconciliation
+operation before the node is allowed to issue any new signature after startup. The
+operation must identify the exact validator key and chain domain and return durable
+signing records with a consistency guarantee strong enough to distinguish a committed
+record from a temporarily unavailable or stale view. An unavailable, unauthenticated,
+stale, or ambiguous response is a startup failure for that validator; it is never
+interpreted as an empty signer history.
+
+Reconciliation is a three-way comparison of (1) the node's V2 safety journal,
+(2) the replay-verified local chain and its committed tip, and (3) the signer's durable
+anti-equivocation records. The node must not mutate or discard any of these sources
+merely to make them agree.
+
+Required outcomes:
+
+| Observed condition | Required action |
+| --- | --- |
+| The journal and signer contain the same request identity and exact canonical preimage; the chain does not contradict the recorded height/target | Permit recovery of that exact intent only. |
+| The journal contains an intent but the signer reports no record | Do not infer that signing never began. Permit no new target for the tuple; require an authoritative signer proof that the lookup is complete and that the signer atomically records intent before signing. Otherwise halt for operator review. |
+| The signer contains a signing record absent from the node journal | Halt signing for the validator, preserve both records, and raise a security incident. Do not reconstruct or delete the missing node record automatically. |
+| The journal and signer bind the same tuple to different request identities, messages, or targets | Halt signing immediately; preserve evidence and require independent investigation. |
+| The committed chain conflicts with a journal lock, committed checkpoint, or signer record | Halt signing and synchronization-based repair. Treat this as possible rollback, conflicting history, or compromised state. |
+| Any source is unavailable, corrupt, identity-mismatched, or cannot provide a complete view | Fail closed; do not treat missing evidence as proof of absence. |
+
+For each record, comparison must cover chain ID, validator public key, height, round,
+operation, proposal polka round when applicable, target hash/NIL value, canonical
+message bytes, and request ID. The signer must recompute the message from structured
+fields; comparing only a caller-supplied hash or request ID is insufficient.
+
+A committed block may help establish the chain's accepted history, but it does not
+erase an unmatched signer record or prove that no other signature was emitted. Likewise,
+a matching local journal does not establish that a remote signer has durable state.
+No automatic conflict resolution, journal reset, signer-state deletion, or key reuse is
+permitted by this contract.
+
+Implementation must add deterministic tests for every row above, including stale and
+unavailable signer queries, crash between durable signer intent and signature response,
+lost response after signing, signer record absent from node journal, and chain rollback.
+It must then be exercised across separate node and signer processes/machines with
+fault injection and independently reviewed before production enablement.
+
+This contract is a design requirement only. The current code does not implement remote
+signer reconciliation or signer-side durable idempotency, and this document does not
+authorize V1 journal migration, validator-key rotation, or production activation.
+
+## Local durable signer journal prototype (not production remote signer)
+
+The branch now includes `node/validator-signer-journal.js`, a single-process local
+reference implementation for signer-side anti-equivocation. It accepts a strict,
+versioned envelope for proposal, prevote, or precommit; recomputes the canonical
+consensus message; derives a request ID from the complete envelope; and keys durable
+records by chain, validator, height, round, and operation. It writes and fsyncs the
+intent before using the private key, then stores the verified signature. An identical
+retry returns the stored signature; a different target or preimage for the same tuple
+is rejected. The private key is not written to the journal.
+
+The journal uses atomic replacement and directory fsync, and a process lock prevents
+two local signer instances from opening the same journal concurrently. A lock left by
+a process crash is deliberately not auto-cleared: preserve the lock and journal, verify
+the old signer process is stopped, investigate the last durable intent, and follow an
+operator-approved recovery procedure before reopening. Do not blindly delete the lock.
+
+This prototype is not wired into the node's `sign(message)` interface and is not an
+out-of-process signer, HSM, mTLS transport, or production deployment path. Its process
+lock is local-filesystem coordination only; it does not establish multi-host consensus
+or protect a journal on an unsafe shared filesystem. The code is disabled unless
+explicitly instantiated by a caller. Production use still requires the full remote
+protocol, signer-side durable reconciliation, key lifecycle controls, multi-machine
+fault injection, and independent review listed above.
+
+
+## Local signer journal adapter
+
+The local `ValidatorSignerJournal` accepts the exact canonical `SNN-VOTE-v1` and
+`SNN-PROPOSAL-v1` strings supplied by `signValidatorMessage`, and validates the
+decoded chain, operation, height, round, and target before recording or signing. It
+therefore implements the existing async `sign(message)` validator interface and may
+be supplied as the `validator` object to `ChainNode`. The caller remains responsible
+for constructing it with the correct chain/key identity and closing it during orderly
+shutdown. This is an in-process local journal adapter, not a remote signer, HSM, or
+production key-custody system; its storage growth and crash recovery still require a
+protocol-reviewed checkpoint/retention design.

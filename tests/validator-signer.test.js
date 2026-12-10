@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, signValidatorMessage, verifyText } from "../chain/crypto.js";
 import { Consensus as ConsensusForSignerTests } from "../chain/consensus.js";
+import { MAX_CLOCK_DRIFT_MS, buildBlock, createGenesisConfig, genesisBlock, genesisState } from "../chain/core.js";
 
 test("external signer signs without exposing private key material", async () => {
   const account = await createAccount();
@@ -80,7 +81,7 @@ test("Consensus proposal and vote paths use the external signer", async () => {
   const node = {
     genesis: { chainId: "external-signer-consensus-test" },
     pendingEvidence: async () => [],
-    assemble: async () => ({ hash: "a".repeat(64) }),
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
     gossip: (_route, message) => messages.push(message),
   };
   const consensus = new (await import("../chain/consensus.js")).Consensus({ node, keys: signer, roundMs: 1000 });
@@ -131,7 +132,7 @@ test("ambiguous proposal signing failure fails closed for that round", async () 
   const node = {
     genesis: { chainId: "signer-retry-test" },
     pendingEvidence: async () => [],
-    assemble: async () => ({ hash: "c".repeat(64) }),
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
     gossip: (_route, message) => messages.push(message),
   };
   const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
@@ -232,4 +233,531 @@ test("external signer deadline must fit inside the configured consensus round", 
     () => new ConsensusForSignerTests({ node: {}, keys: signer, roundMs: 100, signerTimeoutMs: 100 }),
     /shorter than roundMs/,
   );
+});
+
+test("proposal signing intent survives restart and blocks a changed block before signing", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const dir = mkdtempSync(join(tmpdir(), "snn-proposal-intent-"));
+  try {
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    let signerAvailable = false;
+    let signerCalls = 0;
+    const signer = {
+      publicKey,
+      async sign(message) {
+        signerCalls++;
+        if (!signerAvailable) throw new Error("signer outcome unknown");
+        return signText(privateKeyDer, message);
+      },
+    };
+    const genesis = createGenesisConfig({
+      chainId: "proposal-restart-test",
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+    });
+    const parent = genesisBlock(genesis);
+    const candidateBlock = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    firstStore.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    firstStore.beginHeight(1);
+    const messages = [];
+    const makeConsensus = (store, assemble) => {
+      const node = {
+        genesis,
+        tip: parent,
+        blocks: [parent],
+        state: genesisState(genesis),
+        storageLock: {},
+        consensusSafety: store,
+        pendingEvidence: async () => [],
+        assemble,
+        gossip: (_route, message) => messages.push(message),
+      };
+      const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+      consensus.height = 1;
+      consensus.round = 0;
+      consensus.valid = null;
+      consensus.proposed = new Set();
+      consensus.onProposal = async () => "new";
+      return { consensus, node };
+    };
+
+    const first = makeConsensus(firstStore, async () => candidateBlock);
+    await assert.rejects(first.consensus.propose(), /signer outcome unknown/);
+    const originalIntent = firstStore.getProposal(1, 0);
+    assert.equal(originalIntent.hash, candidateBlock.hash);
+    assert.deepEqual(originalIntent.block, candidateBlock);
+    assert.equal(messages.length, 0);
+
+    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    reopenedStore.load({ chainHeight: 0, blocks: [] });
+    reopenedStore.beginHeight(1);
+    signerAvailable = true;
+    let assemblies = 0;
+    const resumed = makeConsensus(reopenedStore, async () => {
+      assemblies++;
+      throw new Error("recovery must not assemble a replacement block");
+    });
+    await resumed.consensus.propose();
+    assert.equal(assemblies, 0, "recovery must reuse the persisted block, not reassemble");
+    assert.equal(signerCalls, 2);
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].payload.block, candidateBlock);
+    assert.equal(resumed.node.tip.hash, parent.hash, "proposal validation must not mutate the committed tip");
+
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("validator fails closed when durable proposal intent cannot be persisted", async () => {
+  const account = await createAccount();
+  let signerCalls = 0;
+  let stopped = false;
+  const diskError = new Error("proposal journal write failed");
+  const node = {
+    genesis: { chainId: "proposal-write-failure" },
+    storageLock: {},
+    consensusSafety: { recordProposal() { throw diskError; } },
+    pendingEvidence: async () => [],
+    assemble: async () => buildBlock({ height: 1, timestamp: Date.now(), prevHash: "0".repeat(64), txs: [] }),
+    stop() { stopped = true; },
+    gossip() { throw new Error("must not gossip"); },
+  };
+  const signer = {
+    publicKey: toHex(account.publicKey),
+    async sign() { signerCalls++; return signText(toHex(account.privateKeyDer), "unused"); },
+  };
+  const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+  consensus.height = 1;
+  consensus.round = 0;
+  consensus.valid = null;
+  consensus.proposed = new Set();
+  await assert.rejects(consensus.propose(), { code: "STORAGE_FAULT" });
+  assert.equal(node.storageFault, diskError);
+  assert.equal(stopped, true);
+  assert.equal(signerCalls, 0, "signer must not be invoked before durable intent succeeds");
+});
+
+
+test("recovered proposal block tampering is rejected before the signer is called", async () => {
+  const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const dir = mkdtempSync(join(tmpdir(), "snn-proposal-tamper-"));
+  try {
+    const account = await createAccount();
+    const publicKey = toHex(account.publicKey);
+    const privateKeyDer = toHex(account.privateKeyDer);
+    let signerCalls = 0;
+    let signerAvailable = false;
+    const signer = {
+      publicKey,
+      async sign(message) {
+        signerCalls++;
+        if (!signerAvailable) throw new Error("signer outcome unknown");
+        return signText(privateKeyDer, message);
+      },
+    };
+    const genesis = createGenesisConfig({
+      chainId: "proposal-tamper-test",
+      timestamp: Date.now() - 1000,
+      allocations: [],
+      validators: [{ publicKey, stake: "1000000" }],
+    });
+    const parent = genesisBlock(genesis);
+    const candidateBlock = buildBlock({
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: parent.hash,
+      txs: [],
+    });
+    const firstStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    firstStore.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    firstStore.beginHeight(1);
+    const firstNode = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: firstStore,
+      pendingEvidence: async () => [], assemble: async () => candidateBlock,
+      gossip() {},
+    };
+    const firstConsensus = new ConsensusForSignerTests({ node: firstNode, keys: signer, roundMs: 1000 });
+    firstConsensus.height = 1;
+    firstConsensus.round = 0;
+    firstConsensus.valid = null;
+    firstConsensus.proposed = new Set();
+    await assert.rejects(firstConsensus.propose(), /signer outcome unknown/);
+    assert.equal(signerCalls, 1);
+
+    const journalPath = join(dir, "consensus-safety.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    journal.proposals["0"].block.timestamp += 1;
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    const reopenedStore = new ConsensusSafetyStore({ dataDir: dir, chainId: genesis.chainId, validator: publicKey });
+    reopenedStore.load({ chainHeight: 0, blocks: [] });
+    reopenedStore.beginHeight(1);
+    signerAvailable = true;
+    const resumedNode = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: reopenedStore,
+      pendingEvidence: async () => [], assemble: async () => { throw new Error("must not reassemble"); },
+      gossip() { throw new Error("tampered proposal must not be gossiped"); },
+    };
+    const resumed = new ConsensusForSignerTests({ node: resumedNode, keys: signer, roundMs: 1000 });
+    resumed.height = 1;
+    resumed.round = 0;
+    resumed.valid = null;
+    resumed.proposed = new Set();
+    await assert.rejects(resumed.propose());
+    assert.equal(signerCalls, 1, "tampered persisted block must be rejected before signing");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer journal returns the same signature and rejects proposal equivocation across restart", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-durable-signer-"));
+  const envelope = {
+    version: 1, chainId: "durable-signer-test", validator: publicKey,
+    height: 4, round: 2, operation: "proposal",
+    polkaRound: -1, targetHash: "a".repeat(64),
+  };
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    const signature = await first.sign(envelope);
+    assert.equal(await first.sign(envelope), signature, "duplicate request must return the original signature");
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).proposalMessage(envelope.chainId, envelope.height, envelope.round, envelope.polkaRound, envelope.targetHash),
+      signature), true);
+    assert.equal(first.state.records[[envelope.chainId, publicKey, 4, 2, "proposal"].join("|")].status, "signed");
+    assert.throws(() => new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer }), /EEXIST/,
+      "a second signer process must not open the same journal concurrently");
+    first.close();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    assert.equal(await restarted.sign(envelope), signature, "restart must recover the exact durable signature");
+    await assert.rejects(restarted.sign({ ...envelope, targetHash: "b".repeat(64) }),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" });
+    restarted.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer journal binds vote target and refuses corrupt persisted preimages", async () => {
+  const { mkdtempSync, rmSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-durable-vote-"));
+  const envelope = {
+    version: 1, chainId: "durable-vote-signer-test", validator: publicKey,
+    height: 9, round: 1, operation: "prevote", targetHash: "c".repeat(64),
+  };
+  try {
+    const signer = new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer });
+    const signature = await signer.sign(envelope);
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).voteMessage(envelope.chainId, "prevote", 9, 1, envelope.targetHash),
+      signature), true);
+    await assert.rejects(signer.sign({ ...envelope, targetHash: "d".repeat(64) }),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" });
+    signer.close();
+
+    const journalPath = join(dataDir, "validator-signer-journal.json");
+    const parsed = JSON.parse(readFileSync(journalPath, "utf8"));
+    const record = Object.values(parsed.records)[0];
+    record.message = "tampered-message";
+    writeFileSync(journalPath, JSON.stringify(parsed));
+    assert.throws(() => new ValidatorSignerJournal({ dataDir, chainId: envelope.chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer rejects non-canonical envelopes and unsafe chain identifiers", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-envelope-validation-"));
+  try {
+    const signer = new ValidatorSignerJournal({
+      dataDir, chainId: "strict-envelope-test", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    });
+    const valid = {
+      version: 1, chainId: "strict-envelope-test", validator: publicKey,
+      height: 1, round: 0, operation: "prevote", targetHash: "e".repeat(64),
+    };
+    await assert.rejects(signer.sign({ ...valid, unboundField: "not signed by consensus" }),
+      { message: "SIGNER_ENVELOPE_INVALID" });
+    signer.close();
+    assert.throws(() => new ValidatorSignerJournal({
+      dataDir: join(dataDir, "bad-chain"), chainId: "unsafe|chain",
+      publicKey, privateKeyDer: toHex(account.privateKeyDer),
+    }), /configuration is invalid/);
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("durable signer refuses a symlinked journal file", async () => {
+  const { mkdtempSync, rmSync, writeFileSync, symlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-symlink-"));
+  const target = join(dataDir, "external-target.json");
+  const journal = join(dataDir, "validator-signer-journal.json");
+  try {
+    writeFileSync(target, JSON.stringify({
+      version: 1, chainId: "symlink-test", publicKey, records: {},
+    }));
+    symlinkSync(target, journal);
+    assert.throws(() => new ValidatorSignerJournal({
+      dataDir, chainId: "symlink-test", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    }), { message: "SIGNER_JOURNAL_UNSAFE_FILE" });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("newly assembled proposal is validated before the signer is called", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ConsensusSafetyStore } = await import("../node/consensus-safety.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const genesis = createGenesisConfig({
+    chainId: "proposal-pre-sign-validation",
+    timestamp: Date.now() - 1000,
+    allocations: [],
+    validators: [{ publicKey, stake: "1000000" }],
+  });
+  const parent = genesisBlock(genesis);
+  const invalidBlock = buildBlock({
+    height: 1,
+    timestamp: Date.now() + MAX_CLOCK_DRIFT_MS + 60_000,
+    prevHash: parent.hash,
+    txs: [],
+  });
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-proposal-pre-sign-"));
+  let signerCalls = 0;
+  try {
+    const safety = new ConsensusSafetyStore({ dataDir, chainId: genesis.chainId, validator: publicKey });
+    safety.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    safety.beginHeight(1);
+    const node = {
+      genesis, tip: parent, blocks: [parent], state: genesisState(genesis),
+      storageLock: {}, consensusSafety: safety,
+      pendingEvidence: async () => [], assemble: async () => invalidBlock,
+      gossip() { throw new Error("invalid proposal must not be gossiped"); },
+    };
+    const signer = {
+      publicKey,
+      async sign() {
+        signerCalls++;
+        return signText(toHex(account.privateKeyDer), "unexpected-signature");
+      },
+    };
+    const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+    consensus.height = 1;
+    consensus.round = 0;
+    consensus.valid = null;
+    consensus.proposed = new Set();
+
+    await assert.rejects(consensus.propose(), { code: "BAD_TIMESTAMP" });
+    assert.equal(signerCalls, 0, "an invalid proposal must be rejected before signer invocation");
+    assert.equal(safety.getProposal(1, 0), undefined, "invalid candidate must not become a durable signing intent");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("durable signer enforces a cross-operation round high-water mark after restart", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "signer-round-high-water-test";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-round-floor-"));
+  const round3 = {
+    version: 1, chainId, validator: publicKey,
+    height: 12, round: 3, operation: "prevote", targetHash: "3".repeat(64),
+  };
+  const round5 = { ...round3, round: 5, targetHash: "5".repeat(64) };
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await first.sign(round3);
+    await first.sign(round5);
+    first.close();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await assert.rejects(restarted.sign(round3), { code: "SIGNER_ROUND_REGRESSION" },
+      "even an exact old retry must not be replayed after a higher round was signed");
+    await assert.rejects(restarted.sign({
+      version: 1, chainId, validator: publicKey, height: 12, round: 4,
+      operation: "proposal", polkaRound: -1, targetHash: "4".repeat(64),
+    }), { code: "SIGNER_ROUND_REGRESSION" },
+    "the high-water mark must apply across proposal and vote operation types");
+    await assert.rejects(restarted.sign({
+      ...round3, height: 11, round: 99, targetHash: "b".repeat(64),
+    }), { code: "SIGNER_HEIGHT_REGRESSION" },
+    "a higher round at an older height must still be rejected");
+    const sameRoundPrecommit = {
+      version: 1, chainId, validator: publicKey, height: 12, round: 5,
+      operation: "precommit", targetHash: "5".repeat(64),
+    };
+    const signature = await restarted.sign(sameRoundPrecommit);
+    assert.equal(await verifyText(publicKey,
+      (await import("../chain/core.js")).voteMessage(chainId, "precommit", 12, 5, sameRoundPrecommit.targetHash),
+      signature), true,
+    "the signer must still permit a different consensus operation in the current round");
+    const height13 = { ...round3, height: 13, round: 0, targetHash: "c".repeat(64) };
+    const height14 = { ...round3, height: 14, round: 0, targetHash: "d".repeat(64) };
+    await Promise.all([restarted.sign(height13), restarted.sign(height14)]);
+    await assert.rejects(
+      restarted.sign({ ...height13, round: 1, targetHash: "e".repeat(64) }),
+      { code: "SIGNER_HEIGHT_REGRESSION" },
+      "a later height must prevent any subsequent signing at an older height",
+    );
+    restarted.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("durable signer journal implements the Consensus sign(message) interface", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const { voteMessage, proposalMessage } = await import("../chain/core.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-consensus-adapter-"));
+  let signer;
+  try {
+    signer = new ValidatorSignerJournal({
+      dataDir, chainId: "signer-consensus-adapter", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    });
+    const proposal = proposalMessage("signer-consensus-adapter", 3, 2, -1, "b".repeat(64));
+    const proposalSignature = await signValidatorMessage(signer, proposal);
+    assert.equal(await verifyText(publicKey, proposal, proposalSignature), true);
+
+    const sent = [];
+    const persistedVotes = new Map();
+    const node = {
+      genesis: { chainId: "signer-consensus-adapter" },
+      storageLock: {},
+      consensusSafety: {
+        getVote: (_height, round, type) => persistedVotes.get(`${round}|${type}`),
+        recordVote: (_height, round, type, hash) => persistedVotes.set(`${round}|${type}`, hash),
+      },
+      gossip: (route, message) => sent.push({ route, message }),
+      stop() {},
+    };
+    const consensus = new ConsensusForSignerTests({ node, keys: signer, roundMs: 1000 });
+    consensus.height = 4;
+    // vote() is exercised without ensureHeight() because this focused adapter fixture
+    // intentionally has no full chain state; initialize the per-height vote maps it owns.
+    consensus.sent = new Set();
+    consensus.votes = new Map();
+    consensus.outbox = new Map();
+    await consensus.vote("prevote", 0, "e".repeat(64));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].message.payload.validator, publicKey);
+    assert.equal(await verifyText(publicKey,
+      voteMessage("signer-consensus-adapter", "prevote", 4, 0, "e".repeat(64)),
+      sent[0].message.payload.signature), true);
+
+    await assert.rejects(
+      signValidatorMessage(signer, voteMessage("signer-consensus-adapter", "prevote", 3, 2, "c".repeat(64))),
+      { code: "SIGNER_HEIGHT_REGRESSION" },
+    );
+    await assert.rejects(
+      signValidatorMessage(signer, "SNN-VOTE-v1|wrong-chain|prevote|3|2|" + "d".repeat(64)),
+      { message: "SIGNER_MESSAGE_INVALID" },
+    );
+  } finally {
+    signer?.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+
+test("signer lock is retained until queued signing completes during close", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const { proposalMessage } = await import("../chain/core.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-close-drain-"));
+  let signer;
+  let reopened;
+  try {
+    const config = {
+      dataDir, chainId: "signer-close-drain", publicKey,
+      privateKeyDer: toHex(account.privateKeyDer),
+    };
+    signer = new ValidatorSignerJournal(config);
+    const message = proposalMessage(config.chainId, 1, 0, -1, "f".repeat(64));
+    const pending = signer.sign(message);
+
+    assert.throws(() => signer.close(), /SIGNER_JOURNAL_BUSY/);
+    await signer.closeAsync();
+    assert.equal(typeof await pending, "string");
+    await assert.rejects(signer.sign(message), /SIGNER_JOURNAL_CLOSED/);
+
+    // A second process-equivalent instance can acquire the lock only after drain.
+    reopened = new ValidatorSignerJournal(config);
+    assert.equal(await reopened.sign(message), await pending);
+  } finally {
+    await reopened?.closeAsync();
+    if (signer?.lockFd !== null && signer?.lockFd !== undefined) {
+      await signer.closeAsync();
+    }
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

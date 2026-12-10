@@ -82,8 +82,9 @@ export class Consensus {
     this.vset = validatorWeights(this.node.state, this.node.genesis.maxShareBps); // may throw: chain halts
     this.height = height;
     const persistedRounds = safety ? Object.keys(safety.votes).map((key) => Number(key.split("|")[0])).filter(Number.isSafeInteger) : [];
-    // A persisted lock must be re-proposed with its polka in a later round after restart.
-    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds) : 0;
+    const persistedProposalRounds = safety ? Object.keys(safety.proposals ?? {}).map(Number).filter(Number.isSafeInteger) : [];
+    // Resume at the latest durable proposal intent so a restart can only re-sign that exact preimage.
+    this.round = safety ? Math.max(0, (safety.lock?.round ?? -1) + 1, ...persistedRounds, ...persistedProposalRounds) : 0;
     this.roundStarted = Date.now();
     this.outbox = new Map();
     this.lock = safety?.lock ? { round: safety.lock.round, block: safety.lock.block ?? { hash: safety.lock.hash } } : null; // { round, block }
@@ -181,7 +182,15 @@ export class Consensus {
     let block;
     let polkaRound = -1;
     let polka = [];
-    if (this.valid && this.valid.round < round) {
+    const recoveredIntent = this.node.consensusSafety?.getProposal?.(height, round);
+    if (recoveredIntent) {
+      // Reuse the exact block persisted before the previous signer call. Never rebuild it:
+      // assembly may change timestamps, mempool contents, evidence, or work nonce.
+      block = recoveredIntent.block;
+      polkaRound = recoveredIntent.polkaRound;
+      polka = recoveredIntent.polka;
+      if (polkaRound >= 0) await this.verifyPolka(block.hash, polkaRound, polka);
+    } else if (this.valid && this.valid.round < round) {
       // Re-validate the persisted proof before signing or publishing a proposal after restart.
       // The journal is local durable input, not a trust boundary.
       await this.verifyPolka(this.valid.block.hash, this.valid.round, this.valid.polka);
@@ -193,12 +202,29 @@ export class Consensus {
       block = await this.node.assemble(evidence);
     }
 
-    // Keep the round marked as proposed if signing fails. A timeout or lost response
-    // has an unknown outcome: the signer may already have signed this proposal. Retrying
-    // a newly assembled block in the same round could create a conflicting proposal.
+    // Validate every candidate, including newly assembled blocks, before any signing operation.
+    if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {
+      throw new ChainError("BAD_TIMESTAMP", "الكتلة المقترحة تتجاوز انحراف الساعة المسموح.");
+    }
+    if (this.node.state && this.node.tip && this.node.genesis) {
+      await applyBlock(this.node.state, block, this.node.tip, this.node.genesis, this.node.blocks);
+    }
+
+    // Persist the exact proposal preimage before invoking the signer. After a crash or
+    // ambiguous timeout, this validator may only request the same message for this round.
+    const message = proposalMessage(this.chainId, height, round, polkaRound, block.hash);
+    try {
+      const recordProposal = this.node.consensusSafety?.recordProposal;
+      if (this.node.storageLock && typeof recordProposal !== "function") throw new Error("سجل نوايا الاقتراحات غير مهيأ.");
+      if (typeof recordProposal === "function") recordProposal.call(this.node.consensusSafety, height, round, polkaRound, block.hash, message, block, polka);
+    } catch (error) {
+      this.node.storageFault = error;
+      this.node.stop?.();
+      throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية اقتراح الكتلة؛ توقفت العقدة لحماية أمان الشبكة.");
+    }
     const signature = await signValidatorMessage(
       this.keys,
-      proposalMessage(this.chainId, height, round, polkaRound, block.hash),
+      message,
       { timeoutMs: this.signerTimeoutMs },
     );
     const proposal = { height, round, polkaRound, polka, block, from: this.keys.publicKey, signature };

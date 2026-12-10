@@ -1,0 +1,287 @@
+// Durable anti-equivocation journal for a single-process validator signer.
+// This is a local reference implementation, not a remote/HSM signer transport.
+import {
+  constants,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
+import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const tupleKey = (e) => [e.chainId, e.validator, e.height, e.round, e.operation].join("|");
+
+function validateEnvelope(e, chainId, publicKey) {
+  const expectedKeys = e?.operation === "proposal"
+    ? ["chainId", "height", "operation", "polkaRound", "round", "targetHash", "validator", "version"]
+    : ["chainId", "height", "operation", "round", "targetHash", "validator", "version"];
+  if (!e || typeof e !== "object" || Array.isArray(e) ||
+      Object.keys(e).sort().join("|") !== expectedKeys.join("|") ||
+      e.version !== 1 || typeof e.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(e.chainId) ||
+      e.chainId !== chainId || e.validator !== publicKey ||
+      !Number.isSafeInteger(e.height) || e.height < 1 ||
+      !Number.isSafeInteger(e.round) || e.round < 0 ||
+      !OPERATIONS.has(e.operation)) {
+    throw new Error("SIGNER_ENVELOPE_INVALID");
+  }
+  if (e.operation === "proposal") {
+    if (!Number.isSafeInteger(e.polkaRound) || e.polkaRound < -1 || e.polkaRound >= e.round ||
+        typeof e.targetHash !== "string" || !HASH.test(e.targetHash)) {
+      throw new Error("SIGNER_ENVELOPE_INVALID");
+    }
+    return proposalMessage(e.chainId, e.height, e.round, e.polkaRound, e.targetHash);
+  }
+  if (e.polkaRound !== undefined || !(e.targetHash === NIL || (typeof e.targetHash === "string" && HASH.test(e.targetHash)))) {
+    throw new Error("SIGNER_ENVELOPE_INVALID");
+  }
+  return voteMessage(e.chainId, e.operation, e.height, e.round, e.targetHash);
+}
+
+
+function envelopeFromMessage(message, chainId, publicKey) {
+  if (typeof message !== "string") throw new Error("SIGNER_MESSAGE_INVALID");
+  const parts = message.split("|");
+  const parseInteger = (value) => {
+    if (typeof value !== "string" || !/^(0|[1-9]\d*)$/.test(value)) throw new Error("SIGNER_MESSAGE_INVALID");
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed)) throw new Error("SIGNER_MESSAGE_INVALID");
+    return parsed;
+  };
+  let envelope;
+  if (parts.length === 6 && parts[0] === "SNN-PROPOSAL-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      height: parseInteger(parts[2]), round: parseInteger(parts[3]),
+      operation: "proposal", polkaRound: parts[4] === "-1" ? -1 : parseInteger(parts[4]),
+      targetHash: parts[5],
+    };
+  } else if (parts.length === 6 && parts[0] === "SNN-VOTE-v1") {
+    envelope = {
+      version: 1, chainId: parts[1], validator: publicKey,
+      operation: parts[2], height: parseInteger(parts[3]),
+      round: parseInteger(parts[4]), targetHash: parts[5],
+    };
+  } else {
+    throw new Error("SIGNER_MESSAGE_INVALID");
+  }
+  if (envelope.chainId !== chainId) throw new Error("SIGNER_MESSAGE_INVALID");
+  return envelope;
+}
+
+export class ValidatorSignerJournal {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer }) {
+    if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
+        typeof publicKey !== "string" || !HASH.test(publicKey) ||
+        typeof privateKeyDer !== "string" || !privateKeyDer) {
+      throw new TypeError("validator signer journal configuration is invalid");
+    }
+    this.chainId = chainId;
+    this.publicKey = publicKey;
+    this.privateKeyDer = privateKeyDer;
+    this.fault = null;
+    this.signingQueue = Promise.resolve();
+    this.pendingSignings = 0;
+    this.closing = false;
+    this.path = join(dataDir, "validator-signer-journal.json");
+    this.lockPath = join(dataDir, "validator-signer-journal.lock");
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.lockContents = JSON.stringify({ pid: process.pid, chainId, publicKey });
+    // A stale lock is intentionally not auto-removed: operator review is required after a crash.
+    this.lockFd = openSync(this.lockPath, "wx", 0o600);
+    writeFileSync(this.lockFd, this.lockContents);
+    fsyncSync(this.lockFd);
+    const lockDirFd = openSync(dataDir, "r");
+    try { fsyncSync(lockDirFd); } finally { closeSync(lockDirFd); }
+    try {
+      this.state = this.load();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  load() {
+    if (!existsSync(this.path)) {
+      return { version: 1, chainId: this.chainId, publicKey: this.publicKey, records: {} };
+    }
+    let parsed;
+    let fd;
+    try {
+      const stat = lstatSync(this.path);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const opened = fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+        throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
+      }
+      parsed = JSON.parse(readFileSync(fd, "utf8"));
+    } catch (error) {
+      if (error?.code === "ENOENT") throw new Error("SIGNER_JOURNAL_MISSING_DURING_READ");
+      if (error?.message === "SIGNER_JOURNAL_UNSAFE_FILE") throw error;
+      throw new Error("SIGNER_JOURNAL_CORRUPT");
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+    if (!parsed || parsed.version !== 1 || parsed.chainId !== this.chainId ||
+        parsed.publicKey !== this.publicKey || !parsed.records ||
+        typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
+      throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");
+    }
+    for (const [key, record] of Object.entries(parsed.records)) {
+      if (!record || typeof record !== "object" || !record.envelope ||
+          key !== tupleKey(record.envelope) ||
+          record.requestId !== sha256(canonicalJson(record.envelope)) ||
+          typeof record.message !== "string" ||
+          record.message !== validateEnvelope(record.envelope, this.chainId, this.publicKey) ||
+          !["intent", "signed"].includes(record.status) ||
+          (record.status === "signed" && (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
+        throw new Error("SIGNER_JOURNAL_CORRUPT");
+      }
+    }
+    return parsed;
+  }
+
+  persist(nextState) {
+    const directory = dirname(this.path);
+    const temporary = join(directory, `.validator-signer-journal.${process.pid}.${randomUUID()}.tmp`);
+    let fd;
+    try {
+      fd = openSync(temporary, "wx", 0o600);
+      writeFileSync(fd, JSON.stringify(nextState));
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
+      renameSync(temporary, this.path);
+      const dirFd = openSync(directory, "r");
+      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+    } catch (error) {
+      this.fault = error;
+      if (fd !== undefined) closeSync(fd);
+      try { unlinkSync(temporary); } catch {}
+      throw error;
+    }
+  }
+
+  sign(envelopeOrMessage) {
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) {
+      return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));
+    }
+    // Count queued work immediately, not only when it starts: close() must never
+    // release the process lock while a signing request is waiting in this queue.
+    this.pendingSignings += 1;
+    const result = this.signingQueue.then(async () => {
+      try {
+        return await this.signOne(
+          typeof envelopeOrMessage === "string"
+            ? envelopeFromMessage(envelopeOrMessage, this.chainId, this.publicKey)
+            : envelopeOrMessage,
+        );
+      } finally {
+        this.pendingSignings -= 1;
+      }
+    });
+    this.signingQueue = result.catch(() => {});
+    return result;
+  }
+
+  async signOne(envelope) {
+    if (this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    const message = validateEnvelope(envelope, this.chainId, this.publicKey);
+    const normalized = structuredClone(envelope);
+    const requestId = sha256(canonicalJson(normalized));
+    const key = tupleKey(normalized);
+
+    // The signer independently enforces monotonic height and round floors across
+    // every operation. The node journal is not the signer's only anti-equivocation layer.
+    let highestHeight = -1;
+    let highestRound = -1;
+    for (const record of Object.values(this.state.records)) {
+      const priorEnvelope = record.envelope;
+      if (priorEnvelope.height > highestHeight) {
+        highestHeight = priorEnvelope.height;
+        highestRound = priorEnvelope.round;
+      } else if (priorEnvelope.height === highestHeight && priorEnvelope.round > highestRound) {
+        highestRound = priorEnvelope.round;
+      }
+    }
+    if (normalized.height < highestHeight) {
+      const error = new Error("SIGNER_HEIGHT_REGRESSION");
+      error.code = "SIGNER_HEIGHT_REGRESSION";
+      throw error;
+    }
+    if (normalized.height === highestHeight && normalized.round < highestRound) {
+      const error = new Error("SIGNER_ROUND_REGRESSION");
+      error.code = "SIGNER_ROUND_REGRESSION";
+      throw error;
+    }
+
+    const prior = this.state.records[key];
+    if (prior && (prior.requestId !== requestId || prior.message !== message ||
+        canonicalJson(prior.envelope) !== canonicalJson(normalized))) {
+      const error = new Error("SIGNER_ANTI_EQUIVOCATION_CONFLICT");
+      error.code = "SIGNER_ANTI_EQUIVOCATION_CONFLICT";
+      throw error;
+    }
+    if (prior?.status === "signed") {
+      if (!(await verifyText(this.publicKey, message, prior.signature))) {
+        throw new Error("SIGNER_JOURNAL_SIGNATURE_INVALID");
+      }
+      return prior.signature;
+    }
+
+    if (!prior) {
+      const intent = { envelope: normalized, requestId, message, status: "intent" };
+      const next = { ...this.state, records: { ...this.state.records, [key]: intent } };
+      this.persist(next); // durable write-ahead intent before private-key use
+      this.state = next;
+    }
+
+    const signature = await signText(this.privateKeyDer, message);
+    if (!(await verifyText(this.publicKey, message, signature))) {
+      throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
+    }
+    const signed = { ...this.state.records[key], status: "signed", signature };
+    const next = { ...this.state, records: { ...this.state.records, [key]: signed } };
+    this.persist(next);
+    this.state = next;
+    return signature;
+  }
+
+  close() {
+    this.closing = true;
+    if (this.pendingSignings > 0) {
+      throw new Error("SIGNER_JOURNAL_BUSY: await closeAsync() before releasing the signer lock");
+    }
+    if (this.lockFd !== null && this.lockFd !== undefined) {
+      closeSync(this.lockFd);
+      this.lockFd = null;
+    }
+    try {
+      if (readFileSync(this.lockPath, "utf8") === this.lockContents) unlinkSync(this.lockPath);
+    } catch {}
+  }
+
+  async closeAsync() {
+    // Stop accepting new requests, then let every already-queued intent/signature
+    // sequence finish before releasing the exclusive process lock.
+    this.closing = true;
+    await this.signingQueue;
+    this.close();
+  }
+}

@@ -84,7 +84,8 @@ func TestStateMachineRejectsOperationIDEquivocation(t *testing.T) {
 
 func TestStateMachineAdvanceAndStaleVersionRejection(t *testing.T) {
 	m := machine(t)
-	if _, err := m.Apply(enrollCommand(t, digestByte(0x03))); err != nil { t.Fatal(err) }
+	enrollmentTx := enrollCommand(t, digestByte(0x03))
+	if _, err := m.Apply(enrollmentTx); err != nil { t.Fatal(err) }
 	oldDigest, err := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	if err != nil { t.Fatal(err) }
 	advance := CommandBody{
@@ -97,6 +98,11 @@ func TestStateMachineAdvanceAndStaleVersionRejection(t *testing.T) {
 	result, err := m.Apply(commandEnvelope(t, CommandAdvance, advance))
 	if err != nil { t.Fatal(err) }
 	if result.Receipt.AuditSequence != 2 || result.Receipt.JournalGeneration != 1 { t.Fatalf("unexpected advance: %+v", result.Receipt) }
+	enrollmentRetry, retryErr := m.Apply(enrollmentTx)
+	if retryErr != nil || !enrollmentRetry.Replayed || enrollmentRetry.Receipt.AuditSequence != 1 ||
+		!bytes.Equal(enrollmentRetry.AppHash, result.AppHash) {
+		t.Fatalf("old exact operation retry did not return original receipt without rollback: %+v %v", enrollmentRetry, retryErr)
+	}
 	advance.OperationID = digestByte(0x05)
 	if _, err := m.Apply(commandEnvelope(t, CommandAdvance, advance)); !errors.Is(err, ErrStateVersionConflict) {
 		t.Fatalf("expected stale state version rejection, got %v", err)

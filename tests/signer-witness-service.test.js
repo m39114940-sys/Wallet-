@@ -16,13 +16,29 @@ const key = (value) => JSON.stringify([
 
 function memoryBackend() {
   const records = new Map();
+  const tails = new Map();
   return {
-    async read(id) { return records.get(id) ?? null; },
+    async read(id) {
+      const tail = tails.get(id);
+      if (tail) await tail;
+      return records.get(id) ?? null;
+    },
     async transact(id, callback) {
-      const current = records.get(id) ?? null;
-      const { nextState, result } = await callback(current);
-      if (nextState !== current) records.set(id, nextState);
-      return result;
+      const previous = tails.get(id) ?? Promise.resolve();
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const tail = previous.then(() => gate);
+      tails.set(id, tail);
+      await previous;
+      try {
+        const current = records.get(id) ?? null;
+        const { nextState, result } = await callback(current);
+        if (nextState !== current) records.set(id, nextState);
+        return result;
+      } finally {
+        release();
+        if (tails.get(id) === tail) tails.delete(id);
+      }
     },
   };
 }

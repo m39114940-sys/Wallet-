@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 const identity = Object.freeze({
   chainId: "snn-first-enrollment-reference",
   validatorPublicKey: "a".repeat(64),
-  signerInstanceId: "signer-reference-01",
 });
 const digest0 = "b".repeat(64);
 const digest1 = "c".repeat(64);

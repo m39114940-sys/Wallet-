@@ -193,3 +193,6 @@ Implementation MUST remain blocked until these design decisions are explicitly r
 After those decisions, implement in separate reviewable stages: protocol types and validators; signer read-only snapshot; node reconciliation engine; startup signing gate; fault-injection tests; deployment and recovery runbooks; independent security review.
 
 Until every gate is complete, remote signer mode remains a prototype and MUST NOT protect production validator keys or real funds.
+
+
+The implemented bounded history transport is documented in [remote-signer-history-api.md](./remote-signer-history-api.md). Its complete-view digest is an integrity commitment only; it is explicitly not an anti-rollback freshness proof.

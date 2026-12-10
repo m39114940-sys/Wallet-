@@ -109,7 +109,7 @@ test("first enrollment is a gated ceremony and never directly enables signing", 
   });
   assert.equal(result.action, "first-enrollment-only");
   assert.equal(result.signingAllowed, false);
-  assert.ok(result.next.includes("witness-create-if-absent"));
+  assert.ok(result.next.includes("witness-create-if-absent-using-canonical-empty-journal-digest"));
 });
 
 test("missing local journal after witness enrollment halts instead of re-enrolling", () => {

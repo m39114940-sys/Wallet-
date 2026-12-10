@@ -19,11 +19,11 @@ export function readBoundedFileDescriptor(fd, maxBytes, label = "file", expected
     if (count === 0) break;
     bytesRead += count;
   }
-  if (bytesRead > readLimit) {
-    throw new Error(`${label} exceeds the size limit`);
-  }
   if (expectedBytes !== null && bytesRead !== expectedBytes) {
     throw new Error(`${label} changed size during read`);
+  }
+  if (bytesRead > maxBytes) {
+    throw new Error(`${label} exceeds the size limit`);
   }
   return buffer.subarray(0, bytesRead).toString("utf8");
 }

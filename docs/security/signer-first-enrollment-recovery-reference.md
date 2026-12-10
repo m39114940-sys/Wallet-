@@ -4,7 +4,7 @@
 
 ## What this closes
 
-The witness contract already specifies that an absent local journal is not proof of first enrollment, and that a lost compare-and-set response must be resolved by an authenticated read-back. This file turns the startup/recovery decision matrix into executable reference cases:
+The witness identity is validator-scoped: `(chainId, validatorPublicKey)`. A signer instance identifier is an ownership/fencing attribute, not part of the validator identity; the separate fencing contract binds the active owner and monotonic ownership epoch. The witness contract also specifies that an absent local journal is not proof of first enrollment, and that a lost compare-and-set response must be resolved by an authenticated read-back. This file turns the startup/recovery decision matrix into executable reference cases:
 
 - A truly unenrolled identity plus verified operator approval enters a first-enrollment-only path.
 - That path explicitly keeps signing disabled while the canonical empty-journal digest is enrolled with the witness first, the authenticated receipt is verified, the local empty journal is then created and fsynced, and chain/node-safety reconciliation remains outstanding.

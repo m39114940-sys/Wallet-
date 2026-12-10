@@ -30,6 +30,14 @@ function validIdentity(value) {
 }
 
 function identityKey(identity) {
+  // One durable witness record per validator, independent of signer process identity.
+  return createHash("sha256").update(JSON.stringify([
+    identity.chainId, identity.validatorPublicKey,
+  ])).digest("hex");
+}
+
+function clientIdentityKey(identity) {
+  // mTLS authorization remains bound to the exact provisioned signer instance.
   return createHash("sha256").update(JSON.stringify([
     identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
   ])).digest("hex");
@@ -146,7 +154,7 @@ export function createSignerWitnessService({
   }
 
   function authorize(fingerprint, identity) {
-    if (typeof fingerprint !== "string" || !authorizedClients.get(fingerprint)?.has(identityKey(identity))) {
+    if (typeof fingerprint !== "string" || !authorizedClients.get(fingerprint)?.has(clientIdentityKey(identity))) {
       fail("WITNESS_UNAUTHORIZED");
     }
   }
@@ -155,7 +163,16 @@ export function createSignerWitnessService({
     const identity = validIdentity(request?.identity);
     authorize(clientFingerprint, identity);
     const record = await backend.read(identityKey(identity));
-    if (record !== null && !validRecord(record, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
+    if (record !== null) {
+      if (record.chainId !== identity.chainId ||
+          record.validatorPublicKey !== identity.validatorPublicKey) {
+        fail("WITNESS_BACKEND_STATE_INVALID");
+      }
+      if (record.signerInstanceId !== identity.signerInstanceId) {
+        fail("WITNESS_OWNER_MISMATCH");
+      }
+      if (!validRecord(record, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
+    }
     return { state: publicState(record, identity) };
   }
 
@@ -174,6 +191,11 @@ export function createSignerWitnessService({
 
     return backend.transact(identityKey(identity), (current) => {
       if (current !== null) {
+        if (current.chainId !== identity.chainId ||
+            current.validatorPublicKey !== identity.validatorPublicKey) {
+          fail("WITNESS_BACKEND_STATE_INVALID");
+        }
+        if (current.signerInstanceId !== identity.signerInstanceId) fail("WITNESS_OWNER_MISMATCH");
         if (!validRecord(current, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
         if (current.status === "enrolled" && current.generation === 0 &&
             current.journalDigest === request.initialJournalDigest &&
@@ -207,6 +229,9 @@ export function createSignerWitnessService({
     }
 
     return backend.transact(identityKey(identity), (current) => {
+      if (current !== null && current.signerInstanceId !== identity.signerInstanceId) {
+        fail("WITNESS_OWNER_MISMATCH");
+      }
       if (!validRecord(current, identity)) fail("WITNESS_UNENROLLED");
       if (current.status === "revoked") fail("WITNESS_REVOKED");
 

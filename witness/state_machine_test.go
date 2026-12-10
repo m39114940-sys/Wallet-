@@ -63,6 +63,12 @@ func TestStateMachineRejectsOperationIDEquivocation(t *testing.T) {
 		InitialJournalDigest: digestByte(0xcc), AuthorizationProof: []byte{0x7f},
 	}
 	beforeConflict := m.AppHash()
+	unauthorized := changed
+	unauthorized.AuthorizationProof = []byte{0x00}
+	if result, err := m.Apply(commandEnvelope(t, CommandEnroll, unauthorized)); !errors.Is(err, ErrInvalidAuthorization) ||
+		result.ConflictRecorded || !bytes.Equal(beforeConflict, m.AppHash()) {
+		t.Fatalf("unauthorized conflict changed state: result=%+v err=%v", result, err)
+	}
 	conflictTx := commandEnvelope(t, CommandEnroll, changed)
 	conflictResult, err := m.Apply(conflictTx)
 	if !errors.Is(err, ErrOperationIDReuse) || !conflictResult.ConflictRecorded {

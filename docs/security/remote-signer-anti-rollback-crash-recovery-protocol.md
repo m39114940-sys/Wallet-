@@ -170,3 +170,17 @@ Implementation is blocked until the following are concrete and testable:
 ## 11. Non-goals and safety boundary
 
 This proposal does not implement or activate a witness, change signer or consensus runtime code, prune history, migrate old journals, alter validator membership, change consensus thresholds, set block/transaction limits, change Genesis, activate Mainnet, alter token economics, enable an EVM bridge, or claim post-quantum consensus activation. It is a reviewable protocol specification only.
+
+
+## 12. Canonical digest scope and receipt ordering (normative clarification)
+
+This section resolves an ambiguity in the transaction description above and takes precedence over any broader reading of `journalDigest` or “new journal digest”.
+
+- The digest sent in the witness CAS is the **reservation digest**, not a digest of the mutable journal file after every later write. It is computed from one immutable, versioned, domain-separated canonical reservation record containing: chain ID, validator identity, enrollment ID, expected and next witness generation, signing tuple, request ID, exact canonical message digest, and resulting high-water floor.
+- The local `INTENT` record must contain that exact canonical reservation record before the CAS. The witness stores and signs the reservation digest and the CAS result. A retry with the same request ID must reproduce the same reservation digest; a different request for the same tuple must fail.
+- The witness receipt is stored as a separate immutable journal entry or detached receipt object linked to the reservation digest. **The receipt bytes are not included in the reservation digest they authenticate.** This prevents a self-referential digest and makes the “persist receipt after CAS” ordering well-defined.
+- The eventual signature/result is a separate immutable outcome record linked to the same request ID and reservation digest. It does not rewrite the reservation or permit a second reservation for that tuple. Recovery treats a missing or uncertain outcome as pending/unknown and may complete only that exact request.
+- For startup reconciliation, the signer reconstructs each reservation digest from its immutable intent record and verifies the witness-signed receipt for every generation. It separately validates any outcome records and computes a distinct full local-journal digest for the reconciliation receipt. The witness's current generation/digest anchors the reservation history; it is not asserted to equal a hash of the entire mutable local journal file.
+- The witness must retain enough authenticated reservation and outcome status to answer exact retries and ambiguous-result queries. Whether outcome records are also committed through a second witness transition is a protocol/schema decision that must be explicitly specified and reviewed before implementation; no implicit second CAS is assumed here.
+
+Implementations must not use a digest that changes when the witness receipt or final signature is appended while claiming it is the digest already committed by the earlier CAS.

@@ -22,27 +22,30 @@ function identityKey(value) {
 
 function memoryBackend() {
   const records = new Map();
-  const locks = new Map();
+  const tails = new Map();
   return {
     async read(key) {
+      const tail = tails.get(key);
+      if (tail) await tail;
       const record = records.get(key);
       return record ? structuredClone(record) : null;
     },
     async transact(key, callback) {
-      const previous = locks.get(key) ?? Promise.resolve();
+      const previous = tails.get(key) ?? Promise.resolve();
       let release;
-      const current = new Promise((resolve) => { release = resolve; });
-      locks.set(key, previous.then(() => current));
+      const gate = new Promise((resolve) => { release = resolve; });
+      const tail = previous.then(() => gate);
+      tails.set(key, tail);
       await previous;
       try {
-        const result = callback(records.has(key) ? structuredClone(records.get(key)) : null);
-        const { nextState, result: value } = result;
+        const current = records.get(key) ?? null;
+        const { nextState, result } = await callback(current ? structuredClone(current) : null);
         if (nextState === null) records.delete(key);
         else records.set(key, structuredClone(nextState));
-        return structuredClone(value);
+        return structuredClone(result);
       } finally {
         release();
-        if (locks.get(key) === current) locks.delete(key);
+        if (tails.get(key) === tail) tails.delete(key);
       }
     },
   };

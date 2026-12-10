@@ -48,7 +48,8 @@ function validateWitnessState(state, identity) {
   }
   if (Object.keys(state).sort().join("|") !== "chainId|generation|journalDigest|lastCommittedSequence|signerInstanceId|status|validatorPublicKey" ||
       !Number.isSafeInteger(state.generation) || state.generation < 0 ||
-      !Number.isSafeInteger(state.lastCommittedSequence) || state.lastCommittedSequence < 0) {
+      !Number.isSafeInteger(state.lastCommittedSequence) ||
+      state.lastCommittedSequence !== state.generation + 1) {
     throw new Error("WITNESS_STATE_INVALID");
   }
   assertDigest(state.journalDigest, "journalDigest");

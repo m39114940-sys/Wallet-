@@ -56,7 +56,7 @@ test("remote witness client requires pinned HTTPS and a dedicated mTLS identity"
 test("read returns only an identity-bound enrolled witness state", async () => {
   const state = {
     ...identity, status: "enrolled", generation: 3,
-    journalDigest: digest0, lastCommittedSequence: 7,
+    journalDigest: digest0, lastCommittedSequence: 4,
   };
   const calls = [];
   const client = makeClient(() => ({ status: 200, body: { state } }), calls);
@@ -78,6 +78,17 @@ test("read rejects a witness state for another validator or malformed generation
     body: { state: { ...identity, status: "enrolled", generation: -1, journalDigest: digest0, lastCommittedSequence: 0 } },
   }));
   await assert.rejects(malformed.read(), /WITNESS_STATE_INVALID/);
+
+  const inconsistentSequence = makeClient(() => ({
+    status: 200,
+    body: {
+      state: {
+        ...identity, status: "enrolled", generation: 3,
+        journalDigest: digest0, lastCommittedSequence: 7,
+      },
+    },
+  }));
+  await assert.rejects(inconsistentSequence.read(), /WITNESS_STATE_INVALID/);
 });
 
 test("first enrollment requires an approval token and validates the create-if-absent receipt", async () => {

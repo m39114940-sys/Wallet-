@@ -247,6 +247,10 @@ test("authenticated signer history returns a bounded deterministic view and mark
     });
     assert.equal(complete.complete, true);
     assert.equal(complete.returnedCount, 2);
+    assert.deepEqual(
+      complete.records.map((record) => record.envelope.operation),
+      ["precommit", "prevote"],
+    );
     const repeated = service.history({
       clientFingerprint: fingerprint,
       request: { challenge, maxRecords: 2 },

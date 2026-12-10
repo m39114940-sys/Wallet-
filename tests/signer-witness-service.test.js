@@ -166,6 +166,43 @@ test("concurrent advances with one expected generation have exactly one winner",
   assert.equal(state.state.generation, 1);
 });
 
+test("witness rejects an audit sequence that is not bound to its generation", async () => {
+  const { service, backend } = setup();
+  await enroll(service);
+  await service.advance({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedGeneration: 0, expectedDigest: digest0,
+      nextGeneration: 1, nextDigest: digest1,
+    },
+  });
+
+  await backend.transact(key(identity), (current) => {
+    const auditSequence = 9;
+    const receiptId = createHash("sha256").update(JSON.stringify([
+      current.lastReceipt.operation,
+      identity.chainId,
+      identity.validatorPublicKey,
+      identity.signerInstanceId,
+      current.lastReceipt.oldGeneration,
+      current.lastReceipt.newGeneration,
+      current.lastReceipt.oldJournalDigest,
+      current.lastReceipt.newJournalDigest,
+      auditSequence,
+    ])).digest("hex");
+    const nextState = {
+      ...current,
+      lastCommittedSequence: auditSequence,
+      lastReceipt: { ...current.lastReceipt, auditSequence, receiptId },
+    };
+    return { nextState, result: null };
+  });
+
+  await assert.rejects(service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  }), (error) => error.code === "WITNESS_BACKEND_STATE_INVALID");
+});
+
 test("enrollment approval denial and revoked identities fail closed", async () => {
   const backend = memoryBackend();
   const denied = createSignerWitnessService({

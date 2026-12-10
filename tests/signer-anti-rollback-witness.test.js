@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import {
   createRemoteSignerWitnessClient,
@@ -29,15 +30,14 @@ function makeClient(handler, calls = []) {
 }
 
 function receipt(operation, oldGeneration, newGeneration, oldJournalDigest, newJournalDigest) {
+  const auditSequence = newGeneration === 0 ? 1 : newGeneration + 1;
+  const receiptId = createHash("sha256").update(JSON.stringify([
+    operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    oldGeneration, newGeneration, oldJournalDigest, newJournalDigest, auditSequence,
+  ])).digest("hex");
   return {
-    operation,
-    identity,
-    oldGeneration,
-    newGeneration,
-    oldJournalDigest,
-    newJournalDigest,
-    auditSequence: 1,
-    receiptId: "e".repeat(64),
+    operation, identity, oldGeneration, newGeneration, oldJournalDigest, newJournalDigest,
+    auditSequence, receiptId,
   };
 }
 
@@ -103,6 +103,15 @@ test("first enrollment requires an approval token and validates the create-if-ab
   assert.equal(calls[0].path, "/v1/witness/enroll");
   assert.equal(calls[0].body.expectedAbsent, true);
   assert.equal(calls[0].body.initialJournalDigest, digest0);
+});
+
+test("enrollment rejects a receipt with a forged deterministic commitment", async () => {
+  const forged = { ...receipt("enroll", null, 0, null, digest0), receiptId: "e".repeat(64) };
+  const client = makeClient(() => ({ status: 200, body: { receipt: forged } }));
+  await assert.rejects(
+    client.enroll({ initialJournalDigest: digest0, approval: "operator-approval-0001" }),
+    /WITNESS_RECEIPT_INVALID/,
+  );
 });
 
 test("enrollment rejects a receipt for a different digest or identity", async () => {

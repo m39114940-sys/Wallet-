@@ -137,3 +137,20 @@ Implementation is blocked until the project explicitly selects:
 5. the test environment capable of exercising pauses, partitions, failover, restore, and real signing-custody rejection.
 
 Until then, the existing witness service remains a protocol/business-logic prototype, not a single-writer guarantee.
+
+## 11. Executable reference-model coverage
+
+The isolated test file `tests/validator-scoped-signer-fencing.test.js` now expresses the validator-scoped state-machine contract using a deterministic in-memory serialized backend. It covers:
+
+- two distinct signer instances racing to enroll the same validator (one owner only);
+- exact enrollment retry without an epoch or audit-sequence increment;
+- journal advance bound to current owner, ownership epoch, generation, and digest;
+- planned handoff with a monotonically increasing ownership epoch;
+- rejection of the former owner's stale-epoch journal advance;
+- competing handoffs from one expected epoch (one winner);
+- backend outage failing closed without implicit takeover.
+
+**Evidence boundary:** these tests validate the reference state machine and its expected API semantics only. The backend is process-local and volatile; approval evidence is a test fixture; no production witness API, durable database, external trust root, mTLS authorization integration, or HSM/private-key fencing is implemented by this test. In particular, rejecting an old owner's witness request does not prove that an old process holding an exportable private key cannot sign offline.
+
+The production decision gates in section 10 remain unchanged. Do not use this reference model as a production backend or claim that validator single-writer safety is implemented.
+

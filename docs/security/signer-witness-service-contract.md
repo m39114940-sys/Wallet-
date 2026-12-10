@@ -37,6 +37,10 @@ A generic database, object-store conditional write, or process-local mutex is no
 
 **Not yet implemented:** durable production backend, signed/fresh witness responses, immutable append-only audit service, real operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.
 
+## Decentralized hybrid deployment direction
+
+The selected low-cost direction and its boundaries are specified in [decentralized-hybrid-witness-architecture.md](./decentralized-hybrid-witness-architecture.md). It proposes one shared 4-operator witness group with a 3-of-4 quorum target, while keeping consensus and transaction validation peer-to-peer. This is a design target only: no distributed quorum protocol, production backend, quorum certificate, or independent operator deployment is implemented by this service. The initial low-cost custody model deliberately prohibits automatic multi-host signer takeover unless the actual key boundary can enforce fencing.
+
 ## Remaining validator-scoped single-writer gap
 
 The current validator-scoped storage key prevents two signer instances from creating independent enrollment records for the same `(chainId, validatorPublicKey)`. Requests from a non-owner instance fail closed with `WITNESS_OWNER_MISMATCH`. This is an exclusion check, not a complete ownership-transfer or fencing protocol.

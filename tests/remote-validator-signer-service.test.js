@@ -273,7 +273,7 @@ test("authenticated signer history pages are deterministic and bound to one jour
 
     assert.throws(
       () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 1, cursor: "not-a-cursor" } }),
-      { code: "SIGNER_HISTORY_UNAVAILABLE" },
+      { code: "SIGNER_HISTORY_CURSOR_INVALID" },
     );
     assert.throws(
       () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 0 } }),
@@ -302,7 +302,7 @@ test("authenticated signer history pages are deterministic and bound to one jour
         clientFingerprint: fingerprint,
         request: { challenge, maxRecords: 1, cursor: staleFirst.nextCursor },
       }),
-      { code: "SIGNER_HISTORY_UNAVAILABLE" },
+      { code: "SIGNER_HISTORY_SNAPSHOT_CHANGED" },
       "a continuation must not mix records after the journal changes",
     );
   } finally {

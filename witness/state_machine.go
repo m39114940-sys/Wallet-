@@ -230,6 +230,9 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 
 	if prior, ok := m.operations[opKey]; ok {
 		if !bytes.Equal(prior.CommandBytes, envelopeBytes) {
+			if !m.verifier.VerifyAuthorization(envelope.CommandTag, envelope.ChainID, envelope.Body, body.AuthorizationProof) {
+				return ApplyResult{}, ErrInvalidAuthorization
+			}
 			conflictingDigest := commandDigest(envelopeBytes)
 			conflictKey := opKey + ":" + hex.EncodeToString(conflictingDigest)
 			if _, seen := m.conflicts[conflictKey]; !seen {

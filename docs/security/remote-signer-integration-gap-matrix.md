@@ -35,3 +35,17 @@ PR #183 contains meaningful local hardening: durable signer intents, a node cons
 ## Scope boundary
 
 This matrix does not recommend merging PR #183. It does not authorize runtime PQC activation, validator enrollment, key rotation, changes to Genesis or consensus rules, changes to token economics, Testnet/Mainnet launch, or real funds. A passing CI run validates the tested code at a commit; it does not prove the operational trust assumptions above.
+
+
+## 12. Protocol maxima: source-level evidence (main and PR #183)
+
+A fresh source check against `main` `5d030883c47c328e4a4a976ce28a268ec8da9a7f` and PR #183 head `bdf40fe832bb5e423d7380f5866ac231be2d3316` confirms that a complete journal byte maximum cannot currently be derived from the existing configuration:
+
+- `chain/core.js`, `validateGenesis()` (around line 205) requires `validators` to be a non-empty array, but does not enforce a maximum validator count. The validator array is later used to build the stake map. Therefore the number of validator identities and the possible signatures in a polka are not protocol-bounded by Genesis validation.
+- `chain/core.js`, `createGenesisConfig()` (around lines 158-177) includes `blockLimits` only when supplied. `validateGenesis()` validates it only when present. Omission is accepted.
+- `chain/blocklimits.js` validates `maxBytes` and `maxTxs` as positive safe integers, but does not impose a protocol-wide ceiling on either value. These settings constrain blocks only when configured; they do not define validator cardinality, signer-record retention, or all nested consensus-proof encodings.
+- PR #183's V2 node journal retains the complete locked block and polka. Its signer journal retains durable signing history across heights. Those retained structures therefore cannot be assigned a justified universal byte cap from the optional block limits alone.
+
+**Conclusion:** the bounded-read helper is useful, but selecting a fixed cap now would be an invented consensus/availability policy. A complete maximum requires an explicit validator-cardinality rule and enforceable upper bounds for block, transaction, evidence, polka/certificate, signer-record, and retention encodings. Those are protocol-owner decisions and must be reviewed before implementation. Until then, retain complete history, monitor disk use, and fail closed on storage exhaustion; do not truncate or prune.
+
+This is source evidence, not a proposal to add a validator cap or change Genesis. No consensus or configuration values are changed by this document.

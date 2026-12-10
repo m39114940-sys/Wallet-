@@ -69,7 +69,7 @@ Every state-changing command includes:
 
 The authoritative record key is SHA256(domain-separator || length-prefixed chainId || validatorPublicKey). Signer instance is record data, not part of the key, guaranteeing one record per (chainId, validatorPublicKey).
 
-The semantic command digest is SHA256(domain-separator || canonicalEnvelope). Repeating an operation ID with identical bytes returns its original committed result. Reusing it with different bytes is an equivocation error. Operation-ID retention must be covered by durable history/checkpoint semantics; pruning without a verifiable checkpoint is forbidden.
+The semantic command digest is SHA256(domain-separator || canonicalEnvelope). Operation IDs are unique within one validator record key (chainId, validatorPublicKey), not globally across unrelated validators. Repeating an operation ID with identical bytes returns its original committed result, even after later record transitions. Reusing it with different bytes is an equivocation error; a valid authorization proof is required before the conflicting bytes are retained as evidence. Operation-ID retention must be covered by durable history/checkpoint semantics; pruning without a verifiable checkpoint is forbidden.
 
 ## 4. State record
 

@@ -195,3 +195,72 @@ test("remote signer service preserves anti-equivocation across durable journal r
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("authenticated signer history returns a bounded deterministic view and marks truncation", async () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-history-"));
+  const journal = new ValidatorSignerJournal({
+    dataDir,
+    chainId: "snn-remote-signer-test",
+    publicKey: key.publicKey,
+    privateKeyDer: key.privateKeyDer,
+  });
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: fingerprint,
+      chainId: "snn-remote-signer-test",
+      validator: key.publicKey,
+      journal,
+    }],
+  });
+  try {
+    await service.sign({ clientFingerprint: fingerprint, request: requestFor(key.publicKey) });
+    const second = createSignerRequest({
+      chainId: "snn-remote-signer-test",
+      validator: key.publicKey,
+      height: 1,
+      round: 0,
+      operation: "precommit",
+      targetHash: "a".repeat(64),
+    });
+    await service.sign({ clientFingerprint: fingerprint, request: second });
+
+    const challenge = "d".repeat(64);
+    const partial = service.history({
+      clientFingerprint: fingerprint,
+      request: { challenge, maxRecords: 1 },
+    });
+    assert.equal(partial.challenge, challenge);
+    assert.equal(partial.chainId, "snn-remote-signer-test");
+    assert.equal(partial.validator, key.publicKey);
+    assert.equal(partial.recordCount, 2);
+    assert.equal(partial.returnedCount, 1);
+    assert.equal(partial.complete, false);
+    assert.equal(partial.freshness, "unproven-local");
+    assert.match(partial.stateDigest, /^[0-9a-f]{64}$/);
+
+    const complete = service.history({
+      clientFingerprint: fingerprint,
+      request: { challenge, maxRecords: 2 },
+    });
+    assert.equal(complete.complete, true);
+    assert.equal(complete.returnedCount, 2);
+    assert.deepEqual(
+      complete.records.map((record) => record.requestId),
+      [...complete.records.map((record) => record.requestId)].sort(),
+    );
+    assert.throws(
+      () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 0 } }),
+      { code: "SIGNER_HISTORY_REQUEST_INVALID" },
+    );
+    assert.throws(
+      () => service.history({ clientFingerprint: "c".repeat(64), request: { challenge, maxRecords: 2 } }),
+      { code: "SIGNER_CLIENT_UNAUTHORIZED" },
+    );
+  } finally {
+    await service.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

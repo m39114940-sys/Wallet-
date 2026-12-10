@@ -87,11 +87,13 @@ function createOwnershipReference({ backend }) {
     const key = validatorKey(chainId, validatorPublicKey);
     return backend.transact(key, (current) => {
       if (current) {
-        if (current.lastReceipt.operationId === operationId &&
-            current.lastReceipt.operation === "enroll" &&
-            current.owner === signerInstanceId &&
-            current.journalDigest === initialJournalDigest) {
-          return { nextState: current, result: current.lastReceipt };
+        if (current.lastReceipt.operationId === operationId) {
+          if (current.lastReceipt.operation === "enroll" &&
+              current.owner === signerInstanceId &&
+              current.journalDigest === initialJournalDigest) {
+            return { nextState: current, result: current.lastReceipt };
+          }
+          fail("FENCING_OPERATION_ID_REUSE");
         }
         fail("FENCING_OWNER_ALREADY_ENROLLED");
       }
@@ -119,10 +121,17 @@ function createOwnershipReference({ backend }) {
       if (current.owner !== signerInstanceId || current.ownershipEpoch !== ownershipEpoch) {
         fail("FENCING_STALE_OWNER");
       }
-      if (current.lastReceipt.operationId === operationId &&
-          current.lastReceipt.operation === "advance" &&
-          current.lastReceipt.newJournalDigest === nextDigest) {
-        return { nextState: current, result: current.lastReceipt };
+      if (current.lastReceipt.operationId === operationId) {
+        const prior = current.lastReceipt;
+        if (prior.operation === "advance" &&
+            prior.oldOwner === signerInstanceId &&
+            prior.oldOwnershipEpoch === ownershipEpoch &&
+            prior.oldJournalGeneration === expectedGeneration &&
+            prior.oldJournalDigest === expectedDigest &&
+            prior.newJournalDigest === nextDigest) {
+          return { nextState: current, result: prior };
+        }
+        fail("FENCING_OPERATION_ID_REUSE");
       }
       if (current.journalGeneration !== expectedGeneration ||
           current.journalDigest !== expectedDigest ||
@@ -155,10 +164,16 @@ function createOwnershipReference({ backend }) {
     }
     return backend.transact(key, (current) => {
       if (!current || current.status !== "active") fail("FENCING_NOT_ACTIVE");
-      if (current.lastReceipt.operationId === operationId &&
-          current.lastReceipt.operation === "handoff" &&
-          current.lastReceipt.newOwner === newSignerInstanceId) {
-        return { nextState: current, result: current.lastReceipt };
+      if (current.lastReceipt.operationId === operationId) {
+        const prior = current.lastReceipt;
+        if (prior.operation === "handoff" &&
+            prior.oldOwner === oldSignerInstanceId &&
+            prior.newOwner === newSignerInstanceId &&
+            prior.oldOwnershipEpoch === expectedOwnershipEpoch &&
+            prior.oldJournalDigest === expectedJournalDigest) {
+          return { nextState: current, result: prior };
+        }
+        fail("FENCING_OPERATION_ID_REUSE");
       }
       if (current.owner !== oldSignerInstanceId ||
           current.ownershipEpoch !== expectedOwnershipEpoch ||
@@ -241,6 +256,8 @@ test("journal advances require the current owner, epoch, generation and digest",
   };
   const first = await ownership.advance(request);
   assert.deepEqual(await ownership.advance(request), first);
+  await assert.rejects(ownership.advance({ ...request, expectedGeneration: 1, nextDigest: digest1 }),
+    { code: "FENCING_OPERATION_ID_REUSE" });
   await assert.rejects(ownership.advance({ ...request, nextDigest: digest2, operationId: "advance-conflict" }),
     { code: "FENCING_JOURNAL_CAS_CONFLICT" });
   const state = await backend.read(validatorKey(chainId, validatorPublicKey));
@@ -265,6 +282,11 @@ test("handoff increments the ownership epoch and rejects the former owner", asyn
     expectedOwnershipEpoch: 1, expectedJournalDigest: digest0,
     operationId: "handoff-a-b", approvalEvidence: "dual-control-evidence",
   }), handoff);
+  await assert.rejects(ownership.handoff({
+    oldSignerInstanceId: ownerA, newSignerInstanceId: "signer-c",
+    expectedOwnershipEpoch: 1, expectedJournalDigest: digest0,
+    operationId: "handoff-a-b", approvalEvidence: "dual-control-evidence",
+  }), { code: "FENCING_OPERATION_ID_REUSE" });
   await assert.rejects(ownership.advance({
     signerInstanceId: ownerA, ownershipEpoch: 1,
     expectedGeneration: 0, expectedDigest: digest0,

@@ -186,6 +186,14 @@ func (s *DurableStore) Close() error {
 	err := s.file.Close()
 	s.file = nil
 	if s.lockFile != nil { if closeErr := s.lockFile.Close(); err == nil { err = closeErr }; s.lockFile = nil }
-	if s.lockPath != "" { if removeErr := os.Remove(s.lockPath); err == nil { err = removeErr }; s.lockPath = "" }
+	if s.lockPath != "" {
+		lockPath := s.lockPath
+		if removeErr := os.Remove(lockPath); err == nil { err = removeErr }
+		if dir, openErr := os.Open(filepath.Dir(lockPath)); openErr != nil { if err == nil { err = openErr } } else {
+			if syncErr := dir.Sync(); syncErr != nil && err == nil { err = syncErr }
+			if closeErr := dir.Close(); closeErr != nil && err == nil { err = closeErr }
+		}
+		s.lockPath = ""
+	}
 	return err
 }

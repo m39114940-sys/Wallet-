@@ -1,7 +1,8 @@
-import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { proposalMessage } from "../chain/core.js";
+import { readBoundedFileDescriptor } from "./bounded-file.js";
 
 function highestDurableRound(state) {
   let highWaterRound = state.lock?.round ?? -1;
@@ -56,7 +57,7 @@ export class ConsensusSafetyStore {
     try {
       const opened = fstatSync(fd);
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
-      raw = readFileSync(fd, "utf8");
+      raw = readBoundedFileDescriptor(fd, opened.size, "CONSENSUS_SAFETY_JOURNAL", opened.size);
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);

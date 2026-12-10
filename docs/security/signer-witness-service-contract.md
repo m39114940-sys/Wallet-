@@ -28,7 +28,7 @@ A generic database, object-store conditional write, or process-local mutex is no
 
 ## Safety properties and limits
 
-- Identity is bound to the mTLS fingerprint allowlist and the complete tuple `(chainId, validatorPublicKey, signerInstanceId)`.
+- Durable witness storage is keyed by `(chainId, validatorPublicKey)`; mTLS client authorization is separately bound to `(chainId, validatorPublicKey, signerInstanceId)`. The persisted record binds the current owner instance.
 - First enrollment is create-if-absent and requires the external approval callback.
 - An exact repeated enrollment returns the original receipt; conflicting enrollment is rejected.
 - Advance is a one-generation compare-and-set. A retry of the exact most recent transition returns the same receipt.
@@ -37,13 +37,13 @@ A generic database, object-store conditional write, or process-local mutex is no
 
 **Not yet implemented:** TLS listener for the witness endpoints, durable production backend, signed/fresh witness responses, immutable append-only audit service, operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.
 
-## Validator-scoped single-writer gap
+## Remaining validator-scoped single-writer gap
 
-**Important:** the current identity key includes `signerInstanceId`. Two instances with different IDs therefore address different witness records. The per-identity CAS does not prevent both from enrolling and advancing independent records for the same `(chainId, validatorPublicKey)`. Existing in-memory tests do not establish cross-instance exclusion.
+The current validator-scoped storage key prevents two signer instances from creating independent enrollment records for the same `(chainId, validatorPublicKey)`. Requests from a non-owner instance fail closed with `WITNESS_OWNER_MISMATCH`. This is an exclusion check, not a complete ownership-transfer or fencing protocol.
 
-Do not describe this service as providing single-writer fencing. A validator-scoped authoritative record, monotonically increasing ownership epoch, dual-controlled handoff, and enforcement at the actual signing-key custody boundary are required. A witness-side epoch check alone cannot stop a paused former process that still holds an exportable software key from signing offline.
+A safe handoff still requires independently authorized ownership transfer, a monotonically increasing ownership epoch enforced by durable linearizable CAS, and enforcement at the actual signing-key custody boundary. A witness-side epoch check alone cannot stop a paused former process that still holds an exportable software key from signing offline.
 
-The design proposal and acceptance matrix are in [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). This is a design-only proposal; no production backend or custody model has been selected, and no implementation is implied.
+The design proposal and acceptance matrix are in [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). No production backend or custody model has been selected.
 
 
 ## Validator identity versus signer-instance ownership

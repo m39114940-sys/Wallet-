@@ -3,9 +3,11 @@ package witness
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -177,5 +179,45 @@ func TestDurableStoreRejectsWALAboveHardSizeLimit(t *testing.T) {
 	if err := file.Close(); err != nil { t.Fatal(err) }
 	if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
 		t.Fatal("oversized WAL was accepted")
+	}
+}
+
+
+func TestDurableStoreSerializesConcurrentValidatorEnrollments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	const validators = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, validators)
+	for i := 1; i <= validators; i++ {
+		key := digestByte(byte(i))
+		opID := digestByte(byte(100 + i))
+		keyHex := hex.EncodeToString(key)
+		empty, digestErr := CanonicalEmptySignerJournalDigest("snn-machine-test", keyHex)
+		if digestErr != nil { t.Fatal(digestErr) }
+		tx := commandEnvelope(t, CommandEnroll, CommandBody{
+			ValidatorPublicKey: key, SignerInstanceID: "signer-concurrent",
+			OperationID: opID, ExpectedStateVersion: 0,
+			InitialJournalDigest: empty, AuthorizationProof: []byte{0x7f},
+		})
+		wg.Add(1)
+		go func(publicKey, envelope []byte) {
+			defer wg.Done()
+			if _, applyErr := store.Apply(envelope); applyErr != nil { errs <- applyErr; return }
+			if _, ok := store.Record(publicKey); !ok { errs <- errors.New("concurrent enrollment missing from state") }
+		}(key, tx)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs { t.Error(err) }
+	wantHash := store.AppHash()
+	if err := store.Close(); err != nil { t.Fatal(err) }
+	reopened, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	if !bytes.Equal(reopened.AppHash(), wantHash) { t.Fatal("concurrent WAL replay changed the final application hash") }
+	for i := 1; i <= validators; i++ {
+		if _, ok := reopened.Record(digestByte(byte(i))); !ok { t.Fatalf("validator %d missing after replay", i) }
 	}
 }

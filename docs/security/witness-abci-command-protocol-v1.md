@@ -178,6 +178,8 @@ The disposable prototype starts with four independently administered witness ope
 13. Partition, delayed messages, conflicting proposals, crash/restart and stale snapshot restore preserve committed history.
 14. Signer verification rejects missing, stale, wrong-chain, wrong-set, invalid-signature and wrong-application-hash proofs.
 
+**Current coverage boundary:** the Go unit suite covers canonical body/envelope vectors, empty-journal digest parity, ENROLL/ADVANCE/TRANSFER/REVOKE transitions, exact retry, operation-ID equivocation evidence, stale-version rejection, former-owner fencing, revoked-state rejection, RECOVER fail-closed behavior, invalid proof rejection through a test verifier, and deterministic in-memory app hashes. It does not yet run four CometBFT processes, verify quorum commit proofs, exercise partitions/restarts/snapshots, or validate a production authority policy. Those remain integration gates, not completed tests.
+
 Run focused tests after each state-machine change and full repository CI once after the integrated prototype. Local single-process tests do not prove distributed safety or durability.
 
 ## 11. Explicit unresolved gates

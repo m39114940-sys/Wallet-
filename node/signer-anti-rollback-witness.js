@@ -63,7 +63,8 @@ function validateReceipt(receipt, expected) {
       !receipt.identity || typeof receipt.identity !== "object" || Array.isArray(receipt.identity) ||
       Object.keys(receipt.identity).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
       !HASH.test(receipt.receiptId ?? "") ||
-      !Number.isSafeInteger(receipt.auditSequence) || receipt.auditSequence < 1 ||
+      !Number.isSafeInteger(receipt.auditSequence) ||
+      receipt.auditSequence !== expected.newGeneration + 1 ||
       receipt.operation !== expected.operation ||
       receipt.identity?.chainId !== expected.identity.chainId ||
       receipt.identity?.validatorPublicKey !== expected.identity.validatorPublicKey ||

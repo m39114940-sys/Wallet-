@@ -32,3 +32,6 @@ jobs:
       - name: Test Witness codecs
         working-directory: witness
         run: go test ./...
+      - name: Vet Witness module
+        working-directory: witness
+        run: go vet ./...

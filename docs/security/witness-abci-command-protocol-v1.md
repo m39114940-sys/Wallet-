@@ -51,7 +51,7 @@ Command-specific suffixes:
 
 All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and must not overflow. The JavaScript codec in `node/witness-command-body.js` is the reference parser/encoder for these byte layouts; its tests are in `tests/witness-command-body.test.js`. It intentionally does not verify authorization proofs or execute state transitions. A Go implementation must match the fixed vectors and malformed-input rejection before interoperability is claimed. The Go reference codec lives in `witness/command_body.go` and `witness/command_envelope.go`; run `cd witness && go test ./...`. The pinned Go CI workflow is `.github/workflows/witness-codec.yml`.
 
-The canonical empty-journal representation and its digest remain an explicit open item; implementations must not substitute an arbitrary empty byte string or invent a digest.
+The V1 canonical empty-journal bytes and digest are now defined from the current signer journal's actual initial state. A future journal schema must introduce a versioned replacement encoding.
 
 
 ## 3. Common identity and replay fields
@@ -81,7 +81,7 @@ The application state root must be computed from records sorted by canonical rec
 
 Fields: common identity, initial journal digest, and enrollment authorization proof.
 
-Preconditions: no record exists; expected state version is zero; authorization validates under the configured enrollment policy; initial digest is SHA-256 of the exact canonical empty-journal representation.
+Preconditions: no record exists; expected state version is zero; authorization validates under the configured enrollment policy; initial digest is SHA-256 of the exact canonical empty-journal bytes. For current signer-journal V1, those bytes are UTF-8 compact JSON with exact property order `version`, `chainId`, `publicKey`, `records`: `JSON.stringify({version:1, chainId, publicKey:validatorPublicKey, records:{}})`. The reference helper is `node/witness-empty-journal.js`; its fixed digest vector is tested in `tests/witness-empty-journal.test.js`. Any future journal schema changes require a new versioned empty-state encoding, not reinterpretation of V1.
 
 Transition: create ACTIVE record; set owner; set ownership epoch 1; set journal generation 0 and initial digest; set audit sequence 1; bind operation ID and transition digest. Exact duplicate returns original result. Conflicting enrollment is rejected. Owner selection by startup order or unauthenticated first request is forbidden.
 

@@ -62,6 +62,28 @@ export class RemoteValidatorSignerService {
       this.authorizations.has(clientFingerprint);
   }
 
+  history({ clientFingerprint, request }) {
+    if (this.closed) throw new RemoteSignerServiceError("SIGNER_SERVICE_CLOSED");
+    if (typeof clientFingerprint !== "string" || !this.authorizations.has(clientFingerprint)) {
+      throw new RemoteSignerServiceError("SIGNER_CLIENT_UNAUTHORIZED");
+    }
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        Object.keys(request).sort().join("|") !== "challenge|maxRecords" ||
+        typeof request.challenge !== "string" || !HASH.test(request.challenge) ||
+        !Number.isSafeInteger(request.maxRecords) || request.maxRecords < 1 || request.maxRecords > 256) {
+      throw new RemoteSignerServiceError("SIGNER_HISTORY_REQUEST_INVALID");
+    }
+    const authorization = this.authorizations.get(clientFingerprint);
+    if (typeof authorization.journal.historySnapshot !== "function") {
+      throw new RemoteSignerServiceError("SIGNER_HISTORY_UNAVAILABLE");
+    }
+    try {
+      return authorization.journal.historySnapshot(request);
+    } catch {
+      throw new RemoteSignerServiceError("SIGNER_HISTORY_UNAVAILABLE");
+    }
+  }
+
   sign({ clientFingerprint, request }) {
     if (this.closed) return Promise.reject(new RemoteSignerServiceError("SIGNER_SERVICE_CLOSED"));
     if (typeof clientFingerprint !== "string" || !HASH.test(clientFingerprint)) {

@@ -90,7 +90,8 @@ function validRecord(record, identity) {
       !["enrolled", "revoked"].includes(record.status) ||
       !Number.isSafeInteger(record.generation) || record.generation < 0 ||
       !HASH.test(record.journalDigest ?? "") ||
-      !Number.isSafeInteger(record.lastCommittedSequence) || record.lastCommittedSequence < 1) {
+      !Number.isSafeInteger(record.lastCommittedSequence) ||
+      record.lastCommittedSequence !== record.generation + 1) {
     return false;
   }
   const last = record.lastReceipt;

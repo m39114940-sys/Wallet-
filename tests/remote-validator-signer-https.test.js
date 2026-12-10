@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import https from "node:https";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { createTlsIdentity } from "../node/tls.js";
-import { signText, verifyText } from "../chain/crypto.js";
+import { canonicalJson, signText, verifyText } from "../chain/crypto.js";
 import { createSignerRequest } from "../node/validator-signer-protocol.js";
 import { RemoteValidatorSignerService } from "../node/remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "../node/remote-validator-signer-https.js";
@@ -228,6 +228,62 @@ test("mTLS transport exposes only the authorized client's bounded signer history
     assert.equal(result.body.challenge, challenge);
     assert.equal(result.body.validator, signer.publicKey);
     assert.equal(result.body.freshness, "unproven-local");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+  }
+});
+
+
+test("remote signer client validates complete history snapshots over pinned mTLS", async () => {
+  const serverIdentity = createTlsIdentity("localhost");
+  const clientIdentity = createTlsIdentity("snn-history-client-api");
+  const signer = signingIdentity();
+  const chainId = "snn-history-client-api-test";
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId,
+      validator: signer.publicKey,
+      journal: {
+        sign: async () => "a".repeat(128),
+        historySnapshot: ({ challenge }) => {
+          const records = [];
+          return {
+            version: 1,
+            chainId,
+            validator: signer.publicKey,
+            challenge,
+            recordCount: 0,
+            returnedCount: 0,
+            complete: true,
+            records,
+            stateDigest: createHash("sha256").update(canonicalJson({
+              version: 1, chainId, publicKey: signer.publicKey, records,
+            })).digest("hex"),
+            freshness: "unproven-local",
+          };
+        },
+      },
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  try {
+    const client = createRemoteValidatorSignerClient({
+      endpoint: `https://localhost:${server.address().port}`,
+      chainId,
+      validator: signer.publicKey,
+      identity: clientIdentity,
+      ca: serverIdentity.cert,
+      serverFingerprint: serverIdentity.fingerprint,
+    });
+    const snapshot = await client.readHistory({ challenge: "f".repeat(64), maxRecords: 16 });
+    assert.equal(snapshot.complete, true);
+    assert.equal(snapshot.recordCount, 0);
+    assert.equal(snapshot.freshness, "unproven-local");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await service.close();

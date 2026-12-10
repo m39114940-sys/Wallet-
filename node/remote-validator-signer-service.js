@@ -80,7 +80,10 @@ export class RemoteValidatorSignerService {
     }
     try {
       return authorization.journal.historySnapshot(request);
-    } catch {
+    } catch (error) {
+      if (["SIGNER_HISTORY_CURSOR_INVALID", "SIGNER_HISTORY_SNAPSHOT_CHANGED"].includes(error?.code)) {
+        throw new RemoteSignerServiceError(error.code);
+      }
       throw new RemoteSignerServiceError("SIGNER_HISTORY_UNAVAILABLE");
     }
   }

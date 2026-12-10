@@ -12,6 +12,9 @@ const fingerprint = "b".repeat(64);
 const digest0 = "c".repeat(64);
 const digest1 = "d".repeat(64);
 const key = (value) => createHash("sha256").update(JSON.stringify([
+  value.chainId, value.validatorPublicKey,
+])).digest("hex");
+const clientKey = (value) => createHash("sha256").update(JSON.stringify([
   value.chainId, value.validatorPublicKey, value.signerInstanceId,
 ])).digest("hex");
 
@@ -48,7 +51,7 @@ function setup(overrides = {}) {
   const backend = overrides.backend ?? memoryBackend();
   const service = createSignerWitnessService({
     backend,
-    clients: { [fingerprint]: [key(identity)] },
+    clients: { [fingerprint]: [clientKey(identity)] },
     authorizeEnrollment: async () => true,
     ...overrides,
   });
@@ -74,7 +77,7 @@ test("witness service requires durable backend contract, explicit client map and
     backend: memoryBackend(), clients: {}, authorizeEnrollment: async () => true,
   }), /client map/);
   assert.throws(() => createSignerWitnessService({
-    backend: memoryBackend(), clients: { [fingerprint]: [key(identity)] },
+    backend: memoryBackend(), clients: { [fingerprint]: [clientKey(identity)] },
   }), /authorization callback/);
 });
 
@@ -98,12 +101,42 @@ test("read distinguishes unknown identity from enrolled state and binds mTLS cli
   assert.equal(Object.hasOwn(enrolled.state, "lastReceipt"), false);
 });
 
+test("witness state is validator-scoped and a replacement signer cannot silently enroll", async () => {
+  const backend = memoryBackend();
+  const replacement = Object.freeze({ ...identity, signerInstanceId: "signer-02" });
+  const service = createSignerWitnessService({
+    backend,
+    clients: { [fingerprint]: [clientKey(identity), clientKey(replacement)] },
+    authorizeEnrollment: async () => true,
+  });
+  await enroll(service);
+
+  await assert.rejects(service.read({
+    clientFingerprint: fingerprint, request: { identity: replacement },
+  }), (error) => error.code === "WITNESS_OWNER_MISMATCH");
+
+  await assert.rejects(service.enroll({
+    clientFingerprint: fingerprint,
+    request: {
+      identity: replacement, expectedAbsent: true,
+      initialJournalDigest: digest1,
+      approval: "operator-approval-token-0002",
+    },
+  }), (error) => error.code === "WITNESS_OWNER_MISMATCH");
+
+  const current = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(current.state.status, "enrolled");
+  assert.equal(current.state.generation, 0);
+});
+
 test("first enrollment is create-if-absent and exact retry returns the same receipt", async () => {
   let approvals = 0;
   const { backend } = setup();
   const service = createSignerWitnessService({
     backend,
-    clients: { [fingerprint]: [key(identity)] },
+    clients: { [fingerprint]: [clientKey(identity)] },
     authorizeEnrollment: async () => { approvals += 1; return true; },
   });
   const first = await enroll(service);
@@ -207,7 +240,7 @@ test("enrollment approval denial and revoked identities fail closed", async () =
   const backend = memoryBackend();
   const denied = createSignerWitnessService({
     backend,
-    clients: { [fingerprint]: [key(identity)] },
+    clients: { [fingerprint]: [clientKey(identity)] },
     authorizeEnrollment: async () => false,
   });
   await assert.rejects(enroll(denied), (error) => error.code === "WITNESS_UNAUTHORIZED");

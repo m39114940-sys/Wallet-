@@ -1,4 +1,7 @@
 import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import https from "node:https";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
@@ -8,6 +11,7 @@ import { createSignerRequest } from "../node/validator-signer-protocol.js";
 import { RemoteValidatorSignerService } from "../node/remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "../node/remote-validator-signer-https.js";
 import { createRemoteValidatorSignerClient } from "../node/remote-validator-signer-client.js";
+import { ValidatorSignerJournal } from "../node/validator-signer-journal.js";
 
 function signingIdentity() {
   const pair = generateKeyPairSync("ed25519");
@@ -240,31 +244,19 @@ test("remote signer client validates complete history snapshots over pinned mTLS
   const clientIdentity = createTlsIdentity("snn-history-client-api");
   const signer = signingIdentity();
   const chainId = "snn-history-client-api-test";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-history-client-api-"));
+  const journal = new ValidatorSignerJournal({
+    dataDir,
+    chainId,
+    publicKey: signer.publicKey,
+    privateKeyDer: signer.privateKeyDer,
+  });
   const service = new RemoteValidatorSignerService({
     authorizations: [{
       clientFingerprint: clientIdentity.fingerprint,
       chainId,
       validator: signer.publicKey,
-      journal: {
-        sign: async () => "a".repeat(128),
-        historySnapshot: ({ challenge }) => {
-          const records = [];
-          return {
-            version: 1,
-            chainId,
-            validator: signer.publicKey,
-            challenge,
-            recordCount: 0,
-            returnedCount: 0,
-            complete: true,
-            records,
-            stateDigest: createHash("sha256").update(canonicalJson({
-              version: 1, chainId, publicKey: signer.publicKey, records,
-            })).digest("hex"),
-            freshness: "unproven-local",
-          };
-        },
-      },
+      journal,
     }],
   });
   const server = createRemoteValidatorSignerHttpsServer({
@@ -280,12 +272,17 @@ test("remote signer client validates complete history snapshots over pinned mTLS
       ca: serverIdentity.cert,
       serverFingerprint: serverIdentity.fingerprint,
     });
+    const message = `SNN-VOTE-v1|${chainId}|prevote|1|0|${"f".repeat(64)}`;
+    await client.sign(message);
     const snapshot = await client.readHistory({ challenge: "f".repeat(64), maxRecords: 16 });
     assert.equal(snapshot.complete, true);
-    assert.equal(snapshot.recordCount, 0);
+    assert.equal(snapshot.recordCount, 1);
+    assert.equal(snapshot.records[0].status, "signed");
+    assert.equal(snapshot.records[0].message, message);
     assert.equal(snapshot.freshness, "unproven-local");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await service.close();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });

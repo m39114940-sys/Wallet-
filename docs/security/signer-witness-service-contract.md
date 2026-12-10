@@ -11,7 +11,7 @@ The service accepts an authenticated client fingerprint from the TLS transport a
 - `enroll({ clientFingerprint, request })`
 - `advance({ clientFingerprint, request })`
 
-The caller must obtain `clientFingerprint` from the verified TLS peer certificate. Never accept it from an HTTP header or request body. The service does not create an HTTPS listener and must be placed behind a TLS 1.3 mTLS transport that verifies client certificates and enforces request size/time limits.
+The caller must obtain `clientFingerprint` from the verified TLS peer certificate. Never accept it from an HTTP header or request body. The service is hosted by `node/signer-witness-https.js`, a separate TLS 1.3 mTLS adapter that derives the client fingerprint from the verified socket and enforces strict JSON parsing plus request/response size and time limits. The service itself remains transport-neutral.
 
 The enrollment approval callback is mandatory. It must validate a real operator approval/dual-control ceremony and the intended Genesis validator identity. The current module only enforces that this callback returns `true`; it does not implement operator credentials or a ceremony.
 
@@ -35,7 +35,7 @@ A generic database, object-store conditional write, or process-local mutex is no
 - Revoked, unknown, unauthorized, malformed, or conflicting state fails closed.
 - The receipt ID is a deterministic digest of its receipt fields; it is not a digital signature or independent attestation.
 
-**Not yet implemented:** TLS listener for the witness endpoints, durable production backend, signed/fresh witness responses, immutable append-only audit service, operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.
+**Not yet implemented:** durable production backend, signed/fresh witness responses, immutable append-only audit service, real operator enrollment/dual-control, revocation administration, signer journal write-order integration, node startup reconciliation, and production runbooks. Until these are delivered and independently reviewed, this service is a protocol/business-logic foundation only and does not establish anti-rollback protection or production signing safety.
 
 ## Remaining validator-scoped single-writer gap
 

@@ -35,7 +35,7 @@ function readRegularFile(path, maxBytes, label) {
         opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error(`${label} is invalid or exceeds its size limit`);
     }
-    return readBoundedFileDescriptor(fd, maxBytes, label);
+    return readBoundedFileDescriptor(fd, maxBytes, label, opened.size);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

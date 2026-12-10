@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createSignerWitnessService } from "../node/signer-witness-service.js";
 
 const identity = Object.freeze({
@@ -10,9 +11,9 @@ const identity = Object.freeze({
 const fingerprint = "b".repeat(64);
 const digest0 = "c".repeat(64);
 const digest1 = "d".repeat(64);
-const key = (value) => JSON.stringify([
+const key = (value) => createHash("sha256").update(JSON.stringify([
   value.chainId, value.validatorPublicKey, value.signerInstanceId,
-]);
+])).digest("hex");
 
 function memoryBackend() {
   const records = new Map();
@@ -71,7 +72,7 @@ test("witness service requires durable backend contract, explicit client map and
   }), /backend/);
   assert.throws(() => createSignerWitnessService({
     backend: memoryBackend(), clients: {}, authorizeEnrollment: async () => true,
-  }), /client fingerprint/);
+  }), /client map/);
   assert.throws(() => createSignerWitnessService({
     backend: memoryBackend(), clients: { [fingerprint]: [key(identity)] },
   }), /authorization callback/);

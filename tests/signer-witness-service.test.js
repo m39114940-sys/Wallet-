@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createHash } from "node:crypto";
 import { createSignerWitnessService } from "../node/signer-witness-service.js";
 
 const identity = Object.freeze({

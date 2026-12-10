@@ -1,0 +1,155 @@
+package witness
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+)
+
+const maxWALFrameBytes = MaxCommandBytes
+var ErrWALCorrupt = errors.New("witness WAL checksum or record is corrupt")
+var ErrWALUnavailable = errors.New("witness WAL is unavailable after a durability error")
+
+// DurableStore is a single-process, append-only WAL adapter for the deterministic
+// reference state machine. It is not a replicated database or an external
+// anti-rollback anchor. One process must own the file at a time.
+type DurableStore struct {
+	mu sync.Mutex
+	file *os.File
+	machine *StateMachine
+	failed error
+}
+
+func cloneStateMachine(source *StateMachine) *StateMachine {
+	clone := &StateMachine{
+		chainID: source.chainID,
+		verifier: source.verifier,
+		records: make(map[string]WitnessRecord, len(source.records)),
+		operations: make(map[string]operationEntry, len(source.operations)),
+		conflicts: make(map[string]conflictEntry, len(source.conflicts)),
+	}
+	for key, record := range source.records { clone.records[key] = cloneRecord(record) }
+	for key, op := range source.operations {
+		op.CommandBytes = append([]byte(nil), op.CommandBytes...)
+		op.CommandDigest = append([]byte(nil), op.CommandDigest...)
+		op.TransitionDigest = append([]byte(nil), op.TransitionDigest...)
+		op.RecordCommitment = append([]byte(nil), op.RecordCommitment...)
+		op.Receipt = cloneReceipt(op.Receipt)
+		clone.operations[key] = op
+	}
+	for key, conflict := range source.conflicts {
+		conflict.CommandBytes = append([]byte(nil), conflict.CommandBytes...)
+		conflict.RecordKey = append([]byte(nil), conflict.RecordKey...)
+		conflict.OperationID = append([]byte(nil), conflict.OperationID...)
+		conflict.FirstCommandDigest = append([]byte(nil), conflict.FirstCommandDigest...)
+		conflict.ConflictingCommandDigest = append([]byte(nil), conflict.ConflictingCommandDigest...)
+		clone.conflicts[key] = conflict
+	}
+	return clone
+}
+
+func walChecksum(envelope []byte) []byte {
+	sum := sha256.Sum256(append([]byte("SNN-WITNESS-WAL-RECORD-v1"), envelope...))
+	return sum[:]
+}
+
+// OpenDurableStore replays complete, checksummed records. An incomplete final
+// frame is treated as a torn append and truncated to the last complete frame;
+// a complete frame with a bad checksum or invalid command fails closed.
+func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*DurableStore, error) {
+	if path == "" { return nil, errors.New("witness WAL path is required") }
+	machine, err := NewStateMachine(chainID, verifier)
+	if err != nil { return nil, err }
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil { return nil, err }
+	fail := func(e error) (*DurableStore, error) { _ = file.Close(); return nil, e }
+	info, err := file.Stat()
+	if err != nil { return fail(err) }
+	if !info.Mode().IsRegular() { return fail(errors.New("witness WAL must be a regular file")) }
+	if info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness WAL permissions must not grant group or other access")) }
+
+	var offset int64
+	for {
+		var header [4]byte
+		n, readErr := io.ReadFull(file, header[:])
+		if readErr == io.EOF && n == 0 { break }
+		if readErr != nil {
+			if readErr == io.ErrUnexpectedEOF || readErr == io.EOF {
+				if err := file.Truncate(offset); err != nil { return fail(err) }
+				break
+			}
+			return fail(readErr)
+		}
+		length := binary.BigEndian.Uint32(header[:])
+		if length == 0 || length > maxWALFrameBytes { return fail(fmt.Errorf("%w: invalid frame length at offset %d", ErrWALCorrupt, offset)) }
+		payload := make([]byte, 32+int(length))
+		if _, err := io.ReadFull(file, payload); err != nil {
+			if err == io.ErrUnexpectedEOF || err == io.EOF {
+				if truncateErr := file.Truncate(offset); truncateErr != nil { return fail(truncateErr) }
+				break
+			}
+			return fail(err)
+		}
+		checksum, envelope := payload[:32], payload[32:]
+		if !bytes.Equal(checksum, walChecksum(envelope)) {
+			return fail(fmt.Errorf("%w: checksum mismatch at offset %d", ErrWALCorrupt, offset))
+		}
+		result, applyErr := machine.Apply(envelope)
+		if applyErr != nil && !result.ConflictRecorded {
+			return fail(fmt.Errorf("%w: invalid committed command at offset %d: %v", ErrWALCorrupt, offset, applyErr))
+		}
+		offset += int64(4 + len(payload))
+	}
+	if _, err := file.Seek(0, io.SeekEnd); err != nil { return fail(err) }
+	return &DurableStore{file: file, machine: machine}, nil
+}
+
+func (s *DurableStore) Apply(envelope []byte) (ApplyResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil { return ApplyResult{}, fmt.Errorf("%w: %v", ErrWALUnavailable, s.failed) }
+	candidate := cloneStateMachine(s.machine)
+	result, applyErr := candidate.Apply(envelope)
+	if applyErr != nil && !result.ConflictRecorded { return result, applyErr }
+
+	var frame bytes.Buffer
+	_ = binary.Write(&frame, binary.BigEndian, uint32(len(envelope)))
+	frame.Write(walChecksum(envelope))
+	frame.Write(envelope)
+	if _, err := s.file.Write(frame.Bytes()); err != nil {
+		s.failed = err
+		return ApplyResult{}, fmt.Errorf("%w: append failed: %v", ErrWALUnavailable, err)
+	}
+	if err := s.file.Sync(); err != nil {
+		s.failed = err
+		return ApplyResult{}, fmt.Errorf("%w: fsync failed: %v", ErrWALUnavailable, err)
+	}
+	s.machine = candidate
+	return result, applyErr
+}
+
+func (s *DurableStore) Record(publicKey []byte) (WitnessRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.machine.Record(publicKey)
+}
+
+func (s *DurableStore) AppHash() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.machine.AppHash()
+}
+
+func (s *DurableStore) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil { return nil }
+	err := s.file.Close()
+	s.file = nil
+	return err
+}

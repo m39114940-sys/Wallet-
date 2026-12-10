@@ -493,8 +493,24 @@ before(async () => {
   clientId = { key: validators[0].tls.key, cert: validators[0].tls.cert };
 });
 
-after(() => {
-  for (const child of procs.values()) child.kill("SIGTERM");
+after(async () => {
+  // Do not remove the shared fixture directory while validator child processes are
+  // still closing their journals and storage files. SIGTERM is asynchronous.
+  const children = [...procs.values()];
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const onExit = () => resolve();
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      child.off("exit", onExit);
+      resolve();
+      return;
+    }
+    child.kill("SIGTERM");
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 

@@ -7,6 +7,7 @@ Pinned prototype toolchain: Go 1.25.0. The planned ABCI integration target is Co
 Run the codec tests from this directory:
 
 ```sh
+go mod download
 go test ./...
 ```
 

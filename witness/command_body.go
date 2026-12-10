@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 )
 
 const (
@@ -130,7 +131,7 @@ func EncodeCommandBody(tag uint8, c CommandBody) ([]byte, error) {
 type bodyReader struct { r *bytes.Reader }
 func (r bodyReader) fixed(name string) ([]byte, error) {
 	b := make([]byte, HashBytes)
-	if _, err := r.r.Read(b); err != nil { return nil, invalid("truncated %s", name) }
+	if _, err := io.ReadFull(r.r, b); err != nil { return nil, invalid("truncated %s", name) }
 	return b, nil
 }
 func (r bodyReader) u64(name string) (uint64, error) {
@@ -148,7 +149,7 @@ func (r bodyReader) field(name string, max uint32) ([]byte, error) {
 	if err := binary.Read(r.r, binary.BigEndian, &n); err != nil { return nil, invalid("truncated %s length", name) }
 	if n > max || uint64(n) > uint64(r.r.Len()) { return nil, invalid("invalid %s length", name) }
 	b := make([]byte, n)
-	if _, err := r.r.Read(b); err != nil { return nil, invalid("truncated %s", name) }
+	if _, err := io.ReadFull(r.r, b); err != nil { return nil, invalid("truncated %s", name) }
 	return b, nil
 }
 func (r bodyReader) identifier(name string) (string, error) {

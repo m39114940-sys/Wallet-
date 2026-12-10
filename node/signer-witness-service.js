@@ -97,7 +97,9 @@ function validRecord(record, identity) {
   if (!last || typeof last !== "object" || Array.isArray(last) ||
       Object.keys(last).sort().join("|") !==
         "auditSequence|identity|newGeneration|newJournalDigest|oldGeneration|oldJournalDigest|operation|receiptId" ||
-      !last.identity || last.identity.chainId !== identity.chainId ||
+      !last.identity || typeof last.identity !== "object" || Array.isArray(last.identity) ||
+      Object.keys(last.identity).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
+      last.identity.chainId !== identity.chainId ||
       last.identity.validatorPublicKey !== identity.validatorPublicKey ||
       last.identity.signerInstanceId !== identity.signerInstanceId ||
       !HASH.test(last.receiptId ?? "") ||

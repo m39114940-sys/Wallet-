@@ -247,10 +247,12 @@ test("authenticated signer history returns a bounded deterministic view and mark
     });
     assert.equal(complete.complete, true);
     assert.equal(complete.returnedCount, 2);
-    assert.deepEqual(
-      complete.records.map((record) => record.requestId),
-      [...complete.records.map((record) => record.requestId)].sort(),
-    );
+    const repeated = service.history({
+      clientFingerprint: fingerprint,
+      request: { challenge, maxRecords: 2 },
+    });
+    assert.deepEqual(repeated.records, complete.records);
+    assert.equal(repeated.stateDigest, complete.stateDigest);
     assert.throws(
       () => service.history({ clientFingerprint: fingerprint, request: { challenge, maxRecords: 0 } }),
       { code: "SIGNER_HISTORY_REQUEST_INVALID" },

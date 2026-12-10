@@ -122,3 +122,37 @@ func TestDurableStoreExactRetryDoesNotGrowWAL(t *testing.T) {
 	if before.Size() != after.Size() { t.Fatal("exact retry appended a duplicate WAL frame") }
 	if err := store.Close(); err != nil { t.Fatal(err) }
 }
+
+
+func TestDurableStorePersistsAuthorizedOperationIDConflictEvidence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	opID := digestByte(0x61)
+	first := enrollCommand(t, opID)
+	if _, err := store.Apply(first); err != nil { t.Fatal(err) }
+	conflictBody := CommandBody{
+		ValidatorPublicKey: digestByte(0xaa), SignerInstanceID: "signer-a",
+		OperationID: opID, ExpectedStateVersion: 0,
+		InitialJournalDigest: digestByte(0xcc), AuthorizationProof: []byte{0x7f},
+	}
+	conflict := commandEnvelope(t, CommandEnroll, conflictBody)
+	result, err := store.Apply(conflict)
+	if !errors.Is(err, ErrOperationIDReuse) || !result.ConflictRecorded {
+		t.Fatalf("expected committed conflict evidence: result=%+v err=%v", result, err)
+	}
+	expectedHash := append([]byte(nil), result.AppHash...)
+	if err := store.Close(); err != nil { t.Fatal(err) }
+
+	reopened, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	if !bytes.Equal(reopened.AppHash(), expectedHash) {
+		t.Fatal("authorized operation-ID conflict evidence was not replayed")
+	}
+	replayedConflict, err := reopened.Apply(conflict)
+	if !errors.Is(err, ErrOperationIDReuse) || !replayedConflict.ConflictRecorded ||
+		!bytes.Equal(replayedConflict.AppHash, expectedHash) {
+		t.Fatalf("replayed conflict evidence changed state: result=%+v err=%v", replayedConflict, err)
+	}
+}

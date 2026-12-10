@@ -156,3 +156,26 @@ func TestDurableStorePersistsAuthorizedOperationIDConflictEvidence(t *testing.T)
 		t.Fatalf("replayed conflict evidence changed state: result=%+v err=%v", replayedConflict, err)
 	}
 }
+
+
+func TestDurableStoreRejectsWALSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.wal")
+	if err := os.WriteFile(target, nil, 0600); err != nil { t.Fatal(err) }
+	link := filepath.Join(dir, "witness.wal")
+	if err := os.Symlink(target, link); err != nil { t.Skipf("symlinks unavailable: %v", err) }
+	if _, err := OpenDurableStore(link, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("WAL symlink path was accepted")
+	}
+}
+
+func TestDurableStoreRejectsWALAboveHardSizeLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil { t.Fatal(err) }
+	if err := file.Truncate(MaxWALBytes + 1); err != nil { t.Fatal(err) }
+	if err := file.Close(); err != nil { t.Fatal(err) }
+	if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("oversized WAL was accepted")
+	}
+}

@@ -192,3 +192,11 @@ func TestStateMachineRequiresVerifierAndRejectsBadProof(t *testing.T) {
 	if _, err := m.Apply(tx); err == nil { t.Fatal("invalid proof was accepted") }
 	if len(m.AppHash()) == 0 { t.Fatal("empty state hash must still be deterministic") }
 }
+
+func TestStateRootsAreDomainSeparatedByWitnessChainID(t *testing.T) {
+	left, err := NewStateMachine("snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	right, err := NewStateMachine("snn-machine-test-other", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if bytes.Equal(left.AppHash(), right.AppHash()) { t.Fatal("empty app hashes must bind the chain ID") }
+}

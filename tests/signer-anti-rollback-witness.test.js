@@ -136,3 +136,42 @@ test("witness network failures and non-success HTTP responses fail closed", asyn
   const rejected = makeClient(() => ({ status: 503, body: { error: "busy" } }));
   await assert.rejects(rejected.read(), (error) => error.code === "WITNESS_REQUEST_REJECTED");
 });
+
+
+test("witness client rejects extra response wrapper fields", async () => {
+  const readClient = makeClient(() => ({
+    status: 200,
+    body: {
+      state: {
+        ...identity, status: "enrolled", generation: 1,
+        journalDigest: digest0, lastCommittedSequence: 1,
+      },
+      stale: false,
+    },
+  }));
+  await assert.rejects(readClient.read(), (error) => error.code === "WITNESS_RESPONSE_SCHEMA_INVALID");
+
+  const enrollClient = makeClient(() => ({
+    status: 200,
+    body: {
+      receipt: receipt("enroll", null, 0, null, digest0),
+      debug: "must-not-be-accepted",
+    },
+  }));
+  await assert.rejects(
+    enrollClient.enroll({ initialJournalDigest: digest0, approval: "operator-approval-0001" }),
+    (error) => error.code === "WITNESS_RESPONSE_SCHEMA_INVALID",
+  );
+});
+
+test("witness client rejects receipts with unrecognized nested identity fields", async () => {
+  const malformedReceipt = {
+    ...receipt("enroll", null, 0, null, digest0),
+    identity: { ...identity, operatorOverride: true },
+  };
+  const client = makeClient(() => ({ status: 200, body: { receipt: malformedReceipt } }));
+  await assert.rejects(
+    client.enroll({ initialJournalDigest: digest0, approval: "operator-approval-0001" }),
+    /WITNESS_RECEIPT_INVALID/,
+  );
+});

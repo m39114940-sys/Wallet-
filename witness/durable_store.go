@@ -72,7 +72,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	lockPath := path + ".lock"
 	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil { return nil, fmt.Errorf("witness WAL is already locked or lock cannot be created: %w", err) }
-	if _, err := fmt.Fprintf(lockFile, "pid=%d\\n", os.Getpid()); err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
+	if _, err := fmt.Fprintf(lockFile, "pid=%d\n", os.Getpid()); err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
 	if err := lockFile.Sync(); err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
 	if existing, statErr := os.Lstat(path); statErr == nil && existing.Mode()&os.ModeSymlink != 0 {
 		_ = lockFile.Close(); _ = os.Remove(lockPath)

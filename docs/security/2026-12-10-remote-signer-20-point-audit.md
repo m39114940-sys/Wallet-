@@ -27,7 +27,7 @@ This audit records twenty separately checked engineering areas. "Implemented" me
 | 15 | First enrollment authorization | Partially implemented: service requires an authorization callback and create-if-absent semantics; no real operator ceremony is supplied. |
 | 16 | Witness generation CAS | Implemented in service logic: one-generation compare-and-set rejects stale generation/digest updates. |
 | 17 | Lost-response retry | Implemented in service logic: exact retry returns the prior receipt without incrementing twice. |
-| 18 | Backend durability/linearizability | Contract only: no production backend is supplied, so durability, failover and distributed linearizability are unproven. |
+| 18 | Backend durability/linearizability | Updated after audit: an isolated single-process WAL prototype now provides checksummed append, fsync-before-publish, deterministic replay, torn-tail truncation, corruption rejection and an exclusive process lock. It is not a replicated backend; multi-host linearizability, snapshots, external anti-rollback and failover remain unproven. |
 | 19 | Witness HTTPS transport | Implemented: TLS 1.3 mTLS, strict JSON duplicate-key rejection, bounded request/response sizes, timeouts and route allowlisting. |
 | 20 | Signer startup witness gate | **Not implemented**: `signer-cli.js` constructs the local journal and signer service, then calls `server.listen`; it does not instantiate a witness client or reconcile chain state, node safety journal, signer history and fresh quorum evidence first. |
 
@@ -64,6 +64,6 @@ This audit records twenty separately checked engineering areas. "Implemented" me
 19. Run exact-head full CI and dedicated witness fault-injection suites after implementation.
 20. Obtain independent review of CometBFT configuration, deterministic application, proof verification and signer integration.
 
-## Explicit non-changes
+## Follow-up implementation evidence — 2026-12-10\n\n- Added `witness/durable_store.go`: append-only framed WAL with SHA-256 checksums, fsync-before-state-publication, deterministic replay, safe truncation of an incomplete final frame, fail-closed handling of complete corrupt frames, restrictive permissions, and an exclusive lock file.\n- Added `witness/durable_store_test.go`: persistence/replay, torn-tail recovery, complete-frame corruption, rejected-command non-persistence, single-process lock, and retry growth checks.\n- Added deterministic state-machine tests for insertion-order-independent app hashes and caller-mutation isolation.\n- These tests are authored but are not claimed to have passed until GitHub Actions reports a successful exact-head run. The WAL does not implement snapshots, compaction, state transfer, multi-host consensus, or external anti-rollback.\n\n## Explicit non-changes
 
 No SmartNode consensus, Genesis, validator roster/weights/quorum, chain ID, token economics, fees, EVM activation, VRF, PQC activation, block limits, real funds, Testnet launch, or Mainnet launch parameters were changed or approved by this audit.

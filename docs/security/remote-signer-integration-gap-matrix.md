@@ -49,3 +49,16 @@ A fresh source check against `main` `5d030883c47c328e4a4a976ce28a268ec8da9a7f` a
 **Conclusion:** the bounded-read helper is useful, but selecting a fixed cap now would be an invented consensus/availability policy. A complete maximum requires an explicit validator-cardinality rule and enforceable upper bounds for block, transaction, evidence, polka/certificate, signer-record, and retention encodings. Those are protocol-owner decisions and must be reviewed before implementation. Until then, retain complete history, monitor disk use, and fail closed on storage exhaustion; do not truncate or prune.
 
 This is source evidence, not a proposal to add a validator cap or change Genesis. No consensus or configuration values are changed by this document.
+
+
+## 13. Exact overlap with merged PQC tooling and CI
+
+A fresh comparison of the two commits on `main` since PR #183's merge base identifies one direct test overlap and one workflow overlap:
+
+- `tests/consensus-safety.test.js`: `main` adds the regression test “a failed durable vote-intent write stops the validator before signing or gossip”. The PR #183 branch lacked that test even though its `Consensus.vote()` implementation already catches durable journal errors, marks `storageFault`, stops the node, and throws `STORAGE_FAULT`. The test was ported to PR #183 in commit `efc486ec3b8b5605f2d18b355213197248831d85`. No consensus runtime code was changed by that port.
+- `.github/workflows/test.yml`: `main` adds a `hybrid-crypto` job using Node 24.8 and Java 21 to test actual Ed25519 + ML-DSA-65 signatures and cross-verify through Bouncy Castle. PR #183's workflow does not contain this job.
+- The job's required files are absent from the PR #183 head at the checked SHA: `tests/hybrid-signature-verifier.test.js`, `scripts/hybrid-ml-dsa-bc-interop.mjs`, `node/hybrid-signature-verifier.js`, and `tools/hybrid-interop/pom.xml` all return not-found on that branch.
+
+**Reconciliation implication:** copying only the workflow job into PR #183 would create a failing workflow because its required test, implementation, interop script, and Java oracle are missing. The safe reconciliation unit is the complete PR #127/#128 tooling set plus its CI and dependency changes, followed by review of the one overlapping consensus test file. The current PR #183 test port addresses that test-only delta, but not the missing PQC files or commit ancestry. Do not merge or cherry-pick the workflow fragment alone.
+
+This remains isolated verifier/tooling work. It does not mean ML-DSA-65 is enabled in consensus or that validator key authorization/rotation has been implemented.

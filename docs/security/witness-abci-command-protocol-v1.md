@@ -49,7 +49,7 @@ Command-specific suffixes:
 - REVOKE: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), reasonCode (u16), authorizationProof.
 - RECOVER: expectedStateCommitment (u8 optional marker 0 = absent, 1 = followed by 32 bytes), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), proposedOwnershipEpoch (u64), recoveredJournalGeneration (u64), recoveredJournalDigest (32), recoveryEvidenceCommitment (32), authorizationProof.
 
-All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and must not overflow. The JavaScript codec in `node/witness-command-body.js` is the reference parser/encoder for these byte layouts; its tests are in `tests/witness-command-body.test.js`. It intentionally does not verify authorization proofs or execute state transitions. A Go implementation must match the fixed vectors and malformed-input rejection before interoperability is claimed.
+All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and must not overflow. The JavaScript codec in `node/witness-command-body.js` is the reference parser/encoder for these byte layouts; its tests are in `tests/witness-command-body.test.js`. It intentionally does not verify authorization proofs or execute state transitions. A Go implementation must match the fixed vectors and malformed-input rejection before interoperability is claimed. The Go reference codec lives in `witness/command_body.go` and `witness/command_envelope.go`; run `cd witness && go test ./...`. The pinned Go CI workflow is `.github/workflows/witness-codec.yml`.
 
 The canonical empty-journal representation and its digest remain an explicit open item; implementations must not substitute an arbitrary empty byte string or invent a digest.
 
@@ -162,7 +162,7 @@ Run focused tests after each state-machine change and full repository CI once af
 
 ## 11. Explicit unresolved gates
 
-Do not guess: exact CometBFT release/ABCI version; authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
+Do not guess: successful compilation and integration of the exact CometBFT v0.40.1 ABCI interface; authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
 
 The 3-of-4 fault target is not itself proof of a correct deployment. All gates require prototype evidence and independent review.
 

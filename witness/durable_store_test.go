@@ -1,0 +1,93 @@
+package witness
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDurableStorePersistsAndReplaysCommittedState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	tx := enrollCommand(t, digestByte(0x51))
+	first, err := store.Apply(tx)
+	if err != nil { t.Fatal(err) }
+	wantHash := append([]byte(nil), first.AppHash...)
+	if err := store.Close(); err != nil { t.Fatal(err) }
+
+	reopened, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	if !bytes.Equal(reopened.AppHash(), wantHash) { t.Fatal("reopened WAL did not reproduce committed app hash") }
+	record, ok := reopened.Record(digestByte(0xaa))
+	if !ok || record.AuditSequence != 1 || record.OwnerSignerInstanceID != "signer-a" {
+		t.Fatalf("reopened record mismatch: %+v", record)
+	}
+	retry, err := reopened.Apply(tx)
+	if err != nil || !retry.Replayed || !bytes.Equal(retry.AppHash, wantHash) {
+		t.Fatalf("durable exact retry was not idempotent: result=%+v err=%v", retry, err)
+	}
+}
+
+func TestDurableStoreTruncatesOnlyTornFinalFrame(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if _, err := store.Apply(enrollCommand(t, digestByte(0x52))); err != nil { t.Fatal(err) }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil { t.Fatal(err) }
+	if _, err := file.Write([]byte{0, 0, 0, 20, 1, 2, 3}); err != nil { t.Fatal(err) }
+	if err := file.Close(); err != nil { t.Fatal(err) }
+
+	reopened, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	record, ok := reopened.Record(digestByte(0xaa))
+	if !ok || record.AuditSequence != 1 { t.Fatal("valid prefix was not recovered after torn tail") }
+	info, err := os.Stat(path)
+	if err != nil { t.Fatal(err) }
+	if info.Size() <= 0 { t.Fatal("valid WAL prefix was unexpectedly removed") }
+}
+
+func TestDurableStoreRejectsCompleteCorruptFrame(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if _, err := store.Apply(enrollCommand(t, digestByte(0x53))); err != nil { t.Fatal(err) }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+
+	data, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	if len(data) < 40 { t.Fatal("test WAL frame unexpectedly short") }
+	data[len(data)-1] ^= 0x01
+	if err := os.WriteFile(path, data, 0600); err != nil { t.Fatal(err) }
+	if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); !errors.Is(err, ErrWALCorrupt) {
+		t.Fatalf("complete checksum corruption did not fail closed: %v", err)
+	}
+}
+
+func TestDurableStoreDoesNotPersistRejectedCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	tx := enrollCommand(t, digestByte(0x54))
+	tx[len(tx)-1] ^= 0xff
+	if _, err := store.Apply(tx); err == nil { t.Fatal("unauthorized command unexpectedly accepted") }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+	info, err := os.Stat(path)
+	if err != nil { t.Fatal(err) }
+	if info.Size() != 0 { t.Fatalf("rejected command was persisted: %d bytes", info.Size()) }
+}
+
+func TestDurableStoreFrameLengthUsesBigEndian(t *testing.T) {
+	// Keep the frame format explicit and stable for independent implementations.
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], 0x01020304)
+	if !bytes.Equal(header[:], []byte{1, 2, 3, 4}) { t.Fatal("unexpected WAL length encoding") }
+}

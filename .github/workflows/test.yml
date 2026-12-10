@@ -35,6 +35,28 @@ jobs:
         run: npm test
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
+  hybrid-crypto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js with native ML-DSA support
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.8.0"
+          package-manager-cache: false
+      - name: Set up Java 21 for independent Bouncy Castle verification
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Verify actual Ed25519 + ML-DSA-65 signatures
+        run: node --test tests/hybrid-signature-verifier.test.js
+      - name: Cross-verify ML-DSA-65 with independent Bouncy Castle implementation
+        run: node scripts/hybrid-ml-dsa-bc-interop.mjs
   benchmark:
     # Run performance tools on benchmark PRs only; keep normal application CI lean.
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'benchmark')

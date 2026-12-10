@@ -26,9 +26,9 @@ jobs:
         with:
           go-version: "1.25.0"
           cache-dependency-path: witness/go.mod
-      - name: Resolve pinned Go dependencies
+      - name: Resolve and checksum pinned Go dependencies
         working-directory: witness
-        run: go mod download
+        run: go mod tidy
       - name: Test Witness codecs
         working-directory: witness
         run: go test ./...

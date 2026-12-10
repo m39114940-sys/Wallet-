@@ -21,6 +21,8 @@ var ErrWALUnavailable = errors.New("witness WAL is unavailable after a durabilit
 type DurableStore struct {
 	mu sync.Mutex
 	file *os.File
+	lockFile *os.File
+	lockPath string
 	machine *StateMachine
 	failed error
 }
@@ -65,9 +67,12 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	if path == "" { return nil, errors.New("witness WAL path is required") }
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
+	lockPath := path + ".lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil { return nil, fmt.Errorf("witness WAL is already locked or lock cannot be created: %w", err) }
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil { return nil, err }
-	fail := func(e error) (*DurableStore, error) { _ = file.Close(); return nil, e }
+	if err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
+	fail := func(e error) (*DurableStore, error) { _ = file.Close(); _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, e }
 	info, err := file.Stat()
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() { return fail(errors.New("witness WAL must be a regular file")) }
@@ -81,6 +86,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 		if readErr != nil {
 			if readErr == io.ErrUnexpectedEOF || readErr == io.EOF {
 				if err := file.Truncate(offset); err != nil { return fail(err) }
+				if err := file.Sync(); err != nil { return fail(err) }
 				break
 			}
 			return fail(readErr)
@@ -91,6 +97,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 		if _, err := io.ReadFull(file, payload); err != nil {
 			if err == io.ErrUnexpectedEOF || err == io.EOF {
 				if truncateErr := file.Truncate(offset); truncateErr != nil { return fail(truncateErr) }
+				if syncErr := file.Sync(); syncErr != nil { return fail(syncErr) }
 				break
 			}
 			return fail(err)
@@ -106,7 +113,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 		offset += int64(4 + len(payload))
 	}
 	if _, err := file.Seek(0, io.SeekEnd); err != nil { return fail(err) }
-	return &DurableStore{file: file, machine: machine}, nil
+	return &DurableStore{file: file, lockFile: lockFile, lockPath: lockPath, machine: machine}, nil
 }
 
 func (s *DurableStore) Apply(envelope []byte) (ApplyResult, error) {
@@ -116,6 +123,8 @@ func (s *DurableStore) Apply(envelope []byte) (ApplyResult, error) {
 	candidate := cloneStateMachine(s.machine)
 	result, applyErr := candidate.Apply(envelope)
 	if applyErr != nil && !result.ConflictRecorded { return result, applyErr }
+	// Exact retries and already-recorded equivocation retries do not grow the WAL.
+	if bytes.Equal(candidate.AppHash(), s.machine.AppHash()) { return result, applyErr }
 
 	var frame bytes.Buffer
 	_ = binary.Write(&frame, binary.BigEndian, uint32(len(envelope)))
@@ -151,5 +160,7 @@ func (s *DurableStore) Close() error {
 	if s.file == nil { return nil }
 	err := s.file.Close()
 	s.file = nil
+	if s.lockFile != nil { if closeErr := s.lockFile.Close(); err == nil { err = closeErr }; s.lockFile = nil }
+	if s.lockPath != "" { if removeErr := os.Remove(s.lockPath); err == nil { err = removeErr }; s.lockPath = "" }
 	return err
 }

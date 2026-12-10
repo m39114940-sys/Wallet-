@@ -68,9 +68,10 @@ export class RemoteValidatorSignerService {
       throw new RemoteSignerServiceError("SIGNER_CLIENT_UNAUTHORIZED");
     }
     if (!request || typeof request !== "object" || Array.isArray(request) ||
-        Object.keys(request).sort().join("|") !== "challenge|maxRecords" ||
+        !["challenge|maxRecords", "challenge|cursor|maxRecords"].includes(Object.keys(request).sort().join("|")) ||
         typeof request.challenge !== "string" || !HASH.test(request.challenge) ||
-        !Number.isSafeInteger(request.maxRecords) || request.maxRecords < 1 || request.maxRecords > 256) {
+        !Number.isSafeInteger(request.maxRecords) || request.maxRecords < 1 || request.maxRecords > 256 ||
+        (request.cursor !== undefined && (typeof request.cursor !== "string" || request.cursor.length > 512))) {
       throw new RemoteSignerServiceError("SIGNER_HISTORY_REQUEST_INVALID");
     }
     const authorization = this.authorizations.get(clientFingerprint);

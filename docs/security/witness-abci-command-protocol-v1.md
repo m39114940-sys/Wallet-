@@ -53,6 +53,8 @@ All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and mu
 
 The V1 canonical empty-journal bytes and digest are now defined from the current signer journal's actual initial state. A future journal schema must introduce a versioned replacement encoding.
 
+The CometBFT v0.40.1 interface conformance scaffold is `witness/abci_disabled.go`. It accepts only empty proposals, rejects every transaction, and aborts snapshot installation. It exists solely to prove the pinned ABCI interface compiles and to keep the prototype fail-closed; it is not an operational Witness application. CI run `48674066222` completed successfully with `go test ./...` and `go vet ./...` on the codec/disabled-app source tree.
+
 
 ## 3. Common identity and replay fields
 
@@ -162,7 +164,7 @@ Run focused tests after each state-machine change and full repository CI once af
 
 ## 11. Explicit unresolved gates
 
-Do not guess: successful compilation and integration of the exact CometBFT v0.40.1 ABCI interface; authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
+Do not guess: deterministic state-machine implementation and integration with the CometBFT v0.40.1 interface (only a disabled conformance scaffold exists); authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
 
 The 3-of-4 fault target is not itself proof of a correct deployment. All gates require prototype evidence and independent review.
 

@@ -233,6 +233,9 @@ export function createRemoteValidatorSignerClient({
           snapshot.freshness !== "unproven-local") {
         throw new Error("remote signer history snapshot is invalid");
       }
+      if (!snapshot.complete) {
+        throw new Error("remote signer history snapshot is incomplete");
+      }
       const seenTuples = new Set();
       let previousTuple = null;
       for (const record of snapshot.records) {

@@ -53,6 +53,8 @@ All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and mu
 
 The V1 canonical empty-journal bytes and digest are now defined from the current signer journal's actual initial state. A future journal schema must introduce a versioned replacement encoding.
 
+The deterministic in-memory reference transition engine is `witness/state_machine.go`, with focused tests in `witness/state_machine_test.go`. It requires an injected deterministic authorization verifier; the repository does not yet ship a production authority-key/signature policy. The engine is in-memory only and is not yet wired into ABCI or durable storage. RECOVER always fails closed.
+
 The CometBFT v0.40.1 interface conformance scaffold is `witness/abci_disabled.go`. It accepts only empty proposals, rejects every transaction, and aborts snapshot installation. It exists solely to prove the pinned ABCI interface compiles and to keep the prototype fail-closed; it is not an operational Witness application. CI run `48674066222` completed successfully with `go test ./...` and `go vet ./...` on the codec/disabled-app source tree.
 
 
@@ -72,6 +74,22 @@ The semantic command digest is SHA256(domain-separator || canonicalEnvelope). Re
 ## 4. State record
 
 Each validator record contains schemaVersion, chainId, validatorPublicKey, status (ACTIVE or REVOKED), ownerSignerInstanceId, ownershipEpoch (u64, starts at 1 and never decreases or wraps), journalGeneration (u64), journalDigest (32 bytes), auditSequence (u64), lastTransitionDigest (32 bytes), and lastOperationId (32 bytes).
+
+### 4.1 Deterministic commitments and application root
+
+The reference state-machine encoding uses these exact domain-separated SHA-256 constructions:
+
+- record key: `SHA256("SNN-WITNESS-RECORD-KEY-v1" || u32(chainId length) || chainId ASCII || validatorPublicKey32)`;
+- command digest: `SHA256("SNN-WITNESS-COMMAND-v1" || canonicalEnvelopeBytes)`;
+- transition digest: `SHA256("SNN-WITNESS-TRANSITION-v1" || previousTransitionDigest32 || commandDigest32 || auditSequenceU64BE || operationId32)`. ENROLL uses 32 zero bytes as the previous transition digest;
+- record commitment: `SHA256("SNN-WITNESS-RECORD-v1" || canonicalRecordBytes)`.
+
+Canonical record bytes are: schemaVersion u16; length-prefixed chain ID; validator public key (32); status u8 (1 ACTIVE, 2 REVOKED); length-prefixed owner signer instance ID; ownership epoch u64; journal generation u64; journal digest (32); audit sequence u64; last transition digest (32); last operation ID (32). All integers are big-endian.
+
+The application root includes three separately sorted Merkle trees: records, accepted operations, and authorized operation-ID conflict evidence. Record leaves hash the record key and record commitment. Operation leaves hash record key, operation ID, command digest, transition digest, audit sequence, and resulting record commitment. Conflict leaves hash record key, operation ID, first command digest, and conflicting command digest. Each tree sorts leaves by its canonical key; internal nodes are `SHA256("SNN-WITNESS-MERKLE-NODE-v1" || left32 || right32)`; an unpaired final node is promoted unchanged. An empty tree root is `SHA256("SNN-WITNESS-MERKLE-EMPTY-v1" || treeNameASCII)`. The final app hash is `SHA256("SNN-WITNESS-APP-v1" || u32(chainId length) || chainId ASCII || recordsRoot32 || operationsRoot32 || conflictsRoot32)`.
+
+Accepted operation IDs retain exact canonical command bytes and their original receipt. Exact retries return that receipt without changing the state. A different, independently authorized command reusing the same operation ID is rejected and retained as conflict evidence; repeating the same conflict does not duplicate evidence. Operation and conflict history must not be pruned without a separately verified checkpoint protocol.
+
 
 An absent record means UNENROLLED; it is not equivalent to a missing database response. Backend errors, corrupt state, unsupported schema, or unavailable state fail closed.
 
@@ -164,7 +182,7 @@ Run focused tests after each state-machine change and full repository CI once af
 
 ## 11. Explicit unresolved gates
 
-Do not guess: deterministic state-machine implementation and integration with the CometBFT v0.40.1 interface (only a disabled conformance scaffold exists); authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
+Do not guess: wiring the reference state machine into the CometBFT v0.40.1 application; durable state/WAL and verified replay; authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope; Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
 
 The 3-of-4 fault target is not itself proof of a correct deployment. All gates require prototype evidence and independent review.
 

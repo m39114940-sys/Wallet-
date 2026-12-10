@@ -141,7 +141,7 @@ export async function reconcileStartupReference({
 function source(records, generation = 7, freshness = "local") {
   return {
     available: true, identity, generation,
-    digest: hash(JSON.stringify(records)), complete: true, freshness, records,
+    digest: hash(JSON.stringify(records)), complete: true, freshness, records: structuredClone(records),
   };
 }
 

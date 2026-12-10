@@ -91,3 +91,34 @@ func TestDurableStoreFrameLengthUsesBigEndian(t *testing.T) {
 	binary.BigEndian.PutUint32(header[:], 0x01020304)
 	if !bytes.Equal(header[:], []byte{1, 2, 3, 4}) { t.Fatal("unexpected WAL length encoding") }
 }
+
+
+func TestDurableStoreEnforcesSingleProcessFileLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	first, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("second process opened the same WAL concurrently")
+	}
+	if err := first.Close(); err != nil { t.Fatal(err) }
+	second, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatalf("WAL lock was not released after clean close: %v", err) }
+	if err := second.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestDurableStoreExactRetryDoesNotGrowWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witness.wal")
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	tx := enrollCommand(t, digestByte(0x55))
+	if _, err := store.Apply(tx); err != nil { t.Fatal(err) }
+	before, err := os.Stat(path)
+	if err != nil { t.Fatal(err) }
+	if result, err := store.Apply(tx); err != nil || !result.Replayed {
+		t.Fatalf("exact retry failed: result=%+v err=%v", result, err)
+	}
+	after, err := os.Stat(path)
+	if err != nil { t.Fatal(err) }
+	if before.Size() != after.Size() { t.Fatal("exact retry appended a duplicate WAL frame") }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+}

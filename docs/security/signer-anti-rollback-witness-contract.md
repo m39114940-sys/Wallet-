@@ -16,15 +16,15 @@ Only the first state may initialize an empty journal. States 3–6 must halt sig
 
 The witness MUST be independent of the signer journal's rollback domain. It must not be a second file in the same data directory, a second file on the same restorable volume, or metadata included in the same snapshot/backup set.
 
-The witness service and its credentials require a separate administrative boundary. A signer process may authenticate to the witness and request narrowly scoped operations for its provisioned identity tuple `(chainId, validatorPublicKey, signerInstanceId)`. It must not be able to silently replace the witness trust root or enroll a different validator identity.
+The witness service and its credentials require a separate administrative boundary. The durable witness key is the validator identity `(chainId, validatorPublicKey)`, so replacement signer processes cannot create parallel records for the same validator. mTLS authorization is narrower and binds the provisioned `(chainId, validatorPublicKey, signerInstanceId)` tuple. A signer process must not be able to silently replace the witness trust root or enroll a different validator identity.
 
 A candidate implementation may use a separately administered append-only witness service or a hardware-backed monotonic primitive, but the concrete backend must prove durable compare-and-set semantics, authenticated responses, and behavior under crash, restore, partition, and failover. A generic database row or object-store ETag is not sufficient until its consistency and recovery semantics are validated for the selected deployment.
 
 ## 3. Minimal witness state
 
-For each signer identity, the witness maintains: `chainId`; `validatorPublicKey`; `signerInstanceId`; `status` (`enrolled` or `revoked`); monotonically increasing `generation`; `journalDigest` for exact canonical journal bytes; `lastCommittedSequence`; and an audit reference plus authenticated update receipt.
+For each validator identity `(chainId, validatorPublicKey)`, the witness maintains the active `signerInstanceId`; `status` (`enrolled` or `revoked`); monotonically increasing journal `generation`; `journalDigest` for exact canonical journal bytes; `lastCommittedSequence`; and an audit reference plus authenticated update receipt. The active signer instance is an ownership attribute, not part of the durable validator key.
 
-The identity tuple is immutable for the lifetime of an enrollment. A key rotation is a separate chain-governed enrollment, not an in-place rewrite.
+The validator identity is stable across signer-process replacement. The active signer-instance owner must not change through ordinary read, enrollment, or journal-advance calls: the current reference service rejects a different instance with `WITNESS_OWNER_MISMATCH`. A future handoff requires a separate independently authorized, monotonic ownership-epoch/CAS protocol and key-boundary fencing. Validator public-key rotation remains a separate chain-governed enrollment, not an in-place rewrite.
 
 ## 4. Required operations
 

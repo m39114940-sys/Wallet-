@@ -310,6 +310,44 @@ export class ValidatorSignerJournal {
     }
   }
 
+  historySnapshot({ challenge, maxRecords = 128 } = {}) {
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) {
+      throw new Error("SIGNER_JOURNAL_CLOSED");
+    }
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    if (typeof challenge !== "string" || !HASH.test(challenge) ||
+        !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 256) {
+      throw new Error("SIGNER_HISTORY_REQUEST_INVALID");
+    }
+    // This is one synchronous in-memory snapshot: signOne cannot interleave
+    // between cloning records and calculating the commitment.
+    const records = Object.values(this.state.records)
+      .sort((a, b) => tupleKey(a.envelope).localeCompare(tupleKey(b.envelope)))
+      .slice(0, maxRecords)
+      .map((record) => structuredClone(record));
+    const allRecords = Object.values(this.state.records)
+      .sort((a, b) => tupleKey(a.envelope).localeCompare(tupleKey(b.envelope)));
+    const stateDigest = sha256(canonicalJson({
+      version: this.state.version,
+      chainId: this.state.chainId,
+      publicKey: this.state.publicKey,
+      records: allRecords,
+    }));
+    return {
+      version: 1,
+      chainId: this.chainId,
+      validator: this.publicKey,
+      challenge,
+      recordCount: allRecords.length,
+      returnedCount: records.length,
+      complete: records.length === allRecords.length,
+      records,
+      stateDigest,
+      // A local digest and challenge do not establish anti-rollback freshness.
+      freshness: "unproven-local",
+    };
+  }
+
   sign(envelopeOrMessage, { signal } = {}) {
     if (this.closing || this.lockFd === null || this.lockFd === undefined) {
       return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));

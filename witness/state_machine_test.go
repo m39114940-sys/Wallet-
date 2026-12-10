@@ -62,8 +62,17 @@ func TestStateMachineRejectsOperationIDEquivocation(t *testing.T) {
 		OperationID: op, ExpectedStateVersion: 0,
 		InitialJournalDigest: digestByte(0xcc), AuthorizationProof: []byte{0x7f},
 	}
-	if _, err := m.Apply(commandEnvelope(t, CommandEnroll, changed)); !errors.Is(err, ErrOperationIDReuse) {
-		t.Fatalf("expected operation ID reuse error, got %v", err)
+	beforeConflict := m.AppHash()
+	conflictTx := commandEnvelope(t, CommandEnroll, changed)
+	conflictResult, err := m.Apply(conflictTx)
+	if !errors.Is(err, ErrOperationIDReuse) || !conflictResult.ConflictRecorded {
+		t.Fatalf("expected recorded operation ID reuse evidence, got result=%+v err=%v", conflictResult, err)
+	}
+	if bytes.Equal(beforeConflict, conflictResult.AppHash) { t.Fatal("equivocation evidence did not change the audit app hash") }
+	retryResult, retryErr := m.Apply(conflictTx)
+	if !errors.Is(retryErr, ErrOperationIDReuse) || !retryResult.ConflictRecorded ||
+		!bytes.Equal(conflictResult.AppHash, retryResult.AppHash) {
+		t.Fatal("repeated conflicting command was not idempotently recorded")
 	}
 }
 

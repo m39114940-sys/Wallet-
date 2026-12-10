@@ -75,7 +75,10 @@ function receipt({ operation, identity, oldGeneration, newGeneration,
   return Object.freeze({
     ...body,
     identity: Object.freeze({ ...identity }),
-    receiptId: createHash("sha256").update(JSON.stringify(body)).digest("hex"),
+    receiptId: createHash("sha256").update(JSON.stringify([
+      operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+      oldGeneration, newGeneration, oldJournalDigest, newJournalDigest, auditSequence,
+    ])).digest("hex"),
   });
 }
 
@@ -112,7 +115,11 @@ function validRecord(record, identity) {
     newJournalDigest: last.newJournalDigest,
     auditSequence: last.auditSequence,
   };
-  if (createHash("sha256").update(JSON.stringify(receiptBody)).digest("hex") !== last.receiptId) {
+  if (createHash("sha256").update(JSON.stringify([
+    receiptBody.operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    receiptBody.oldGeneration, receiptBody.newGeneration,
+    receiptBody.oldJournalDigest, receiptBody.newJournalDigest, receiptBody.auditSequence,
+  ])).digest("hex") !== last.receiptId) {
     return false;
   }
   if (record.generation === 0) {

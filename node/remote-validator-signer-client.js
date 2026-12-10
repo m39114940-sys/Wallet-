@@ -257,7 +257,7 @@ export function createRemoteValidatorSignerClient({
           throw new Error("remote signer history record is invalid");
         }
         const tuple = [chainId, validator, envelope.height, envelope.round, envelope.operation].join("|");
-        if (seenTuples.has(tuple) || (previousTuple !== null && previousTuple.localeCompare(tuple) > 0)) {
+        if (seenTuples.has(tuple) || (previousTuple !== null && previousTuple > tuple)) {
           throw new Error("remote signer history ordering or tuple uniqueness is invalid");
         }
         seenTuples.add(tuple);

@@ -59,7 +59,7 @@ test("decoder rejects bad magic, truncation, unknown fields and trailing bytes",
 test("decoder rejects non-ASCII chain bytes and impossible lengths", () => {
   const valid = encodeWitnessCommandEnvelope(base);
   const badChain = Buffer.from(valid);
-  badChain[17] = 0xff;
+  badChain[18] = 0xff;
   const badLength = Buffer.from(valid);
   badLength.writeUInt32BE(0xffffffff, 14);
   assert.throws(() => decodeWitnessCommandEnvelope(badChain));

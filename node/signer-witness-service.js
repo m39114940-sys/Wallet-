@@ -80,14 +80,48 @@ function receipt({ operation, identity, oldGeneration, newGeneration,
 }
 
 function validRecord(record, identity) {
-  return Boolean(record && typeof record === "object" &&
-    record.chainId === identity.chainId &&
-    record.validatorPublicKey === identity.validatorPublicKey &&
-    record.signerInstanceId === identity.signerInstanceId &&
-    ["enrolled", "revoked"].includes(record.status) &&
-    Number.isSafeInteger(record.generation) && record.generation >= 0 &&
-    HASH.test(record.journalDigest ?? "") &&
-    Number.isSafeInteger(record.lastCommittedSequence) && record.lastCommittedSequence >= 1);
+  if (!record || typeof record !== "object" ||
+      record.chainId !== identity.chainId ||
+      record.validatorPublicKey !== identity.validatorPublicKey ||
+      record.signerInstanceId !== identity.signerInstanceId ||
+      !["enrolled", "revoked"].includes(record.status) ||
+      !Number.isSafeInteger(record.generation) || record.generation < 0 ||
+      !HASH.test(record.journalDigest ?? "") ||
+      !Number.isSafeInteger(record.lastCommittedSequence) || record.lastCommittedSequence < 1) {
+    return false;
+  }
+  const last = record.lastReceipt;
+  if (!last || typeof last !== "object" || Array.isArray(last) ||
+      Object.keys(last).sort().join("|") !==
+        "auditSequence|identity|newGeneration|newJournalDigest|oldGeneration|oldJournalDigest|operation|receiptId" ||
+      !last.identity || last.identity.chainId !== identity.chainId ||
+      last.identity.validatorPublicKey !== identity.validatorPublicKey ||
+      last.identity.signerInstanceId !== identity.signerInstanceId ||
+      !HASH.test(last.receiptId ?? "") ||
+      last.newGeneration !== record.generation ||
+      last.newJournalDigest !== record.journalDigest ||
+      last.auditSequence !== record.lastCommittedSequence) {
+    return false;
+  }
+  const receiptBody = {
+    operation: last.operation,
+    identity: last.identity,
+    oldGeneration: last.oldGeneration,
+    newGeneration: last.newGeneration,
+    oldJournalDigest: last.oldJournalDigest,
+    newJournalDigest: last.newJournalDigest,
+    auditSequence: last.auditSequence,
+  };
+  if (createHash("sha256").update(JSON.stringify(receiptBody)).digest("hex") !== last.receiptId) {
+    return false;
+  }
+  if (record.generation === 0) {
+    return last.operation === "enroll" && last.oldGeneration === null &&
+      last.oldJournalDigest === null && last.auditSequence === 1;
+  }
+  return last.operation === "advance" &&
+    last.oldGeneration === record.generation - 1 &&
+    HASH.test(last.oldJournalDigest ?? "");
 }
 
 export function createSignerWitnessService({

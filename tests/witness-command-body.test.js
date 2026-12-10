@@ -75,3 +75,16 @@ test("decoder rejects invalid optional tags and oversized proof length", () => {
   invalidMarker[84] = 2;
   assert.throws(() => decodeWitnessCommandBody(tag, invalidMarker));
 });
+
+test("ENROLL body matches the Go codec's fixed cross-language vector", () => {
+  const command = {
+    ...common,
+    validatorPublicKey: h("a"), signerInstanceId: "signer-a",
+    operationId: h("b"), expectedStateVersion: 0n,
+    initialJournalDigest: h("c"), authorizationProof: Buffer.from([1, 2, 3]),
+  };
+  assert.equal(
+    encodeWitnessCommandBody(P.commandTags.ENROLL, command).toString("hex"),
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000087369676e65722d61bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0000000000000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc00000003010203",
+  );
+});

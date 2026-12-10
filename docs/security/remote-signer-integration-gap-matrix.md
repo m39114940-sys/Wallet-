@@ -1,0 +1,37 @@
+# Remote signer integration gap matrix
+
+**Evidence snapshot:** PR #183 head `bdf40fe832bb5e423d7380f5866ac231be2d3316`, compared with the then-current `main` base `5d030883c47c328e4a4a976ce28a268ec8da9a7f`.
+
+**Status: review evidence, not an implementation approval.** This matrix describes the proposed PR #183 branch. It must not be read as a claim that these files or behaviors are present on `main`. Re-check every path and line against the exact head before acting on it.
+
+## Executive finding
+
+PR #183 contains meaningful local hardening: durable signer intents, a node consensus-safety journal, bounded-read helper code, a provider-neutral witness service contract, and a remote signer API. However, the integration is not yet an end-to-end production anti-rollback system. The witness service explicitly ships without a production backend, the two durable journal loaders still use unbounded reads, and the witness state is not shown as transactionally coupled to each private-key operation and local journal commit.
+
+## Evidence matrix
+
+| Area | Evidence in PR #183 head | What it establishes | Remaining gate |
+|---|---|---|---|
+| Signer write-ahead intent | `node/validator-signer-journal.js`, `signOne()`, lines 380-455 | Persists an intent before calling the local signing callback; retries a previously signed exact request. | Prove the same guarantee for the remote-witness reservation and all crash boundaries; test process-kill outcomes. |
+| Signer journal loading | `node/validator-signer-journal.js`, `load()`, lines 235-270 | Rejects symlinks/path replacement and non-canonical JSON. | Uses `readFileSync(fd, "utf8")`; unbounded durable read remains. |
+| Consensus safety loading | `node/consensus-safety.js`, `load()`, lines 35-125 | Refuses missing history for an existing chain, validates canonical journal structure, and checks rollback/lock consistency against the supplied replay-verified chain. | Also uses `readFileSync(fd, "utf8")`; unbounded durable read remains. Confirm the caller always supplies independently replay-verified blocks and that signing cannot start before this completes. |
+| Bounded-read helper | `node/bounded-file.js`, lines 1-21 | Reads from an already-open descriptor up to maxBytes+1 and detects concurrent in-place growth. | The two loaders above do not call it. No protocol-approved complete journal maximum is established by this helper alone. |
+| Witness service contract | `node/signer-witness-service.js`, lines 1-245 | Requires a backend with read/transact methods, an authorization map, and an independent enrollment-approval callback; advances generation through backend transactions. | The module explicitly supplies no production backend. Backend linearizability, durable serialization, authenticated freshness, rollback-resistant backups, multi-host fencing, and operator trust-root separation remain deployment requirements. |
+| Witness receipt | `node/signer-witness-service.js`, `receipt()` and `validRecord()` | Creates a deterministic receipt identifier and validates record/receipt continuity. | A deterministic hash is not a digital witness signature. The production transport/trust model must authenticate witness responses and prove freshness against rollback of the witness's own storage. |
+| Witness client | `node/signer-anti-rollback-witness.js` | Provides a provider-neutral HTTPS client and validates expected generation/digest transitions. | Confirm certificate trust/pinning, freshness, identity lifecycle, and recovery behavior against the deployed independent backend; a successful HTTPS connection alone does not prove backend state cannot be rolled back. |
+| Remote signer service | `node/remote-validator-signer-service.js`, lines 1-220 | Authenticates caller fingerprints, bounds pending requests, validates requests, and delegates signing to the journal. | No demonstrated atomic transaction spans witness reservation, durable local intent, private-key invocation, and final signature persistence. |
+| Startup reconciliation | PR #183 adds reconciliation/history APIs and design documents. | Establishes intended interfaces and operator-facing design. | Require an enforced startup gate that compares replay-verified chain, node safety journal, signer history, and authenticated witness generation before any signing endpoint or consensus signing path is enabled. |
+
+## Non-negotiable acceptance gates
+
+1. **Bounded durable reads:** approve complete protocol maxima first; then wire `readBoundedFileDescriptor` into both loaders. Test exact limit, limit+1, concurrent growth, malformed encoding, and fail-closed startup. Do not guess a cap from an HTTP body limit.
+2. **Witness production trust:** select and independently review a backend that provides linearizable durable transactions, signed/authenticated freshness, monotonic generation, idempotency, multi-host fencing, and rollback-resistant recovery.
+3. **Signing transaction ordering:** define and implement one crash-safe state machine for local intent, witness CAS, authenticated receipt persistence, key operation, and signature commit. A lost response must be treated as ambiguous, never as proof that the operation did not occur.
+4. **Startup gate:** no signer or consensus vote/proposal path may become available until all four state sources reconcile. Missing journal, stale witness, disagreement, or unprovable history must halt signing.
+5. **First enrollment:** missing local state after enrollment must be classified as deletion/rollback, not silently recreated as a new empty journal.
+6. **Fault injection:** kill the process at every persistence boundary; simulate witness timeouts/lost responses, duplicate and conflicting requests, disk full/fsync failures, stale snapshot restore, two concurrent hosts, and backend rollback.
+7. **Independent review and operations:** document HSM/PKCS#11 custody, trust-root ownership, certificate lifecycle, backup/restore drills, multi-operator recovery, and independent security review.
+
+## Scope boundary
+
+This matrix does not recommend merging PR #183. It does not authorize runtime PQC activation, validator enrollment, key rotation, changes to Genesis or consensus rules, changes to token economics, Testnet/Mainnet launch, or real funds. A passing CI run validates the tested code at a commit; it does not prove the operational trust assumptions above.

@@ -111,6 +111,8 @@ test("startup gate accepts matching replay, safety state, signer journal and a v
   assert.equal(result.signingAllowed, true);
   assert.equal(result.chainTipHeight, 0);
   assert.equal(result.signerRecordCount, 0);
+  assert.equal(result.signerInstanceId, signerInstanceId);
+  assert.match(result.reconciliationDigest, /^[0-9a-f]{64}$/);
 });
 
 test("startup gate refuses a missing or incomplete provider", async () => {
@@ -235,6 +237,46 @@ test("startup gate rejects stale, mismatched, or unverifiable witness quorum pro
   await assert.rejects(
     reconcileSignerStartup({ ...invalid, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_WITNESS_QUORUM_INVALID" },
+  );
+});
+
+test("startup gate rejects a Witness proof with a changed reconciliation digest or signer generation", async () => {
+  const badDigest = fixture({
+    provider: {
+      async readWitnessProof(expected) {
+        return {
+          ...expected,
+          reconciliationDigest: "0".repeat(64),
+          signerGeneration: expected.signerGeneration,
+          witnessHeight: 1,
+          witnessAppHash: "f".repeat(64),
+          witnessValidatorSetHash: "1".repeat(64),
+          quorumCertificate: { signatures: ["test-only"] },
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...badDigest, genesis, chainId, validator, signerInstanceId }),
+    { code: "STARTUP_WITNESS_PROOF_INVALID" },
+  );
+  const badGeneration = fixture({
+    provider: {
+      async readWitnessProof(expected) {
+        return {
+          ...expected,
+          signerGeneration: expected.signerGeneration + 1,
+          witnessHeight: 1,
+          witnessAppHash: "f".repeat(64),
+          witnessValidatorSetHash: "1".repeat(64),
+          quorumCertificate: { signatures: ["test-only"] },
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...badGeneration, genesis, chainId, validator, signerInstanceId }),
+    { code: "STARTUP_WITNESS_PROOF_INVALID" },
   );
 });
 

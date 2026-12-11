@@ -243,6 +243,19 @@ test("invalid signed-record signature fails closed", async () => {
   );
 });
 
+test("malformed replay-verified chain tip fails closed", async () => {
+  const input = fixture();
+  input.chainReplay.tipHash = "not-a-block-hash";
+  await assert.rejects(
+    reconcileStartupReference({
+      ...input,
+      verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true,
+    }),
+    { code: "RECONCILE_CHAIN_TIP_INVALID" },
+  );
+});
+
 test("a forged witness proof fails closed", async () => {
   const input = fixture();
   await assert.rejects(

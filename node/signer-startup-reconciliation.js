@@ -17,9 +17,35 @@ function tupleOf(envelope) {
   return [envelope.chainId, envelope.validator, envelope.height, envelope.round, envelope.operation].join("|");
 }
 
+function tupleFromMessage(message, chainId, validator) {
+  if (typeof message !== "string") fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
+  const parts = message.split("|");
+  let height;
+  let round;
+  let operation;
+  if (parts.length === 6 && parts[0] === "SNN-PROPOSAL-v1") {
+    [, , height, round] = parts;
+    operation = "proposal";
+  } else if (parts.length === 6 && parts[0] === "SNN-VOTE-v1") {
+    [, , operation, height, round] = parts;
+  } else {
+    fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
+  }
+  const parse = (value) => /^(0|[1-9]\\d*)$/.test(value) && Number.isSafeInteger(Number(value));
+  if (parts[1] !== chainId || !OPERATIONS.has(operation) ||
+      !parse(height) || Number(height) < 1 || !parse(round)) {
+    fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
+  }
+  return [chainId, validator, Number(height), Number(round), operation].join("|");
+}
+
 function expectedMessage(envelope, chainId, validator) {
+  const expectedKeys = envelope?.operation === "proposal"
+    ? "chainId|height|operation|polkaRound|round|targetHash|validator|version"
+    : "chainId|height|operation|round|targetHash|validator|version";
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) ||
-      envelope.chainId !== chainId || envelope.validator !== validator ||
+      Object.keys(envelope).sort().join("|") !== expectedKeys ||
+      envelope.version !== 1 || envelope.chainId !== chainId || envelope.validator !== validator ||
       !Number.isSafeInteger(envelope.height) || envelope.height < 1 ||
       !Number.isSafeInteger(envelope.round) || envelope.round < 0 ||
       !OPERATIONS.has(envelope.operation)) {
@@ -41,6 +67,7 @@ function expectedMessage(envelope, chainId, validator) {
 
 async function readCompleteSignerHistory(journal, chainId, validator, challenge) {
   const records = [];
+  const seenTuples = new Set();
   const seenCursors = new Set();
   let cursor = null;
   let digest = null;
@@ -78,9 +105,10 @@ async function readCompleteSignerHistory(journal, chainId, validator, challenge)
           !["intent", "signed"].includes(record.status) ||
           (record.status === "signed" && !SIGNATURE.test(record.signature ?? "")) ||
           (record.status === "intent" && record.signature !== undefined) ||
-          records.some((prior) => prior.tuple === tuple)) {
+          seenTuples.has(tuple)) {
         fail("STARTUP_SIGNER_HISTORY_RECORD_INVALID");
       }
+      seenTuples.add(tuple);
       if (record.status === "signed") {
         let signatureValid = false;
         try { signatureValid = await verifyText(validator, message, record.signature); } catch {}
@@ -142,6 +170,7 @@ function validateSource(source, name, chainId, validator) {
     if (!record || typeof record.tuple !== "string" || record.tuple.length < 1 || record.tuple.length > 512 ||
         typeof record.message !== "string" || record.message.length < 1 || record.message.length > 4096 ||
         !["intent", "signed"].includes(record.status) || seen.has(record.tuple) ||
+        tupleFromMessage(record.message, chainId, validator) !== record.tuple ||
         (record.status === "signed" && !SIGNATURE.test(record.signature ?? "")) ||
         (record.status === "intent" && record.signature != null)) {
       fail(`STARTUP_${name}_RECORD_INVALID`);
@@ -274,7 +303,8 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !Number.isSafeInteger(proof.witnessHeight) || proof.witnessHeight < 1 ||
       !HASH.test(proof.witnessAppHash ?? "") ||
       !HASH.test(proof.witnessValidatorSetHash ?? "") ||
-      !proof.quorumCertificate || typeof proof.quorumCertificate !== "object") {
+      !proof.quorumCertificate || typeof proof.quorumCertificate !== "object" ||
+      Array.isArray(proof.quorumCertificate)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
   let verified = false;

@@ -566,9 +566,9 @@ func writeCometBFTLightClientFixture(
 		Trusted   lightBlock `json:"trusted"`
 		Untrusted lightBlock `json:"untrusted"`
 		Options   struct {
-			TrustThreshold [2]uint64 `json:"trust_threshold"`
-			TrustingPeriod uint64    `json:"trusting_period"`
-			ClockDrift     uint64    `json:"clock_drift"`
+			TrustThreshold [2]uint32 `json:"trust_threshold"`
+			TrustingPeriod uint32    `json:"trusting_period"`
+			ClockDrift     uint32    `json:"clock_drift"`
 		} `json:"options"`
 		Now time.Time `json:"now"`
 	}{

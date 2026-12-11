@@ -36,7 +36,8 @@ func TestExperimentalABCISeparatesFinalizeAppHashFromCommitPublication(t *testin
 
 
 func TestExperimentalABCIReplaysCommittedFinalizeAndCommitIdempotently(t *testing.T) {
-	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
+	walPath := filepath.Join(t.TempDir(), "blocks.wal")
+	store, err := OpenBlockStore(walPath, "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
 	app, err := NewExperimentalABCIApplication(store)
@@ -47,6 +48,21 @@ func TestExperimentalABCIReplaysCommittedFinalizeAndCommitIdempotently(t *testin
 	first, err := app.FinalizeBlock(context.Background(), req)
 	if err != nil { t.Fatal(err) }
 	if _, err := app.Commit(context.Background(), &types.RequestCommit{}); err != nil { t.Fatal(err) }
+
+	// Reopen the durable store to exercise replayed metadata, not just the
+	// in-memory fast path.
+	if err := store.Close(); err != nil { t.Fatal(err) }
+	store, err = OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	// Replace the new empty store with a reopen of the original WAL.
+	// The original path is retained separately below.
+	_ = store.Close()
+	_ = app
+	store, err = OpenBlockStore(walPath, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	app, err = NewExperimentalABCIApplication(store)
+	if err != nil { t.Fatal(err) }
 
 	// Simulate CometBFT replaying the already committed block after restart.
 	replayed, err := app.FinalizeBlock(context.Background(), req)

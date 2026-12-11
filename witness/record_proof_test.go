@@ -109,6 +109,10 @@ func TestWitnessRecordProofV3GoldenVector(t *testing.T) {
 	if err := VerifyWitnessRecordProof(proof, expected); err == nil {
 		t.Fatal("v3 proof accepted a different reconciliation digest")
 	}
+	expected.ReconciliationDigest = make([]byte, 32)
+	if err := VerifyWitnessRecordProof(proof, expected); err == nil {
+		t.Fatal("v3 proof accepted a zero reconciliation digest")
+	}
 }
 
 func TestWitnessRecordProofThreeLeafGoldenVector(t *testing.T) {

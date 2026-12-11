@@ -67,3 +67,17 @@ This audit records twenty separately checked engineering areas. "Implemented" me
 ## Follow-up implementation evidence — 2026-12-10\n\n- Added `witness/durable_store.go`: append-only framed WAL with SHA-256 checksums, fsync-before-state-publication, deterministic replay, safe truncation of an incomplete final frame, fail-closed handling of complete corrupt frames, restrictive permissions, and an exclusive lock file.\n- Added `witness/durable_store_test.go`: persistence/replay, torn-tail recovery, complete-frame corruption, rejected-command non-persistence, single-process lock, and retry growth checks.\n- Added deterministic state-machine tests for insertion-order-independent app hashes and caller-mutation isolation.\n- These tests are authored but are not claimed to have passed until GitHub Actions reports a successful exact-head run. The WAL does not implement snapshots, compaction, state transfer, multi-host consensus, or external anti-rollback.\n\n## Explicit non-changes
 
 No SmartNode consensus, Genesis, validator roster/weights/quorum, chain ID, token economics, fees, EVM activation, VRF, PQC activation, block limits, real funds, Testnet launch, or Mainnet launch parameters were changed or approved by this audit.
+
+
+## Follow-up source correction — 2026-12-11
+
+A targeted review of the experimental ABCI replay path found that `StageBlock` accepted an exact replay of an already committed block, but `CommitPending` then rejected the paired ABCI `Commit` because no in-memory pending candidate existed. The replay response also omitted the previously committed transaction results. This could make a deterministic CometBFT replay fail despite the block already being durable.
+
+The follow-up implementation on the PR #185 branch now:
+- retains the last committed block's previous app hash and deterministic transaction results during WAL replay and normal commits;
+- returns those exact results for an identical committed-height replay;
+- permits one no-op `CommitPending` acknowledgement only when preceded by that exact committed-block replay;
+- continues to reject a conflicting same-height block and an unpaired/duplicate Commit;
+- adds a BlockStore regression test and an ABCI adapter regression test covering replay after durable commit.
+
+The source change is committed, but the new exact-head Go test/vet/race results must be observed before this correction is considered verified. It does not change the production runtime selection or close any distributed Witness, signer-proof, anti-rollback, key-custody, or independent-review blocker.

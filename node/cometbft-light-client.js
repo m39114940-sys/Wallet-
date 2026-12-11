@@ -52,6 +52,10 @@ function validateOptions(options) {
   if (!isRecord(options)) {
     throw new TypeError("light-client options are required");
   }
+  const allowed = new Set(["trust_threshold", "trusting_period", "clock_drift"]);
+  if (Object.keys(options).some((key) => !allowed.has(key))) {
+    throw new TypeError("light-client options contain an unknown field");
+  }
   const threshold = options.trust_threshold;
   if (
     !Array.isArray(threshold) ||
@@ -97,8 +101,12 @@ export function verifyCometBFTLightBlockUpdate({ untrusted, trusted, options, no
   validateLightBlock(untrusted, "untrusted");
   validateLightBlock(trusted, "trusted");
   validateOptions(options);
-  if (typeof now !== "string" || !Number.isFinite(Date.parse(now))) {
-    throw new TypeError("now must be an RFC3339-compatible timestamp string");
+  if (
+    typeof now !== "string" ||
+    !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(now) ||
+    !Number.isFinite(Date.parse(now))
+  ) {
+    throw new TypeError("now must be an RFC3339 timestamp with an explicit timezone");
   }
 
   try {

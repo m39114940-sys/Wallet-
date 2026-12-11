@@ -36,6 +36,15 @@ function tupleFromMessage(message, chainId, validator) {
       !parse(height) || Number(height) < 1 || !parse(round)) {
     fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
   }
+  if (operation === "proposal") {
+    const polkaRound = parts[4];
+    if (!(polkaRound === "-1" || parse(polkaRound)) ||
+        Number(polkaRound) >= Number(round) || !HASH.test(parts[5])) {
+      fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
+    }
+  } else if (!(parts[5] === NIL || HASH.test(parts[5]))) {
+    fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
+  }
   return [chainId, validator, Number(height), Number(round), operation].join("|");
 }
 
@@ -161,7 +170,7 @@ function validateSource(source, name, chainId, validator) {
   if (source.complete !== true) fail(`STARTUP_${name}_INCOMPLETE`);
   if (!Number.isSafeInteger(source.generation) || source.generation < 0 ||
       !HASH.test(source.digest ?? "") || !Array.isArray(source.records) ||
-      !HASH.test(source.recordsDigest ?? "")) {
+      source.records.length > 10_000 || !HASH.test(source.recordsDigest ?? "")) {
     fail(`STARTUP_${name}_MALFORMED`);
   }
   const normalized = [];
@@ -174,6 +183,9 @@ function validateSource(source, name, chainId, validator) {
         (record.status === "signed" && !SIGNATURE.test(record.signature ?? "")) ||
         (record.status === "intent" && record.signature != null)) {
       fail(`STARTUP_${name}_RECORD_INVALID`);
+    }
+    if (name === "CHAIN_REPLAY" && record.status !== "signed") {
+      fail("STARTUP_CHAIN_REPLAY_RECORD_NOT_SIGNED");
     }
     seen.add(record.tuple);
     normalized.push(Object.freeze({
@@ -286,7 +298,16 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   } catch {
     fail("STARTUP_WITNESS_UNAVAILABLE");
   }
+  const proofKeys = [
+    "chainDigest", "chainGeneration", "chainRecordsDigest", "chainTipHash", "chainTipHeight",
+    "chainId", "challenge", "committedHash", "committedHeight", "genesisHash",
+    "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest",
+    "quorumCertificate", "signerDigest", "signerGeneration", "signerRecordCount",
+    "signerRecordsDigest", "validator", "version", "witnessAppHash",
+    "witnessHeight", "witnessValidatorSetHash",
+  ].sort().join("|");
   if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
+      Object.keys(proof).sort().join("|") !== proofKeys ||
       proof.version !== expected.version || proof.challenge !== challenge ||
       proof.chainId !== chainId || proof.validator !== validator ||
       proof.genesisHash !== genesisHash ||

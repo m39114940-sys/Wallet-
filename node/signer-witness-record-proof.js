@@ -173,6 +173,7 @@ export function verifyWitnessRecordProof(proof, expected) {
   const expectedPublicKey = decodeHex(expected.validatorPublicKey, "expected_validator_public_key");
   const expectedJournalDigest = decodeHex(expected.journalDigest, "expected_journal_digest");
   const expectedChallenge = decodeHex(expected.startupChallenge, "expected_startup_challenge");
+  if (expectedChallenge.every((byte) => byte === 0)) fail("WITNESS_EXPECTED_STARTUP_CHALLENGE_ZERO");
   const expectedEpoch = expectedUint64(expected.ownershipEpoch, "ownership_epoch");
   const expectedGeneration = expectedUint64(expected.journalGeneration, "journal_generation");
 

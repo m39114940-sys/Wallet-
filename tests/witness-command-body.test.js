@@ -24,9 +24,14 @@ const fixtures = [
     proposedOwnerSignerInstanceId: "signer-b", proposedOwnershipEpoch: 2n,
     recoveredJournalGeneration: 3n, recoveredJournalDigest: h("d"),
     recoveryEvidenceCommitment: h("e") }],
+  [P.commandTags.CHALLENGE, { ...common, expectedOwnerEpoch: 1n,
+    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("9") }],
+  [P.commandTags.RECONCILE, { ...common, expectedOwnerEpoch: 1n,
+    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("8"),
+    reconciliationDigest: h("7") }],
 ];
 
-test("all five Witness command bodies round-trip canonically", () => {
+test("all seven Witness command bodies round-trip canonically", () => {
   for (const [tag, command] of fixtures) {
     const encoded = encodeWitnessCommandBody(tag, command);
     const decoded = decodeWitnessCommandBody(tag, encoded);

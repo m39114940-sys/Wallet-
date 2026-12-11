@@ -25,9 +25,9 @@ type ExperimentalABCIApplication struct {
 
 var _ types.Application = (*ExperimentalABCIApplication)(nil)
 
-func NewExperimentalABCIApplication(store *BlockStore, verifier AuthorizationVerifier) (*ExperimentalABCIApplication, error) {
-	if store == nil || verifier == nil { return nil, ErrAuthorizationVerifierRequired }
-	return &ExperimentalABCIApplication{store:store, verifier:verifier, chainID:store.chainID}, nil
+func NewExperimentalABCIApplication(store *BlockStore) (*ExperimentalABCIApplication, error) {
+	if store == nil || store.machine == nil || store.machine.verifier == nil { return nil, ErrAuthorizationVerifierRequired }
+	return &ExperimentalABCIApplication{store:store, verifier:store.machine.verifier, chainID:store.chainID}, nil
 }
 
 func (a *ExperimentalABCIApplication) validateTx(tx []byte) error {
@@ -50,6 +50,7 @@ func (a *ExperimentalABCIApplication) Info(context.Context, *types.RequestInfo) 
 
 func (a *ExperimentalABCIApplication) InitChain(_ context.Context, req *types.RequestInitChain) (*types.ResponseInitChain, error) {
 	if req.ChainId != a.chainID { return nil, errors.New("CometBFT chain ID does not match witness store") }
+	if req.InitialHeight > 1 { return nil, errors.New("witness prototype supports only initial height 1") }
 	_, hash := a.store.Info()
 	return &types.ResponseInitChain{AppHash:hash}, nil
 }

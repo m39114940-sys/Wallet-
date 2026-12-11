@@ -544,6 +544,13 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
     assert.deepEqual((await get(n, "/blocks?from=1")).body, [], "rejected EVM block must not be persisted or gossiped");
   }
 
+  // Restart the receiving validator from the same data directory: the rejected
+  // candidate must not have reached durable block storage.
+  await killNode("v1");
+  nodes[0] = startNode("v1", ports[0], 1, urls.filter((_, i) => i !== 0));
+  await waitFor(() => get(v1, "/status"), "v1 restarted after rejected EVM block");
+  assert.equal(await height(v1), 0, "rejected EVM block must not survive a node restart");
+
 
   // 1. A transfer through validator 1 is gossiped, certified by a quorum, and seen by everyone.
   const pay = await signedTransfer(alice, bob.address, "3", 0);

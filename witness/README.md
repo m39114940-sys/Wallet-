@@ -11,7 +11,7 @@ go mod tidy
 go test ./...
 ```
 
-The Go and JavaScript implementations share fixed byte-level golden vectors. The disabled ABCI scaffold is an API-conformance and fail-closed smoke layer only. `commit_proof.go` verifies one signed header/commit against an explicitly supplied trusted static validator set, including the strict greater-than-two-thirds certificate; it rejects validator-set changes and does not bootstrap trust or implement a light-client update chain. Passing tests do not prove multi-host consensus safety, production proof distribution, storage durability, or production readiness.
+The Go and JavaScript implementations share fixed byte-level golden vectors. The disabled ABCI scaffold is an API-conformance and fail-closed smoke layer only. `commit_proof.go` verifies one signed header/commit against an explicitly supplied trusted static validator set, including the strict greater-than-two-thirds certificate. `commit_proof_envelope.go` defines a bounded, canonical JSON v1 transport with strict duplicate/unknown/trailing-field rejection and round-trip tests. These Go components reject validator-set changes and do not bootstrap trust or implement a light-client update chain; the Node signer does not yet consume or independently verify this envelope. Passing tests do not prove multi-host consensus safety, production proof distribution, storage durability, or production readiness.
 
 ## State-machine boundary
 

@@ -13,6 +13,7 @@ const DECIMAL = /^(0|[1-9][0-9]*)$/;
 // Ethereum transaction integer fields are uint256 values. Bound decimal parsing
 // before BigInt conversion: the largest uint256 needs at most 78 decimal digits.
 const MAX_UINT256_DECIMAL_DIGITS = 78;
+const MAX_UINT256 = (1n << 256n) - 1n;
 const SIGNED_FIELDS = ["nonce", "gasLimit", "value", "v", "r", "s"];
 
 // entry: { nonce, gasLimit, to, value, v, r, s } where numbers are decimal strings and `to` is a 0x address.
@@ -24,6 +25,9 @@ export function applyTransferEntry(accounts, entry, chainId) {
   for (const field of SIGNED_FIELDS) {
     if (typeof entry[field] !== "string" || entry[field].length > MAX_UINT256_DECIMAL_DIGITS || !DECIMAL.test(entry[field])) {
       throw new EvmError("BAD_ENTRY", `${field} must be a uint256 decimal string`);
+    }
+    if (BigInt(entry[field]) > MAX_UINT256) {
+      throw new EvmError("BAD_ENTRY", `${field} exceeds uint256`);
     }
   }
   if (!isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");

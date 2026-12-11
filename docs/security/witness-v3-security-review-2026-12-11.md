@@ -96,3 +96,17 @@ Direct source tracing confirms the remaining R1 boundary:
 No implementation change was made to R1 in this follow-up because removing the callback without first supplying a real committed-record/LightBlock fixture and local trust-context lifecycle would leave tests relying on synthetic trust or make the gate's security contract incomplete. R1 remains critical and open.
 
 The branch remains 493 commits ahead of and zero behind `main`; the base remains `f109f038446c23d1dd847f69efe24579f70a7025`. PR #193 remains open and Draft. No main, Genesis, Testnet/Mainnet, or real-funds changes were made.
+
+
+## Integration-fixture design findings — 2026-12-11
+
+A concrete route exists to produce the missing committed Witness record proof, but it has not yet been wired end-to-end:
+
+1. The four-node integration test currently submits only CommandEnroll transactions through witnessEnrollCommand(). The state machine supports the required v3 sequence: enroll (tag 1), challenge (tag 6), then reconcile (tag 7). CommandReconcile commits both a non-zero startup challenge and a non-zero reconciliation digest into the schema-v3 record.
+2. BlockStore.RecordProof(publicKey) exposes a proof from the latest committed application state. The proof includes the exact state height, record, Merkle path, roots, and AppHash.
+3. CometBFT's commit at height H authenticates the prior application state, while the header at H+1 carries the AppHash for the state committed at H. The existing four-node test already queries both commit heights for this reason.
+4. Therefore the Go fixture generator can execute the tag-1/tag-6/tag-7 sequence, wait for replicated commit, obtain RecordProof() at state height H, and serialize it alongside the trusted H and untrusted H+1 LightBlocks. This would provide the actual cryptographic material needed by the Node integration test.
+
+Important remaining design constraint: the production startup gate generates its own random challenge and derives the reconciliation digest from live chain/node/signer snapshots. A static Go fixture cannot simply hard-code a record and claim it represents that runtime gate. The integration harness must coordinate challenge and expected snapshot values across the Go Witness transaction and Node gate without introducing a production override that lets an untrusted provider choose the challenge. A safe design is a dedicated test harness that drives a deterministic, isolated startup-gate scenario with a test-owned challenge source, while production retains randomBytes(32) internally and never accepts challenge/trust material from the provider. The harness must still execute the same production verification path and real WASM verifier.
+
+No source implementation was changed in this pass. R1 remains critical until the real proof is generated, verified by verifyWitnessCommitProof() inside the gate, and negative bypass tests pass. The latest PR-head CI currently has CodeQL success; Witness codec and Witness light-client workflows were still running at the time of this note.

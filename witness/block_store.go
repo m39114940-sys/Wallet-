@@ -229,6 +229,7 @@ func (s *BlockStore) StageBlock(height uint64, blockID []byte, txs [][]byte) (Bl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
+	if s.pending != nil { return BlockCommit{}, ErrBlockConflict }
 	if height == s.height && height != 0 && bytes.Equal(blockID, s.blockID) && equalTransactions(txs, s.lastTransactions) {
 		return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), AppHash:s.machine.AppHash()}, nil
 	}

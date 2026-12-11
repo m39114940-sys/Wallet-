@@ -54,6 +54,7 @@ type WitnessRecord struct {
 	LastOperationID []byte `json:"last_operation_id"`
 	StartupChallenge []byte `json:"startup_challenge,omitempty"`
 	StartupChallengeSequence uint64 `json:"startup_challenge_sequence,omitempty,string"`
+	ReconciliationDigest []byte `json:"reconciliation_digest,omitempty"`
 }
 
 type WitnessReceipt struct {
@@ -140,9 +141,12 @@ func canonicalRecordBytes(r WitnessRecord) []byte {
 	b.Write(r.LastOperationID)
 	// Schema v1 bytes are a persisted consensus commitment. Keep them exactly
 	// unchanged; only records explicitly upgraded by CommandChallenge append v2.
-	if r.SchemaVersion == 2 {
+	if r.SchemaVersion == 2 || r.SchemaVersion == 3 {
 		b.Write(r.StartupChallenge)
 		_ = binary.Write(&b, binary.BigEndian, r.StartupChallengeSequence)
+	}
+	if r.SchemaVersion == 3 {
+		b.Write(r.ReconciliationDigest)
 	}
 	return b.Bytes()
 }
@@ -232,6 +236,7 @@ func cloneRecord(r WitnessRecord) WitnessRecord {
 	r.LastTransitionDigest = append([]byte(nil), r.LastTransitionDigest...)
 	r.LastOperationID = append([]byte(nil), r.LastOperationID...)
 	r.StartupChallenge = append([]byte(nil), r.StartupChallenge...)
+	r.ReconciliationDigest = append([]byte(nil), r.ReconciliationDigest...)
 	return r
 }
 func cloneReceipt(r WitnessReceipt) WitnessReceipt {
@@ -324,11 +329,31 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 				return ApplyResult{}, ErrNonCanonicalBody
 			}
 			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
-			current.SchemaVersion = 2
+			if current.SchemaVersion < 2 { current.SchemaVersion = 2 }
 			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)
 			current.StartupChallengeSequence = current.AuditSequence + 1
+			if current.SchemaVersion == 3 { current.ReconciliationDigest = make([]byte, HashBytes) }
+		case CommandReconcile:
+			if len(body.StartupChallenge) != HashBytes || bytes.Equal(body.StartupChallenge, make([]byte, HashBytes)) ||
+				len(body.ReconciliationDigest) != HashBytes {
+				return ApplyResult{}, ErrNonCanonicalBody
+			}
+			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
+			current.SchemaVersion = 3
+			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)
+			current.StartupChallengeSequence = current.AuditSequence + 1
+			current.ReconciliationDigest = append([]byte(nil), body.ReconciliationDigest...)
 		default:
 			return ApplyResult{}, ErrNonCanonicalBody
+		}
+		// Any later state transition invalidates the v3 startup snapshot. Keep the
+		// schema version and committed field layout, but zero the authorization digest.
+		if current.SchemaVersion == 3 && envelope.CommandTag != CommandReconcile {
+			current.ReconciliationDigest = make([]byte, HashBytes)
+			if envelope.CommandTag != CommandChallenge {
+				current.StartupChallenge = make([]byte, HashBytes)
+				current.StartupChallengeSequence = 0
+			}
 		}
 		current.AuditSequence++
 	}

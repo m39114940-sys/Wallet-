@@ -300,9 +300,10 @@ function sameToken(left, right) {
  * Production startup gate orchestration.
  *
  * The provider is a trusted adapter boundary: it must read complete, replay-verified
- * chain/node snapshots and cryptographically verify a fresh Witness quorum proof against
- * an independently pinned, versioned Witness validator set. A local hash, HTTPS response,
- * or provider's unconditional "true" is not a production proof.
+ * chain/node snapshots and verify a fresh CometBFT light-client update against an
+ * independently pinned, versioned Witness trust anchor. Record inclusion and header
+ * AppHash binding are verified locally; a local hash, HTTPS response, or unconditional
+ * provider "true" is not a production proof.
  */
 export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId }) {
   if (!provider || typeof provider.readChainReplay !== "function" ||

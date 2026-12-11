@@ -27,6 +27,10 @@ func fixtures() map[uint8]CommandBody {
 			OperationID: base.OperationID, ExpectedStateVersion: 1, ExpectedStateCommitment: fill(0xee),
 			ProposedOwnerSignerInstanceID: "signer-b", ProposedOwnershipEpoch: 2, RecoveredJournalGeneration: 3,
 			RecoveredJournalDigest: fill(0xdd), RecoveryEvidenceCommitment: fill(0xff), AuthorizationProof: base.AuthorizationProof},
+		CommandChallenge: {ValidatorPublicKey: base.ValidatorPublicKey, SignerInstanceID: base.SignerInstanceID,
+			OperationID: base.OperationID, ExpectedStateVersion: 1, ExpectedOwnerEpoch: 1,
+			ExpectedJournalGeneration: 0, ExpectedJournalDigest: fill(0xcc),
+			StartupChallenge: fill(0x99), AuthorizationProof: base.AuthorizationProof},
 	}
 }
 
@@ -49,7 +53,7 @@ func TestEnrollGoldenVectorMatchesJavaScriptCodec(t *testing.T) {
 }
 
 func TestRejectMalformedBodies(t *testing.T) {
-	for _, tag := range []uint8{0,6,99} {
+	for _, tag := range []uint8{0,7,99} {
 		if _, err := EncodeCommandBody(tag, CommandBody{}); err == nil { t.Fatalf("accepted tag %d", tag) }
 	}
 	good, err := EncodeCommandBody(CommandEnroll, fixtures()[CommandEnroll]); if err != nil { t.Fatal(err) }

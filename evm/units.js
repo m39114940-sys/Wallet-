@@ -22,8 +22,8 @@ export function snnToBase(input) {
 }
 
 export function baseToSnn(base) {
-  if (typeof base !== "bigint" || base < 0n) {
-    throw new EvmError("BAD_AMOUNT", "base amount must be a non-negative BigInt");
+  if (typeof base !== "bigint" || base < 0n || base > MAX_UINT256) {
+    throw new EvmError("BAD_AMOUNT", "base amount must be a uint256 non-negative BigInt");
   }
   const whole = base / BASE_PER_SNN;
   const fraction = (base % BASE_PER_SNN).toString().padStart(SNN_DECIMALS, "0").replace(/0+$/, "");
@@ -31,7 +31,9 @@ export function baseToSnn(base) {
 }
 
 export function assertTransferable(base) {
-  if (typeof base !== "bigint") throw new EvmError("BAD_AMOUNT", "transfer amount must be a BigInt");
+  if (typeof base !== "bigint" || base < 0n || base > MAX_UINT256) {
+    throw new EvmError("BAD_AMOUNT", "transfer amount must be a uint256 non-negative BigInt");
+  }
   if (base < MIN_TRANSFER_BASE) {
     throw new EvmError("BELOW_MINIMUM", "transfer is below the 0.000001 SNN minimum");
   }

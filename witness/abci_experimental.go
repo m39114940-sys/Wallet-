@@ -1,7 +1,6 @@
 package witness
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -61,7 +60,7 @@ func (a *ExperimentalABCIApplication) CheckTx(_ context.Context, req *types.Requ
 }
 
 func (a *ExperimentalABCIApplication) InsertTx(_ context.Context, req *types.RequestInsertTx) (*types.ResponseInsertTx, error) {
-	if err := a.validateTx(req.Tx); err != nil { return &types.ResponseInsertTx{Code:witnessTxRejected, Log:"invalid witness command"}, nil }
+	if err := a.validateTx(req.Tx); err != nil { return &types.ResponseInsertTx{Code:witnessTxRejected}, nil }
 	return &types.ResponseInsertTx{Code:types.CodeTypeOK}, nil
 }
 
@@ -148,5 +147,3 @@ func (*ExperimentalABCIApplication) ApplySnapshotChunk(context.Context, *types.R
 	return &types.ResponseApplySnapshotChunk{Result:types.ResponseApplySnapshotChunk_ABORT}, nil
 }
 
-// Ensure caller-owned byte slices are not retained by the proposal path.
-var _ = bytes.Equal

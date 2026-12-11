@@ -137,7 +137,7 @@ func verifyRecordMerklePath(leaf []byte, index, total uint64, siblings []MerkleP
 			stepIndex++
 		}
 		position /= 2
-		width = (width + 1) / 2
+		width = width/2 + width%2
 	}
 	if stepIndex != len(siblings) {
 		return nil, fmt.Errorf("%w: Merkle proof contains unused siblings", ErrRecordProofInvalid)

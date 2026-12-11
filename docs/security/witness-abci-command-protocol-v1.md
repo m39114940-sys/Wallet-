@@ -1,6 +1,6 @@
 # Witness ABCI command protocol v1
 
-**Status:** draft specification for an isolated, disposable four-node CometBFT prototype. Not implemented and not production-approved.
+**Status:** experimental command/state reference for an isolated, disposable CometBFT prototype. CHALLENGE and RECONCILE v3 support is implemented on the work branch; not production-approved.
 **Scope:** deterministic commands and state transitions for the external signer-witness control plane.
 **Non-goals:** SmartNode block consensus, validator selection/stake, user balances, token economics, EVM, VRF, PQC activation, Genesis, and Mainnet/Testnet activation.
 

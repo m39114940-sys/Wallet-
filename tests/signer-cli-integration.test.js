@@ -177,6 +177,10 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
       };
       return {
         signerInstanceId,
+        async commitReconciliation(expected) {
+          if (!/^[0-9a-f]{64}$/.test(expected.reconciliationDigest)) throw new Error("invalid reconciliation digest");
+          return { accepted: true }; // deterministic test fixture only
+        },
         async readChainReplay() { return structuredClone(chain); },
         async readNodeSafety() { return structuredClone(nodeSafety); },
         async readWitnessProof(expected) {

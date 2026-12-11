@@ -152,7 +152,8 @@ func VerifyWitnessRecordProof(proof WitnessRecordProof, expected WitnessRecordPr
 	if proof.Version != 1 || proof.Height == 0 || !validChainID(expected.ChainID) ||
 		proof.ChainID != expected.ChainID || len(expected.ValidatorPublicKey) != HashBytes ||
 		!validIdentifier(expected.SignerInstanceID) || expected.OwnershipEpoch == 0 ||
-		len(expected.JournalDigest) != HashBytes || len(expected.StartupChallenge) != HashBytes {
+		len(expected.JournalDigest) != HashBytes || len(expected.StartupChallenge) != HashBytes ||
+		bytes.Equal(expected.StartupChallenge, make([]byte, HashBytes)) {
 		return reject("proof identity or version is invalid")
 	}
 	record := proof.Record

@@ -39,6 +39,9 @@ test("Node.js verifier validates the Witness v3 reconciliation proof vector", ()
     ...v3Expected, reconciliationDigest: "67".repeat(32),
   }));
   assert.throws(() => verifyWitnessRecordProof(v3, expected));
+  assert.throws(() => verifyWitnessRecordProof(v3, {
+    ...v3Expected, reconciliationDigest: "00".repeat(32),
+  }));
 });
 
 test("Node.js verifier validates a multi-level three-leaf Merkle proof", () => {

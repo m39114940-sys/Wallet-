@@ -34,6 +34,41 @@ func TestExperimentalABCISeparatesFinalizeAppHashFromCommitPublication(t *testin
 	}
 }
 
+
+func TestExperimentalABCIReplaysCommittedFinalizeAndCommitIdempotently(t *testing.T) {
+	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	app, err := NewExperimentalABCIApplication(store)
+	if err != nil { t.Fatal(err) }
+
+	tx := enrollCommand(t, digestByte(0x83))
+	req := &types.RequestFinalizeBlock{Height:1, Hash:digestByte(0x84), Txs:[][]byte{tx}}
+	first, err := app.FinalizeBlock(context.Background(), req)
+	if err != nil { t.Fatal(err) }
+	if _, err := app.Commit(context.Background(), &types.RequestCommit{}); err != nil { t.Fatal(err) }
+
+	// Simulate CometBFT replaying the already committed block after restart.
+	replayed, err := app.FinalizeBlock(context.Background(), req)
+	if err != nil { t.Fatalf("replayed FinalizeBlock failed: %v", err) }
+	if string(replayed.AppHash) != string(first.AppHash) ||
+		len(replayed.TxResults) != len(first.TxResults) ||
+		replayed.TxResults[0].Code != first.TxResults[0].Code {
+		t.Fatal("replayed FinalizeBlock did not reproduce the original response")
+	}
+	if _, err := app.Commit(context.Background(), &types.RequestCommit{}); err != nil {
+		t.Fatalf("Commit after replayed FinalizeBlock was not idempotent: %v", err)
+	}
+	info, err := app.Info(context.Background(), &types.RequestInfo{})
+	if err != nil { t.Fatal(err) }
+	if info.LastBlockHeight != 1 || string(info.LastBlockAppHash) != string(first.AppHash) {
+		t.Fatal("idempotent ABCI replay changed committed state")
+	}
+	if _, err := app.Commit(context.Background(), &types.RequestCommit{}); err == nil {
+		t.Fatal("unpaired duplicate Commit was accepted")
+	}
+}
+
 func TestExperimentalABCIRejectsWrongChainAndUnsupportedRecovery(t *testing.T) {
 	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }

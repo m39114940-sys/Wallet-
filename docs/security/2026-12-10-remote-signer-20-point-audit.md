@@ -81,3 +81,15 @@ The follow-up implementation on the PR #185 branch now:
 - adds a BlockStore regression test and an ABCI adapter regression test covering replay after durable commit.
 
 The source change is committed, but the new exact-head Go test/vet/race results must be observed before this correction is considered verified. It does not change the production runtime selection or close any distributed Witness, signer-proof, anti-rollback, key-custody, or independent-review blocker.
+
+
+## Follow-up source correction — 2026-12-11: startup reconciliation gate
+
+The earlier point 20 describes the pre-gate source state and is superseded by the implementation now present on PR #185:
+
+- `node/signer-cli.js` requires `--startup-reconciliation-module`, constructs the provider, reconciles chain replay, node safety state, and complete signer history, and opens the HTTPS listener only after a reconciled receipt explicitly permits signing.
+- `node/signer-startup-reconciliation.js` validates identities, Genesis binding, complete source snapshots, record digests, signer signatures, committed-tip consistency, nonce-bound Witness proof fields, proof verification, and source re-reads. Failure is closed.
+- `docs/security/signer-startup-reconciliation-provider-v1.md` defines the adapter contract and explicitly states that no production adapter is supplied.
+- CLI integration tests use a test-only deterministic provider. They do not establish production Witness quorum security.
+
+**Updated status:** the local startup gate orchestration is implemented and CI-covered; production reconciliation remains unavailable until an independently trusted adapter verifies a fresh quorum certificate against a pinned, versioned Witness validator set and obtains replay-verified chain/node snapshots. This does not close the distributed Witness, anti-rollback, HSM/key-fencing, or independent-review blockers. The PR remains Draft pending all release gates.

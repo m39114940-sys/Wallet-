@@ -77,16 +77,24 @@ function validateOptions(options) {
 }
 
 function normalizeVerdict(raw) {
-  if (isRecord(raw) && Object.hasOwn(raw, "Ok")) {
-    return { ok: true, value: raw.Ok };
+  // The upstream WASM API returns Result<Result<(), Verdict>, Error>:
+  // the outer Result is deserialization, the inner Result is verification.
+  if (!isRecord(raw)) {
+    return { ok: false, error: { type: "unexpected-verifier-response" } };
   }
-  if (isRecord(raw) && Object.hasOwn(raw, "Err")) {
+  if (Object.hasOwn(raw, "Err")) {
     return { ok: false, error: raw.Err };
   }
-  return {
-    ok: false,
-    error: { type: "unexpected-verifier-response" },
-  };
+  if (!Object.hasOwn(raw, "Ok") || !isRecord(raw.Ok)) {
+    return { ok: false, error: { type: "unexpected-verifier-response" } };
+  }
+  if (Object.hasOwn(raw.Ok, "Err")) {
+    return { ok: false, error: raw.Ok.Err };
+  }
+  if (Object.hasOwn(raw.Ok, "Ok")) {
+    return { ok: true, value: raw.Ok.Ok };
+  }
+  return { ok: false, error: { type: "unexpected-verifier-response" } };
 }
 
 /**

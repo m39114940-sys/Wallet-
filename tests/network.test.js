@@ -541,7 +541,7 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   assert.equal(rejectedEvmBlock.body.code, "BAD_EVM_TX");
   for (const n of nodes) {
     assert.equal(await height(n), 0, "rejected EVM block must not advance any peer");
-    assert.deepEqual((await get(n, "/blocks?from=1")).body, [], "rejected EVM block must not be persisted or gossiped");
+    assert.deepEqual((await get(n, "/blocks?from=1")).body, [], "rejected EVM block must not appear in any peer canonical block list");
   }
 
   // Restart the receiving validator from the same data directory: the rejected

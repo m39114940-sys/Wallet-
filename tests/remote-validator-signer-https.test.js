@@ -358,6 +358,7 @@ test("lost mTLS signing response can be retried without invoking the key twice",
         },
       });
       req.on("error", () => resolve());
+      req.on("close", () => resolve());
       req.end(JSON.stringify(request));
       signingStarted.then(() => req.destroy());
     });

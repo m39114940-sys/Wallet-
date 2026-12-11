@@ -65,4 +65,7 @@ test("zero challenge, inconsistent signer generation, and invalid committed mark
   assert.throws(() => computeStartupReconciliationDigest({
     ...base, committedHeight: 0,
   }));
+  assert.throws(() => computeStartupReconciliationDigest({
+    ...base, version: 2,
+  }));
 });

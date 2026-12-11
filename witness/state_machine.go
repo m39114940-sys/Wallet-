@@ -335,7 +335,8 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 			if current.SchemaVersion == 3 { current.ReconciliationDigest = make([]byte, HashBytes) }
 		case CommandReconcile:
 			if len(body.StartupChallenge) != HashBytes || bytes.Equal(body.StartupChallenge, make([]byte, HashBytes)) ||
-				len(body.ReconciliationDigest) != HashBytes {
+				len(body.ReconciliationDigest) != HashBytes ||
+				bytes.Equal(body.ReconciliationDigest, make([]byte, HashBytes)) {
 				return ApplyResult{}, ErrNonCanonicalBody
 			}
 			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }

@@ -36,6 +36,7 @@ type WitnessRecordProofExpectation struct {
 	JournalGeneration uint64
 	JournalDigest []byte
 	StartupChallenge []byte
+	ReconciliationDigest []byte
 }
 
 func recordMerkleProof(leaves [][]byte, index int) ([]MerkleProofStep, []byte, error) {
@@ -157,7 +158,7 @@ func VerifyWitnessRecordProof(proof WitnessRecordProof, expected WitnessRecordPr
 		return reject("proof identity or version is invalid")
 	}
 	record := proof.Record
-	if record.SchemaVersion != 2 || record.ChainID != expected.ChainID ||
+	if (record.SchemaVersion != 2 && record.SchemaVersion != 3) || record.ChainID != expected.ChainID ||
 		!bytes.Equal(record.ValidatorPublicKey, expected.ValidatorPublicKey) ||
 		record.Status != RecordActive || record.OwnerSignerInstanceID != expected.SignerInstanceID ||
 		record.OwnershipEpoch != expected.OwnershipEpoch ||
@@ -165,7 +166,11 @@ func VerifyWitnessRecordProof(proof WitnessRecordProof, expected WitnessRecordPr
 		!bytes.Equal(record.JournalDigest, expected.JournalDigest) ||
 		!bytes.Equal(record.StartupChallenge, expected.StartupChallenge) ||
 		record.AuditSequence == 0 || record.StartupChallengeSequence != record.AuditSequence ||
-		len(record.LastTransitionDigest) != HashBytes || len(record.LastOperationID) != HashBytes {
+		len(record.LastTransitionDigest) != HashBytes || len(record.LastOperationID) != HashBytes ||
+		(record.SchemaVersion == 3 && (len(record.ReconciliationDigest) != HashBytes ||
+			len(expected.ReconciliationDigest) != HashBytes ||
+			!bytes.Equal(record.ReconciliationDigest, expected.ReconciliationDigest))) ||
+		(record.SchemaVersion == 2 && len(expected.ReconciliationDigest) != 0) {
 		return reject("Witness record does not match the expected active owner, journal, or challenge")
 	}
 	if proof.Total == 0 || proof.Index >= proof.Total ||

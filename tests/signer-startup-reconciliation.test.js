@@ -70,7 +70,8 @@ function fixture(overrides = {}) {
         witnessHeight: 1,
         witnessAppHash: "f".repeat(64),
         witnessValidatorSetHash: "1".repeat(64),
-        quorumCertificate: { signatures: ["test-only"] },
+        recordProof: { version: 1, record: { schema_version: 3 } },
+        untrustedLightBlock: { signed_header: { header: {} } },
       };
     },
     async verifyWitnessProof(proof, expected) {

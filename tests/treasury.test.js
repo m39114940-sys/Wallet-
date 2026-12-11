@@ -93,16 +93,16 @@ test("audit trail is hash-chained and verifies", async () => {
 
 test("concurrent proposals receive unique IDs and preserve every proposal", async () => {
   const { set, treasury } = await setup(5);
-  const proposals = await Promise.all(set.slice(0, 3).map(async (signer, index) => {
-    const height = 10 + index;
-    const id = index + 1;
-    const executeAfter = height + 5;
-    return treasury.propose({
-      height, proposer: signer.pub,
-      signature: await sign(signer, id, executeAfter),
+  const signersToUse = set.slice(0, 3);
+  const signatures = await Promise.all(signersToUse.map((signer, index) =>
+    sign(signer, index + 1, 15 + index),
+  ));
+  const proposals = await Promise.all(signersToUse.map((signer, index) =>
+    treasury.propose({
+      height: 10 + index, proposer: signer.pub, signature: signatures[index],
       to: TO, units: UNITS,
-    });
-  }));
+    }),
+  ));
   assert.deepEqual([...proposals].sort((a, b) => a - b), [1, 2, 3]);
   assert.deepEqual([1, 2, 3].map((id) => treasury.proposal(id)?.id), [1, 2, 3]);
   assert.equal(treasury.audit.filter((event) => event.event === "propose").length, 3);

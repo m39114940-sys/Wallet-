@@ -27,8 +27,8 @@ const fixtures = [
   [P.commandTags.CHALLENGE, { ...common, expectedOwnerEpoch: 1n,
     expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("9") }],
   [P.commandTags.RECONCILE, { ...common, expectedStateVersion: 2n, expectedOwnerEpoch: 1n,
-    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("8"),
-    reconciliationDigest: h("7") }],
+    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: Buffer.alloc(32, 0x98),
+    reconciliationDigest: Buffer.alloc(32, 0x97) }],
 ];
 
 test("all seven Witness command bodies round-trip canonically", () => {

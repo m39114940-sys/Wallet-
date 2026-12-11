@@ -10,7 +10,8 @@
   "scripts": {
     "start": "python3 -m http.server 8080",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "signer": "node node/signer-cli.js"
+    "signer": "node node/signer-cli.js",
+    "build:cometbft-light-client": "bash scripts/build-cometbft-light-client.sh"
   },
   "dependencies": {
     "@ethereumjs/common": "10.1.3",

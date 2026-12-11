@@ -17,10 +17,10 @@ type MerkleProofStep struct {
 type WitnessRecordProof struct {
 	Version uint8 `json:"version"`
 	ChainID string `json:"chain_id"`
-	Height uint64 `json:"height"`
+	Height uint64 `json:"height,string"`
 	Record WitnessRecord `json:"record"`
-	Index uint64 `json:"index"`
-	Total uint64 `json:"total"`
+	Index uint64 `json:"index,string"`
+	Total uint64 `json:"total,string"`
 	Siblings []MerkleProofStep `json:"siblings"`
 	RecordsRoot []byte `json:"records_root"`
 	OperationsRoot []byte `json:"operations_root"`

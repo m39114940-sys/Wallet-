@@ -291,3 +291,95 @@ test("remote signer client validates complete history snapshots over pinned mTLS
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("lost mTLS signing response can be retried without invoking the key twice", async () => {
+  const serverIdentity = createTlsIdentity("localhost");
+  const clientIdentity = createTlsIdentity("snn-lost-response-client");
+  const signer = signingIdentity();
+  const chainId = "snn-lost-response-test";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-lost-response-"));
+  let signalSigningStarted;
+  const signingStarted = new Promise((resolve) => { signalSigningStarted = resolve; });
+  let releaseSigning;
+  const signingGate = new Promise((resolve) => { releaseSigning = resolve; });
+  let keyInvocations = 0;
+  const journal = new ValidatorSignerJournal({
+    dataDir,
+    chainId,
+    publicKey: signer.publicKey,
+    signMessage: async (message) => {
+      keyInvocations += 1;
+      signalSigningStarted();
+      await signingGate;
+      return signText(signer.privateKeyDer, message);
+    },
+  });
+  const service = new RemoteValidatorSignerService({
+    authorizations: [{
+      clientFingerprint: clientIdentity.fingerprint,
+      chainId,
+      validator: signer.publicKey,
+      journal,
+    }],
+  });
+  const server = createRemoteValidatorSignerHttpsServer({
+    service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
+  });
+  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  try {
+    const request = createSignerRequest({
+      chainId,
+      validator: signer.publicKey,
+      height: 1,
+      round: 0,
+      operation: "prevote",
+      targetHash: "9".repeat(64),
+    });
+
+    // Drop the first response after the server has durably recorded the intent
+    // and entered the key provider. The server may finish signing despite the
+    // disconnected client; the retry must recover the exact durable signature.
+    const disconnected = new Promise((resolve) => {
+      const req = https.request({
+        hostname: "localhost",
+        port: server.address().port,
+        path: "/v1/sign",
+        method: "POST",
+        key: clientIdentity.key,
+        cert: clientIdentity.cert,
+        ca: serverIdentity.cert,
+        minVersion: "TLSv1.3",
+        maxVersion: "TLSv1.3",
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(JSON.stringify(request))),
+          connection: "close",
+        },
+      });
+      req.on("error", () => resolve());
+      req.end(JSON.stringify(request));
+      signingStarted.then(() => req.destroy());
+    });
+    await signingStarted;
+    releaseSigning();
+    await disconnected;
+
+    const retry = await post({
+      port: server.address().port,
+      identity: clientIdentity,
+      ca: serverIdentity.cert,
+      serverFingerprint: serverIdentity.fingerprint,
+      body: request,
+    });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.requestId, request.requestId);
+    assert.equal(await verifyText(signer.publicKey, request.message, retry.body.signature), true);
+    assert.equal(keyInvocations, 1, "the retry must reuse the durable signature rather than invoke the key again");
+  } finally {
+    releaseSigning();
+    await new Promise((resolve) => server.close(resolve));
+    await service.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

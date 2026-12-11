@@ -171,7 +171,7 @@ func merkleRoot(treeName string, leaves [][]byte) []byte {
 	return level[0]
 }
 
-func (m *StateMachine) appHashLocked() []byte {
+func (m *StateMachine) recordLeavesLocked() ([]string, [][]byte) {
 	recordKeys := make([]string, 0, len(m.records))
 	for key := range m.records { recordKeys = append(recordKeys, key) }
 	sort.Strings(recordKeys)
@@ -181,6 +181,11 @@ func (m *StateMachine) appHashLocked() []byte {
 		recordLeaves = append(recordLeaves, hashDomain("SNN-WITNESS-RECORD-LEAF-v1",
 			witnessRecordKey(r.ChainID, r.ValidatorPublicKey), recordCommitment(r)))
 	}
+	return recordKeys, recordLeaves
+}
+
+func (m *StateMachine) merkleRootsLocked() ([]byte, []byte, []byte) {
+	_, recordLeaves := m.recordLeavesLocked()
 	opKeys := make([]string, 0, len(m.operations))
 	for key := range m.operations { opKeys = append(opKeys, key) }
 	sort.Strings(opKeys)
@@ -195,8 +200,6 @@ func (m *StateMachine) appHashLocked() []byte {
 			recordKey, opID, op.CommandDigest, op.TransitionDigest,
 			u64Bytes(op.AuditSequence), op.RecordCommitment))
 	}
-	recordsRoot := merkleRoot("RECORDS", recordLeaves)
-	operationsRoot := merkleRoot("OPERATIONS", opLeaves)
 	conflictKeys := make([]string, 0, len(m.conflicts))
 	for key := range m.conflicts { conflictKeys = append(conflictKeys, key) }
 	sort.Strings(conflictKeys)
@@ -206,11 +209,21 @@ func (m *StateMachine) appHashLocked() []byte {
 		conflictLeaves = append(conflictLeaves, hashDomain("SNN-WITNESS-CONFLICT-LEAF-v1",
 			e.RecordKey, e.OperationID, e.FirstCommandDigest, e.ConflictingCommandDigest))
 	}
-	conflictsRoot := merkleRoot("CONFLICTS", conflictLeaves)
+	return merkleRoot("RECORDS", recordLeaves), merkleRoot("OPERATIONS", opLeaves), merkleRoot("CONFLICTS", conflictLeaves)
+}
+
+func appHashFromRoots(chainID string, recordsRoot, operationsRoot, conflictsRoot []byte) []byte {
 	var appState bytes.Buffer
-	appendField(&appState, []byte(m.chainID))
-	appState.Write(recordsRoot); appState.Write(operationsRoot); appState.Write(conflictsRoot)
+	appendField(&appState, []byte(chainID))
+	appState.Write(recordsRoot)
+	appState.Write(operationsRoot)
+	appState.Write(conflictsRoot)
 	return hashDomain("SNN-WITNESS-APP-v1", appState.Bytes())
+}
+
+func (m *StateMachine) appHashLocked() []byte {
+	recordsRoot, operationsRoot, conflictsRoot := m.merkleRootsLocked()
+	return appHashFromRoots(m.chainID, recordsRoot, operationsRoot, conflictsRoot)
 }
 
 func cloneRecord(r WitnessRecord) WitnessRecord {

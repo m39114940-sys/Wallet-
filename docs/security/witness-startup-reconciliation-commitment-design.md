@@ -41,7 +41,7 @@ The startup gate:
 1. validates replay-verified chain state and durable node-safety state;
 2. validates complete local signer history and verifies stored signatures;
 3. computes the canonical reconciliation digest locally;
-4. requires an exact provider echo of all snapshot values and that digest;
+4. submits command tag 7 through the provider and waits for a committed state transition, then requires an exact provider echo of all snapshot values and that digest;
 5. verifies the v3 record inclusion proof itself, including active signer owner, journal generation/digest, challenge, and reconciliation digest;
 6. verifies the Merkle path and complete AppHash, then binds the proof to the CometBFT header at state height + 1;
 7. calls the provider's CometBFT light-client verifier, which must use an independently configured out-of-band trusted LightBlock and trust policy;

@@ -66,4 +66,25 @@ test("requires an explicit valid light-client trust policy", () => {
     }),
     /RFC3339/,
   );
+  assert.throws(
+    () => verifyCometBFTLightBlockUpdate({
+      ...fixture,
+      now: "2020-02-30T12:00:00Z",
+    }),
+    /RFC3339/,
+  );
+  assert.throws(
+    () => verifyCometBFTLightBlockUpdate({
+      ...fixture,
+      now: "2020-01-01T24:00:00Z",
+    }),
+    /RFC3339/,
+  );
+  assert.throws(
+    () => verifyCometBFTLightBlockUpdate({
+      ...fixture,
+      now: "2020-01-01T12:00:00+12:60",
+    }),
+    /RFC3339/,
+  );
 });

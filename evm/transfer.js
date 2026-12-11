@@ -10,6 +10,9 @@ import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "./params.js";
 
 export const INTRINSIC_GAS = 21_000n; // a plain value transfer always uses exactly this much gas
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
+// Ethereum transaction integer fields are uint256 values. Bound decimal parsing
+// before BigInt conversion: the largest uint256 needs at most 78 decimal digits.
+const MAX_UINT256_DECIMAL_DIGITS = 78;
 const SIGNED_FIELDS = ["nonce", "gasLimit", "value", "v", "r", "s"];
 
 // entry: { nonce, gasLimit, to, value, v, r, s } where numbers are decimal strings and `to` is a 0x address.
@@ -19,8 +22,8 @@ export function applyTransferEntry(accounts, entry, chainId) {
   }
   if (entry === null || typeof entry !== "object") throw new EvmError("BAD_ENTRY", "transfer entry must be an object");
   for (const field of SIGNED_FIELDS) {
-    if (typeof entry[field] !== "string" || !DECIMAL.test(entry[field])) {
-      throw new EvmError("BAD_ENTRY", `${field} must be a decimal string`);
+    if (typeof entry[field] !== "string" || entry[field].length > MAX_UINT256_DECIMAL_DIGITS || !DECIMAL.test(entry[field])) {
+      throw new EvmError("BAD_ENTRY", `${field} must be a uint256 decimal string`);
     }
   }
   if (!isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");

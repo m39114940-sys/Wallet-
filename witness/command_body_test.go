@@ -52,6 +52,19 @@ func TestEnrollGoldenVectorMatchesJavaScriptCodec(t *testing.T) {
 	if !bytes.Equal(got, want) { t.Fatalf("golden mismatch\n got %x\nwant %x", got, want) }
 }
 
+func TestStartupChallengeBodyRejectsZeroNonce(t *testing.T) {
+	body := fixtures()[CommandChallenge]
+	body.StartupChallenge = make([]byte, HashBytes)
+	if _, err := EncodeCommandBody(CommandChallenge, body); err == nil {
+		t.Fatal("zero startup challenge was accepted")
+	}
+	body = fixtures()[CommandChallenge]
+	body.StartupChallenge = nil
+	if _, err := EncodeCommandBody(CommandChallenge, body); err == nil {
+		t.Fatal("missing startup challenge was accepted")
+	}
+}
+
 func TestRejectMalformedBodies(t *testing.T) {
 	for _, tag := range []uint8{0,7,99} {
 		if _, err := EncodeCommandBody(tag, CommandBody{}); err == nil { t.Fatalf("accepted tag %d", tag) }

@@ -121,6 +121,7 @@ func EncodeCommandBody(tag uint8, c CommandBody) ([]byte, error) {
 	case CommandChallenge:
 		if err := checkFixed("expected journal digest", c.ExpectedJournalDigest); err != nil { return nil, err }
 		if err := checkFixed("startup challenge", c.StartupChallenge); err != nil { return nil, err }
+		if bytes.Equal(c.StartupChallenge, make([]byte, HashBytes)) { return nil, invalid("startup challenge must be non-zero") }
 		writeU64(&w, c.ExpectedOwnerEpoch); writeU64(&w, c.ExpectedJournalGeneration)
 		w.Write(c.ExpectedJournalDigest); w.Write(c.StartupChallenge)
 	default:

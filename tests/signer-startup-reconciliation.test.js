@@ -280,6 +280,31 @@ test("startup gate rejects malformed and incomplete signer history", async () =>
   );
 });
 
+test("legacy schema v2 record proofs cannot authorize the v3 startup gate", async () => {
+  const legacy = fixture({
+    provider: {
+      async readWitnessProof(expected) {
+        const proof = buildV3RecordProof(expected);
+        const recordProof = structuredClone(proof.recordProof);
+        recordProof.record.schema_version = 2;
+        delete recordProof.record.reconciliation_digest;
+        return {
+          ...expected,
+          witnessHeight: 10,
+          witnessAppHash: proof.appHash,
+          witnessValidatorSetHash: "1".repeat(64),
+          recordProof,
+          untrustedLightBlock: proof.untrustedLightBlock,
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...legacy, genesis, chainId, validator, signerInstanceId }),
+    { code: "STARTUP_WITNESS_RECORD_PROOF_INVALID" },
+  );
+});
+
 test("startup gate rejects stale, mismatched, or unverifiable witness quorum proofs", async () => {
   const stale = fixture({
     provider: {

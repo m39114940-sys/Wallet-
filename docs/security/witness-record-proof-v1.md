@@ -4,7 +4,7 @@ Status: experimental implementation on `work/witness-state-proof-2026-12-11`. Th
 
 ## Purpose
 
-A signer or external verifier can establish that a validator's current Witness ownership record is included in a committed Witness application state. The proof binds the record to the complete Witness application hash, including the records, operations, and conflicts roots.
+A signer or external verifier can establish that a validator's current Witness ownership record is included in a committed Witness application state. The proof binds the record to the complete Witness application hash, including the records, operations, and conflicts roots. The proof transport remains v1; the persisted record schema may be v2 (legacy challenge) or v3 (challenge plus startup reconciliation commitment).
 
 This answers only the state-membership question. It does **not** establish that the application hash was committed by the correct CometBFT validator set. That second question requires a separately trusted light-client anchor and a verified light-block update.
 
@@ -25,6 +25,7 @@ Version 1 contains:
 
 - `chain_id`, committed state `height`, and the complete validator `record`;
 - the record's sorted-leaf `index` and `total`;
+- for schema v3, `reconciliation_digest` (32 bytes), included in canonical record bytes and the record leaf;
 - the Merkle sibling path, with an explicit left/right direction for each sibling;
 - `records_root`, `operations_root`, and `conflicts_root`;
 - the combined Witness `app_hash`.
@@ -35,7 +36,7 @@ The record proof is generated while holding the committed BlockStore lock. It is
 
 ## Verification layers
 
-1. Verify the record's expected chain ID, validator public key, active status, signer instance ID, ownership epoch, journal generation, journal digest, and startup challenge.
+1. Verify the record's expected chain ID, validator public key, active status, signer instance ID, ownership epoch, journal generation, journal digest, and startup challenge. For startup authorization, require schema v3 and exact equality with the locally recomputed reconciliation digest; schema v2 is audit-only.
 2. Reconstruct the record leaf and Merkle path; compare it to `records_root`.
 3. Recompute the complete Witness `app_hash` from all three roots.
 4. Verify a CometBFT light-block update against a trusted LightBlock obtained out-of-band.
@@ -53,4 +54,4 @@ The Node verifier exports `verifyWitnessRecordProof` for the state proof alone a
 
 ## Test vectors
 
-The shared JSON vector at `witness/testdata/record-proof-v1.json` is consumed by both Go and Node tests. This guards the cross-language serialization and hashing contract against accidental drift.
+The shared JSON vectors `witness/testdata/record-proof-v1.json`, `record-proof-v1-three-leaf.json`, and `record-proof-v3.json` are consumed by Go and Node tests. The v1 transport vectors cover legacy schema v2; the v3 vector proves the added commitment bytes are cross-language identical.

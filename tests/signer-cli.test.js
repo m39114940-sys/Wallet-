@@ -16,7 +16,17 @@ const required = [
   "--validator-key", "./validator.json",
   "--identity", "./signer-server-identity.json",
   "--client-ca", "./client-ca.pem",
+  "--startup-reconciliation-module", "./startup-reconciliation.mjs",
 ];
+
+test("signer CLI requires a startup reconciliation module before it can open a signer", () => {
+  const withoutGate = required.filter((value, index, all) =>
+    value !== "--startup-reconciliation-module" && value !== "./startup-reconciliation.mjs"
+  );
+  const result = runCli([...withoutGate, "--client-fingerprint", "a".repeat(64)]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--startup-reconciliation-module is required/);
+});
 
 test("signer CLI requires at least one explicitly authorized client certificate fingerprint", () => {
   const result = runCli(required);

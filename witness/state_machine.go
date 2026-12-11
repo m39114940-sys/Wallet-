@@ -46,14 +46,14 @@ type WitnessRecord struct {
 	ValidatorPublicKey []byte `json:"validator_public_key"`
 	Status uint8 `json:"status"`
 	OwnerSignerInstanceID string `json:"owner_signer_instance_id"`
-	OwnershipEpoch uint64 `json:"ownership_epoch"`
-	JournalGeneration uint64 `json:"journal_generation"`
+	OwnershipEpoch uint64 `json:"ownership_epoch,string"`
+	JournalGeneration uint64 `json:"journal_generation,string"`
 	JournalDigest []byte `json:"journal_digest"`
-	AuditSequence uint64 `json:"audit_sequence"`
+	AuditSequence uint64 `json:"audit_sequence,string"`
 	LastTransitionDigest []byte `json:"last_transition_digest"`
 	LastOperationID []byte `json:"last_operation_id"`
 	StartupChallenge []byte `json:"startup_challenge,omitempty"`
-	StartupChallengeSequence uint64 `json:"startup_challenge_sequence,omitempty"`
+	StartupChallengeSequence uint64 `json:"startup_challenge_sequence,omitempty,string"`
 }
 
 type WitnessReceipt struct {

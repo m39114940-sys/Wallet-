@@ -33,13 +33,13 @@ This audit records twenty separately checked engineering areas. "Implemented" me
 
 ## Critical conclusions
 
-1. The local signer journal has meaningful crash and anti-equivocation controls, but it is not protected from an attacker who can restore both the journal and all local state to an older snapshot.
-2. The witness service's receipt ID is a deterministic SHA-256 digest, not a digital signature, quorum certificate, or proof of freshness.
-3. The witness service contract requires a durable linearizable backend, but the repository's focused tests use an in-memory backend. Those tests cannot prove production backend semantics.
-4. The four-operator/three-of-four CometBFT direction remains a prototype proposal. There is no CometBFT integration, ABCI application, trusted validator-set distribution, or signer-side commit-proof verifier in this branch.
-5. The witness HTTPS transport is a server adapter. It does not make the witness decentralized and is not wired into the remote signer startup path.
-6. A witness ownership epoch alone cannot fence an old process that still holds an exportable private key. Automatic takeover must remain disabled until the signing-key boundary enforces fencing.
-7. The CLI integration tests establish behavior of the current standalone signer path; they do not establish a quorum-backed startup gate because none is present.
+1. The local signer journal has meaningful crash and anti-equivocation controls, but it is not protected from an attacker who can restore both the journal and all local state to an older snapshot. No external anti-rollback anchor is integrated.
+2. The Witness service receipt ID remains a deterministic SHA-256 digest, not a digital signature, quorum certificate, or proof of freshness. Separately, the experimental CometBFT commit-proof verifier checks one header/commit against a caller-supplied static validator set; the two artifacts must not be conflated.
+3. The service tests use an in-memory backend. The new checksummed WALs provide local single-process persistence prototypes, but neither is a replicated linearizable backend, snapshot/state-transfer system, or external rollback anchor.
+4. A real four-node localhost CometBFT P2P integration test and an opt-in experimental ABCI application now exist. The test demonstrates convergence, continued commits with three of four equal-power validators, and no height advancement with only two of four. All nodes run in one test process on one host with disposable identities; this is not an independent-operator or multi-host deployment. The commit-proof helper verifies a static, out-of-band validator set and explicitly rejects validator-set transitions. Trusted validator-set bootstrap, transition verification, and production proof distribution remain absent.
+5. The Witness HTTPS transport is a server adapter. It does not make the Witness service decentralized and is not wired into remote signer startup. The Node LightBlock verifier is a separate fail-closed wrapper around upstream WASM and is also not wired into the signer provider.
+6. A Witness ownership epoch alone cannot fence an old process that still holds an exportable private key. Automatic takeover must remain disabled until the signing-key boundary enforces fencing.
+7. Local signer startup reconciliation orchestration is now implemented and the CLI refuses to listen without a reconciled receipt. However, CLI integration tests use a test-only deterministic provider. No production adapter currently extracts authenticated replay-verified chain/node snapshots and independently verifies a fresh quorum certificate against a pinned, versioned Witness validator set. Therefore production quorum-backed startup remains blocked.
 
 ## Next implementation batch — ordered, independently reviewable cards
 

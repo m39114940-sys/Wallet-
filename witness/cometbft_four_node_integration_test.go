@@ -550,7 +550,6 @@ func writeCometBFTLightClientFixture(
 	}
 	type rustValidatorSet struct {
 		Validators       []*types.Validator `json:"validators"`
-		Proposer         *types.Validator   `json:"proposer"`
 		TotalVotingPower string             `json:"total_voting_power"`
 	}
 	type lightBlock struct {
@@ -561,7 +560,6 @@ func writeCometBFTLightClientFixture(
 	}
 	rustSet := rustValidatorSet{
 		Validators:       validators.Validators,
-		Proposer:         validators.Proposer,
 		TotalVotingPower: fmt.Sprintf("%d", validators.TotalVotingPower()),
 	}
 	fixture := struct {

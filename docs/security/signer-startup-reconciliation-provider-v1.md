@@ -20,6 +20,7 @@ export async function createStartupReconciliationProvider({
     signerInstanceId: "configured-local-signer-id",
     async readChainReplay({ challenge, chainId, validator }) {},
     async readNodeSafety({ challenge, chainId, validator }) {},
+    async commitReconciliation(expected) {},
     async readWitnessProof(expected) {},
     async verifyWitnessProof(proof, expected) {},
     async readCurrent({ challenge, expected }) {},
@@ -51,7 +52,7 @@ The adapter must read actual durable sources. It must not invent missing history
 
 ## Canonical reconciliation digest v1
 
-The gate computes `reconciliationDigest` locally; a provider cannot choose it. SHA-256 is applied to:
+The gate computes `reconciliationDigest` locally; a provider cannot choose it. It then calls `commitReconciliation(expected)` to submit command tag 7 with the exact expected owner epoch, journal generation/digest, fresh challenge, and digest. The method must wait for a committed Witness state transition or fail. Its return value is only an acknowledgement and is never treated as proof; the gate next fetches and verifies the inclusion proof and light-client update independently. SHA-256 is applied to:
 
 ```
 "SNN-WITNESS-STARTUP-RECONCILIATION-v1" ||
@@ -90,13 +91,13 @@ All integers are unsigned big-endian. `field(x)` is u32 byte length followed by 
 - `witnessAppHash`: lowercase hexadecimal AppHash matching the record proof;
 - `witnessValidatorSetHash`: metadata for the independently verified Witness validator-set version.
 
-The gate itself verifies the v3 record proof, active owner identity, and that the record's `journal_generation` equals `signerGeneration` while `journal_digest` equals the locally read signer-history digest. It also checks the fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
+The adapter's `commitReconciliation` method must submit a canonical tag-7 command using the configured owner authorization mechanism and wait until the command is committed. It must not return success merely because a transaction was broadcast or accepted to a mempool. The gate itself verifies the v3 record proof, active owner identity, and that the record's `journal_generation` equals `signerGeneration` while `journal_digest` equals the locally read signer-history digest. It also checks the fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
 
 Do not invent a separate 3-of-4 certificate on top of CometBFT. The authenticated commit/light-client proof is the consensus evidence. Validator-set bootstrap, updates, trust period, clock drift, and rollback policy must be independently configured and verified.
 
 ## Acceptance behavior
 
-The gate rejects wrong identity/Genesis, stale challenge, stale or changed snapshots, malformed records, invalid signatures, inconsistent committed markers, legacy v1/v2 records, wrong v3 reconciliation digest, bad Merkle paths, wrong AppHash/header height, failed light-client verification, or signer journal mutation during reconciliation. It re-reads chain/node snapshots and the signer journal before returning the startup receipt.
+The gate rejects wrong identity/Genesis, failed or uncommitted reconciliation submission, stale challenge, stale or changed snapshots, malformed records, invalid signatures, inconsistent committed markers, legacy v1/v2 records, wrong v3 reconciliation digest, bad Merkle paths, wrong AppHash/header height, failed light-client verification, or signer journal mutation during reconciliation. It re-reads chain/node snapshots and the signer journal before returning the startup receipt.
 
 A v1/v2 record remains readable for audit and recovery but can never authorize the v3 startup gate. Any later Witness record transition clears the v3 reconciliation digest (and invalidates the challenge where appropriate); a fresh reconciliation command is required before signing can be authorized again.
 

@@ -131,6 +131,7 @@ func EncodeCommandBody(tag uint8, c CommandBody) ([]byte, error) {
 		if err := checkFixed("startup challenge", c.StartupChallenge); err != nil { return nil, err }
 		if bytes.Equal(c.StartupChallenge, make([]byte, HashBytes)) { return nil, invalid("startup challenge must be non-zero") }
 		if err := checkFixed("reconciliation digest", c.ReconciliationDigest); err != nil { return nil, err }
+		if bytes.Equal(c.ReconciliationDigest, make([]byte, HashBytes)) { return nil, invalid("reconciliation digest must be non-zero") }
 		writeU64(&w, c.ExpectedOwnerEpoch); writeU64(&w, c.ExpectedJournalGeneration)
 		w.Write(c.ExpectedJournalDigest); w.Write(c.StartupChallenge); w.Write(c.ReconciliationDigest)
 	default:

@@ -91,6 +91,27 @@ function bodyParts(tag, command) {
         bytes(command.recoveryEvidenceCommitment, "recoveryEvidenceCommitment", HASH_BYTES),
         field(proof(command.authorizationProof))];
     }
+    case TAGS.CHALLENGE:
+      if (bytes(command.startupChallenge, "startupChallenge", HASH_BYTES).every((byte) => byte === 0)) {
+        fail("startupChallenge must be non-zero");
+      }
+      return [...parts,
+        writeU64(u64(command.expectedOwnerEpoch, "expectedOwnerEpoch")),
+        writeU64(u64(command.expectedJournalGeneration, "expectedJournalGeneration")),
+        bytes(command.expectedJournalDigest, "expectedJournalDigest", HASH_BYTES),
+        bytes(command.startupChallenge, "startupChallenge", HASH_BYTES),
+        field(proof(command.authorizationProof))];
+    case TAGS.RECONCILE:
+      if (bytes(command.startupChallenge, "startupChallenge", HASH_BYTES).every((byte) => byte === 0)) {
+        fail("startupChallenge must be non-zero");
+      }
+      return [...parts,
+        writeU64(u64(command.expectedOwnerEpoch, "expectedOwnerEpoch")),
+        writeU64(u64(command.expectedJournalGeneration, "expectedJournalGeneration")),
+        bytes(command.expectedJournalDigest, "expectedJournalDigest", HASH_BYTES),
+        bytes(command.startupChallenge, "startupChallenge", HASH_BYTES),
+        bytes(command.reconciliationDigest, "reconciliationDigest", HASH_BYTES),
+        field(proof(command.authorizationProof))];
     default: fail("unknown Witness command tag");
   }
 }
@@ -187,6 +208,23 @@ export function decodeWitnessCommandBody(commandTag, input) {
         authorizationProof: reader.proof(),
       }); break;
     }
+    case TAGS.CHALLENGE:
+      Object.assign(command, {
+        expectedOwnerEpoch: reader.u64("expectedOwnerEpoch"),
+        expectedJournalGeneration: reader.u64("expectedJournalGeneration"),
+        expectedJournalDigest: reader.fixed("expectedJournalDigest"),
+        startupChallenge: reader.fixed("startupChallenge"),
+        authorizationProof: reader.proof(),
+      }); break;
+    case TAGS.RECONCILE:
+      Object.assign(command, {
+        expectedOwnerEpoch: reader.u64("expectedOwnerEpoch"),
+        expectedJournalGeneration: reader.u64("expectedJournalGeneration"),
+        expectedJournalDigest: reader.fixed("expectedJournalDigest"),
+        startupChallenge: reader.fixed("startupChallenge"),
+        reconciliationDigest: reader.fixed("reconciliationDigest"),
+        authorizationProof: reader.proof(),
+      }); break;
     default: fail("unknown Witness command tag");
   }
   reader.finish();

@@ -26,6 +26,22 @@ test("Node.js verifier matches the Go Witness record proof golden vector", () =>
   assert.equal(result.journalGeneration, "7");
 });
 
+test("Node.js verifier validates a multi-level three-leaf Merkle proof", () => {
+  const multi = JSON.parse(readFileSync(new URL("../witness/testdata/record-proof-v1-three-leaf.json", import.meta.url), "utf8"));
+  const result = verifyWitnessRecordProof(multi, expected);
+  assert.equal(result.ok, true);
+  assert.equal(result.appHash, "6b78598810035eb7d3efee12e6047337681e8cdf79d0a0321e2ee53faa2c0d0a");
+  assert.equal(result.stateHeight, "9");
+
+  const wrongDirection = structuredClone(multi);
+  wrongDirection.siblings[1].sibling_on_left = true;
+  assert.throws(() => verifyWitnessRecordProof(wrongDirection, expected));
+
+  const missingSibling = structuredClone(multi);
+  missingSibling.siblings.pop();
+  assert.throws(() => verifyWitnessRecordProof(missingSibling, expected));
+});
+
 test("Node.js verifier rejects changed identity, owner, epoch, generation, digest, or challenge", () => {
   const variants = [
     { ...expected, chainId: "wrong-chain" },

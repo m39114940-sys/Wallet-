@@ -335,6 +335,20 @@ func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (B
 	return BlockCommit{Height:height, BlockID:append([]byte(nil), blockID...), PreviousAppHash:previous, AppHash:appHash, Results:results}, nil
 }
 
+// RecordProof returns an inclusion proof for the current committed state only.
+// It never exposes a staged, uncommitted FinalizeBlock candidate.
+func (s *BlockStore) RecordProof(validatorPublicKey []byte) (WitnessRecordProof, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil {
+		return WitnessRecordProof{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed)
+	}
+	proof, err := s.machine.recordProof(validatorPublicKey)
+	if err != nil { return WitnessRecordProof{}, err }
+	proof.Height = s.height
+	return proof, nil
+}
+
 func (s *BlockStore) Info() (uint64, []byte) {
 	s.mu.Lock(); defer s.mu.Unlock()
 	return s.height, s.machine.AppHash()

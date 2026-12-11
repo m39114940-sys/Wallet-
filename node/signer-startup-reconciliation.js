@@ -213,7 +213,7 @@ async function readCompleteSignerHistory(journal, chainId, validator, challenge)
   }
 
   return Object.freeze({
-    generation: null,
+    generation: recordCount,
     digest,
     recordCount,
     records: Object.freeze(records),
@@ -385,9 +385,9 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   const proofKeys = [
     "chainDigest", "chainGeneration", "chainRecordsDigest", "chainTipHash", "chainTipHeight",
     "chainId", "challenge", "committedHash", "committedHeight", "genesisHash",
-    "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest",
+    "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest", "nodeSafetyHeight",
     "quorumCertificate", "signerDigest", "signerGeneration", "signerRecordCount",
-    "signerRecordsDigest", "validator", "version", "witnessAppHash", "reconciliationDigest",
+    "signerRecordsDigest", "signerInstanceId", "validator", "version", "witnessAppHash", "reconciliationDigest",
     "witnessHeight", "witnessValidatorSetHash",
   ].sort().join("|");
   if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
@@ -399,6 +399,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       proof.chainRecordsDigest !== chain.recordsDigest ||
       proof.nodeSafetyGeneration !== node.generation || proof.nodeSafetyDigest !== node.digest ||
       proof.nodeSafetyRecordsDigest !== node.recordsDigest ||
+      proof.nodeSafetyHeight !== node.height || proof.signerInstanceId !== signerInstanceId ||
       proof.signerDigest !== signerHistory.digest ||
       proof.signerRecordsDigest !== signerHistory.recordsDigest ||
       proof.reconciliationDigest !== reconciliationDigest ||

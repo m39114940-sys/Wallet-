@@ -92,7 +92,7 @@ function hashDomain(domain, ...parts) {
 }
 
 function canonicalRecordBytes(record) {
-  if (!Number.isInteger(record.schema_version) || record.schema_version !== 2) {
+  if (!Number.isInteger(record.schema_version) || ![2, 3].includes(record.schema_version)) {
     fail("WITNESS_PROOF_RECORD_SCHEMA_VERSION_UNSUPPORTED");
   }
   const chain = identifier(record.chain_id, "record_chain_id");
@@ -107,6 +107,9 @@ function canonicalRecordBytes(record) {
   const operationId = decodeBase64(record.last_operation_id, "last_operation_id");
   const startupChallenge = decodeBase64(record.startup_challenge, "startup_challenge");
   const challengeSequence = uint64(record.startup_challenge_sequence, "startup_challenge_sequence");
+  const reconciliationDigest = record.schema_version === 3
+    ? decodeBase64(record.reconciliation_digest, "reconciliation_digest")
+    : null;
   return Buffer.concat([
     u16(record.schema_version),
     field(chain),
@@ -121,6 +124,7 @@ function canonicalRecordBytes(record) {
     operationId,
     startupChallenge,
     u64(challengeSequence),
+    ...(record.schema_version === 3 ? [reconciliationDigest] : []),
   ]);
 }
 
@@ -178,13 +182,21 @@ export function verifyWitnessRecordProof(proof, expected) {
   const expectedGeneration = expectedUint64(expected.journalGeneration, "journal_generation");
 
   const record = proof.record;
-  exactKeys(record, [
+  const recordKeys = [
     "schema_version", "chain_id", "validator_public_key", "status",
     "owner_signer_instance_id", "ownership_epoch", "journal_generation",
     "journal_digest", "audit_sequence", "last_transition_digest",
     "last_operation_id", "startup_challenge", "startup_challenge_sequence",
-  ], "record");
-  if (record.schema_version !== 2 || record.chain_id !== expected.chainId ||
+    ...(record?.schema_version === 3 ? ["reconciliation_digest"] : []),
+  ];
+  exactKeys(record, recordKeys, "record");
+  const reconciliationMatches = record.schema_version === 3
+    ? typeof expected.reconciliationDigest === "string" &&
+      HASH_HEX.test(expected.reconciliationDigest) &&
+      decodeBase64(record.reconciliation_digest, "reconciliation_digest")
+        .equals(Buffer.from(expected.reconciliationDigest, "hex"))
+    : expected.reconciliationDigest === undefined;
+  if (![2, 3].includes(record.schema_version) || record.chain_id !== expected.chainId ||
       record.status !== 1 || record.owner_signer_instance_id !== expected.signerInstanceId ||
       !decodeBase64(record.validator_public_key, "validator_public_key").equals(expectedPublicKey) ||
       uint64(record.ownership_epoch, "ownership_epoch") !== expectedEpoch ||
@@ -193,7 +205,7 @@ export function verifyWitnessRecordProof(proof, expected) {
       !decodeBase64(record.startup_challenge, "startup_challenge").equals(expectedChallenge) ||
       uint64(record.audit_sequence, "audit_sequence") === 0n ||
       uint64(record.startup_challenge_sequence, "startup_challenge_sequence") !==
-        uint64(record.audit_sequence, "audit_sequence")) {
+        uint64(record.audit_sequence, "audit_sequence") || !reconciliationMatches) {
     fail("WITNESS_PROOF_RECORD_EXPECTATION_MISMATCH");
   }
 

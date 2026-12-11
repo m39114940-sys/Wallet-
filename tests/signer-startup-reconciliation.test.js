@@ -282,3 +282,23 @@ test("source records digest is checked before any witness proof can authorize st
     { code: "STARTUP_NODE_SAFETY_RECORD_DIGEST_MISMATCH" },
   );
 });
+
+test("startup gate rejects a committed marker ahead of the node safety height", async () => {
+  const committedHash = "8".repeat(64);
+  const input = fixture({
+    chain: {
+      tipHeight: 5,
+      tipHash: "b".repeat(64),
+      hashAtCommittedHeight: committedHash,
+    },
+    nodeSafety: {
+      height: 3,
+      committedHeight: 4,
+      committedHash,
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_CHAIN_NODE_TIP_CONFLICT" },
+  );
+});

@@ -429,3 +429,39 @@ func TestWitnessV3ReconciliationProofAndTransitionInvalidation(t *testing.T) {
 		t.Fatal("stale v3 reconciliation proof remained valid after journal advancement")
 	}
 }
+
+func TestWitnessV3ChallengeDoesNotDowngradeRecordSchema(t *testing.T) {
+	store, expected, _ := recordProofFixture(t)
+	defer store.Close()
+	reconcile := commandEnvelope(t, CommandReconcile, CommandBody{
+		ValidatorPublicKey: expected.ValidatorPublicKey,
+		SignerInstanceID: expected.SignerInstanceID,
+		OperationID: digestByte(0x71),
+		ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: expected.OwnershipEpoch,
+		ExpectedJournalGeneration: expected.JournalGeneration,
+		ExpectedJournalDigest: expected.JournalDigest,
+		StartupChallenge: digestByte(0x72),
+		ReconciliationDigest: digestByte(0x73),
+		AuthorizationProof: []byte{0x7f},
+	})
+	if _, err := store.CommitBlock(3, digestByte(0x74), [][]byte{reconcile}); err != nil { t.Fatal(err) }
+	challenge := commandEnvelope(t, CommandChallenge, CommandBody{
+		ValidatorPublicKey: expected.ValidatorPublicKey,
+		SignerInstanceID: expected.SignerInstanceID,
+		OperationID: digestByte(0x75),
+		ExpectedStateVersion: 3,
+		ExpectedOwnerEpoch: expected.OwnershipEpoch,
+		ExpectedJournalGeneration: expected.JournalGeneration,
+		ExpectedJournalDigest: expected.JournalDigest,
+		StartupChallenge: digestByte(0x76),
+		AuthorizationProof: []byte{0x7f},
+	})
+	if _, err := store.CommitBlock(4, digestByte(0x77), [][]byte{challenge}); err != nil { t.Fatal(err) }
+	proof, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if proof.Record.SchemaVersion != 3 || len(proof.Record.ReconciliationDigest) != HashBytes ||
+		!bytes.Equal(proof.Record.ReconciliationDigest, make([]byte, HashBytes)) {
+		t.Fatal("CHALLENGE downgraded schema v3 or retained a stale reconciliation digest")
+	}
+}

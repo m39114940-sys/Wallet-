@@ -1,6 +1,8 @@
 // Signed value-transfer transactions for the EVM layer (legacy format with EIP-155 chain binding).
 // Only plain value transfers: no contract creation and no calldata. The sender is recovered from the signature, never supplied.
-// Disabled by default: EVM_TX_ENABLED stays false until the owner approves enabling it on the Testnet.
+// IMPORTANT: EVM_TX_ENABLED is a legacy informational compatibility constant, not an enforcement gate.
+// Runtime admission/RPC activation is controlled by the chain's state-root fields in Genesis.
+// This signer helper can build test fixtures even while no production Testnet activation is approved.
 import { createLegacyTx } from "@ethereumjs/tx";
 import { EvmError } from "./errors.js";
 import { assertTransferable } from "./units.js";

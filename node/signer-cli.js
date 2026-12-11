@@ -270,7 +270,13 @@ async function main() {
       }
       try {
         if (provider && typeof provider.close === "function") await provider.close();
-        if (reconciliationProvider && typeof reconciliationProvider.close === "function") await reconciliationProvider.close();
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        if (reconciliationProvider && typeof reconciliationProvider.close === "function") {
+          await reconciliationProvider.close();
+        }
       } catch (error) {
         failures.push(error);
       }

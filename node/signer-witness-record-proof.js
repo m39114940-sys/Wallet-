@@ -180,6 +180,7 @@ export function verifyWitnessRecordProof(proof, expected) {
   if (expectedChallenge.every((byte) => byte === 0)) fail("WITNESS_EXPECTED_STARTUP_CHALLENGE_ZERO");
   const expectedEpoch = expectedUint64(expected.ownershipEpoch, "ownership_epoch");
   const expectedGeneration = expectedUint64(expected.journalGeneration, "journal_generation");
+  if (expectedEpoch === 0n) fail("WITNESS_EXPECTED_OWNERSHIP_EPOCH_ZERO");
 
   const record = proof.record;
   const recordKeys = [

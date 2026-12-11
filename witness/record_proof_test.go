@@ -3,7 +3,9 @@ package witness
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
+	"os"
 )
 
 func cloneWitnessRecordProof(proof WitnessRecordProof) WitnessRecordProof {
@@ -54,6 +56,28 @@ func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectatio
 		StartupChallenge: challenge,
 	}
 	return store, expected, challenge
+}
+
+func TestWitnessRecordProofGoldenVector(t *testing.T) {
+	data, err := os.ReadFile("testdata/record-proof-v1.json")
+	if err != nil { t.Fatal(err) }
+	var proof WitnessRecordProof
+	if err := json.Unmarshal(data, &proof); err != nil { t.Fatal(err) }
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-proof-vector",
+		ValidatorPublicKey: bytes.Repeat([]byte{0x11}, 32),
+		SignerInstanceID: "signer-vector",
+		OwnershipEpoch: 1,
+		JournalGeneration: 7,
+		JournalDigest: bytes.Repeat([]byte{0x22}, 32),
+		StartupChallenge: bytes.Repeat([]byte{0x55}, 32),
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("cross-language proof vector failed: %v", err)
+	}
+	if got := hex.EncodeToString(proof.AppHash); got != "e1c7269535cbfd66f11ff84c69c3e43860528ff8c0db5dd22492b2259f39fc77" {
+		t.Fatalf("unexpected proof vector AppHash: %s", got)
+	}
 }
 
 func TestWitnessRecordProofReconstructsCompleteApplicationHash(t *testing.T) {

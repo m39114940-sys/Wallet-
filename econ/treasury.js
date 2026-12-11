@@ -94,6 +94,13 @@ export class Treasury {
   #proposals = new Map();
   #nextId = 1;
   #audit = [];
+  #mutationTail = Promise.resolve();
+
+  #serializeMutation(operation) {
+    const pending = this.#mutationTail.then(operation, operation);
+    this.#mutationTail = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
 
   constructor(config) {
     this.#config = validateTreasuryConfig(config);
@@ -125,7 +132,9 @@ export class Treasury {
   }
 
   // Opens a withdrawal proposal. The proposer must be a configured signer and must sign the proposal.
-  async propose({ height, proposer, signature, to, units }) {
+  propose(args) {
+    return this.#serializeMutation(async () => {
+    const { height, proposer, signature, to, units } = args;
     validateBlockHeight(height);
     const executeAfter = height + this.#config.timelockBlocks;
     validateBlockHeight(executeAfter);
@@ -140,10 +149,13 @@ export class Treasury {
     await this.#record("propose", { id, actor: proposer, height, to, units: String(units), executeAfter });
     await this.#record("approve", { id, actor: proposer, height });
     return id;
+    });
   }
 
   // Adds one approval. Each signer counts once.
-  async approve({ id, height, signer, signature }) {
+  approve(args) {
+    return this.#serializeMutation(async () => {
+    const { id, height, signer, signature } = args;
     validateBlockHeight(height);
     const p = this.#proposals.get(id);
     if (p === undefined) fail("UNKNOWN_PROPOSAL", "الاقتراح غير موجود.");
@@ -154,10 +166,13 @@ export class Treasury {
     if (!(await verifySignature(signer, signature, message))) fail("BAD_SIGNATURE", "توقيع الموافقة غير صالح.");
     p.approvals.push(signer);
     await this.#record("approve", { id, actor: signer, height });
+    });
   }
 
   // Returns the withdrawal instruction once the threshold and timelock are both met.
-  async execute({ id, height }) {
+  execute(args) {
+    return this.#serializeMutation(async () => {
+    const { id, height } = args;
     validateBlockHeight(height);
     const p = this.#proposals.get(id);
     if (p === undefined) fail("UNKNOWN_PROPOSAL", "الاقتراح غير موجود.");
@@ -167,6 +182,7 @@ export class Treasury {
     p.executed = true;
     await this.#record("execute", { id, height, to: p.to, units: String(p.units) });
     return { to: p.to, units: p.units };
+    });
   }
 
   // Confirms the trail is intact: every entry's hash matches and links to the one before it.

@@ -84,6 +84,28 @@ func TestWitnessRecordProofGoldenVector(t *testing.T) {
 	}
 }
 
+func TestWitnessRecordProofThreeLeafGoldenVector(t *testing.T) {
+	data, err := os.ReadFile("testdata/record-proof-v1-three-leaf.json")
+	if err != nil { t.Fatal(err) }
+	var proof WitnessRecordProof
+	if err := json.Unmarshal(data, &proof); err != nil { t.Fatal(err) }
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-proof-vector",
+		ValidatorPublicKey: bytes.Repeat([]byte{0x11}, 32),
+		SignerInstanceID: "signer-vector",
+		OwnershipEpoch: 1,
+		JournalGeneration: 7,
+		JournalDigest: bytes.Repeat([]byte{0x22}, 32),
+		StartupChallenge: bytes.Repeat([]byte{0x55}, 32),
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("multi-level cross-language proof vector failed: %v", err)
+	}
+	if got := hex.EncodeToString(proof.AppHash); got != "6b78598810035eb7d3efee12e6047337681e8cdf79d0a0321e2ee53faa2c0d0a" {
+		t.Fatalf("unexpected multi-level proof AppHash: %s", got)
+	}
+}
+
 func TestWitnessRecordProofReconstructsCompleteApplicationHash(t *testing.T) {
 	store, expected, _ := recordProofFixture(t)
 	defer store.Close()

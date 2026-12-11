@@ -61,6 +61,14 @@ test("eth_sendRawTransaction without a raw transaction is invalid params", () =>
   assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
 });
 
+test("eth_sendRawTransaction rejects oversized raw payloads before decoding", () => {
+  const res = handleRpc(evmNode(), {
+    jsonrpc: "2.0", id: 70, method: "eth_sendRawTransaction",
+    params: ["0x" + "00".repeat(1025)],
+  });
+  assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
+});
+
 test("prototype keys are not treated as methods", () => {
   const res = handleRpc(evmNode(), { jsonrpc: "2.0", id: 8, method: "constructor" });
   assert.equal(res.error.code, RPC_ERRORS.METHOD_NOT_FOUND);

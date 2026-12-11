@@ -81,8 +81,10 @@ async function readCompleteSignerHistory(journal, chainId, validator, challenge)
           records.some((prior) => prior.tuple === tuple)) {
         fail("STARTUP_SIGNER_HISTORY_RECORD_INVALID");
       }
-      if (record.status === "signed" && !(await verifyText(validator, message, record.signature))) {
-        fail("STARTUP_SIGNER_HISTORY_SIGNATURE_INVALID");
+      if (record.status === "signed") {
+        let signatureValid = false;
+        try { signatureValid = await verifyText(validator, message, record.signature); } catch {}
+        if (!signatureValid) fail("STARTUP_SIGNER_HISTORY_SIGNATURE_INVALID");
       }
       records.push(Object.freeze({
         tuple,
@@ -227,7 +229,6 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
 
   assertRecordSubset(node.records, signerHistory.records, "NODE_SAFETY");
   assertRecordSubset(chain.records, signerHistory.records, "CHAIN_REPLAY");
-  assertRecordSubset(chain.records, node.records.concat(signerHistory.records), "CHAIN_REPLAY");
 
   const expected = Object.freeze({
     version: 1,

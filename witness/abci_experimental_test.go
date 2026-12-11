@@ -12,7 +12,7 @@ func TestExperimentalABCISeparatesFinalizeAppHashFromCommitPublication(t *testin
 	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
-	app, err := NewExperimentalABCIApplication(store, testAuthorizationVerifier{})
+	app, err := NewExperimentalABCIApplication(store)
 	if err != nil { t.Fatal(err) }
 	tx := enrollCommand(t, digestByte(0x81))
 	blockHash := digestByte(0x82)
@@ -38,7 +38,7 @@ func TestExperimentalABCIRejectsWrongChainAndUnsupportedRecovery(t *testing.T) {
 	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
-	app, err := NewExperimentalABCIApplication(store, testAuthorizationVerifier{})
+	app, err := NewExperimentalABCIApplication(store)
 	if err != nil { t.Fatal(err) }
 	wrongChain, err := EncodeEnvelope(CommandEnvelope{Version:1, CommandTag:CommandEnroll, ChainID:"other-chain", Body:[]byte{1}})
 	if err != nil { t.Fatal(err) }
@@ -52,7 +52,7 @@ func TestExperimentalABCIRequiresFinalizeBeforeCommitAndRejectsSnapshots(t *test
 	store, err := OpenBlockStore(filepath.Join(t.TempDir(), "blocks.wal"), "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
-	app, err := NewExperimentalABCIApplication(store, testAuthorizationVerifier{})
+	app, err := NewExperimentalABCIApplication(store)
 	if err != nil { t.Fatal(err) }
 	if _, err := app.Commit(context.Background(), &types.RequestCommit{}); err == nil { t.Fatal("Commit without a staged FinalizeBlock was accepted") }
 	offered, err := app.OfferSnapshot(context.Background(), &types.RequestOfferSnapshot{})

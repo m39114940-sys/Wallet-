@@ -25,6 +25,7 @@ var (
 	ErrRecoveryNotConfigured = errors.New("witness recovery is not configured")
 	ErrInitialJournalDigest = errors.New("witness initial journal digest mismatch")
 	ErrDigestUnchanged = errors.New("witness journal digest did not change")
+	ErrChallengeUnchanged = errors.New("witness startup challenge did not change")
 	ErrCounterExhausted = errors.New("witness monotonic counter exhausted")
 )
 
@@ -40,17 +41,19 @@ type AuthorizationVerifier interface {
 }
 
 type WitnessRecord struct {
-	SchemaVersion uint16
-	ChainID string
-	ValidatorPublicKey []byte
-	Status uint8
-	OwnerSignerInstanceID string
-	OwnershipEpoch uint64
-	JournalGeneration uint64
-	JournalDigest []byte
-	AuditSequence uint64
-	LastTransitionDigest []byte
-	LastOperationID []byte
+	SchemaVersion uint16 `json:"schema_version"`
+	ChainID string `json:"chain_id"`
+	ValidatorPublicKey []byte `json:"validator_public_key"`
+	Status uint8 `json:"status"`
+	OwnerSignerInstanceID string `json:"owner_signer_instance_id"`
+	OwnershipEpoch uint64 `json:"ownership_epoch"`
+	JournalGeneration uint64 `json:"journal_generation"`
+	JournalDigest []byte `json:"journal_digest"`
+	AuditSequence uint64 `json:"audit_sequence"`
+	LastTransitionDigest []byte `json:"last_transition_digest"`
+	LastOperationID []byte `json:"last_operation_id"`
+	StartupChallenge []byte `json:"startup_challenge,omitempty"`
+	StartupChallengeSequence uint64 `json:"startup_challenge_sequence,omitempty"`
 }
 
 type WitnessReceipt struct {
@@ -135,6 +138,12 @@ func canonicalRecordBytes(r WitnessRecord) []byte {
 	_ = binary.Write(&b, binary.BigEndian, r.AuditSequence)
 	b.Write(r.LastTransitionDigest)
 	b.Write(r.LastOperationID)
+	// Schema v1 bytes are a persisted consensus commitment. Keep them exactly
+	// unchanged; only records explicitly upgraded by CommandChallenge append v2.
+	if r.SchemaVersion == 2 {
+		b.Write(r.StartupChallenge)
+		_ = binary.Write(&b, binary.BigEndian, r.StartupChallengeSequence)
+	}
 	return b.Bytes()
 }
 func recordCommitment(r WitnessRecord) []byte {
@@ -209,6 +218,7 @@ func cloneRecord(r WitnessRecord) WitnessRecord {
 	r.JournalDigest = append([]byte(nil), r.JournalDigest...)
 	r.LastTransitionDigest = append([]byte(nil), r.LastTransitionDigest...)
 	r.LastOperationID = append([]byte(nil), r.LastOperationID...)
+	r.StartupChallenge = append([]byte(nil), r.StartupChallenge...)
 	return r
 }
 func cloneReceipt(r WitnessReceipt) WitnessReceipt {
@@ -296,6 +306,12 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 			current.OwnershipEpoch++
 		case CommandRevoke:
 			current.Status = RecordRevoked
+		case CommandChallenge:
+			if len(body.StartupChallenge) != HashBytes { return ApplyResult{}, ErrNonCanonicalBody }
+			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
+			current.SchemaVersion = 2
+			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)
+			current.StartupChallengeSequence = current.AuditSequence + 1
 		default:
 			return ApplyResult{}, ErrNonCanonicalBody
 		}

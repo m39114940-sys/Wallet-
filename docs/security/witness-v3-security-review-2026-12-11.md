@@ -36,7 +36,7 @@ Old binaries do not understand command tag 7 or schema-v3 canonical record bytes
 
 ### R5 — Additional adversarial and operational evidence is missing
 
-- Add an integration proof fixture generated from three or more actual committed Witness records, rather than relying only on synthetic multi-leaf Merkle values. The four-node Go integration test can export a CometBFT LightBlock pair when `SNN_WITNESS_LIGHTBLOCK_FIXTURE` is set; however, that generated fixture is not checked into the repository, and the Node generated-fixture test currently depends on `node/test/fixtures/generated-lightblock.json`, which is absent at the reviewed branch head. Make fixture generation and consumption deterministic in CI before treating this path as verified.
+- Add an integration proof fixture generated from three or more actual committed Witness records, rather than relying only on synthetic multi-leaf Merkle values. The four-node Go integration test exports a CometBFT LightBlock pair when `SNN_WITNESS_LIGHTBLOCK_FIXTURE` is set. The existing `.github/workflows/witness-light-client.yml` correctly sets that variable to `node/test/fixtures/generated-lightblock.json`, runs the Go integration test first, and then runs the Node generated-fixture tests. The generated file is intentionally ephemeral and need not be checked in. However, the workflow's push branch filter pointed at an old branch name, so direct pushes to the active work branch would not trigger it; the filter is being corrected. Verify a new workflow run after this change.
 - Exercise crashes between command submission, consensus commit, proof retrieval, and startup receipt creation.
 - Exercise trust-period expiry, validator-set rotation, clock drift boundaries, stale/forked light blocks, and anti-rollback state.
 - Exercise network partitions, Byzantine/malicious provider responses, duplicate operations, and restart recovery across multiple independent Witness nodes.
@@ -64,3 +64,8 @@ The reusable verifier API is `verifyCometBFTLightBlockUpdate({ untrusted, truste
 The four-node integration test `witness/cometbft_four_node_integration_test.go` can write a LightBlock fixture only when the `SNN_WITNESS_LIGHTBLOCK_FIXTURE` environment variable is set. Its output path is not wired automatically to the Node test fixture path. A referenced `node/test/fixtures/generated-lightblock.json` was not found at the reviewed branch head. This means the generated real-network LightBlock integration test cannot be assumed to run successfully from the checked-in tree without an explicit CI artifact-generation/transfer step. No source-code integration change was made in this follow-up because there is not yet a checked-in, reproducible fixture pipeline to validate the startup gate end-to-end.
 
 The PR head `1e99137b74d6e859a037b43af4410c30fd0f6f11` has successful pull-request runs for Test suite, Witness codec, Witness light client, CodeQL, Semgrep, and OSV. The benchmark remains skipped. PR #193 remains open and Draft; `main` remains at base `f109f038446c23d1dd847f69efe24579f70a7025`.
+
+
+## CI workflow correction — 2026-12-11
+
+Corrected `.github/workflows/witness-light-client.yml` so its push trigger watches `work/witness-state-proof-2026-12-11` rather than the stale `work/reconcile-pqc-remote-signer-2026-12-10` branch. The pull-request trigger was already path-based and already wired the Go-generated fixture into the Node test in the same job. Await the workflow run for the resulting commit before claiming this correction is verified.

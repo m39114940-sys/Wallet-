@@ -50,6 +50,14 @@ test("RECOVER encodes an explicit present commitment with marker one", () => {
   assert.deepEqual(decoded.expectedStateCommitment, h("f"));
 });
 
+test("RECONCILE rejects a zero reconciliation digest", () => {
+  const command = {
+    ...fixtures.find(([tag]) => tag === P.commandTags.RECONCILE)[1],
+    reconciliationDigest: Buffer.alloc(32),
+  };
+  assert.throws(() => encodeWitnessCommandBody(P.commandTags.RECONCILE, command));
+});
+
 test("body decoder rejects unknown tags, truncation and trailing bytes", () => {
   const [tag, command] = fixtures[1];
   const encoded = encodeWitnessCommandBody(tag, command);

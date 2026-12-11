@@ -80,13 +80,13 @@ function normalizeVerdict(raw) {
   // The upstream WASM API returns Result<Result<(), Verdict>, Error>:
   // the outer Result is deserialization, the inner Result is verification.
   if (!isRecord(raw)) {
-    return { ok: false, error: { type: "unexpected-verifier-response" } };
+    return { ok: false, error: { type: "unexpected-verifier-response", rawType: typeof raw, rawValue: raw ?? null } };
   }
   if (Object.hasOwn(raw, "Err")) {
     return { ok: false, error: raw.Err };
   }
   if (!Object.hasOwn(raw, "Ok") || !isRecord(raw.Ok)) {
-    return { ok: false, error: { type: "unexpected-verifier-response" } };
+    return { ok: false, error: { type: "unexpected-verifier-response", rawKeys: Object.keys(raw), okType: typeof raw.Ok, okValue: raw.Ok ?? null } };
   }
   if (Object.hasOwn(raw.Ok, "Err")) {
     return { ok: false, error: raw.Ok.Err };

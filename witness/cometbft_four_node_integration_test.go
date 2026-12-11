@@ -2,7 +2,6 @@ package witness
 
 import (
 	"bytes"
-	"encoding/json"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/libs/json"
 	"github.com/cometbft/cometbft/libs/log"
 	"github.com/cometbft/cometbft/node"
 	"github.com/cometbft/cometbft/p2p"

@@ -8,6 +8,23 @@ import { isEvmAddress } from "./accounts.js";
 
 export const EVM_STATE_DOMAIN = "snn-evm-state-v1";
 const AMOUNT_PATTERN = /^(0|[1-9][0-9]*)$/;
+const MAX_UINT256_DECIMAL_DIGITS = 78;
+export const EVM_MAX_UINT256 = (1n << 256n) - 1n;
+
+function parseBalance(value, errorCode, message) {
+  if (typeof value !== "string" || value.length > MAX_UINT256_DECIMAL_DIGITS || !AMOUNT_PATTERN.test(value)) {
+    throw new EvmError(errorCode, message);
+  }
+  const amount = BigInt(value);
+  if (amount > EVM_MAX_UINT256) throw new EvmError(errorCode, message);
+  return amount;
+}
+
+function assertAmount(amount) {
+  if (typeof amount !== "bigint" || amount < 0n || amount > EVM_MAX_UINT256) {
+    throw new EvmError("BAD_AMOUNT", "amount must be a uint256 non-negative BigInt");
+  }
+}
 const SNAPSHOT_FIELDS = ["domain", "accounts"];
 
 function badSnapshot(message) {
@@ -22,10 +39,8 @@ export class EvmAccounts {
     const state = new EvmAccounts();
     for (const [address, amount] of Object.entries(allocations)) {
       if (!isEvmAddress(address)) throw new EvmError("BAD_ADDRESS", `invalid allocation address ${address}`);
-      if (typeof amount !== "string" || !AMOUNT_PATTERN.test(amount)) {
-        throw new EvmError("BAD_AMOUNT", `allocation for ${address} must be a decimal string`);
-      }
-      state.#accounts.set(address, { nonce: 0, balance: BigInt(amount) });
+      const balance = parseBalance(amount, "BAD_AMOUNT", `allocation for ${address} must be a uint256 decimal string`);
+      state.#accounts.set(address, { nonce: 0, balance });
     }
     return state;
   }
@@ -57,8 +72,10 @@ export class EvmAccounts {
         badSnapshot("EVM account addresses must be valid, unique, and strictly sorted.");
       }
       if (!Number.isSafeInteger(nonce) || nonce < 0) badSnapshot("EVM account nonce is invalid.");
-      if (typeof balance !== "string" || !AMOUNT_PATTERN.test(balance)) badSnapshot("EVM account balance is invalid.");
-      state.#accounts.set(address, { nonce, balance: BigInt(balance) });
+      let parsedBalance;
+      try { parsedBalance = parseBalance(balance, "BAD_STATE_SNAPSHOT", "EVM account balance is invalid."); }
+      catch { badSnapshot("EVM account balance is invalid."); }
+      state.#accounts.set(address, { nonce, balance: parsedBalance });
       previous = address;
     }
     return state;
@@ -76,11 +93,15 @@ export class EvmAccounts {
   }
 
   credit(address, amount) {
+    assertAmount(amount);
     const account = this.#accounts.get(address) ?? { nonce: 0, balance: 0n };
-    this.#accounts.set(address, { nonce: account.nonce, balance: account.balance + amount });
+    const balance = account.balance + amount;
+    if (balance > EVM_MAX_UINT256) throw new EvmError("BALANCE_OVERFLOW", "resulting balance exceeds uint256");
+    this.#accounts.set(address, { nonce: account.nonce, balance });
   }
 
   debit(address, amount) {
+    assertAmount(amount);
     const account = this.get(address);
     if (account.balance < amount) throw new EvmError("INSUFFICIENT_BALANCE", "balance is below the amount plus fee");
     this.#accounts.set(address, { nonce: account.nonce, balance: account.balance - amount });

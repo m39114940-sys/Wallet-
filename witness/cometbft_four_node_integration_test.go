@@ -239,6 +239,21 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	if _, err := VerifyCommitProof(chainID, trustedValidatorSet, &tamperedHeader, commitResult.Commit); err == nil {
 		t.Fatal("commit proof accepted a header with a modified app hash")
 	}
+	if _, err := VerifyCommitProof(chainID+"-wrong", trustedValidatorSet, commitResult.Header, commitResult.Commit); err == nil {
+		t.Fatal("commit proof accepted a different chain ID")
+	}
+	wrongValidators := append([]*types.Validator(nil), validatorSet...)
+	wrongValidators[0] = types.NewValidator(ed25519.GenPrivKey().PubKey(), 1)
+	wrongSet := types.NewValidatorSet(wrongValidators)
+	if _, err := VerifyCommitProof(chainID, wrongSet, commitResult.Header, commitResult.Commit); err == nil {
+		t.Fatal("commit proof accepted an untrusted validator set")
+	}
+	transitionHeader := *commitResult.Header
+	transitionHeader.NextValidatorsHash = append([]byte(nil), commitResult.Header.NextValidatorsHash...)
+	transitionHeader.NextValidatorsHash[0] ^= 0x01
+	if _, err := VerifyCommitProof(chainID, trustedValidatorSet, &transitionHeader, commitResult.Commit); err == nil {
+		t.Fatal("static-set verifier accepted an unverified validator-set transition")
+	}
 
 	// With two of four equal-power validators stopped, the remaining half of
 	// the voting power must not finalize another block.

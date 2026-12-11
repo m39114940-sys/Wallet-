@@ -57,6 +57,14 @@ func TestEnrollGoldenVectorMatchesJavaScriptCodec(t *testing.T) {
 	if !bytes.Equal(got, want) { t.Fatalf("golden mismatch\n got %x\nwant %x", got, want) }
 }
 
+func TestReconcileGoldenVectorMatchesJavaScriptCodec(t *testing.T) {
+	input := fixtures()[CommandReconcile]
+	got, err := EncodeCommandBody(CommandReconcile, input)
+	if err != nil { t.Fatal(err) }
+	want, _ := hex.DecodeString("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000087369676e65722d61bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb000000000000000200000000000000010000000000000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc9898989898989898989898989898989898989898989898989898989898989898979797979797979797979797979797979797979797979797979797979797979700000003010203")
+	if !bytes.Equal(got, want) { t.Fatalf("reconcile golden mismatch\n got %x\nwant %x", got, want) }
+}
+
 func TestStartupChallengeBodyRejectsZeroNonce(t *testing.T) {
 	body := fixtures()[CommandChallenge]
 	body.StartupChallenge = make([]byte, HashBytes)

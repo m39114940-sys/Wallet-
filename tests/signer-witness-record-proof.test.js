@@ -41,6 +41,13 @@ test("Node.js verifier rejects changed identity, owner, epoch, generation, diges
   }
 });
 
+test("Node.js verifier rejects an all-zero startup challenge", () => {
+  assert.throws(() => verifyWitnessRecordProof(proof, {
+    ...expected,
+    startupChallenge: "00".repeat(32),
+  }));
+});
+
 test("Node.js verifier rejects malformed base64, tree paths, and root tampering", () => {
   const badBase64 = structuredClone(proof);
   badBase64.record.startup_challenge = "not-base64!";

@@ -1,0 +1,116 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const wasmPath = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "vendor",
+  "cometbft-light-client",
+  "tendermint_light_client_js.js",
+);
+
+let wasmVerifier;
+
+function loadWasmVerifier() {
+  if (wasmVerifier) return wasmVerifier;
+  try {
+    wasmVerifier = require(wasmPath);
+  } catch (error) {
+    const wrapped = new Error(
+      "CometBFT light-client WASM is not built. Run npm run build:cometbft-light-client before verifying witness proofs.",
+      { cause: error },
+    );
+    throw wrapped;
+  }
+  if (typeof wasmVerifier.verify !== "function") {
+    throw new Error("CometBFT light-client WASM does not expose verify()");
+  }
+  return wasmVerifier;
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateLightBlock(block, label) {
+  if (
+    !isRecord(block) ||
+    !isRecord(block.signed_header) ||
+    !isRecord(block.signed_header.header) ||
+    !isRecord(block.signed_header.commit) ||
+    !isRecord(block.validator_set) ||
+    !isRecord(block.next_validator_set) ||
+    typeof block.provider !== "string" ||
+    block.provider.length === 0
+  ) {
+    throw new TypeError(`${label} is not a complete CometBFT LightBlock`);
+  }
+}
+
+function validateOptions(options) {
+  if (!isRecord(options)) {
+    throw new TypeError("light-client options are required");
+  }
+  const threshold = options.trust_threshold;
+  if (
+    !Array.isArray(threshold) ||
+    threshold.length !== 2 ||
+    !Number.isSafeInteger(threshold[0]) ||
+    !Number.isSafeInteger(threshold[1]) ||
+    threshold[0] < 1 ||
+    threshold[1] < 2 ||
+    threshold[0] >= threshold[1]
+  ) {
+    throw new TypeError("trust_threshold must be a positive fraction such as [1, 3]");
+  }
+  if (!Number.isSafeInteger(options.trusting_period) || options.trusting_period <= 0) {
+    throw new TypeError("trusting_period must be a positive integer number of seconds");
+  }
+  if (!Number.isSafeInteger(options.clock_drift) || options.clock_drift < 0) {
+    throw new TypeError("clock_drift must be a non-negative integer number of seconds");
+  }
+}
+
+function normalizeVerdict(raw) {
+  if (isRecord(raw) && Object.hasOwn(raw, "Ok")) {
+    return { ok: true, value: raw.Ok };
+  }
+  if (isRecord(raw) && Object.hasOwn(raw, "Err")) {
+    return { ok: false, error: raw.Err };
+  }
+  return {
+    ok: false,
+    error: { type: "unexpected-verifier-response" },
+  };
+}
+
+/**
+ * Verify an untrusted CometBFT LightBlock against an out-of-band trusted
+ * LightBlock using the upstream tendermint-light-client-js 0.40.1 verifier.
+ *
+ * No trust threshold, trusting period, clock drift, or current time is
+ * selected here: callers must supply the policy explicitly. A missing WASM
+ * build or any verification error fails closed.
+ */
+export function verifyCometBFTLightBlockUpdate({ untrusted, trusted, options, now }) {
+  validateLightBlock(untrusted, "untrusted");
+  validateLightBlock(trusted, "trusted");
+  validateOptions(options);
+  if (typeof now !== "string" || !Number.isFinite(Date.parse(now))) {
+    throw new TypeError("now must be an RFC3339-compatible timestamp string");
+  }
+
+  try {
+    const raw = loadWasmVerifier().verify(untrusted, trusted, options, now);
+    return normalizeVerdict(raw);
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        type: "light-client-verification-error",
+        message: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}

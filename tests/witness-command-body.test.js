@@ -50,6 +50,14 @@ test("RECOVER encodes an explicit present commitment with marker one", () => {
   assert.deepEqual(decoded.expectedStateCommitment, h("f"));
 });
 
+test("RECONCILE body matches the Go codec golden vector", () => {
+  const command = fixtures.find(([tag]) => tag === P.commandTags.RECONCILE)[1];
+  assert.equal(
+    encodeWitnessCommandBody(P.commandTags.RECONCILE, command).toString("hex"),
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000087369676e65722d61bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb000000000000000200000000000000010000000000000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc9898989898989898989898989898989898989898989898989898989898989898979797979797979797979797979797979797979797979797979797979797979700000003010203",
+  );
+});
+
 test("RECONCILE rejects a zero reconciliation digest", () => {
   const command = {
     ...fixtures.find(([tag]) => tag === P.commandTags.RECONCILE)[1],

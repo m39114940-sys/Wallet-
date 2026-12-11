@@ -193,6 +193,7 @@ export function verifyWitnessRecordProof(proof, expected) {
   const reconciliationMatches = record.schema_version === 3
     ? typeof expected.reconciliationDigest === "string" &&
       HASH_HEX.test(expected.reconciliationDigest) &&
+      expected.reconciliationDigest !== "0".repeat(64) &&
       decodeBase64(record.reconciliation_digest, "reconciliation_digest")
         .equals(Buffer.from(expected.reconciliationDigest, "hex"))
     : expected.reconciliationDigest === undefined;

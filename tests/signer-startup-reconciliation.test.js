@@ -170,6 +170,31 @@ test("startup gate rejects chain certificates absent from signer history", async
   );
 });
 
+test("startup gate cryptographically verifies every signed local history record", async () => {
+  const input = fixture();
+  const envelope = {
+    version: 1, chainId, validator, height: 1, round: 0,
+    operation: "prevote", targetHash: "2".repeat(64),
+  };
+  const message = voteMessage(chainId, "prevote", 1, 0, envelope.targetHash);
+  const requestId = sha256(canonicalJson(envelope));
+  input.journal.historySnapshot = ({ challenge }) => ({
+    ...structuredClone(input.page),
+    challenge,
+    recordCount: 1,
+    returnedCount: 1,
+    records: [{
+      envelope, message, requestId, status: "signed",
+      signature: "3".repeat(128),
+    }],
+    stateDigest: "9".repeat(64),
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_SIGNER_HISTORY_SIGNATURE_INVALID" },
+  );
+});
+
 test("startup gate rejects malformed and incomplete signer history", async () => {
   const input = fixture({ page: { complete: false, nextCursor: "cursor" } });
   await assert.rejects(

@@ -10,7 +10,7 @@
 3. Subsequent state transitions clear the v3 reconciliation digest. Transitions that change signer state also clear the challenge. A new reconciliation is required before a later startup can pass.
 4. The startup gate validates record inclusion, Merkle path, complete AppHash, and the AppHash/header height relationship locally. It then re-reads chain/node source tokens and the complete signer journal before allowing startup.
 5. The provider contract now requires `commitReconciliation(expected)` before proof retrieval; a failed commit fails closed. An acknowledgement is explicitly not treated as proof.
-6. The latest inspected CI runs for commit `e89bb21f3ea691294b0055f300695f3a144f5e01` completed successfully for Test suite, Witness codec, Witness light client, CodeQL, Semgrep, and OSV. The benchmark job was skipped by workflow configuration.
+6. The latest inspected CI runs for commit `1e99137b74d6e859a037b43af4410c30fd0f6f11` completed successfully for Test suite, Witness codec, Witness light client, CodeQL, Semgrep, and OSV. The benchmark job was skipped by workflow configuration.
 
 ## Release-blocking findings
 
@@ -36,7 +36,7 @@ Old binaries do not understand command tag 7 or schema-v3 canonical record bytes
 
 ### R5 — Additional adversarial and operational evidence is missing
 
-- Add an integration proof fixture generated from three or more actual committed Witness records, rather than relying only on synthetic multi-leaf Merkle values.
+- Add an integration proof fixture generated from three or more actual committed Witness records, rather than relying only on synthetic multi-leaf Merkle values. The four-node Go integration test can export a CometBFT LightBlock pair when `SNN_WITNESS_LIGHTBLOCK_FIXTURE` is set; however, that generated fixture is not checked into the repository, and the Node generated-fixture test currently depends on `node/test/fixtures/generated-lightblock.json`, which is absent at the reviewed branch head. Make fixture generation and consumption deterministic in CI before treating this path as verified.
 - Exercise crashes between command submission, consensus commit, proof retrieval, and startup receipt creation.
 - Exercise trust-period expiry, validator-set rotation, clock drift boundaries, stale/forked light blocks, and anti-rollback state.
 - Exercise network partitions, Byzantine/malicious provider responses, duplicate operations, and restart recovery across multiple independent Witness nodes.
@@ -55,3 +55,12 @@ The observed latest commit checks are green. The benchmark job is skipped, so th
 5. Request independent security review; keep PR #193 Draft until all release blockers are closed.
 
 **Safety boundary:** this review is documentation only. It changes no Genesis, consensus parameters, Testnet, Mainnet, token economics, or real-funds behavior.
+
+
+## Follow-up inspection — 2026-12-11
+
+The reusable verifier API is `verifyCometBFTLightBlockUpdate({ untrusted, trusted, options, now })` in `node/cometbft-light-client.js`; it returns a structured `{ ok, error }` verdict and fails closed when the pinned WASM module is unavailable. Existing unit tests cover the upstream vector, modified commit signatures, wrong chain IDs, expired trusting periods, and malformed policy/time inputs. The startup gate still does not invoke this API: it calls `provider.verifyWitnessProof`, so R1 remains open.
+
+The four-node integration test `witness/cometbft_four_node_integration_test.go` can write a LightBlock fixture only when the `SNN_WITNESS_LIGHTBLOCK_FIXTURE` environment variable is set. Its output path is not wired automatically to the Node test fixture path. A referenced `node/test/fixtures/generated-lightblock.json` was not found at the reviewed branch head. This means the generated real-network LightBlock integration test cannot be assumed to run successfully from the checked-in tree without an explicit CI artifact-generation/transfer step. No source-code integration change was made in this follow-up because there is not yet a checked-in, reproducible fixture pipeline to validate the startup gate end-to-end.
+
+The PR head `1e99137b74d6e859a037b43af4410c30fd0f6f11` has successful pull-request runs for Test suite, Witness codec, Witness light client, CodeQL, Semgrep, and OSV. The benchmark remains skipped. PR #193 remains open and Draft; `main` remains at base `f109f038446c23d1dd847f69efe24579f70a7025`.

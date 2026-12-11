@@ -6,11 +6,11 @@
 
 ## 1. Verified pinned API contract
 
-The prototype is pinned to CometBFT v0.40.1 and Go 1.25.0. The exact upstream abci/types/application.go interface includes both FinalizeBlock and Commit:
+The prototype is pinned to CometBFT v0.40.1 and Go 1.25.0. The exact upstream CometBFT v0.40.1 ABCI interface separates the application hash from the durable commit acknowledgement:
 
-- FinalizeBlock receives the decided block and its transactions.
-- Commit commits application state and returns the application Merkle root hash.
-- Info reports application state for restart/replay coordination.
+- FinalizeBlock receives the decided block and its transactions, and ResponseFinalizeBlock carries AppHash.
+- Commit is called after FinalizeBlock and ResponseCommit carries RetainHeight; it does not return AppHash.
+- Info reports the last committed application height and hash for restart/replay coordination.
 - Snapshot methods are part of the interface; until a complete authenticated snapshot format exists, snapshot installation must fail closed.
 
 The current witness/abci_disabled.go is intentionally safe: it rejects every non-empty transaction and accepts only empty proposals. It must not be replaced with a permissive application until the persistence boundary below is implemented.
@@ -25,19 +25,19 @@ The ABCI application must keep two distinct states:
 FinalizeBlock MUST:
 - validate every transaction's envelope, chain ID, body encoding and command tag;
 - evaluate the block's commands in order against an isolated clone of the last committed state;
-- produce deterministic per-transaction results and the candidate application hash;
-- retain the candidate in memory with its exact height, block ID and ordered transaction bytes;
+- produce deterministic per-transaction results and the candidate application hash in ResponseFinalizeBlock.AppHash;
+- retain the candidate in memory with its exact height, CometBFT block hash, previous app hash and ordered transaction bytes;
 - perform no durable mutation to the committed WAL.
 
 Commit MUST:
 - require exactly one pending finalized candidate and reject an absent or mismatched candidate;
-- atomically append one batch record containing the committed height, block ID, previous app hash, resulting app hash, and every accepted canonical command in block order;
+- atomically append one batch record containing the committed height, CometBFT block hash, previous app hash, resulting app hash, and every ordered transaction byte sequence;
 - fsync the complete batch before publishing the new in-memory committed state or acknowledging success;
-- return the deterministic application root for that committed state;
+- return only the required ResponseCommit fields (including RetainHeight policy); the app hash was already returned by FinalizeBlock.
 - be idempotent for a retry of the exact same height/block/batch after an ambiguous response;
 - fail closed if the same height is presented with different block ID, transaction bytes, previous root, or resulting root.
 
-A process restart before Commit must discard the uncommitted pending candidate. A restart after the batch is durably written but before the response is delivered must replay the batch and return the same committed root on an exact retry. No partially applied subset of a block may become visible.
+A process restart before Commit must discard the uncommitted pending candidate. A restart after the batch is durably written but before the Commit response is delivered must replay the batch; Info must report the same committed height and app hash. No partially applied subset of a block may become visible.
 
 ## 3. Why the current WAL adapter is not yet an ABCI commit store
 

@@ -26,7 +26,7 @@ func validChainID(s string) bool { return validIdentifier(s) }
 
 func EncodeEnvelope(e CommandEnvelope) ([]byte, error) {
 	if e.Version != ProtocolVersion { return nil, fmt.Errorf("%w: unsupported version", ErrNonCanonicalBody) }
-	if e.CommandTag < CommandEnroll || e.CommandTag > CommandRecover { return nil, fmt.Errorf("%w: unknown command tag", ErrNonCanonicalBody) }
+	if e.CommandTag < CommandEnroll || e.CommandTag > CommandChallenge { return nil, fmt.Errorf("%w: unknown command tag", ErrNonCanonicalBody) }
 	if !validChainID(e.ChainID) { return nil, fmt.Errorf("%w: invalid chain ID", ErrNonCanonicalBody) }
 	if len(e.Body) > MaxCommandBytes { return nil, fmt.Errorf("%w: body too large", ErrNonCanonicalBody) }
 	var w bytes.Buffer

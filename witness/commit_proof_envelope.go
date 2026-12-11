@@ -92,8 +92,13 @@ func DecodeCommitProofEnvelope(
 	if !commitProofHashPattern.MatchString(envelope.ValidatorSetHash) {
 		return reject("invalid proof envelope validator-set hash")
 	}
-	if trustedValidators == nil ||
-		envelope.ValidatorSetHash != hex.EncodeToString(trustedValidators.Hash()) {
+	if trustedValidators == nil {
+		return reject("trusted validator set is required")
+	}
+	if err := trustedValidators.ValidateBasic(); err != nil {
+		return reject(fmt.Sprintf("trusted validator set is invalid: %v", err))
+	}
+	if envelope.ValidatorSetHash != hex.EncodeToString(trustedValidators.Hash()) {
 		return reject("proof envelope validator-set hash does not match the trusted set")
 	}
 	height, err := strconv.ParseInt(envelope.Height, 10, 64)

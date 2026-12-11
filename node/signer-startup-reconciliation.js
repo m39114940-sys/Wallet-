@@ -406,7 +406,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       proof.signerRecordCount !== signerHistory.recordCount ||
       proof.chainTipHeight !== chain.tipHeight || proof.chainTipHash !== chain.tipHash ||
       proof.committedHeight !== node.committedHeight || proof.committedHash !== node.committedHash ||
-      !Number.isSafeInteger(proof.signerGeneration) || proof.signerGeneration < 0 ||
+      proof.signerGeneration !== expected.signerGeneration ||
       !Number.isSafeInteger(proof.witnessHeight) || proof.witnessHeight < 1 ||
       !HASH.test(proof.witnessAppHash ?? "") ||
       !HASH.test(proof.witnessValidatorSetHash ?? "") ||
@@ -445,6 +445,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     signingAllowed: true,
     chainId,
     validator,
+    signerInstanceId,
     genesisHash,
     challenge,
     chainTipHeight: chain.tipHeight,

@@ -31,7 +31,7 @@ New command tag 7, `CommandReconcile`, carries:
 
 Applying it updates the active record to schema v3 and commits both challenge and reconciliation digest in the record Merkle leaf and complete Witness AppHash. The command remains subject to the existing owner, epoch, journal generation/digest, audit-sequence, operation-ID, and deterministic authorization checks.
 
-Schema v3 canonical record bytes are exactly the v2 bytes followed by the 32-byte reconciliation digest. v1/v2 bytes are unchanged. Legacy records remain queryable and verifiable for audit, but the startup gate rejects them for new authorization.
+Schema v3 canonical record bytes are exactly the v2 bytes followed by the 32-byte reconciliation digest. v1/v2 bytes are unchanged. Legacy records remain queryable and verifiable for audit, but the startup gate rejects them for new authorization. This is read-compatibility in the new implementation, not mixed-version consensus compatibility: old binaries do not understand tag 7 or schema v3 AppHash bytes. A separate Witness deployment must upgrade every validator before any v3 command is admitted; no existing Testnet or Mainnet activation is authorized.
 
 Any later state transition invalidates the v3 reconciliation commitment. The schema remains v3, but the digest is zeroed; transitions that change signer state also clear the challenge. A fresh reconciliation command is required before the record can authorize startup again. A new CHALLENGE on a v3 record keeps schema v3 and clears its old reconciliation digest rather than downgrading the record to v2.
 

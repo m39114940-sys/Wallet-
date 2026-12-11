@@ -200,6 +200,31 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		t.Fatal("second authorized enrollment did not change the committed application state")
 	}
 	t.Logf("three-node quorum continued at height %d with app hash %x", secondHeight, secondHash)
+
+	// With two of four equal-power validators stopped, the remaining half of
+	// the voting power must not finalize another block.
+	if err := nodes[2].Stop(); err != nil {
+		t.Fatalf("stop second validator: %v", err)
+	}
+	nodes[2].Wait()
+	started[2] = false
+
+	stableHeight, stableHash, err := waitForWitnessStoreAgreement(ctx, stores[:2])
+	if err != nil {
+		t.Fatalf("two live validators did not agree on the last committed state: %v", err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatalf("timed out checking the two-of-four quorum boundary: %v", ctx.Err())
+	case <-time.After(2 * time.Second):
+	}
+	for i := 0; i < 2; i++ {
+		height, appHash := stores[i].Info()
+		if height != stableHeight || !bytes.Equal(appHash, stableHash) {
+			t.Fatalf("two-of-four validators advanced without quorum: node=%d height=%d want=%d", i, height, stableHeight)
+		}
+	}
+	t.Logf("two-of-four validators did not advance beyond height %d", stableHeight)
 }
 
 func reserveWitnessP2PPorts(t *testing.T, count int) []int {
@@ -288,6 +313,40 @@ func broadcastWitnessTx(t *testing.T, ctx context.Context, n *node.Node, tx []by
 	}
 	if result.Code != abci.CodeTypeOK {
 		t.Fatalf("witness transaction rejected by CheckTx: code=%d log=%s", result.Code, result.Log)
+	}
+}
+
+func waitForWitnessStoreAgreement(ctx context.Context, stores []*BlockStore) (uint64, []byte, error) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var commonHeight uint64
+		var commonHash []byte
+		agreed := true
+		for i, store := range stores {
+			height, appHash := store.Info()
+			if len(appHash) != 32 {
+				agreed = false
+				break
+			}
+			if i == 0 {
+				commonHeight = height
+				commonHash = appHash
+				continue
+			}
+			if height != commonHeight || !bytes.Equal(appHash, commonHash) {
+				agreed = false
+				break
+			}
+		}
+		if agreed && commonHash != nil {
+			return commonHeight, commonHash, nil
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, fmt.Errorf("timed out waiting for matching committed heights and app hashes: %w", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }
 

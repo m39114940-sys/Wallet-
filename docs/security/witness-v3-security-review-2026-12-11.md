@@ -71,3 +71,28 @@ The PR head `1e99137b74d6e859a037b43af4410c30fd0f6f11` has successful pull-reque
 ## CI workflow correction — 2026-12-11
 
 Corrected `.github/workflows/witness-light-client.yml` so its push trigger watches `work/witness-state-proof-2026-12-11` rather than the stale `work/reconcile-pqc-remote-signer-2026-12-10` branch. The pull-request trigger was already path-based. Run `48880219477` completed successfully. Go dependency resolution, real four-node LightBlock generation, pinned Rust/WASM setup, wasm-pack installation, WASM build, upstream and Go-generated fixture verification, and artifact upload all passed. The PR checks for head `c21a4172059a4ebebe7fecb58b1d3cf514cceb57` also passed Test suite, Witness codec, Witness light client, CodeQL, Semgrep, and OSV; benchmark remains skipped. This closes the workflow-trigger and light-client-pipeline verification task, not R1.
+
+
+## Follow-up CI and gate-path audit — 2026-12-11
+
+The PR-head checks triggered by commit `49f2db22c31e021d5f17f6cebe75abf8060b28d1` have now completed:
+- Test suite: success.
+- Hybrid crypto: success.
+- Witness codec: success.
+- Witness light client: success.
+- CodeQL: success.
+- Semgrep: success.
+- OSV: success.
+- Benchmark: skipped by workflow configuration.
+
+The Witness light-client run `48883150153` completed all steps successfully, including the real four-node LightBlock fixture generation, pinned WASM build, upstream/generated vector verification, and artifact upload. This still tests the light-client fixture path, not the startup reconciliation gate.
+
+Direct source tracing confirms the remaining R1 boundary:
+- `node/signer-startup-reconciliation.js` calls `verifyWitnessRecordProof()` and `assertWitnessProofMatchesHeader()` locally, but then calls `provider.verifyWitnessProof(proof, expected)` and accepts only its boolean `true`.
+- `node/signer-witness-record-proof.js` exports `verifyWitnessCommitProof()`, which performs the light-client update verification and then the record-proof and header/AppHash checks as one operation.
+- The current Node startup fixture in `tests/signer-startup-reconciliation.test.js` constructs a synthetic record proof and a header-only light-block object, while its provider returns a boolean. It is not a cryptographic end-to-end fixture.
+- The four-node Go integration test produces real CometBFT LightBlocks, but it does not currently create the committed Witness record proof and route that combined proof through `reconcileSignerStartup()`.
+
+No implementation change was made to R1 in this follow-up because removing the callback without first supplying a real committed-record/LightBlock fixture and local trust-context lifecycle would leave tests relying on synthetic trust or make the gate's security contract incomplete. R1 remains critical and open.
+
+The branch remains 493 commits ahead of and zero behind `main`; the base remains `f109f038446c23d1dd847f69efe24579f70a7025`. PR #193 remains open and Draft. No main, Genesis, Testnet/Mainnet, or real-funds changes were made.

@@ -70,6 +70,14 @@ func TestStartupChallengeBodyRejectsZeroNonce(t *testing.T) {
 	}
 }
 
+func TestReconcileCommandRejectsZeroCommitment(t *testing.T) {
+	body := fixtures()[CommandReconcile]
+	body.ReconciliationDigest = make([]byte, HashBytes)
+	if _, err := EncodeCommandBody(CommandReconcile, body); err == nil {
+		t.Fatal("zero reconciliation digest was accepted")
+	}
+}
+
 func TestRejectMalformedBodies(t *testing.T) {
 	for _, tag := range []uint8{0,8,99} {
 		if _, err := EncodeCommandBody(tag, CommandBody{}); err == nil { t.Fatalf("accepted tag %d", tag) }

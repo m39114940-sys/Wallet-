@@ -93,6 +93,7 @@ export class EvmAccounts {
   }
 
   credit(address, amount) {
+    if (!isEvmAddress(address)) throw new EvmError("BAD_ADDRESS", "credit address must be a valid EVM address");
     assertAmount(amount);
     const account = this.#accounts.get(address) ?? { nonce: 0, balance: 0n };
     const balance = account.balance + amount;
@@ -101,6 +102,7 @@ export class EvmAccounts {
   }
 
   debit(address, amount) {
+    if (!isEvmAddress(address)) throw new EvmError("BAD_ADDRESS", "debit address must be a valid EVM address");
     assertAmount(amount);
     const account = this.get(address);
     if (account.balance < amount) throw new EvmError("INSUFFICIENT_BALANCE", "balance is below the amount plus fee");
@@ -108,7 +110,11 @@ export class EvmAccounts {
   }
 
   bumpNonce(address) {
+    if (!isEvmAddress(address)) throw new EvmError("BAD_ADDRESS", "nonce address must be a valid EVM address");
     const account = this.get(address);
+    if (!Number.isSafeInteger(account.nonce) || account.nonce >= Number.MAX_SAFE_INTEGER) {
+      throw new EvmError("NONCE_OVERFLOW", "account nonce cannot be incremented safely");
+    }
     this.#accounts.set(address, { nonce: account.nonce + 1, balance: account.balance });
   }
 

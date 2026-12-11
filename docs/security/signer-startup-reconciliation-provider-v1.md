@@ -90,7 +90,7 @@ All integers are unsigned big-endian. `field(x)` is u32 byte length followed by 
 - `witnessAppHash`: lowercase hexadecimal AppHash matching the record proof;
 - `witnessValidatorSetHash`: metadata for the independently verified Witness validator-set version.
 
-The gate itself verifies the v3 record proof, active owner identity, journal generation/digest, fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
+The gate itself verifies the v3 record proof, active owner identity, and that the record's `journal_generation` equals `signerGeneration` while `journal_digest` equals the locally read signer-history digest. It also checks the fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
 
 Do not invent a separate 3-of-4 certificate on top of CometBFT. The authenticated commit/light-client proof is the consensus evidence. Validator-set bootstrap, updates, trust period, clock drift, and rollback policy must be independently configured and verified.
 

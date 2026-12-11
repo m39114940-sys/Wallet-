@@ -217,7 +217,7 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	}
 	if verified.Height != proofHeight ||
 		!bytes.Equal(verified.BlockHash, commitResult.Header.Hash()) ||
-		!bytes.Equal(verified.AppHash, commitResult.Header.AppHash) {
+		!bytes.Equal(verified.HeaderAppHash, commitResult.Header.AppHash) {
 		t.Fatal("verified commit proof returned data different from the committed header")
 	}
 

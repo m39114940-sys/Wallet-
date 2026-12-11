@@ -17,7 +17,7 @@ type VerifiedCommitProof struct {
 	ChainID          string
 	Height           int64
 	BlockHash        []byte
-	AppHash          []byte
+	HeaderAppHash    []byte // CometBFT header app hash; state committed before this block.
 	ValidatorSetHash []byte
 }
 
@@ -82,7 +82,7 @@ func VerifyCommitProof(
 		ChainID:          chainID,
 		Height:           header.Height,
 		BlockHash:        append([]byte(nil), blockHash...),
-		AppHash:          append([]byte(nil), header.AppHash...),
+		HeaderAppHash:    append([]byte(nil), header.AppHash...),
 		ValidatorSetHash: append([]byte(nil), trustedSetHash...),
 	}, nil
 }

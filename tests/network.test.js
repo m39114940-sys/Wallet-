@@ -12,7 +12,7 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, voteMessage, withWork } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
@@ -523,6 +523,27 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   );
   const [v1, v2, v3, v4] = nodes;
   for (const n of nodes) await waitFor(() => get(n, "/status"), `${n.name} up`);
+
+  // A peer must not be able to commit or gossip EVM payloads on this non-EVM Genesis,
+  // even when the enclosing block has a genuine three-of-four precommit certificate.
+  const testGenesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(testGenesis);
+  const invalidEvmBlock = await withWork(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+    evmTxs: [{}],
+  }), testGenesis, genesisBlock_);
+  const certifiedInvalidEvmBlock = await certifiedBlock(invalidEvmBlock, 0, [1, 2, 3]);
+  const rejectedEvmBlock = await post(v1, "/block", certifiedInvalidEvmBlock);
+  assert.equal(rejectedEvmBlock.status, 400);
+  assert.equal(rejectedEvmBlock.body.code, "BAD_EVM_TX");
+  for (const n of nodes) {
+    assert.equal(await height(n), 0, "rejected EVM block must not advance any peer");
+    assert.deepEqual((await get(n, "/blocks?from=1")).body, [], "rejected EVM block must not be persisted or gossiped");
+  }
+
 
   // 1. A transfer through validator 1 is gossiped, certified by a quorum, and seen by everyone.
   const pay = await signedTransfer(alice, bob.address, "3", 0);

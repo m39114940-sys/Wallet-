@@ -59,6 +59,9 @@ type BlockStore struct {
 	height uint64
 	blockID []byte
 	lastTransactions [][]byte
+	lastPreviousAppHash []byte
+	lastResults []BlockTxResult
+	commitRetry bool
 	pending *pendingBlock
 	failed error
 }
@@ -153,12 +156,14 @@ func (s *BlockStore) replayPayload(payload []byte) error {
 	}
 	expected := make([]byte, 32)
 	if _, err := io.ReadFull(r, expected); err != nil || r.Len() != 0 { return ErrWALCorrupt }
-	candidate, _, err := applyBlockCandidate(s.machine, txs)
+	candidate, results, err := applyBlockCandidate(s.machine, txs)
 	if err != nil || !bytes.Equal(candidate.AppHash(), expected) { return ErrWALCorrupt }
 	s.machine = candidate
 	s.height = height
 	s.blockID = append([]byte(nil), blockID...)
 	s.lastTransactions = cloneTransactions(txs)
+	s.lastPreviousAppHash = append([]byte(nil), previous...)
+	s.lastResults = append([]BlockTxResult(nil), results...)
 	return nil
 }
 
@@ -229,8 +234,10 @@ func (s *BlockStore) StageBlock(height uint64, blockID []byte, txs [][]byte) (Bl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
+	s.commitRetry = false
 	if height == s.height && height != 0 && bytes.Equal(blockID, s.blockID) && equalTransactions(txs, s.lastTransactions) {
-		return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), AppHash:s.machine.AppHash()}, nil
+		s.commitRetry = true
+		return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), s.lastPreviousAppHash...), AppHash:s.machine.AppHash(), Results:append([]BlockTxResult(nil), s.lastResults...)}, nil
 	}
 	if height != s.height+1 { return BlockCommit{}, ErrBlockHeight }
 	if len(blockID) != 32 || len(txs) > maxBlockTransactions { return BlockCommit{}, errors.New("invalid witness block metadata") }
@@ -255,7 +262,14 @@ func (s *BlockStore) CommitPending() (BlockCommit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
-	if s.pending == nil { return BlockCommit{}, ErrBlockPending }
+	if s.pending == nil {
+		if s.commitRetry && s.height > 0 {
+			s.commitRetry = false
+			return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), s.lastPreviousAppHash...), AppHash:s.machine.AppHash(), Results:append([]BlockTxResult(nil), s.lastResults...)}, nil
+		}
+		return BlockCommit{}, ErrBlockPending
+	}
+	s.commitRetry = false
 	p := s.pending
 	if !bytes.Equal(p.previousHash, s.machine.AppHash()) { return BlockCommit{}, ErrBlockConflict }
 	appHash := p.machine.AppHash()
@@ -275,6 +289,8 @@ func (s *BlockStore) CommitPending() (BlockCommit, error) {
 	if err := s.file.Sync(); err != nil { s.failed = err; return BlockCommit{}, fmt.Errorf("%w: fsync failed", ErrBlockCommitUnavailable) }
 	s.machine, s.height = p.machine, p.height
 	s.blockID, s.lastTransactions = append([]byte(nil), p.blockID...), cloneTransactions(p.transactions)
+	s.lastPreviousAppHash = append([]byte(nil), p.previousHash...)
+	s.lastResults = append([]BlockTxResult(nil), p.results...)
 	s.pending = nil
 	return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), p.previousHash...), AppHash:appHash, Results:append([]BlockTxResult(nil), p.results...)}, nil
 }
@@ -285,7 +301,7 @@ func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (B
 	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
 	if height == s.height && height != 0 {
 		if bytes.Equal(blockID, s.blockID) && equalTransactions(txs, s.lastTransactions) {
-			return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), AppHash:s.machine.AppHash()}, nil
+			return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), s.lastPreviousAppHash...), AppHash:s.machine.AppHash(), Results:append([]BlockTxResult(nil), s.lastResults...)}, nil
 		}
 		return BlockCommit{}, ErrBlockConflict
 	}
@@ -311,6 +327,8 @@ func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (B
 	if err := s.file.Sync(); err != nil { s.failed = err; return BlockCommit{}, fmt.Errorf("%w: fsync failed", ErrBlockCommitUnavailable) }
 	s.machine, s.height = candidate, height
 	s.blockID, s.lastTransactions = append([]byte(nil), blockID...), cloneTransactions(txs)
+	s.lastPreviousAppHash = append([]byte(nil), previous...)
+	s.lastResults = append([]BlockTxResult(nil), results...)
 	return BlockCommit{Height:height, BlockID:append([]byte(nil), blockID...), PreviousAppHash:previous, AppHash:appHash, Results:results}, nil
 }
 

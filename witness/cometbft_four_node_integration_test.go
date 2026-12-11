@@ -209,6 +209,13 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	nodes[2].Wait()
 	started[2] = false
 
+	// Let any block already in flight at shutdown finish before measuring the
+	// no-quorum interval.
+	select {
+	case <-ctx.Done():
+		t.Fatalf("timed out settling after the second validator stopped: %v", ctx.Err())
+	case <-time.After(2 * time.Second):
+	}
 	stableHeight, stableHash, err := waitForWitnessStoreAgreement(ctx, stores[:2])
 	if err != nil {
 		t.Fatalf("two live validators did not agree on the last committed state: %v", err)

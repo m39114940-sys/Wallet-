@@ -36,7 +36,7 @@ test("all seven Witness command bodies round-trip canonically", () => {
     const encoded = encodeWitnessCommandBody(tag, command);
     const decoded = decodeWitnessCommandBody(tag, encoded);
     assert.deepEqual(encodeWitnessCommandBody(tag, decoded), encoded);
-    assert.equal(decoded.expectedStateVersion, 0n);
+    assert.equal(decoded.expectedStateVersion, command.expectedStateVersion);
     assert.deepEqual(decoded.validatorPublicKey, command.validatorPublicKey);
   }
 });

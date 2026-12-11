@@ -84,6 +84,33 @@ func TestWitnessRecordProofGoldenVector(t *testing.T) {
 	}
 }
 
+func TestWitnessRecordProofV3GoldenVector(t *testing.T) {
+	data, err := os.ReadFile("testdata/record-proof-v3.json")
+	if err != nil { t.Fatal(err) }
+	var proof WitnessRecordProof
+	if err := json.Unmarshal(data, &proof); err != nil { t.Fatal(err) }
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-proof-vector",
+		ValidatorPublicKey: bytes.Repeat([]byte{0x11}, 32),
+		SignerInstanceID: "signer-vector",
+		OwnershipEpoch: 1,
+		JournalGeneration: 7,
+		JournalDigest: bytes.Repeat([]byte{0x22}, 32),
+		StartupChallenge: bytes.Repeat([]byte{0x55}, 32),
+		ReconciliationDigest: bytes.Repeat([]byte{0x66}, 32),
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("v3 cross-language proof vector failed: %v", err)
+	}
+	if got := hex.EncodeToString(proof.AppHash); got != "75c3c82dd53f32145f3a92f5b4f1feb3228774d9a5df9848ee7e71a0441834d1" {
+		t.Fatalf("unexpected v3 proof vector AppHash: %s", got)
+	}
+	expected.ReconciliationDigest = bytes.Repeat([]byte{0x67}, 32)
+	if err := VerifyWitnessRecordProof(proof, expected); err == nil {
+		t.Fatal("v3 proof accepted a different reconciliation digest")
+	}
+}
+
 func TestWitnessRecordProofThreeLeafGoldenVector(t *testing.T) {
 	data, err := os.ReadFile("testdata/record-proof-v1-three-leaf.json")
 	if err != nil { t.Fatal(err) }

@@ -121,7 +121,7 @@ test("startup gate refuses a missing or incomplete provider", async () => {
   );
   input.provider.readNodeSafety = async () => ({ ...input.nodeSafety, complete: false });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_NODE_SAFETY_INCOMPLETE" },
   );
 });
@@ -129,7 +129,7 @@ test("startup gate refuses a missing or incomplete provider", async () => {
 test("startup gate binds replay to the exact supplied Genesis", async () => {
   const input = fixture({ chain: { genesisHash: "9".repeat(64) } });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_CHAIN_NODE_TIP_CONFLICT" },
   );
 });
@@ -140,7 +140,7 @@ test("startup gate rejects chain rollback behind the durable committed marker", 
     nodeSafety: { height: 6, committedHeight: 4, committedHash: "7".repeat(64) },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_CHAIN_NODE_TIP_CONFLICT" },
   );
 });
@@ -153,7 +153,7 @@ test("startup gate rejects node safety intents absent from signer history", asyn
     nodeSafety: { records, recordsDigest: digestRecords(records) },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_NODE_SAFETY_SIGNER_HISTORY_CONFLICT" },
   );
 });
@@ -166,7 +166,7 @@ test("startup gate rejects chain certificates absent from signer history", async
     chain: { records, recordsDigest: digestRecords(records) },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_CHAIN_REPLAY_SIGNER_HISTORY_CONFLICT" },
   );
 });
@@ -191,7 +191,7 @@ test("startup gate cryptographically verifies every signed local history record"
     stateDigest: "9".repeat(64),
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_SIGNER_HISTORY_SIGNATURE_INVALID" },
   );
 });
@@ -199,12 +199,12 @@ test("startup gate cryptographically verifies every signed local history record"
 test("startup gate rejects malformed and incomplete signer history", async () => {
   const input = fixture({ page: { complete: false, nextCursor: "cursor" } });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_SIGNER_HISTORY_CURSOR_INVALID" },
   );
   const incomplete = fixture({ page: { complete: false, nextCursor: null } });
   await assert.rejects(
-    reconcileSignerStartup({ ...incomplete, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...incomplete, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_SIGNER_HISTORY_CURSOR_INVALID" },
   );
 });
@@ -226,14 +226,14 @@ test("startup gate rejects stale, mismatched, or unverifiable witness quorum pro
     },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...stale, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...stale, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_WITNESS_PROOF_INVALID" },
   );
   const invalid = fixture({
     provider: { async verifyWitnessProof() { return false; } },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...invalid, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...invalid, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_WITNESS_QUORUM_INVALID" },
   );
 });
@@ -252,7 +252,7 @@ test("startup gate rejects source changes while reconciliation is in progress", 
     },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_SOURCE_CHANGED_DURING_RECONCILIATION" },
   );
 });
@@ -269,7 +269,7 @@ test("startup gate rereads signer history and rejects a concurrent journal mutat
     };
   };
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_SIGNER_HISTORY_CHANGED" },
   );
 });
@@ -279,7 +279,7 @@ test("source records digest is checked before any witness proof can authorize st
     nodeSafety: { recordsDigest: "0".repeat(64) },
   });
   await assert.rejects(
-    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_NODE_SAFETY_RECORD_DIGEST_MISMATCH" },
   );
 });

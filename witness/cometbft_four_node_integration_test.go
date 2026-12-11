@@ -241,7 +241,7 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 			nextCommitResult.Header,
 			nextCommitResult.Commit,
 			trustedValidatorSet,
-			string(nodeKeys[0].ID()),
+			strings.ToUpper(string(nodeKeys[0].ID())),
 		); err != nil {
 			t.Fatalf("write CometBFT light-client fixture: %v", err)
 		}

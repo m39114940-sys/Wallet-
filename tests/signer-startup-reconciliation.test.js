@@ -131,6 +131,10 @@ function fixture(overrides = {}) {
   const provider = {
     async readChainReplay() { return structuredClone(chain); },
     async readNodeSafety() { return structuredClone(nodeSafety); },
+    async commitReconciliation(expected) {
+      assert.equal(expected.reconciliationDigest.length, 64);
+      return { accepted: true }; // test fixture; proof verification remains separate
+    },
     async readWitnessProof(expected) {
       const proof = buildV3RecordProof(expected);
       return {

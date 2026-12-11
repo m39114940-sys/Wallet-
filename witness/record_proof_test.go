@@ -322,3 +322,59 @@ func TestWitnessRecordProofIsStableAcrossWALRestart(t *testing.T) {
 	}
 	if err := VerifyWitnessRecordProof(after, expected); err != nil { t.Fatalf("replayed proof failed verification: %v", err) }
 }
+
+func TestWitnessV3ReconciliationProofAndTransitionInvalidation(t *testing.T) {
+	store, expected, _ := recordProofFixture(t)
+	defer store.Close()
+	challenge := digestByte(0x61)
+	reconciliationDigest := digestByte(0x62)
+	tx := commandEnvelope(t, CommandReconcile, CommandBody{
+		ValidatorPublicKey: expected.ValidatorPublicKey,
+		SignerInstanceID: expected.SignerInstanceID,
+		OperationID: digestByte(0x63),
+		ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: expected.OwnershipEpoch,
+		ExpectedJournalGeneration: expected.JournalGeneration,
+		ExpectedJournalDigest: expected.JournalDigest,
+		StartupChallenge: challenge,
+		ReconciliationDigest: reconciliationDigest,
+		AuthorizationProof: []byte{0x7f},
+	})
+	if _, err := store.CommitBlock(3, digestByte(0x64), [][]byte{tx}); err != nil { t.Fatal(err) }
+	expected.StartupChallenge = challenge
+	expected.ReconciliationDigest = reconciliationDigest
+	proof, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if proof.Record.SchemaVersion != 3 || !bytes.Equal(proof.Record.ReconciliationDigest, reconciliationDigest) {
+		t.Fatalf("v3 reconciliation commitment missing from committed record: %+v", proof.Record)
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("valid v3 reconciliation proof was rejected: %v", err)
+	}
+	wrong := expected
+	wrong.ReconciliationDigest = digestByte(0x65)
+	if err := VerifyWitnessRecordProof(proof, wrong); err == nil {
+		t.Fatal("proof accepted a different reconciliation digest")
+	}
+
+	advance := commandEnvelope(t, CommandAdvance, CommandBody{
+		ValidatorPublicKey: expected.ValidatorPublicKey,
+		SignerInstanceID: expected.SignerInstanceID,
+		OperationID: digestByte(0x66),
+		ExpectedStateVersion: 3,
+		ExpectedOwnerEpoch: expected.OwnershipEpoch,
+		ExpectedJournalGeneration: expected.JournalGeneration,
+		ExpectedJournalDigest: expected.JournalDigest,
+		NextJournalDigest: digestByte(0x67),
+		AuthorizationProof: []byte{0x7f},
+	})
+	if _, err := store.CommitBlock(4, digestByte(0x68), [][]byte{advance}); err != nil { t.Fatal(err) }
+	after, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if after.Record.SchemaVersion != 3 || bytes.Equal(after.Record.ReconciliationDigest, reconciliationDigest) {
+		t.Fatal("subsequent journal transition retained a stale v3 reconciliation digest")
+	}
+	if err := VerifyWitnessRecordProof(after, expected); err == nil {
+		t.Fatal("stale v3 reconciliation proof remained valid after journal advancement")
+	}
+}

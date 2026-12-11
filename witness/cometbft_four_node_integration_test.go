@@ -201,11 +201,22 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	}
 	t.Logf("three-node quorum continued at height %d with app hash %x", secondHeight, secondHash)
 
+	// A canonical commit for height H is stored by CometBFT in block H+1.
+	// Wait for that next block so the proof query returns the canonical
+	// three-of-four certificate, rather than the latest seen commit.
+	nextBlockHash, err := waitForWitnessStores(ctx, remainingStores, 3, secondHeight+1, nil)
+	if err != nil {
+		t.Fatalf("three validators did not commit the block carrying the canonical certificate: %v", err)
+	}
+	if !bytes.Equal(nextBlockHash, secondHash) {
+		t.Fatal("empty follow-up block changed the witness application state")
+	}
+
 	// The same three-of-four commit must be independently verifiable against
 	// the explicitly pinned test validator set.
 	proofHeight := int64(secondHeight)
-	if err := waitForCometBFTHeight(ctx, nodes[0], proofHeight); err != nil {
-		t.Fatalf("CometBFT did not publish the committed height to its block store: %v", err)
+	if err := waitForCometBFTHeight(ctx, nodes[0], proofHeight+1); err != nil {
+		t.Fatalf("CometBFT did not publish the canonical commit height: %v", err)
 	}
 	commitResult, err := local.New(nodes[0]).Commit(ctx, &proofHeight)
 	if err != nil {

@@ -115,6 +115,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     import { canonicalJson } from ${JSON.stringify(cryptoModuleUrl)};
     const hash = (value) => createHash("sha256").update(value).digest("hex");
     export async function createStartupReconciliationProvider({ chainId, validator, genesis }) {
+      const signerInstanceId = "signer-cli-test";
       const identity = { chainId, validator };
       const recordsDigest = hash("[]");
       const chain = {
@@ -129,6 +130,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
         height: 1, committedHeight: 0, committedHash: null,
       };
       return {
+        signerInstanceId,
         async readChainReplay() { return structuredClone(chain); },
         async readNodeSafety() { return structuredClone(nodeSafety); },
         async readWitnessProof(expected) {
@@ -136,7 +138,8 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
             ...expected, signerGeneration: 0, witnessHeight: 1,
             witnessAppHash: "f".repeat(64),
             witnessValidatorSetHash: "1".repeat(64),
-            quorumCertificate: { testOnly: true },
+            recordProof: { version: 1, record: { schema_version: 3 } },
+            untrustedLightBlock: { signed_header: { header: {} } },
           };
         },
         async verifyWitnessProof(proof, expected) {

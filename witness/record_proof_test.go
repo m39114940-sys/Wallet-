@@ -115,6 +115,26 @@ func TestWitnessRecordProofV3GoldenVector(t *testing.T) {
 	}
 }
 
+func TestLegacyRecordSchemaCannotSatisfyV3Expectation(t *testing.T) {
+	data, err := os.ReadFile("testdata/record-proof-v1.json")
+	if err != nil { t.Fatal(err) }
+	var proof WitnessRecordProof
+	if err := json.Unmarshal(data, &proof); err != nil { t.Fatal(err) }
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-proof-vector",
+		ValidatorPublicKey: bytes.Repeat([]byte{0x11}, 32),
+		SignerInstanceID: "signer-vector",
+		OwnershipEpoch: 1,
+		JournalGeneration: 7,
+		JournalDigest: bytes.Repeat([]byte{0x22}, 32),
+		StartupChallenge: bytes.Repeat([]byte{0x55}, 32),
+		ReconciliationDigest: bytes.Repeat([]byte{0x66}, 32),
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err == nil {
+		t.Fatal("legacy schema v2 record authorized a v3 reconciliation expectation")
+	}
+}
+
 func TestWitnessRecordProofThreeLeafGoldenVector(t *testing.T) {
 	data, err := os.ReadFile("testdata/record-proof-v1-three-leaf.json")
 	if err != nil { t.Fatal(err) }

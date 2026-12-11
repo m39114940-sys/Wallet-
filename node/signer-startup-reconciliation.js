@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { canonicalJson, verifyText } from "../chain/crypto.js";
+import {
+  assertWitnessProofMatchesHeader,
+  verifyWitnessRecordProof,
+} from "./signer-witness-record-proof.js";
 
 const HASH = /^[a-f0-9]{64}$/;
 const SIGNATURE = /^[a-f0-9]{128}$/;
@@ -414,8 +418,41 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !proof.untrustedLightBlock || typeof proof.untrustedLightBlock !== "object" || Array.isArray(proof.untrustedLightBlock)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
+  let recordProofResult;
+  let headerProofResult;
+  try {
+    const record = proof.recordProof.record;
+    if (!record || typeof record.ownership_epoch !== "string") {
+      fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+    }
+    recordProofResult = verifyWitnessRecordProof(proof.recordProof, {
+      chainId,
+      validatorPublicKey: validator,
+      signerInstanceId,
+      ownershipEpoch: record.ownership_epoch,
+      journalGeneration: signerHistory.generation,
+      journalDigest: signerHistory.digest,
+      startupChallenge: challenge,
+      reconciliationDigest,
+    });
+    headerProofResult = assertWitnessProofMatchesHeader(
+      proof.recordProof,
+      proof.untrustedLightBlock.signed_header?.header,
+      chainId,
+    );
+  } catch {
+    fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+  }
+  if (recordProofResult.appHash !== proof.witnessAppHash ||
+      headerProofResult.headerHeight !== String(proof.witnessHeight)) {
+    fail("STARTUP_WITNESS_COMMITMENT_MISMATCH");
+  }
+
   let verified = false;
   try {
+    // This adapter callback verifies the CometBFT LightBlock update against an
+    // independently pinned trust anchor. Record inclusion and header binding
+    // have already been checked locally above.
     verified = await provider.verifyWitnessProof(proof, expected);
   } catch {
     verified = false;

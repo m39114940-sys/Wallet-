@@ -295,7 +295,9 @@ test("a source mutation during reconciliation invalidates the observation", asyn
   });
   await assert.rejects(
     reconcileStartupReference({
-      ...input, readCurrent, verifySignature: async () => true,
+      ...input, readCurrent,
+      verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true,
     }),
     { code: "RECONCILE_SOURCE_CHANGED_DURING_CHECK" },
   );

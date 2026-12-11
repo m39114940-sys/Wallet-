@@ -64,7 +64,7 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	}
 	// Constructing the set also validates that the four test identities are
 	// distinct and gives CometBFT the same equal-power roster on every node.
-	_ = types.NewValidatorSet(validatorSet)
+	trustedValidatorSet := types.NewValidatorSet(validatorSet)
 
 	initialMachine, err := NewStateMachine(chainID, testAuthorizationVerifier{})
 	if err != nil {
@@ -200,6 +200,42 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		t.Fatal("second authorized enrollment did not change the committed application state")
 	}
 	t.Logf("three-node quorum continued at height %d with app hash %x", secondHeight, secondHash)
+
+	// The same three-of-four commit must be independently verifiable against
+	// the explicitly pinned test validator set.
+	proofHeight := int64(secondHeight)
+	commitResult, err := local.New(nodes[0]).Commit(ctx, &proofHeight)
+	if err != nil {
+		t.Fatalf("query committed header and certificate: %v", err)
+	}
+	if !commitResult.CanonicalCommit {
+		t.Fatal("CometBFT returned a non-canonical commit for the requested height")
+	}
+	verified, err := VerifyCommitProof(chainID, trustedValidatorSet, commitResult.Header, commitResult.Commit)
+	if err != nil {
+		t.Fatalf("valid three-of-four commit proof was rejected: %v", err)
+	}
+	if verified.Height != proofHeight ||
+		!bytes.Equal(verified.BlockHash, commitResult.Header.Hash()) ||
+		!bytes.Equal(verified.AppHash, commitResult.Header.AppHash) {
+		t.Fatal("verified commit proof returned data different from the committed header")
+	}
+
+	// Two signatures cannot satisfy the strict greater-than-two-thirds rule.
+	weakCommit := commitResult.Commit.Clone()
+	if len(weakCommit.Signatures) < 2 {
+		t.Fatalf("unexpectedly short CometBFT commit: %d signatures", len(weakCommit.Signatures))
+	}
+	weakCommit.Signatures = weakCommit.Signatures[:2]
+	if _, err := VerifyCommitProof(chainID, trustedValidatorSet, commitResult.Header, weakCommit); err == nil {
+		t.Fatal("two-of-four commit signatures were accepted")
+	}
+	tamperedHeader := *commitResult.Header
+	tamperedHeader.AppHash = append([]byte(nil), commitResult.Header.AppHash...)
+	tamperedHeader.AppHash[0] ^= 0x01
+	if _, err := VerifyCommitProof(chainID, trustedValidatorSet, &tamperedHeader, commitResult.Commit); err == nil {
+		t.Fatal("commit proof accepted a header with a modified app hash")
+	}
 
 	// With two of four equal-power validators stopped, the remaining half of
 	// the voting power must not finalize another block.

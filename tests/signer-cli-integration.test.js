@@ -106,6 +106,59 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
   const clientCaPath = join(root, "signer-client-ca.pem");
   writeFileSync(clientCaPath, clientIdentity.tls.cert, { flag: "wx", mode: 0o600 });
 
+  // This deterministic fixture exercises the startup-gate contract only. It is
+  // not a production Witness quorum verifier and must never be used with real keys.
+  const reconciliationModulePath = join(root, "test-startup-reconciliation.mjs");
+  const cryptoModuleUrl = new URL("../chain/crypto.js", import.meta.url).href;
+  writeFileSync(reconciliationModulePath, `
+    import { createHash } from "node:crypto";
+    import { canonicalJson } from ${JSON.stringify(cryptoModuleUrl)};
+    const hash = (value) => createHash("sha256").update(value).digest("hex");
+    export async function createStartupReconciliationProvider({ chainId, validator, genesis }) {
+      const identity = { chainId, validator };
+      const recordsDigest = hash("[]");
+      const chain = {
+        available: true, complete: true, identity, generation: 1,
+        digest: "c".repeat(64), records: [], recordsDigest,
+        genesisHash: hash(canonicalJson(genesis)), tipHeight: 0,
+        tipHash: "b".repeat(64), hashAtCommittedHeight: null,
+      };
+      const nodeSafety = {
+        available: true, complete: true, identity, generation: 1,
+        digest: "d".repeat(64), records: [], recordsDigest,
+        height: 1, committedHeight: 0, committedHash: null,
+      };
+      return {
+        async readChainReplay() { return structuredClone(chain); },
+        async readNodeSafety() { return structuredClone(nodeSafety); },
+        async readWitnessProof(expected) {
+          return {
+            ...expected, signerGeneration: 0, witnessHeight: 1,
+            witnessAppHash: "f".repeat(64),
+            witnessValidatorSetHash: "1".repeat(64),
+            quorumCertificate: { testOnly: true },
+          };
+        },
+        async verifyWitnessProof(proof, expected) {
+          return proof.challenge === expected.challenge &&
+            proof.signerDigest === expected.signerDigest &&
+            proof.chainDigest === expected.chainDigest &&
+            proof.nodeSafetyDigest === expected.nodeSafetyDigest;
+        },
+        async readCurrent() {
+          return {
+            chain: { generation: chain.generation, digest: chain.digest, recordsDigest: chain.recordsDigest },
+            nodeSafety: {
+              generation: nodeSafety.generation,
+              digest: nodeSafety.digest,
+              recordsDigest: nodeSafety.recordsDigest,
+            },
+          };
+        },
+      };
+    }
+  `, { flag: "wx", mode: 0o600 });
+
   const port = await freePort();
   const args = [
     "--host", "localhost",
@@ -115,6 +168,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     "--validator-key", validatorKeyPath,
     "--identity", serverIdentityPath,
     "--client-ca", clientCaPath,
+    "--startup-reconciliation-module", reconciliationModulePath,
     "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
   ];
   const env = {
@@ -187,6 +241,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
       "--validator-public-key", genesis.validators[0].publicKey,
       "--identity", serverIdentityPath,
       "--client-ca", clientCaPath,
+      "--startup-reconciliation-module", reconciliationModulePath,
       "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
     ];
     providerRuntime = await startSigner({ args: providerArgs, env: providerEnv });

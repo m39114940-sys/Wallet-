@@ -548,11 +548,21 @@ func writeCometBFTLightClientFixture(
 		Header *types.Header `json:"header"`
 		Commit *types.Commit `json:"commit"`
 	}
+	type rustValidatorSet struct {
+		Validators       []*types.Validator `json:"validators"`
+		Proposer         *types.Validator   `json:"proposer"`
+		TotalVotingPower string             `json:"total_voting_power"`
+	}
 	type lightBlock struct {
-		SignedHeader     signedHeader        `json:"signed_header"`
-		ValidatorSet     *types.ValidatorSet `json:"validator_set"`
-		NextValidatorSet *types.ValidatorSet `json:"next_validator_set"`
-		Provider         string              `json:"provider"`
+		SignedHeader     signedHeader       `json:"signed_header"`
+		ValidatorSet     rustValidatorSet   `json:"validator_set"`
+		NextValidatorSet rustValidatorSet   `json:"next_validator_set"`
+		Provider         string             `json:"provider"`
+	}
+	rustSet := rustValidatorSet{
+		Validators:       validators.Validators,
+		Proposer:         validators.Proposer,
+		TotalVotingPower: fmt.Sprintf("%d", validators.TotalVotingPower()),
 	}
 	fixture := struct {
 		Trusted   lightBlock `json:"trusted"`
@@ -566,8 +576,8 @@ func writeCometBFTLightClientFixture(
 	}{
 		Trusted: lightBlock{
 			SignedHeader: signedHeader{Header: trustedHeader, Commit: trustedCommit},
-			ValidatorSet: validators,
-			NextValidatorSet: validators,
+			ValidatorSet: rustSet,
+			NextValidatorSet: rustSet,
 			Provider: provider,
 		},
 		Untrusted: lightBlock{

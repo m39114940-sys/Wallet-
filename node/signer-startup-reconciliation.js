@@ -158,7 +158,7 @@ async function readCompleteSignerHistory(journal, chainId, validator, challenge)
 function recordsDigest(records) {
   const normalized = records.map((record) => [
     record.tuple, record.message, record.status, record.signature ?? null,
-  ]).sort((a, b) => a[0].localeCompare(b[0]));
+  ]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   return sha256(JSON.stringify(normalized));
 }
 
@@ -264,6 +264,8 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       (node.committedHeight === 0 && node.committedHash !== null) ||
       (node.committedHeight > 0 && (!HASH.test(node.committedHash ?? "") ||
         chain.hashAtCommittedHeight !== node.committedHash)) ||
+      (node.committedHeight > 0 && node.committedHeight === chain.tipHeight &&
+        chain.hashAtCommittedHeight !== chain.tipHash) ||
       node.height > chain.tipHeight + 1) {
     fail("STARTUP_CHAIN_NODE_TIP_CONFLICT");
   }

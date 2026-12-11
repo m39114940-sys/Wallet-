@@ -37,6 +37,9 @@ func EncodeCommitProofEnvelope(
 	header *types.Header,
 	commit *types.Commit,
 ) ([]byte, error) {
+	if !commitProofChainIDPattern.MatchString(chainID) {
+		return nil, fmt.Errorf("%w: invalid proof envelope chain ID", ErrCommitProofInvalid)
+	}
 	if _, err := VerifyCommitProof(chainID, trustedValidators, header, commit); err != nil {
 		return nil, err
 	}

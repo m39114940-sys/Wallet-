@@ -580,13 +580,13 @@ func writeCometBFTLightClientFixture(
 		},
 		Untrusted: lightBlock{
 			SignedHeader: signedHeader{Header: untrustedHeader, Commit: untrustedCommit},
-			ValidatorSet: validators,
-			NextValidatorSet: validators,
+			ValidatorSet: rustSet,
+			NextValidatorSet: rustSet,
 			Provider: provider,
 		},
 		Now: untrustedHeader.Time.Add(time.Second).UTC(),
 	}
-	fixture.Options.TrustThreshold = [2]uint64{1, 3}
+	fixture.Options.TrustThreshold = [2]uint32{1, 3}
 	fixture.Options.TrustingPeriod = 14 * 24 * 60 * 60
 	fixture.Options.ClockDrift = 5
 

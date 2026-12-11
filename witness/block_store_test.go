@@ -109,6 +109,30 @@ func TestBlockStoreStagesAppHashBeforeCommitAndPublishesOnlyAfterFsyncPath(t *te
 	}
 }
 
+func TestBlockStoreStageBlockExactRetryBeforeCommit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocks.wal")
+	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+
+	blockID := digestByte(0x75)
+	txs := [][]byte{enrollCommand(t, digestByte(0x76))}
+	first, err := store.StageBlock(1, blockID, txs)
+	if err != nil { t.Fatal(err) }
+	retry, err := store.StageBlock(1, blockID, txs)
+	if err != nil { t.Fatalf("exact staged retry was rejected: %v", err) }
+	if !bytes.Equal(retry.AppHash, first.AppHash) ||
+		!bytes.Equal(retry.PreviousAppHash, first.PreviousAppHash) ||
+		len(retry.Results) != len(first.Results) {
+		t.Fatal("exact staged retry returned different candidate data")
+	}
+	committed, err := store.CommitPending()
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(committed.AppHash, first.AppHash) {
+		t.Fatal("exact staged retry changed the committed app hash")
+	}
+}
+
 func TestBlockStoreDiscardsUncommittedStageOnRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocks.wal")
 	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})

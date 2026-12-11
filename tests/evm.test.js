@@ -124,3 +124,11 @@ test("snnToBase rejects values outside the uint256 base-unit range", () => {
   expectEvmError(() => snnToBase(baseToSnn(max + 1n)), "BAD_AMOUNT");
   expectEvmError(() => snnToBase("9".repeat(1000)), "BAD_AMOUNT");
 });
+
+test("baseToSnn and assertTransferable enforce uint256 bounds", () => {
+  const max = (1n << 256n) - 1n;
+  assert.equal(snnToBase(baseToSnn(max)), max);
+  expectEvmError(() => baseToSnn(max + 1n), "BAD_AMOUNT");
+  expectEvmError(() => assertTransferable(max + 1n), "BAD_AMOUNT");
+  expectEvmError(() => assertTransferable(-1n), "BAD_AMOUNT");
+});

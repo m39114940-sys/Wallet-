@@ -26,6 +26,21 @@ test("Node.js verifier matches the Go Witness record proof golden vector", () =>
   assert.equal(result.journalGeneration, "7");
 });
 
+test("Node.js verifier validates the Witness v3 reconciliation proof vector", () => {
+  const v3 = JSON.parse(readFileSync(new URL("../witness/testdata/record-proof-v3.json", import.meta.url), "utf8"));
+  const v3Expected = {
+    ...expected,
+    reconciliationDigest: "66".repeat(32),
+  };
+  const result = verifyWitnessRecordProof(v3, v3Expected);
+  assert.equal(result.ok, true);
+  assert.equal(result.appHash, "75c3c82dd53f32145f3a92f5b4f1feb3228774d9a5df9848ee7e71a0441834d1");
+  assert.throws(() => verifyWitnessRecordProof(v3, {
+    ...v3Expected, reconciliationDigest: "67".repeat(32),
+  }));
+  assert.throws(() => verifyWitnessRecordProof(v3, expected));
+});
+
 test("Node.js verifier validates a multi-level three-leaf Merkle proof", () => {
   const multi = JSON.parse(readFileSync(new URL("../witness/testdata/record-proof-v1-three-leaf.json", import.meta.url), "utf8"));
   const result = verifyWitnessRecordProof(multi, expected);

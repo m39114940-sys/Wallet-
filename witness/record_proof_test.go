@@ -97,6 +97,100 @@ func TestWitnessRecordProofReconstructsCompleteApplicationHash(t *testing.T) {
 	}
 }
 
+func TestWitnessRecordProofSupportsEvenTreeWidth(t *testing.T) {
+	store, expected, _ := recordProofFixtureCount(t, 4)
+	defer store.Close()
+	proof, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if proof.Total != 4 { t.Fatalf("expected four record leaves, got %d", proof.Total) }
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("valid even-width Merkle proof was rejected: %v", err)
+	}
+}
+
+func TestRecordProofNeverExposesAnUncommittedChallenge(t *testing.T) {
+	store, err := OpenBlockStore(t.TempDir()+"/staged.wal", "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	publicKey := digestByte(0xaa)
+	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", hex.EncodeToString(publicKey))
+	if err != nil { t.Fatal(err) }
+	if _, err := store.CommitBlock(1, digestByte(0x51), [][]byte{
+		enrollmentFor(t, publicKey, "signer-a", digestByte(0x52)),
+	}); err != nil { t.Fatal(err) }
+	challenge := digestByte(0x53)
+	tx := challengeFor(t, publicKey, "signer-a", digestByte(0x54), 1, 1, 0, empty, challenge)
+	if _, err := store.StageBlock(2, digestByte(0x55), [][]byte{tx}); err != nil { t.Fatal(err) }
+	staged, err := store.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	if staged.Height != 1 || staged.Record.SchemaVersion != 1 {
+		t.Fatalf("staged state leaked into the committed record proof: %+v", staged)
+	}
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-machine-test", ValidatorPublicKey: publicKey, SignerInstanceID: "signer-a",
+		OwnershipEpoch: 1, JournalGeneration: 0, JournalDigest: empty, StartupChallenge: challenge,
+	}
+	if err := VerifyWitnessRecordProof(staged, expected); err == nil {
+		t.Fatal("uncommitted challenge authorized startup")
+	}
+	if _, err := store.CommitPending(); err != nil { t.Fatal(err) }
+	committed, err := store.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	if committed.Height != 2 { t.Fatalf("expected committed height 2, got %d", committed.Height) }
+	if err := VerifyWitnessRecordProof(committed, expected); err != nil {
+		t.Fatalf("committed challenge proof failed: %v", err)
+	}
+}
+
+func TestWitnessRecordProofMustBeRefreshedAfterAnyRecordTransition(t *testing.T) {
+	store, err := OpenBlockStore(t.TempDir()+"/freshness.wal", "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	publicKey := digestByte(0xaa)
+	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", hex.EncodeToString(publicKey))
+	if err != nil { t.Fatal(err) }
+	if _, err := store.CommitBlock(1, digestByte(0x56), [][]byte{
+		enrollmentFor(t, publicKey, "signer-a", digestByte(0x57)),
+	}); err != nil { t.Fatal(err) }
+	firstChallenge := digestByte(0x58)
+	if _, err := store.CommitBlock(2, digestByte(0x59), [][]byte{
+		challengeFor(t, publicKey, "signer-a", digestByte(0x5a), 1, 1, 0, empty, firstChallenge),
+	}); err != nil { t.Fatal(err) }
+	nextDigest := digestByte(0x5b)
+	advance := CommandBody{
+		ValidatorPublicKey: publicKey, SignerInstanceID: "signer-a",
+		OperationID: digestByte(0x5c), ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: empty, NextJournalDigest: nextDigest,
+		AuthorizationProof: []byte{0x7f},
+	}
+	if _, err := store.CommitBlock(3, digestByte(0x5d), [][]byte{
+		commandEnvelope(t, CommandAdvance, advance),
+	}); err != nil { t.Fatal(err) }
+	stale, err := store.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	oldExpected := WitnessRecordProofExpectation{
+		ChainID: "snn-machine-test", ValidatorPublicKey: publicKey, SignerInstanceID: "signer-a",
+		OwnershipEpoch: 1, JournalGeneration: 0, JournalDigest: empty, StartupChallenge: firstChallenge,
+	}
+	if err := VerifyWitnessRecordProof(stale, oldExpected); err == nil {
+		t.Fatal("proof from before a journal advance was accepted")
+	}
+	secondChallenge := digestByte(0x5e)
+	if _, err := store.CommitBlock(4, digestByte(0x5f), [][]byte{
+		challengeFor(t, publicKey, "signer-a", digestByte(0x60), 3, 1, 1, nextDigest, secondChallenge),
+	}); err != nil { t.Fatal(err) }
+	fresh, err := store.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	freshExpected := WitnessRecordProofExpectation{
+		ChainID: "snn-machine-test", ValidatorPublicKey: publicKey, SignerInstanceID: "signer-a",
+		OwnershipEpoch: 1, JournalGeneration: 1, JournalDigest: nextDigest, StartupChallenge: secondChallenge,
+	}
+	if err := VerifyWitnessRecordProof(fresh, freshExpected); err != nil {
+		t.Fatalf("new challenge after journal advance did not verify: %v", err)
+	}
+}
+
 func TestWitnessRecordProofRejectsTamperingAndWrongExpectedIdentity(t *testing.T) {
 	store, expected, _ := recordProofFixture(t)
 	defer store.Close()

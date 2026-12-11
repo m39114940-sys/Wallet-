@@ -219,6 +219,7 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		t.Fatalf("valid three-of-four commit proof was rejected: %v", err)
 	}
 	if verified.Height != proofHeight ||
+		verified.HeaderAppHashHeight != proofHeight-1 ||
 		!bytes.Equal(verified.BlockHash, commitResult.Header.Hash()) ||
 		!bytes.Equal(verified.HeaderAppHash, commitResult.Header.AppHash) {
 		t.Fatal("verified commit proof returned data different from the committed header")

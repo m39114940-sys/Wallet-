@@ -69,6 +69,9 @@ test("oversized decimal integer fields are rejected before BigInt parsing", () =
     const oversized = { ...valid, [field]: "9".repeat(79) };
     expectEvmError(() => applyTransferEntry(accounts, oversized, EVM_CHAIN_IDS.testnet), "BAD_ENTRY");
     assert.equal(accounts.root(), before, `oversized ${field} must not mutate account state`);
+    const outOfRange = { ...valid, [field]: "1" + "0".repeat(77) };
+    expectEvmError(() => applyTransferEntry(accounts, outOfRange, EVM_CHAIN_IDS.testnet), "BAD_ENTRY");
+    assert.equal(accounts.root(), before, `out-of-range ${field} must not mutate account state`);
   }
 });
 

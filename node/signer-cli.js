@@ -202,6 +202,10 @@ async function main() {
       dataDir: resolve(args.data),
       journal,
     });
+    if (typeof reconciliationProvider?.signerInstanceId !== "string" ||
+        !/^[A-Za-z0-9._:-]{1,128}$/.test(reconciliationProvider.signerInstanceId)) {
+      throw new Error("startup reconciliation provider must expose its configured signerInstanceId");
+    }
     reconciliationReceipt = await reconcileSignerStartup({
       provider: reconciliationProvider,
       journal,

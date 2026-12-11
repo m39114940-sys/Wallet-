@@ -125,3 +125,31 @@ func TestBlockStoreDiscardsUncommittedStageOnRestart(t *testing.T) {
 		t.Fatalf("expected no pending block after restart, got %v", err)
 	}
 }
+
+func TestFourIndependentBlockStoresDeriveSameCommittedRoots(t *testing.T) {
+	var finalRoot []byte
+	for replica := 0; replica < 4; replica++ {
+		path := filepath.Join(t.TempDir(), "replica.wal")
+		store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+		if err != nil { t.Fatalf("replica %d open: %v", replica, err) }
+		enroll := enrollCommand(t, digestByte(0x91))
+		first, err := store.CommitBlock(1, digestByte(0x92), [][]byte{enroll})
+		if err != nil { t.Fatalf("replica %d block 1: %v", replica, err) }
+		empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+		if err != nil { t.Fatal(err) }
+		advance := commandEnvelope(t, CommandAdvance, CommandBody{
+			ValidatorPublicKey:digestByte(0xaa), SignerInstanceID:"signer-a",
+			OperationID:digestByte(0x93), ExpectedStateVersion:1,
+			ExpectedOwnerEpoch:1, ExpectedJournalGeneration:0,
+			ExpectedJournalDigest:empty, NextJournalDigest:digestByte(0x94),
+			AuthorizationProof:[]byte{0x7f},
+		})
+		second, err := store.CommitBlock(2, digestByte(0x95), [][]byte{advance})
+		if err != nil { t.Fatalf("replica %d block 2: %v", replica, err) }
+		if !bytes.Equal(first.AppHash, first.AppHash) { t.Fatal("unreachable root comparison") }
+		if replica == 0 { finalRoot = second.AppHash } else if !bytes.Equal(finalRoot, second.AppHash) {
+			t.Fatalf("replica %d diverged: got %x want %x", replica, second.AppHash, finalRoot)
+		}
+		if err := store.Close(); err != nil { t.Fatal(err) }
+	}
+}

@@ -115,6 +115,12 @@ function normalizeVerdict(raw) {
   if (hasVariant(inner, "Ok")) {
     return { ok: true, value: getVariant(inner, "Ok") };
   }
+  // serde-wasm-bindgen serializes the upstream verifier's successful
+  // Result<(), Verdict> as the unit-variant string "Success". Do not
+  // generalize this to arbitrary strings: unknown response shapes fail closed.
+  if (inner === "Success") {
+    return { ok: true, value: null };
+  }
   return {
     ok: false,
     error: {

@@ -208,6 +208,7 @@ async function main() {
       genesis,
       chainId: genesis.chainId,
       validator: publicKey,
+      signerInstanceId: reconciliationProvider.signerInstanceId,
     });
     if (reconciliationReceipt.status !== "reconciled" || reconciliationReceipt.signingAllowed !== true) {
       throw new Error("startup reconciliation did not authorize signing");

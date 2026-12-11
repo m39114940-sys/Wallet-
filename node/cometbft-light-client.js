@@ -103,7 +103,7 @@ export function verifyCometBFTLightBlockUpdate({ untrusted, trusted, options, no
   validateOptions(options);
   if (
     typeof now !== "string" ||
-    !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(now) ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(now) ||
     !Number.isFinite(Date.parse(now))
   ) {
     throw new TypeError("now must be an RFC3339 timestamp with an explicit timezone");

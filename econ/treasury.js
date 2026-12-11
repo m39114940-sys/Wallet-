@@ -35,6 +35,13 @@ const fail = (code, message) => {
   throw new TreasuryError(code, message);
 };
 
+function validateBlockHeight(height, code = "BAD_HEIGHT") {
+  if (!Number.isSafeInteger(height) || height < 0) {
+    fail(code, "ارتفاع الكتلة يجب أن يكون عدداً صحيحاً آمناً وغير سالب.");
+  }
+  return height;
+}
+
 const hexOf = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 async function sha256Hex(text) {
@@ -119,11 +126,13 @@ export class Treasury {
 
   // Opens a withdrawal proposal. The proposer must be a configured signer and must sign the proposal.
   async propose({ height, proposer, signature, to, units }) {
+    validateBlockHeight(height);
+    const executeAfter = height + this.#config.timelockBlocks;
+    validateBlockHeight(executeAfter);
     if (!this.#config.signers.includes(proposer)) fail("NOT_SIGNER", "المقترِح ليس من الموقّعين.");
     if (typeof to !== "string" || to.length === 0) fail("BAD_PROPOSAL", "عنوان المستلم مطلوب.");
     if (typeof units !== "bigint" || units <= 0n) fail("BAD_PROPOSAL", "المبلغ يجب أن يكون عدداً صحيحاً موجباً.");
     const id = this.#nextId;
-    const executeAfter = height + this.#config.timelockBlocks;
     const message = proposalMessage({ chainId: this.#chainId, id, to, units, executeAfter });
     if (!(await verifySignature(proposer, signature, message))) fail("BAD_SIGNATURE", "توقيع الاقتراح غير صالح.");
     this.#nextId += 1;
@@ -135,6 +144,7 @@ export class Treasury {
 
   // Adds one approval. Each signer counts once.
   async approve({ id, height, signer, signature }) {
+    validateBlockHeight(height);
     const p = this.#proposals.get(id);
     if (p === undefined) fail("UNKNOWN_PROPOSAL", "الاقتراح غير موجود.");
     if (p.executed) fail("ALREADY_EXECUTED", "الاقتراح نُفّذ بالفعل.");
@@ -148,6 +158,7 @@ export class Treasury {
 
   // Returns the withdrawal instruction once the threshold and timelock are both met.
   async execute({ id, height }) {
+    validateBlockHeight(height);
     const p = this.#proposals.get(id);
     if (p === undefined) fail("UNKNOWN_PROPOSAL", "الاقتراح غير موجود.");
     if (p.executed) fail("ALREADY_EXECUTED", "الاقتراح نُفّذ بالفعل.");
@@ -196,9 +207,14 @@ export async function verifyWithdrawalBundle({ chainId, config, id, to, units, p
     fail("BAD_CHAIN_ID", "معرّف الشبكة مطلوب للتحقق من سحب الخزينة.");
   }
   if (!Number.isSafeInteger(id) || id <= 0) fail("BAD_BUNDLE", "رقم الاقتراح غير صالح.");
+  validateBlockHeight(proposedAt, "BAD_BUNDLE");
+  validateBlockHeight(executeAfter, "BAD_BUNDLE");
+  validateBlockHeight(height, "BAD_BUNDLE");
+  const expectedExecuteAfter = proposedAt + c.timelockBlocks;
+  if (!Number.isSafeInteger(expectedExecuteAfter)) fail("BAD_BUNDLE", "ارتفاع انتهاء القفل الزمني يتجاوز الحدود الآمنة.");
   if (typeof to !== "string" || to.length === 0) fail("BAD_BUNDLE", "عنوان المستلم مطلوب.");
   if (typeof units !== "bigint" || units <= 0n) fail("BAD_BUNDLE", "المبلغ يجب أن يكون عدداً صحيحاً موجباً.");
-  if (executeAfter !== proposedAt + c.timelockBlocks) fail("BAD_BUNDLE", "القفل الزمني لا يطابق الإعدادات.");
+  if (executeAfter !== expectedExecuteAfter) fail("BAD_BUNDLE", "القفل الزمني لا يطابق الإعدادات.");
   if (height < executeAfter) fail("TIMELOCKED", "القفل الزمني لم ينتهِ بعد.");
   if (!Array.isArray(approvals)) fail("BAD_BUNDLE", "قائمة الموافقات مطلوبة.");
 

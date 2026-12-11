@@ -70,3 +70,34 @@ test("timelock: early height and a wrong executeAfter are refused", async () => 
   await assert.rejects(verifyWithdrawalBundle({ ...base, height: EXECUTE - 1, approvals }), { code: "TIMELOCKED" });
   await assert.rejects(verifyWithdrawalBundle({ ...base, executeAfter: EXECUTE + 1, approvals }), TreasuryError);
 });
+
+
+test("negative and unsafe block heights are rejected before timelock evaluation", async () => {
+  const { set, base } = await fixture();
+  const approvals = await Promise.all([approve(set[0]), approve(set[1]), approve(set[2])]);
+  for (const patch of [
+    { proposedAt: -1 },
+    { executeAfter: -1 },
+    { height: -1 },
+    { proposedAt: Number.MAX_SAFE_INTEGER, executeAfter: Number.MAX_SAFE_INTEGER },
+    { height: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    await assert.rejects(
+      verifyWithdrawalBundle({ ...base, ...patch, approvals }),
+      { code: "BAD_BUNDLE" },
+    );
+  }
+});
+
+test("the earliest valid block height zero remains supported", async () => {
+  const { set, base } = await fixture();
+  const executeAfter = TIMELOCK;
+  const approvals = await Promise.all([
+    approve(set[0], { executeAfter }),
+    approve(set[1], { executeAfter }),
+    approve(set[2], { executeAfter }),
+  ]);
+  assert.equal(await verifyWithdrawalBundle({
+    ...base, proposedAt: 0, executeAfter, height: executeAfter, approvals,
+  }), true);
+});

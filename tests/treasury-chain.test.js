@@ -199,3 +199,18 @@ test("withdrawal ids survive a snapshot reload, so a replay is still refused", a
   assert.equal(reloaded.hasWithdrawal(1), true);
   assert.equal(reloaded.balanceOf(env.treasury.address), TREASURY - WITHDRAW);
 });
+
+
+test("withdrawal normalization rejects negative and unsafe block heights", async () => {
+  const env = await build();
+  const tx = await withdrawal(env);
+  for (const patch of [
+    { proposedAt: -1 },
+    { executeAfter: -1 },
+    { proposedAt: Number.MAX_SAFE_INTEGER + 1 },
+    { executeAfter: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    assert.throws(() => normalizeTx({ ...tx, ...patch }), { code: "BAD_TX" });
+  }
+  assert.doesNotThrow(() => normalizeTx({ ...tx, proposedAt: 0, executeAfter: TIMELOCK }));
+});

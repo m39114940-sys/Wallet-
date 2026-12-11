@@ -30,3 +30,22 @@ test("EVM snapshot rejects malformed address, nonce, and amount", () => {
   assert.throws(() => EvmAccounts.fromSnapshot({ domain: EVM_STATE_DOMAIN, accounts: [[A, -1, "1"]] }), (e) => e.code === "BAD_STATE_SNAPSHOT");
   assert.throws(() => EvmAccounts.fromSnapshot({ domain: EVM_STATE_DOMAIN, accounts: [[A, 0, "01"]] }), (e) => e.code === "BAD_STATE_SNAPSHOT");
 });
+
+test("EVM allocations and snapshots enforce the uint256 balance ceiling", () => {
+  const max = ((1n << 256n) - 1n).toString();
+  const above = (1n << 256n).toString();
+  assert.equal(EvmAccounts.fromAllocations({ [A]: max }).get(A).balance, (1n << 256n) - 1n);
+  assert.throws(() => EvmAccounts.fromAllocations({ [A]: above }), (e) => e.code === "BAD_AMOUNT");
+  assert.throws(() => EvmAccounts.fromAllocations({ [A]: "9".repeat(79) }), (e) => e.code === "BAD_AMOUNT");
+  assert.throws(() => EvmAccounts.fromSnapshot({ domain: EVM_STATE_DOMAIN, accounts: [[A, 0, above]] }), (e) => e.code === "BAD_STATE_SNAPSHOT");
+});
+
+test("EVM credit/debit reject invalid amounts and credit overflow atomically", () => {
+  const max = (1n << 256n) - 1n;
+  const state = EvmAccounts.fromAllocations({ [A]: max.toString() });
+  const before = state.root();
+  assert.throws(() => state.credit(A, 1n), (e) => e.code === "BALANCE_OVERFLOW");
+  assert.throws(() => state.credit(A, -1n), (e) => e.code === "BAD_AMOUNT");
+  assert.throws(() => state.debit(A, -1n), (e) => e.code === "BAD_AMOUNT");
+  assert.equal(state.root(), before);
+});

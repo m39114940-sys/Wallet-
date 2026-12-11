@@ -85,3 +85,43 @@ func TestBlockStoreCompleteChecksumCorruptionFailsClosed(t *testing.T) {
 		t.Fatal("complete checksum-invalid frame was accepted")
 	}
 }
+
+func TestBlockStoreStagesAppHashBeforeCommitAndPublishesOnlyAfterFsyncPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocks.wal")
+	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	beforeHeight, beforeHash := store.Info()
+	staged, err := store.StageBlock(1, digestByte(0x71), [][]byte{enrollCommand(t, digestByte(0x72))})
+	if err != nil { t.Fatal(err) }
+	if staged.Height != 1 || len(staged.AppHash) != 32 || bytes.Equal(staged.AppHash, beforeHash) {
+		t.Fatal("FinalizeBlock candidate did not produce a distinct candidate app hash")
+	}
+	afterStageHeight, afterStageHash := store.Info()
+	if afterStageHeight != beforeHeight || !bytes.Equal(afterStageHash, beforeHash) {
+		t.Fatal("StageBlock published uncommitted state")
+	}
+	committed, err := store.CommitPending()
+	if err != nil { t.Fatal(err) }
+	afterCommitHeight, afterCommitHash := store.Info()
+	if afterCommitHeight != 1 || !bytes.Equal(afterCommitHash, staged.AppHash) || !bytes.Equal(committed.AppHash, staged.AppHash) {
+		t.Fatal("CommitPending did not publish the staged app hash")
+	}
+}
+
+func TestBlockStoreDiscardsUncommittedStageOnRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocks.wal")
+	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if _, err := store.StageBlock(1, digestByte(0x73), [][]byte{enrollCommand(t, digestByte(0x74))}); err != nil { t.Fatal(err) }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+	reopened, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	height, hash := reopened.Info()
+	initial := machine(t).AppHash()
+	if height != 0 || !bytes.Equal(hash, initial) { t.Fatal("uncommitted finalized candidate survived restart") }
+	if _, err := reopened.CommitPending(); !errors.Is(err, ErrBlockPending) {
+		t.Fatalf("expected no pending block after restart, got %v", err)
+	}
+}

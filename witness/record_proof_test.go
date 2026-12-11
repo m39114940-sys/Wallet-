@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"os"
 )
@@ -22,18 +23,22 @@ func cloneWitnessRecordProof(proof WitnessRecordProof) WitnessRecordProof {
 }
 
 func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectation, []byte) {
+	return recordProofFixtureCount(t, 3)
+}
+
+func recordProofFixtureCount(t *testing.T, count int) (*BlockStore, WitnessRecordProofExpectation, []byte) {
 	t.Helper()
 	store, err := OpenBlockStore(t.TempDir()+"/witness-proof.wal", "snn-machine-test", testAuthorizationVerifier{})
 	if err != nil { t.Fatal(err) }
-	publicKey := digestByte(0xaa)
-	otherA := digestByte(0xbb)
-	otherB := digestByte(0xcc)
-	keys := [][]byte{publicKey, otherA, otherB}
-	owners := []string{"signer-a", "signer-b", "signer-c"}
-	enrollments := make([][]byte, 0, len(keys))
-	for i, key := range keys {
-		enrollments = append(enrollments, enrollmentFor(t, key, owners[i], digestByte(byte(0x30+i))))
+	keys := make([][]byte, count)
+	owners := make([]string, count)
+	enrollments := make([][]byte, 0, count)
+	for i := 0; i < count; i++ {
+		keys[i] = digestByte(byte(0xaa + i))
+		owners[i] = fmt.Sprintf("signer-%d", i)
+		enrollments = append(enrollments, enrollmentFor(t, keys[i], owners[i], digestByte(byte(0x30+i))))
 	}
+	publicKey := keys[0]
 	if _, err := store.CommitBlock(1, digestByte(0x40), enrollments); err != nil {
 		store.Close()
 		t.Fatal(err)
@@ -41,7 +46,7 @@ func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectatio
 	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", hex.EncodeToString(publicKey))
 	if err != nil { store.Close(); t.Fatal(err) }
 	challenge := digestByte(0x55)
-	tx := challengeFor(t, publicKey, "signer-a", digestByte(0x41), 1, 1, 0, empty, challenge)
+	tx := challengeFor(t, publicKey, owners[0], digestByte(0x41), 1, 1, 0, empty, challenge)
 	if _, err := store.CommitBlock(2, digestByte(0x42), [][]byte{tx}); err != nil {
 		store.Close()
 		t.Fatal(err)
@@ -49,7 +54,7 @@ func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectatio
 	expected := WitnessRecordProofExpectation{
 		ChainID: "snn-machine-test",
 		ValidatorPublicKey: publicKey,
-		SignerInstanceID: "signer-a",
+		SignerInstanceID: owners[0],
 		OwnershipEpoch: 1,
 		JournalGeneration: 0,
 		JournalDigest: empty,
@@ -57,7 +62,6 @@ func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectatio
 	}
 	return store, expected, challenge
 }
-
 func TestWitnessRecordProofGoldenVector(t *testing.T) {
 	data, err := os.ReadFile("testdata/record-proof-v1.json")
 	if err != nil { t.Fatal(err) }

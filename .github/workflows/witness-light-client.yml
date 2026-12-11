@@ -11,6 +11,7 @@ on:
       - "node/test/cometbft-light-client-generated.test.js"
       - "node/test/fixtures/cometbft-light-client-v0.40.1.json"
       - "package.json"
+      - "witness/**"
       - ".github/workflows/witness-light-client.yml"
   pull_request:
     paths:

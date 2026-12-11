@@ -272,6 +272,16 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
 
   assertRecordSubset(node.records, signerHistory.records, "NODE_SAFETY");
   assertRecordSubset(chain.records, signerHistory.records, "CHAIN_REPLAY");
+  for (const record of node.records) {
+    if (Number(record.tuple.split("|")[2]) !== node.height) {
+      fail("STARTUP_NODE_SAFETY_RECORD_HEIGHT_MISMATCH");
+    }
+  }
+  for (const record of chain.records) {
+    if (Number(record.tuple.split("|")[2]) > chain.tipHeight) {
+      fail("STARTUP_CHAIN_RECORD_ABOVE_TIP");
+    }
+  }
 
   const expected = Object.freeze({
     version: 1,

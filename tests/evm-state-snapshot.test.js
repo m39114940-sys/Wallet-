@@ -49,3 +49,22 @@ test("EVM credit/debit reject invalid amounts and credit overflow atomically", (
   assert.throws(() => state.debit(A, -1n), (e) => e.code === "BAD_AMOUNT");
   assert.equal(state.root(), before);
 });
+
+test("EVM account nonce cannot overflow the safe integer representation", () => {
+  const state = EvmAccounts.fromSnapshot({
+    domain: EVM_STATE_DOMAIN,
+    accounts: [[A, Number.MAX_SAFE_INTEGER, "1"]],
+  });
+  const before = state.root();
+  assert.throws(() => state.bumpNonce(A), (e) => e.code === "NONCE_OVERFLOW");
+  assert.equal(state.root(), before);
+});
+
+test("EVM account mutation methods reject malformed addresses", () => {
+  const state = EvmAccounts.fromAllocations({ [A]: "1" });
+  const before = state.root();
+  assert.throws(() => state.credit("0xBAD", 1n), (e) => e.code === "BAD_ADDRESS");
+  assert.throws(() => state.debit("0xBAD", 1n), (e) => e.code === "BAD_ADDRESS");
+  assert.throws(() => state.bumpNonce("0xBAD"), (e) => e.code === "BAD_ADDRESS");
+  assert.equal(state.root(), before);
+});

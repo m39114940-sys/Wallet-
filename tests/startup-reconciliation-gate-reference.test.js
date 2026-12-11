@@ -41,6 +41,12 @@ function assertSource(source, name) {
       !Array.isArray(source.records)) {
     error(`RECONCILE_${name}_MALFORMED`);
   }
+  if (source.digest !== hash(JSON.stringify(source.records))) {
+    error(`RECONCILE_${name}_DIGEST_MISMATCH`);
+  }
+}
+function witnessToken(witness) {
+  return hash(JSON.stringify(witness));
 }
 
 function recordMap(records, name) {
@@ -70,7 +76,7 @@ function sameRecord(left, right) {
  * cryptographic verification in a production implementation.
  */
 export async function reconcileStartupReference({
-  chainReplay, nodeSafety, signerHistory, witness, readCurrent, verifySignature,
+  chainReplay, nodeSafety, signerHistory, witness, readCurrent, verifySignature, verifyWitness,
 }) {
   assertSource(chainReplay, "CHAIN");
   assertSource(nodeSafety, "NODE_JOURNAL");
@@ -82,11 +88,19 @@ export async function reconcileStartupReference({
       witness.signerDigest !== signerHistory.digest) {
     error("RECONCILE_WITNESS_NOT_FRESH");
   }
+  if (typeof verifyWitness !== "function" || !(await verifyWitness(witness))) {
+    error("RECONCILE_WITNESS_PROOF_INVALID");
+  }
+  if (!Number.isSafeInteger(chainReplay.tipHeight) || chainReplay.tipHeight < 0 ||
+      !/^[a-f0-9]{64}$/.test(chainReplay.tipHash ?? "")) {
+    error("RECONCILE_CHAIN_TIP_INVALID");
+  }
   if (typeof verifySignature !== "function" || typeof readCurrent !== "function") {
     error("RECONCILE_VERIFIER_OR_READER_MISSING");
   }
 
   const tokens = {
+    witness: witnessToken(witness),
     chain: snapshotToken(chainReplay),
     node: snapshotToken(nodeSafety),
     signer: snapshotToken(signerHistory),
@@ -119,7 +133,7 @@ export async function reconcileStartupReference({
   }
 
   const current = await readCurrent();
-  if (!current || current.chain !== tokens.chain ||
+  if (!current || current.witness !== tokens.witness || current.chain !== tokens.chain ||
       current.node !== tokens.node || current.signer !== tokens.signer) {
     error("RECONCILE_SOURCE_CHANGED_DURING_CHECK");
   }
@@ -155,8 +169,10 @@ function fixture() {
   const witness = {
     available: true, fresh: true, identity,
     signerGeneration: signerHistory.generation, signerDigest: signerHistory.digest,
+    proof: "verified-witness-proof",
   };
   const readCurrent = async () => ({
+    witness: witnessToken(witness),
     chain: snapshotToken(chainReplay),
     node: snapshotToken(nodeSafety),
     signer: snapshotToken(signerHistory),
@@ -168,6 +184,7 @@ test("matching complete snapshots and fresh witness produce a reference receipt"
   const input = fixture();
   const receipt = await reconcileStartupReference({
     ...input,
+    verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
     verifySignature: async (message, signature, key) =>
       message === "canonical-v2" && signature === "verified-signature" && key === validator,
   });
@@ -179,7 +196,8 @@ test("missing source fails closed", async () => {
   const input = fixture();
   input.signerHistory.available = false;
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => true }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true }),
     { code: "RECONCILE_SIGNER_HISTORY_UNAVAILABLE" },
   );
 });
@@ -216,8 +234,52 @@ test("same tuple with different envelope is a hard conflict", async () => {
 test("invalid signed-record signature fails closed", async () => {
   const input = fixture();
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => false }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => false }),
     { code: "RECONCILE_SIGNATURE_INVALID" },
+  );
+});
+
+test("a forged witness proof fails closed", async () => {
+  const input = fixture();
+  await assert.rejects(
+    reconcileStartupReference({
+      ...input,
+      verifyWitness: async () => false,
+      verifySignature: async () => true,
+    }),
+    { code: "RECONCILE_WITNESS_PROOF_INVALID" },
+  );
+});
+
+test("a source digest that does not cover its records fails closed", async () => {
+  const input = fixture();
+  input.signerHistory.records[0].envelope = "tampered-without-new-digest";
+  await assert.rejects(
+    reconcileStartupReference({
+      ...input,
+      verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true,
+    }),
+    { code: "RECONCILE_SIGNER_HISTORY_DIGEST_MISMATCH" },
+  );
+});
+
+test("witness state changing during reconciliation invalidates the observation", async () => {
+  const input = fixture();
+  const readCurrent = async () => ({
+    witness: "changed-witness-state",
+    chain: snapshotToken(input.chainReplay),
+    node: snapshotToken(input.nodeSafety),
+    signer: snapshotToken(input.signerHistory),
+  });
+  await assert.rejects(
+    reconcileStartupReference({
+      ...input, readCurrent,
+      verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true,
+    }),
+    { code: "RECONCILE_SOURCE_CHANGED_DURING_CHECK" },
   );
 });
 

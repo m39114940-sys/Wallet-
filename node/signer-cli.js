@@ -16,6 +16,7 @@ import { fingerprintOfPem } from "./tls.js";
 import { ValidatorSignerJournal } from "./validator-signer-journal.js";
 import { RemoteValidatorSignerService } from "./remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signer-https.js";
+import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
 
 const MAX_GENESIS_BYTES = 16 * 1024 * 1024;
 const MAX_KEYFILE_BYTES = 256 * 1024;
@@ -46,6 +47,7 @@ function parseArgs(argv) {
   const values = new Set([
     "--host", "--port", "--data", "--genesis", "--validator-key", "--provider-module",
     "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
+    "--startup-reconciliation-module",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
@@ -64,7 +66,7 @@ function parseArgs(argv) {
 }
 
 function validateArgs(args) {
-  for (const name of ["data", "genesis", "identity", "client-ca", "port"]) {
+  for (const name of ["data", "genesis", "identity", "client-ca", "startup-reconciliation-module", "port"]) {
     if (!args[name]) throw new Error(`--${name} is required`);
   }
   const hasKeyfile = Boolean(args["validator-key"]);
@@ -145,6 +147,8 @@ async function main() {
 
   const clientCa = readRegularFile(args["client-ca"], MAX_CA_BYTES, "signer client CA file");
   let provider = null;
+  let reconciliationProvider = null;
+  let reconciliationReceipt = null;
   let journal = null;
   let service;
   let server;
@@ -182,6 +186,32 @@ async function main() {
       journalConfig.privateKeyDer = validator.privateKeyDer;
     }
     journal = new ValidatorSignerJournal(journalConfig);
+    const reconciliationPath = resolve(args["startup-reconciliation-module"]);
+    const reconciliationStat = lstatSync(reconciliationPath);
+    if (!reconciliationStat.isFile() || reconciliationStat.isSymbolicLink()) {
+      throw new Error("startup reconciliation module must be a regular, non-symlink file");
+    }
+    const reconciliationModule = await import(pathToFileURL(reconciliationPath).href);
+    if (typeof reconciliationModule.createStartupReconciliationProvider !== "function") {
+      throw new Error("startup reconciliation module must export createStartupReconciliationProvider()");
+    }
+    reconciliationProvider = await reconciliationModule.createStartupReconciliationProvider({
+      chainId: genesis.chainId,
+      validator: publicKey,
+      genesis: structuredClone(genesis),
+      dataDir: resolve(args.data),
+      journal,
+    });
+    reconciliationReceipt = await reconcileSignerStartup({
+      provider: reconciliationProvider,
+      journal,
+      genesis,
+      chainId: genesis.chainId,
+      validator: publicKey,
+    });
+    if (reconciliationReceipt.status !== "reconciled" || reconciliationReceipt.signingAllowed !== true) {
+      throw new Error("startup reconciliation did not authorize signing");
+    }
     service = new RemoteValidatorSignerService({
       authorizations: args.clientFingerprints.map((clientFingerprint) => ({
         clientFingerprint,
@@ -215,6 +245,7 @@ async function main() {
       else if (journal) await journal.closeAsync();
     } finally {
       if (provider && typeof provider.close === "function") await provider.close();
+      if (reconciliationProvider && typeof reconciliationProvider.close === "function") await reconciliationProvider.close();
     }
     throw error;
   }
@@ -239,6 +270,7 @@ async function main() {
       }
       try {
         if (provider && typeof provider.close === "function") await provider.close();
+        if (reconciliationProvider && typeof reconciliationProvider.close === "function") await reconciliationProvider.close();
       } catch (error) {
         failures.push(error);
       }
@@ -262,6 +294,8 @@ async function main() {
     chainId: genesis.chainId,
     validator: publicKey,
     authorizedClients: args.clientFingerprints.length,
+    startupReconciliation: reconciliationReceipt.status,
+    startupChainTipHeight: reconciliationReceipt.chainTipHeight,
     tls: "TLSv1.3+mTLS",
   }));
   // Keep the service alive while listening; a signal closes HTTP first, then drains

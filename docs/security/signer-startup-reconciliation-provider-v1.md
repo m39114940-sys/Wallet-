@@ -1,55 +1,34 @@
 # Remote signer startup reconciliation provider v1
 
-**Status:** executable gate contract and CLI integration; no production Witness quorum adapter is supplied.
-**Scope:** prevent the standalone signer HTTPS listener from opening until local signer history, replay-verified chain state, node safety state, and a nonce-bound Witness quorum proof have been reconciled.
-**Safety:** this does not approve production signing, automatic failover, Mainnet, or PR #185 merge.
+**Status:** executable fail-closed gate with Witness record-schema v3 commitment support; no production Witness adapter is supplied.
+**Scope:** prevent the standalone signer HTTPS listener from opening until local signer history, replay-verified chain state, node safety state, a v3 Witness record inclusion proof, and a CometBFT light-client update have been checked.
+**Safety:** this does not approve production signing, automatic failover, Mainnet, or merge of PR #193.
 
 ## Runtime behavior
 
-`node/signer-cli.js` now requires `--startup-reconciliation-module`. It:
-
-1. validates the module path as a regular, non-symlink file;
-2. creates/loads the local signer journal;
-3. creates the adapter;
-4. runs `reconcileSignerStartup()`;
-5. opens the HTTPS listener only if the result is `status: "reconciled"` and `signingAllowed: true`;
-6. closes the journal and adapters if any step fails.
-
-There is no bypass flag. Missing, incomplete, stale, conflicting, or unverifiable input must stop startup.
+`node/signer-cli.js` requires `--startup-reconciliation-module`. It loads the local signer journal, creates the adapter, requires the adapter's explicit `signerInstanceId`, and runs `reconcileSignerStartup()`. The HTTPS listener opens only if the gate returns `status: "reconciled"` and `signingAllowed: true`. Any missing, incomplete, stale, conflicting, or unverifiable input stops startup. There is no bypass flag.
 
 ## Adapter contract
 
-The module must export:
+The module exports:
 
 ```js
 export async function createStartupReconciliationProvider({
-  chainId,
-  validator,
-  genesis,
-  dataDir,
-  journal,
+  chainId, validator, genesis, dataDir, journal,
 }) {
   return {
-    async readChainReplay({ challenge, chainId, validator }) {
-      // Return a complete, independently replay-verified chain snapshot.
-    },
-    async readNodeSafety({ challenge, chainId, validator }) {
-      // Return a complete node safety snapshot, including current signing intents.
-    },
-    async readWitnessProof(expected) {
-      // Return a nonce-bound quorum proof binding every expected digest and tip.
-    },
-    async verifyWitnessProof(proof, expected) {
-      // Verify actual quorum signatures and pinned, versioned witness membership.
-      // This must not be an unconditional true or a check of a local receipt hash.
-    },
-    async readCurrent({ challenge, expected }) {
-      // Re-read chain and node snapshots after proof verification.
-    },
+    signerInstanceId: "configured-local-signer-id",
+    async readChainReplay({ challenge, chainId, validator }) {},
+    async readNodeSafety({ challenge, chainId, validator }) {},
+    async readWitnessProof(expected) {},
+    async verifyWitnessProof(proof, expected) {},
+    async readCurrent({ challenge, expected }) {},
     async close() {},
   };
 }
 ```
+
+`signerInstanceId` must be configured locally by the adapter; it must not be copied from the remote proof. The gate compares it with the active Witness record owner.
 
 ### Required chain snapshot
 
@@ -58,9 +37,7 @@ export async function createStartupReconciliationProvider({
 - monotonic `generation`, source `digest`, and `recordsDigest`;
 - `genesisHash` equal to SHA-256 of canonical supplied Genesis;
 - `tipHeight`, `tipHash`, and `hashAtCommittedHeight`;
-- `records`: normalized committed signer records with `tuple`, canonical `message`, `status: "signed"`, and Ed25519 `signature`.
-
-The adapter must derive these records from the actual replay-verified chain and certificates, not from an untrusted cache or the signer journal itself.
+- normalized replay-verified committed records, with canonical message and verified Ed25519 signature.
 
 ### Required node safety snapshot
 
@@ -68,62 +45,63 @@ The adapter must derive these records from the actual replay-verified chain and 
 - `identity: { chainId, validator }`;
 - monotonic `generation`, source `digest`, and `recordsDigest`;
 - current `height`, `committedHeight`, and `committedHash`;
-- `records`: normalized durable proposal/vote intents, each with `tuple`, canonical `message`, and `status` (`intent` or `signed`).
+- normalized durable proposal/vote intents, preserving `intent` versus `signed`.
 
-The adapter must read the actual durable node safety journal and preserve the distinction between an intent and a completed signature. It must not invent missing history or silently initialize a missing journal.
+The adapter must read actual durable sources. It must not invent missing history, silently initialize a missing journal, or treat an HTTP response as proof.
 
-### Normalized record shape
+## Canonical reconciliation digest v1
 
-```js
-{
-  tuple: "chainId|validatorPublicKey|height|round|operation",
-  message: "canonical SNN proposal or vote preimage",
-  status: "intent" // or "signed"
-  // signature: lowercase 128-hex Ed25519 signature, required when signed
-}
+The gate computes `reconciliationDigest` locally; a provider cannot choose it. SHA-256 is applied to:
+
+```
+"SNN-WITNESS-STARTUP-RECONCILIATION-v1" ||
+u16(1) ||
+field(chainId) ||
+validatorPublicKey32 ||
+field(signerInstanceId) ||
+genesisHash32 ||
+chainGenerationU64 ||
+chainDigest32 ||
+chainRecordsDigest32 ||
+chainTipHeightU64 ||
+chainTipHash32 ||
+nodeSafetyGenerationU64 ||
+nodeSafetyDigest32 ||
+nodeSafetyRecordsDigest32 ||
+nodeSafetyHeightU64 ||
+committedHeightU64 ||
+(committedHeight == 0 ? 0x00 : 0x01 || committedHash32) ||
+signerGenerationU64 ||
+signerDigest32 ||
+signerRecordsDigest32 ||
+signerRecordCountU64 ||
+startupChallenge32
 ```
 
-The gate reads the local signer journal directly, verifies its complete paginated history, validates every preimage and request ID, verifies every stored signature, and compares node/chain records against that history. Chain records must match a signed local record; node intents must match the same tuple and message. The signer journal may contain additional valid records from an interrupted response or an abandoned round; those records remain durable anti-equivocation evidence and are not discarded.
+All integers are unsigned big-endian. `field(x)` is u32 byte length followed by ASCII bytes. Hashes are raw 32-byte values. The v1 local signer journal has no independent generation counter, so `signerGeneration` is defined as its append-only record count; `signerDigest` still commits status changes such as intent-to-signed when the count is unchanged. The Go and Node implementations share a fixed golden vector and field-mutation tests.
 
-Each source's `recordsDigest` is SHA-256 over JSON of the tuple-sorted arrays `[tuple, message, status, signature-or-null]`. Its `digest` must commit to the full source snapshot, including identity, generation, records digest, and source-specific tip/safety fields.
+## Required Witness proof
 
-### Required Witness proof fields
+`readWitnessProof(expected)` returns an exact echo of the expected snapshot fields, including `reconciliationDigest`, plus:
 
-The proof must bind all fields in the `expected` object passed to `readWitnessProof`, including:
+- `recordProof`: the current Witness record inclusion proof, whose record must be schema v3 and include the same reconciliation digest;
+- `untrustedLightBlock`: the CometBFT LightBlock update containing the header for the proof state;
+- `witnessHeight`: the header height, exactly one above the committed Witness record-state height;
+- `witnessAppHash`: lowercase hexadecimal AppHash matching the record proof;
+- `witnessValidatorSetHash`: metadata for the independently verified Witness validator-set version.
 
-- random per-startup challenge;
-- chain ID, validator key, and canonical Genesis hash;
-- chain generation/digest/records digest and chain tip;
-- node safety generation/digest/records digest and committed marker;
-- local signer journal digest, records digest, and record count.
+The gate itself verifies the v3 record proof, active owner identity, journal generation/digest, fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
 
-It must additionally include:
-
-- monotonic `signerGeneration`;
-- Witness commit height and application hash;
-- hash of the pinned Witness validator-set version;
-- a quorum certificate whose signatures are verified by `verifyWitnessProof`.
-
-The verifier must enforce the selected Witness BFT quorum rule, signature validity, membership version, application hash, chain/validator binding, and freshness of the challenge. The current architecture's proposed 3-of-4 group is not itself an implemented proof verifier. Do not accept a TLS response, HTTP 200, local SHA-256 receipt ID, or a Boolean asserted by an untrusted remote service as a quorum certificate.
+Do not invent a separate 3-of-4 certificate on top of CometBFT. The authenticated commit/light-client proof is the consensus evidence. Validator-set bootstrap, updates, trust period, clock drift, and rollback policy must be independently configured and verified.
 
 ## Acceptance behavior
 
-The gate rejects:
+The gate rejects wrong identity/Genesis, stale challenge, stale or changed snapshots, malformed records, invalid signatures, inconsistent committed markers, legacy v1/v2 records, wrong v3 reconciliation digest, bad Merkle paths, wrong AppHash/header height, failed light-client verification, or signer journal mutation during reconciliation. It re-reads chain/node snapshots and the signer journal before returning the startup receipt.
 
-- missing adapter methods or unavailable/incomplete sources;
-- wrong chain, validator, or Genesis;
-- chain tip behind the durable committed marker or mismatched committed hash;
-- malformed or duplicate records, invalid preimages, invalid signatures, or mismatched records digests;
-- chain or node safety records not represented by the local signer history;
-- stale/mismatched challenge or a Witness proof not binding all snapshot digests;
-- failed quorum verification;
-- chain/node snapshot changes during reconciliation;
-- signer journal changes between initial collection and final re-read.
-
-The gate returns a startup receipt only after all checks pass. The HTTPS server is created/listened after this result.
+A v1/v2 record remains readable for audit and recovery but can never authorize the v3 startup gate. Any later Witness record transition clears the v3 reconciliation digest (and invalidates the challenge where appropriate); a fresh reconciliation command is required before signing can be authorized again.
 
 ## Test scope and production gap
 
-`tests/signer-startup-reconciliation.test.js` exercises the decision logic and fail-closed cases. `tests/signer-cli-integration.test.js` uses an explicitly test-only deterministic provider to exercise listener ordering and signer restart behavior. That test provider does **not** implement a Witness quorum and must never be used with real keys.
+The startup-gate tests use deterministic test-only providers and locally generated proof fixtures. The CLI integration fixture is not a production Witness verifier and must never be used with real keys.
 
-No production adapter currently supplies authenticated chain/node snapshot extraction plus independent Witness quorum proof verification. Therefore the new CLI gate is an integration barrier and contract, not evidence that production signer startup is ready. A real adapter, trusted Witness validator-set bootstrap, distributed quorum, rollback anchor, and independent security review remain release blockers.
+No production adapter currently supplies authenticated chain/node snapshot extraction plus an independently anchored CometBFT light-client update. A real adapter, trusted validator-set bootstrap/rotation, durable replicated Witness network, anti-rollback anchor, signer key isolation, crash/power-loss testing, and independent security review remain release blockers.

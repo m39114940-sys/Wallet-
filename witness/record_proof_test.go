@@ -1,0 +1,167 @@
+package witness
+
+import (
+	"bytes"
+	"encoding/hex"
+	"testing"
+)
+
+func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectation, []byte) {
+	t.Helper()
+	store, err := OpenBlockStore(t.TempDir()+"/witness-proof.wal", "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	publicKey := digestByte(0xaa)
+	otherA := digestByte(0xbb)
+	otherB := digestByte(0xcc)
+	keys := [][]byte{publicKey, otherA, otherB}
+	owners := []string{"signer-a", "signer-b", "signer-c"}
+	enrollments := make([][]byte, 0, len(keys))
+	for i, key := range keys {
+		enrollments = append(enrollments, enrollmentFor(t, key, owners[i], digestByte(byte(0x30+i))))
+	}
+	if _, err := store.CommitBlock(1, digestByte(0x40), enrollments); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", hex.EncodeToString(publicKey))
+	if err != nil { store.Close(); t.Fatal(err) }
+	challenge := digestByte(0x55)
+	tx := challengeFor(t, publicKey, "signer-a", digestByte(0x41), 1, 1, 0, empty, challenge)
+	if _, err := store.CommitBlock(2, digestByte(0x42), [][]byte{tx}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-machine-test",
+		ValidatorPublicKey: publicKey,
+		SignerInstanceID: "signer-a",
+		OwnershipEpoch: 1,
+		JournalGeneration: 0,
+		JournalDigest: empty,
+		StartupChallenge: challenge,
+	}
+	return store, expected, challenge
+}
+
+func TestWitnessRecordProofReconstructsCompleteApplicationHash(t *testing.T) {
+	store, expected, _ := recordProofFixture(t)
+	defer store.Close()
+	proof, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if proof.Height != 2 || proof.Total != 3 || len(proof.Siblings) == 0 {
+		t.Fatalf("proof did not include committed height and a non-trivial path: %+v", proof)
+	}
+	if err := VerifyWitnessRecordProof(proof, expected); err != nil {
+		t.Fatalf("valid record proof was rejected: %v", err)
+	}
+}
+
+func TestWitnessRecordProofRejectsTamperingAndWrongExpectedIdentity(t *testing.T) {
+	store, expected, _ := recordProofFixture(t)
+	defer store.Close()
+	proof, err := store.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+
+	tests := []struct {
+		name string
+		mutate func(*WitnessRecordProof)
+	}{
+		{"record challenge", func(p *WitnessRecordProof) { p.Record.StartupChallenge[0] ^= 1 }},
+		{"merkle sibling", func(p *WitnessRecordProof) { p.Siblings[0].Sibling[0] ^= 1 }},
+		{"records root", func(p *WitnessRecordProof) { p.RecordsRoot[0] ^= 1 }},
+		{"operations root", func(p *WitnessRecordProof) { p.OperationsRoot[0] ^= 1 }},
+		{"conflicts root", func(p *WitnessRecordProof) { p.ConflictsRoot[0] ^= 1 }},
+		{"application hash", func(p *WitnessRecordProof) { p.AppHash[0] ^= 1 }},
+		{"leaf index", func(p *WitnessRecordProof) { p.Index = p.Total }},
+		{"leaf count", func(p *WitnessRecordProof) { p.Total = 0 }},
+		{"proof height", func(p *WitnessRecordProof) { p.Height = 0 }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tampered := cloneWitnessRecordProof(proof)
+			tc.mutate(&tampered)
+			if err := VerifyWitnessRecordProof(tampered, expected); err == nil {
+				t.Fatal("tampered proof was accepted")
+			}
+		})
+	}
+
+	wrongExpectations := []WitnessRecordProofExpectation{
+		{ChainID: "wrong-chain", ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: expected.JournalDigest, StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: digestByte(0xdd), SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: expected.JournalDigest, StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: "signer-old",
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: expected.JournalDigest, StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: 2, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: expected.JournalDigest, StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: 1,
+			JournalDigest: expected.JournalDigest, StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: digestByte(0xee), StartupChallenge: expected.StartupChallenge},
+		{ChainID: expected.ChainID, ValidatorPublicKey: expected.ValidatorPublicKey, SignerInstanceID: expected.SignerInstanceID,
+			OwnershipEpoch: expected.OwnershipEpoch, JournalGeneration: expected.JournalGeneration,
+			JournalDigest: expected.JournalDigest, StartupChallenge: digestByte(0xef)},
+	}
+	for i, wrong := range wrongExpectations {
+		if err := VerifyWitnessRecordProof(proof, wrong); err == nil {
+			t.Fatalf("wrong expectation %d was accepted", i)
+		}
+	}
+}
+
+func TestWitnessRecordProofForLegacySchemaCannotAuthorizeStartup(t *testing.T) {
+	store, expected, _ := recordProofFixture(t)
+	defer store.Close()
+	// A v1 record has no committed startup nonce and must never satisfy a v2 proof.
+	legacyStore, err := OpenBlockStore(t.TempDir()+"/legacy.wal", "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer legacyStore.Close()
+	if _, err := legacyStore.CommitBlock(1, digestByte(0x61), [][]byte{
+		enrollmentFor(t, expected.ValidatorPublicKey, expected.SignerInstanceID, digestByte(0x62)),
+	}); err != nil { t.Fatal(err) }
+	legacy, err := legacyStore.RecordProof(expected.ValidatorPublicKey)
+	if err != nil { t.Fatal(err) }
+	if err := VerifyWitnessRecordProof(legacy, expected); err == nil {
+		t.Fatal("legacy record without a committed startup challenge was accepted")
+	}
+	_ = store
+}
+
+func TestWitnessRecordProofIsStableAcrossWALRestart(t *testing.T) {
+	path := t.TempDir()+"/restart.wal"
+	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	publicKey := digestByte(0xaa)
+	empty, err := CanonicalEmptySignerJournalDigest("snn-machine-test", hex.EncodeToString(publicKey))
+	if err != nil { t.Fatal(err) }
+	enroll := enrollmentFor(t, publicKey, "signer-a", digestByte(0x71))
+	if _, err := store.CommitBlock(1, digestByte(0x72), [][]byte{enroll}); err != nil { t.Fatal(err) }
+	challenge := digestByte(0x73)
+	tx := challengeFor(t, publicKey, "signer-a", digestByte(0x74), 1, 1, 0, empty, challenge)
+	if _, err := store.CommitBlock(2, digestByte(0x75), [][]byte{tx}); err != nil { t.Fatal(err) }
+	before, err := store.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	if err := store.Close(); err != nil { t.Fatal(err) }
+
+	reopened, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer reopened.Close()
+	after, err := reopened.RecordProof(publicKey)
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(before.AppHash, after.AppHash) || before.Height != after.Height ||
+		!bytes.Equal(before.Record.StartupChallenge, after.Record.StartupChallenge) {
+		t.Fatal("record proof changed after durable WAL replay")
+	}
+	expected := WitnessRecordProofExpectation{
+		ChainID: "snn-machine-test", ValidatorPublicKey: publicKey, SignerInstanceID: "signer-a",
+		OwnershipEpoch: 1, JournalGeneration: 0, JournalDigest: empty, StartupChallenge: challenge,
+	}
+	if err := VerifyWitnessRecordProof(after, expected); err != nil { t.Fatalf("replayed proof failed verification: %v", err) }
+}

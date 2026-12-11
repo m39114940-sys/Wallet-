@@ -23,7 +23,7 @@ test("canonical witness envelope round-trips exact bytes", () => {
 });
 
 test("envelope supports every defined command tag and empty body", () => {
-  for (const commandTag of [1, 2, 3, 4, 5]) {
+  for (const commandTag of [1, 2, 3, 4, 5, 6, 7]) {
     const encoded = encodeWitnessCommandEnvelope({
       commandTag, chainId: "chain-1", body: Buffer.alloc(0),
     });
@@ -35,7 +35,7 @@ test("encoder rejects unknown versions, tags, malformed chain IDs and non-byte b
   for (const input of [
     { ...base, version: 2 },
     { ...base, commandTag: 0 },
-    { ...base, commandTag: 6 },
+    { ...base, commandTag: 8 },
     { ...base, chainId: "" },
     { ...base, chainId: "bad chain" },
     { ...base, chainId: "x".repeat(129) },

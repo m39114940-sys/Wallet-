@@ -52,4 +52,18 @@ test("requires an explicit valid light-client trust policy", () => {
     }),
     /trusting_period/,
   );
+  assert.throws(
+    () => verifyCometBFTLightBlockUpdate({
+      ...fixture,
+      options: { ...fixture.options, unexpected: true },
+    }),
+    /unknown field/,
+  );
+  assert.throws(
+    () => verifyCometBFTLightBlockUpdate({
+      ...fixture,
+      now: "1970-01-01T00:00:04.160328400",
+    }),
+    /RFC3339/,
+  );
 });

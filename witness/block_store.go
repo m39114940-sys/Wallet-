@@ -299,6 +299,9 @@ func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (B
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
+	// The direct commit API is independent of the ABCI FinalizeBlock/Commit
+	// handshake and must never leave an ABCI retry acknowledgement armed.
+	s.commitRetry = false
 	if height == s.height && height != 0 {
 		if bytes.Equal(blockID, s.blockID) && equalTransactions(txs, s.lastTransactions) {
 			return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), s.lastPreviousAppHash...), AppHash:s.machine.AppHash(), Results:append([]BlockTxResult(nil), s.lastResults...)}, nil

@@ -1,0 +1,305 @@
+package witness
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	cfg "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/libs/log"
+	"github.com/cometbft/cometbft/node"
+	"github.com/cometbft/cometbft/p2p"
+	"github.com/cometbft/cometbft/proxy"
+	"github.com/cometbft/cometbft/rpc/client/local"
+	"github.com/cometbft/cometbft/types"
+)
+
+// TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator
+// exercises the experimental Witness ABCI app through a real local CometBFT
+// P2P network. All keys and authorization proofs are disposable test fixtures.
+// This is a same-process network integration test, not an independent-host,
+// production-authority, or signer commit-proof test.
+func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("four-node CometBFT integration test")
+	}
+
+	const (
+		chainID = "snn-witness-four-node-integration"
+		nodeCount = 4
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	root := t.TempDir()
+	ports := reserveWitnessP2PPorts(t, nodeCount)
+	validatorPVs := make([]types.MockPV, nodeCount)
+	nodeKeys := make([]*p2p.NodeKey, nodeCount)
+	genesisValidators := make([]types.GenesisValidator, nodeCount)
+	validatorSet := make([]*types.Validator, nodeCount)
+
+	for i := 0; i < nodeCount; i++ {
+		validatorPVs[i] = types.NewMockPVWithParams(ed25519.GenPrivKey(), false, false)
+		pubKey, err := validatorPVs[i].GetPubKey()
+		if err != nil {
+			t.Fatalf("validator %d public key: %v", i, err)
+		}
+		genesisValidators[i] = types.GenesisValidator{
+			Address: pubKey.Address(),
+			PubKey:  pubKey,
+			Power:   1,
+			Name:    fmt.Sprintf("witness-test-%d", i),
+		}
+		validatorSet[i] = types.NewValidator(pubKey, 1)
+		nodeKeys[i] = &p2p.NodeKey{PrivKey: ed25519.GenPrivKey()}
+	}
+	// Constructing the set also validates that the four test identities are
+	// distinct and gives CometBFT the same equal-power roster on every node.
+	_ = types.NewValidatorSet(validatorSet)
+
+	initialMachine, err := NewStateMachine(chainID, testAuthorizationVerifier{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	genesis := &types.GenesisDoc{
+		GenesisTime:     time.Now().UTC(),
+		ChainID:         chainID,
+		InitialHeight:   1,
+		ConsensusParams: types.DefaultConsensusParams(),
+		Validators:      genesisValidators,
+		AppHash:         initialMachine.AppHash(),
+	}
+	if err := genesis.ValidateAndComplete(); err != nil {
+		t.Fatalf("validate test genesis: %v", err)
+	}
+
+	stores := make([]*BlockStore, nodeCount)
+	apps := make([]*ExperimentalABCIApplication, nodeCount)
+	nodes := make([]*node.Node, nodeCount)
+	started := make([]bool, nodeCount)
+	defer func() {
+		for i := nodeCount - 1; i >= 0; i-- {
+			if nodes[i] != nil && started[i] {
+				_ = nodes[i].Stop()
+				nodes[i].Wait()
+			}
+		}
+		for _, store := range stores {
+			if store != nil {
+				_ = store.Close()
+			}
+		}
+	}()
+
+	for i := 0; i < nodeCount; i++ {
+		nodeRoot := filepath.Join(root, fmt.Sprintf("node-%d", i))
+		if err := os.MkdirAll(nodeRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stores[i], err = OpenBlockStore(filepath.Join(nodeRoot, "blocks.wal"), chainID, testAuthorizationVerifier{})
+		if err != nil {
+			t.Fatalf("open witness store %d: %v", i, err)
+		}
+		apps[i], err = NewExperimentalABCIApplication(stores[i])
+		if err != nil {
+			t.Fatalf("create ABCI app %d: %v", i, err)
+		}
+
+		peerAddresses := make([]string, 0, nodeCount-1)
+		peerIDs := make([]string, 0, nodeCount-1)
+		for j := 0; j < nodeCount; j++ {
+			if i == j {
+				continue
+			}
+			peerAddresses = append(peerAddresses, fmt.Sprintf("%s@127.0.0.1:%d", nodeKeys[j].ID(), ports[j]))
+			peerIDs = append(peerIDs, string(nodeKeys[j].ID()))
+		}
+
+		config := cfg.TestConfig()
+		config.SetRoot(nodeRoot)
+		config.Moniker = fmt.Sprintf("snn-witness-test-%d", i)
+		config.P2P.ListenAddress = fmt.Sprintf("tcp://127.0.0.1:%d", ports[i])
+		config.P2P.ExternalAddress = fmt.Sprintf("127.0.0.1:%d", ports[i])
+		config.P2P.PersistentPeers = strings.Join(peerAddresses, ",")
+		config.P2P.UnconditionalPeerIDs = strings.Join(peerIDs, ",")
+		config.P2P.AddrBookStrict = false
+		config.P2P.AllowDuplicateIP = true
+		config.P2P.MaxNumInboundPeers = 16
+		config.P2P.MaxNumOutboundPeers = 16
+		config.RPC.ListenAddress = "tcp://127.0.0.1:0"
+		config.RPC.GRPCListenAddress = ""
+		config.Consensus.CreateEmptyBlocks = true
+		config.Consensus.TimeoutCommit = 400 * time.Millisecond
+		config.Mempool.Size = 1000
+
+		genesisProvider := func() (*types.GenesisDoc, error) {
+			copy := *genesis
+			return &copy, nil
+		}
+		nodes[i], err = node.NewNode(
+			config,
+			validatorPVs[i],
+			nodeKeys[i],
+			proxy.NewLocalClientCreator(apps[i]),
+			genesisProvider,
+			cfg.DefaultDBProvider,
+			node.DefaultMetricsProvider(config.Instrumentation),
+			log.NewNopLogger(),
+		)
+		if err != nil {
+			t.Fatalf("create CometBFT node %d: %v", i, err)
+		}
+	}
+
+	for i := 0; i < nodeCount; i++ {
+		if err := nodes[i].Start(); err != nil {
+			t.Fatalf("start CometBFT node %d: %v", i, err)
+		}
+		started[i] = true
+	}
+
+	initialHash := append([]byte(nil), genesis.AppHash...)
+	firstTx := witnessEnrollCommand(t, chainID, 0xaa, 0x11)
+	broadcastWitnessTx(t, ctx, nodes[0], firstTx)
+	firstHash, err := waitForWitnessStores(ctx, stores, nodeCount, 1, initialHash)
+	if err != nil {
+		t.Fatalf("four validators did not converge on the first committed state: %v", err)
+	}
+	firstHeight, _ := stores[0].Info()
+	t.Logf("four-node network converged at height %d with app hash %x", firstHeight, firstHash)
+
+	// One unavailable validator leaves three of four equal-power validators,
+	// which is sufficient for CometBFT's strict >2/3 commit threshold.
+	if err := nodes[3].Stop(); err != nil {
+		t.Fatalf("stop one validator: %v", err)
+	}
+	nodes[3].Wait()
+	started[3] = false
+
+	secondTx := witnessEnrollCommand(t, chainID, 0xbb, 0x22)
+	broadcastWitnessTx(t, ctx, nodes[0], secondTx)
+	remainingStores := stores[:3]
+	secondHash, err := waitForWitnessStores(ctx, remainingStores, 3, firstHeight+1, firstHash)
+	if err != nil {
+		t.Fatalf("three remaining validators did not commit after one validator stopped: %v", err)
+	}
+	secondHeight, _ := stores[0].Info()
+	if bytes.Equal(firstHash, secondHash) {
+		t.Fatal("second authorized enrollment did not change the committed application state")
+	}
+	t.Logf("three-node quorum continued at height %d with app hash %x", secondHeight, secondHash)
+}
+
+func reserveWitnessP2PPorts(t *testing.T, count int) []int {
+	t.Helper()
+	listeners := make([]net.Listener, count)
+	ports := make([]int, count)
+	for i := 0; i < count; i++ {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			for _, opened := range listeners {
+				if opened != nil {
+					_ = opened.Close()
+				}
+			}
+			t.Fatalf("reserve P2P port: %v", err)
+		}
+		listeners[i] = listener
+		ports[i] = listener.Addr().(*net.TCPAddr).Port
+	}
+	for _, listener := range listeners {
+		if err := listener.Close(); err != nil {
+			t.Fatalf("release reserved P2P port: %v", err)
+		}
+	}
+	return ports
+}
+
+func witnessEnrollCommand(t *testing.T, chainID string, validatorByte, operationByte byte) []byte {
+	t.Helper()
+	validatorKey := digestByte(validatorByte)
+	emptyDigest, err := CanonicalEmptySignerJournalDigest(chainID, hex.EncodeToString(validatorKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := EncodeCommandBody(CommandEnroll, CommandBody{
+		ValidatorPublicKey:   validatorKey,
+		SignerInstanceID:     fmt.Sprintf("test-signer-%x", validatorByte),
+		OperationID:          digestByte(operationByte),
+		ExpectedStateVersion: 0,
+		InitialJournalDigest: emptyDigest,
+		AuthorizationProof:  []byte{0x7f},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := EncodeEnvelope(CommandEnvelope{
+		Version:    1,
+		CommandTag: CommandEnroll,
+		ChainID:    chainID,
+		Body:       body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func broadcastWitnessTx(t *testing.T, ctx context.Context, n *node.Node, tx []byte) {
+	t.Helper()
+	result, err := local.New(n).BroadcastTxSync(ctx, types.Tx(tx))
+	if err != nil {
+		t.Fatalf("broadcast witness transaction: %v", err)
+	}
+	if result.Code != types.CodeTypeOK {
+		t.Fatalf("witness transaction rejected by CheckTx: code=%d log=%s", result.Code, result.Log)
+	}
+}
+
+func waitForWitnessStores(
+	ctx context.Context,
+	stores []*BlockStore,
+	expectedCount int,
+	minHeight uint64,
+	previousAppHash []byte,
+) ([]byte, error) {
+	if len(stores) != expectedCount {
+		return nil, fmt.Errorf("expected %d witness stores, got %d", expectedCount, len(stores))
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var commonHash []byte
+		allReady := true
+		for _, store := range stores {
+			height, appHash := store.Info()
+			if height < minHeight || len(appHash) != 32 {
+				allReady = false
+				break
+			}
+			if commonHash == nil {
+				commonHash = appHash
+			} else if !bytes.Equal(commonHash, appHash) {
+				allReady = false
+				break
+			}
+		}
+		if allReady && commonHash != nil &&
+			(previousAppHash == nil || !bytes.Equal(commonHash, previousAppHash)) {
+			return commonHash, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timed out waiting for height %d and matching app hashes: %w", minHeight, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}

@@ -8,6 +8,7 @@ on:
       - "scripts/build-cometbft-light-client.sh"
       - "node/cometbft-light-client.js"
       - "node/test/cometbft-light-client.test.js"
+      - "node/test/cometbft-light-client-generated.test.js"
       - "node/test/fixtures/cometbft-light-client-v0.40.1.json"
       - "package.json"
       - ".github/workflows/witness-light-client.yml"
@@ -35,6 +36,36 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.0"
+          cache-dependency-path: witness/go.mod
+      - name: Resolve Witness Go dependencies
+        working-directory: witness
+        run: go mod tidy
+      - name: Generate real four-node CometBFT LightBlock pair
+        working-directory: witness
+        env:
+          SNN_WITNESS_LIGHTBLOCK_FIXTURE: ${{ github.workspace }}/node/test/fixtures/generated-lightblock.json
+        run: go test -run '^TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator      - name: Set up pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable at 2026-12-10
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --locked --version 0.13.1
+      - name: Build upstream CometBFT light-client WASM
+        run: npm run build:cometbft-light-client
+      - name: Verify upstream light-client vectors
+        run: node --test node/test/cometbft-light-client.test.js node/test/cometbft-light-client-generated.test.js
+      - name: Upload built verifier for release packaging
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: snn-cometbft-light-client-wasm
+          path: node/vendor/cometbft-light-client/
+          if-no-files-found: error
+          retention-days: 14
+ -count=1 ./...
       - name: Set up pinned Rust toolchain and WASM target
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable at 2026-12-10
         with:

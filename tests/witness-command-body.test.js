@@ -26,7 +26,7 @@ const fixtures = [
     recoveryEvidenceCommitment: h("e") }],
   [P.commandTags.CHALLENGE, { ...common, expectedOwnerEpoch: 1n,
     expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("9") }],
-  [P.commandTags.RECONCILE, { ...common, expectedOwnerEpoch: 1n,
+  [P.commandTags.RECONCILE, { ...common, expectedStateVersion: 2n, expectedOwnerEpoch: 1n,
     expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("8"),
     reconciliationDigest: h("7") }],
 ];

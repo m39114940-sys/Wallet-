@@ -204,6 +204,9 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	// The same three-of-four commit must be independently verifiable against
 	// the explicitly pinned test validator set.
 	proofHeight := int64(secondHeight)
+	if err := waitForCometBFTHeight(ctx, nodes[0], proofHeight); err != nil {
+		t.Fatalf("CometBFT did not publish the committed height to its block store: %v", err)
+	}
 	commitResult, err := local.New(nodes[0]).Commit(ctx, &proofHeight)
 	if err != nil {
 		t.Fatalf("query committed header and certificate: %v", err)
@@ -323,6 +326,23 @@ func witnessEnrollCommand(t *testing.T, chainID string, validatorByte, operation
 		t.Fatal(err)
 	}
 	return tx
+}
+
+func waitForCometBFTHeight(ctx context.Context, n *node.Node, minHeight int64) error {
+	client := local.New(n)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		status, err := client.Status(ctx)
+		if err == nil && status.SyncInfo.LatestBlockHeight >= minHeight && !status.SyncInfo.CatchingUp {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for CometBFT height %d: %w", minHeight, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func waitForWitnessNodesReady(ctx context.Context, nodes []*node.Node) error {

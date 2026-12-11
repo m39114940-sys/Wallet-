@@ -10,10 +10,13 @@ export function snnToBase(input) {
     throw new EvmError("BAD_AMOUNT", "amount must be a plain decimal string such as \"1.5\"");
   }
   const [whole, fraction = ""] = input.split(".");
+  if (whole.length > MAX_WHOLE_DIGITS) throw new EvmError("BAD_AMOUNT", "amount exceeds uint256 base-unit range");
   if (fraction.length > SNN_DECIMALS) {
     throw new EvmError("TOO_PRECISE", `amount has more than ${SNN_DECIMALS} decimal places`);
   }
-  return BigInt(whole) * BASE_PER_SNN + BigInt(fraction.padEnd(SNN_DECIMALS, "0"));
+  const base = BigInt(whole) * BASE_PER_SNN + BigInt(fraction.padEnd(SNN_DECIMALS, "0"));
+  if (base > MAX_UINT256) throw new EvmError("BAD_AMOUNT", "amount exceeds uint256 base-unit range");
+  return base;
 }
 
 export function baseToSnn(base) {

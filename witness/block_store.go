@@ -16,6 +16,7 @@ var (
 	ErrBlockHeight = errors.New("witness block height is not the next committed height")
 	ErrBlockConflict = errors.New("witness block height conflicts with an existing commit")
 	ErrBlockCommitUnavailable = errors.New("witness block store is unavailable after a durability error")
+	ErrBlockPending = errors.New("witness block has no finalized pending candidate")
 )
 
 const (
@@ -39,6 +40,15 @@ type BlockCommit struct {
 	Results []BlockTxResult
 }
 
+type pendingBlock struct {
+	height uint64
+	blockID []byte
+	previousHash []byte
+	transactions [][]byte
+	machine *StateMachine
+	results []BlockTxResult
+}
+
 type BlockStore struct {
 	mu sync.Mutex
 	file *os.File
@@ -49,6 +59,7 @@ type BlockStore struct {
 	height uint64
 	blockID []byte
 	lastTransactions [][]byte
+	pending *pendingBlock
 	failed error
 }
 
@@ -209,6 +220,63 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	}
 	if _, err := file.Seek(0, io.SeekEnd); err != nil { return fail(err) }
 	return store, nil
+}
+
+// StageBlock evaluates a decided CometBFT block against a clone of committed
+// state. It returns the candidate AppHash for ResponseFinalizeBlock but does
+// not write the WAL or publish state. A restart therefore discards this stage.
+func (s *BlockStore) StageBlock(height uint64, blockID []byte, txs [][]byte) (BlockCommit, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
+	if height == s.height && height != 0 && bytes.Equal(blockID, s.blockID) && equalTransactions(txs, s.lastTransactions) {
+		return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), AppHash:s.machine.AppHash()}, nil
+	}
+	if height != s.height+1 { return BlockCommit{}, ErrBlockHeight }
+	if len(blockID) != 32 || len(txs) > maxBlockTransactions { return BlockCommit{}, errors.New("invalid witness block metadata") }
+	if s.pending != nil {
+		if s.pending.height == height && bytes.Equal(s.pending.blockID, blockID) && equalTransactions(s.pending.transactions, txs) {
+			return BlockCommit{Height:height, BlockID:append([]byte(nil), blockID...), PreviousAppHash:append([]byte(nil), s.pending.previousHash...), AppHash:s.pending.machine.AppHash(), Results:append([]BlockTxResult(nil), s.pending.results...)}, nil
+		}
+		return BlockCommit{}, ErrBlockConflict
+	}
+	previous := s.machine.AppHash()
+	candidate, results, err := applyBlockCandidate(s.machine, txs)
+	if err != nil { return BlockCommit{}, err }
+	if _, err := encodeBlockBatch(s.chainID, height, blockID, previous, txs, candidate.AppHash()); err != nil { return BlockCommit{}, err }
+	s.pending = &pendingBlock{height:height, blockID:append([]byte(nil), blockID...), previousHash:previous, transactions:cloneTransactions(txs), machine:candidate, results:results}
+	return BlockCommit{Height:height, BlockID:append([]byte(nil), blockID...), PreviousAppHash:previous, AppHash:candidate.AppHash(), Results:append([]BlockTxResult(nil), results...)}, nil
+}
+
+// CommitPending durably publishes the candidate previously returned by
+// StageBlock. The complete block is one checksummed WAL frame and is fsynced
+// before the in-memory committed state changes.
+func (s *BlockStore) CommitPending() (BlockCommit, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed != nil { return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed) }
+	if s.pending == nil { return BlockCommit{}, ErrBlockPending }
+	p := s.pending
+	if !bytes.Equal(p.previousHash, s.machine.AppHash()) { return BlockCommit{}, ErrBlockConflict }
+	appHash := p.machine.AppHash()
+	payload, err := encodeBlockBatch(s.chainID, p.height, p.blockID, p.previousHash, p.transactions, appHash)
+	if err != nil { return BlockCommit{}, err }
+	frame := make([]byte, 4+32+len(payload))
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
+	copy(frame[4:36], blockWALChecksum(payload))
+	copy(frame[36:], payload)
+	info, err := s.file.Stat()
+	if err != nil { s.failed = err; return BlockCommit{}, fmt.Errorf("%w: stat failed", ErrBlockCommitUnavailable) }
+	if info.Size()+int64(len(frame)) > MaxWALBytes {
+		s.failed = errors.New("block WAL size limit reached; checkpoint/retention is required")
+		return BlockCommit{}, fmt.Errorf("%w: %v", ErrBlockCommitUnavailable, s.failed)
+	}
+	if _, err := s.file.Write(frame); err != nil { s.failed = err; return BlockCommit{}, fmt.Errorf("%w: append failed", ErrBlockCommitUnavailable) }
+	if err := s.file.Sync(); err != nil { s.failed = err; return BlockCommit{}, fmt.Errorf("%w: fsync failed", ErrBlockCommitUnavailable) }
+	s.machine, s.height = p.machine, p.height
+	s.blockID, s.lastTransactions = append([]byte(nil), p.blockID...), cloneTransactions(p.transactions)
+	s.pending = nil
+	return BlockCommit{Height:s.height, BlockID:append([]byte(nil), s.blockID...), PreviousAppHash:append([]byte(nil), p.previousHash...), AppHash:appHash, Results:append([]BlockTxResult(nil), p.results...)}, nil
 }
 
 func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (BlockCommit, error) {

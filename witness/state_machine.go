@@ -139,8 +139,9 @@ func canonicalRecordBytes(r WitnessRecord) []byte {
 	_ = binary.Write(&b, binary.BigEndian, r.AuditSequence)
 	b.Write(r.LastTransitionDigest)
 	b.Write(r.LastOperationID)
-	// Schema v1 bytes are a persisted consensus commitment. Keep them exactly
-	// unchanged; only records explicitly upgraded by CommandChallenge append v2.
+	// Schema v1/v2 bytes are persisted consensus commitments. Keep them exactly
+	// unchanged; CommandChallenge upgrades legacy records to v2, and CommandReconcile
+	// upgrades records to v3 by appending the reconciliation digest after v2 fields.
 	if r.SchemaVersion == 2 || r.SchemaVersion == 3 {
 		b.Write(r.StartupChallenge)
 		_ = binary.Write(&b, binary.BigEndian, r.StartupChallengeSequence)

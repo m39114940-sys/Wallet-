@@ -7,6 +7,72 @@ const SIGNATURE = /^[a-f0-9]{128}$/;
 const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
+const COMMITMENT_HASH = /^[0-9a-f]{64}$/;
+function commitmentBytes(value, name) {
+  if (typeof value !== "string" || !COMMITMENT_HASH.test(value)) fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  return Buffer.from(value, "hex");
+}
+function commitmentUint64(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  const out = Buffer.alloc(8);
+  out.writeBigUInt64BE(BigInt(value));
+  return out;
+}
+function commitmentField(value, name) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(value)) {
+    fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  }
+  const raw = Buffer.from(value, "ascii");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(raw.length);
+  return Buffer.concat([length, raw]);
+}
+
+/**
+ * Canonical byte encoding for Witness reconciliation v1.
+ * signerGeneration is the append-only journal record count; signerDigest also
+ * commits status changes such as intent -> signed when the count is unchanged.
+ */
+export function computeStartupReconciliationDigest(value) {
+  if (!value || value.version !== 1 ||
+      value.signerGeneration !== value.signerRecordCount ||
+      !Number.isSafeInteger(value.committedHeight) ||
+      (value.committedHeight === 0 ? value.committedHash !== null : !COMMITMENT_HASH.test(value.committedHash ?? ""))) {
+    fail("STARTUP_COMMITMENT_SCHEMA_INVALID");
+  }
+  const validator = commitmentBytes(value.validator, "validator");
+  const parts = [
+    Buffer.from([0, 1]),
+    commitmentField(value.chainId, "chain_id"),
+    validator,
+    commitmentField(value.signerInstanceId, "signer_instance_id"),
+    commitmentBytes(value.genesisHash, "genesis_hash"),
+    commitmentUint64(value.chainGeneration, "chain_generation"),
+    commitmentBytes(value.chainDigest, "chain_digest"),
+    commitmentBytes(value.chainRecordsDigest, "chain_records_digest"),
+    commitmentUint64(value.chainTipHeight, "chain_tip_height"),
+    commitmentBytes(value.chainTipHash, "chain_tip_hash"),
+    commitmentUint64(value.nodeSafetyGeneration, "node_safety_generation"),
+    commitmentBytes(value.nodeSafetyDigest, "node_safety_digest"),
+    commitmentBytes(value.nodeSafetyRecordsDigest, "node_safety_records_digest"),
+    commitmentUint64(value.nodeSafetyHeight, "node_safety_height"),
+    commitmentUint64(value.committedHeight, "committed_height"),
+    value.committedHeight === 0
+      ? Buffer.from([0])
+      : Buffer.concat([Buffer.from([1]), commitmentBytes(value.committedHash, "committed_hash")]),
+    commitmentUint64(value.signerGeneration, "signer_generation"),
+    commitmentBytes(value.signerDigest, "signer_digest"),
+    commitmentBytes(value.signerRecordsDigest, "signer_records_digest"),
+    commitmentUint64(value.signerRecordCount, "signer_record_count"),
+    commitmentBytes(value.challenge, "challenge"),
+  ];
+  if (parts.at(-1).every((byte) => byte === 0)) fail("STARTUP_COMMITMENT_CHALLENGE_INVALID");
+  return sha256(Buffer.concat([
+    Buffer.from("SNN-WITNESS-STARTUP-RECONCILIATION-v1", "ascii"),
+    ...parts,
+  ]));
+}
+
 function fail(code) {
   const error = new Error(code);
   error.code = code;
@@ -234,14 +300,15 @@ function sameToken(left, right) {
  * an independently pinned, versioned Witness validator set. A local hash, HTTPS response,
  * or provider's unconditional "true" is not a production proof.
  */
-export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator }) {
+export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId }) {
   if (!provider || typeof provider.readChainReplay !== "function" ||
       typeof provider.readNodeSafety !== "function" ||
       typeof provider.readWitnessProof !== "function" ||
       typeof provider.verifyWitnessProof !== "function" ||
       typeof provider.readCurrent !== "function" ||
       !journal || typeof journal.historySnapshot !== "function" ||
-      !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "")) {
+      !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "") ||
+      typeof signerInstanceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(signerInstanceId)) {
     fail("STARTUP_RECONCILIATION_PROVIDER_INVALID");
   }
 
@@ -283,7 +350,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     }
   }
 
-  const expected = Object.freeze({
+  const expectedBase = {
     version: 1,
     challenge,
     chainId,
@@ -297,12 +364,17 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     nodeSafetyRecordsDigest: node.recordsDigest,
     signerDigest: signerHistory.digest,
     signerRecordsDigest: signerHistory.recordsDigest,
+    signerGeneration: signerHistory.generation,
     signerRecordCount: signerHistory.recordCount,
+    signerInstanceId,
+    nodeSafetyHeight: node.height,
     chainTipHeight: chain.tipHeight,
     chainTipHash: chain.tipHash,
     committedHeight: node.committedHeight,
     committedHash: node.committedHash,
-  });
+  };
+  const reconciliationDigest = computeStartupReconciliationDigest(expectedBase);
+  const expected = Object.freeze({ ...expectedBase, reconciliationDigest });
 
   let proof;
   try {
@@ -315,7 +387,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     "chainId", "challenge", "committedHash", "committedHeight", "genesisHash",
     "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest",
     "quorumCertificate", "signerDigest", "signerGeneration", "signerRecordCount",
-    "signerRecordsDigest", "validator", "version", "witnessAppHash",
+    "signerRecordsDigest", "validator", "version", "witnessAppHash", "reconciliationDigest",
     "witnessHeight", "witnessValidatorSetHash",
   ].sort().join("|");
   if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
@@ -329,6 +401,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       proof.nodeSafetyRecordsDigest !== node.recordsDigest ||
       proof.signerDigest !== signerHistory.digest ||
       proof.signerRecordsDigest !== signerHistory.recordsDigest ||
+      proof.reconciliationDigest !== reconciliationDigest ||
       proof.signerRecordCount !== signerHistory.recordCount ||
       proof.chainTipHeight !== chain.tipHeight || proof.chainTipHash !== chain.tipHash ||
       proof.committedHeight !== node.committedHeight || proof.committedHash !== node.committedHash ||
@@ -378,6 +451,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     nodeSafetyGeneration: node.generation,
     signerGeneration: proof.signerGeneration,
     signerDigest: signerHistory.digest,
+    reconciliationDigest,
     witnessHeight: proof.witnessHeight,
     witnessValidatorSetHash: proof.witnessValidatorSetHash,
     signerRecordCount: signerHistory.recordCount,

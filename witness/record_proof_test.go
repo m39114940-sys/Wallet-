@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func cloneWitnessRecordProof(proof WitnessRecordProof) WitnessRecordProof {
+	proof.Record = cloneRecord(proof.Record)
+	proof.Siblings = append([]MerkleProofStep(nil), proof.Siblings...)
+	for i := range proof.Siblings {
+		proof.Siblings[i].Sibling = append([]byte(nil), proof.Siblings[i].Sibling...)
+	}
+	proof.RecordsRoot = append([]byte(nil), proof.RecordsRoot...)
+	proof.OperationsRoot = append([]byte(nil), proof.OperationsRoot...)
+	proof.ConflictsRoot = append([]byte(nil), proof.ConflictsRoot...)
+	proof.AppHash = append([]byte(nil), proof.AppHash...)
+	return proof
+}
+
 func recordProofFixture(t *testing.T) (*BlockStore, WitnessRecordProofExpectation, []byte) {
 	t.Helper()
 	store, err := OpenBlockStore(t.TempDir()+"/witness-proof.wal", "snn-machine-test", testAuthorizationVerifier{})

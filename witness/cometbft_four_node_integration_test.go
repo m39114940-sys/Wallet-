@@ -2,6 +2,7 @@ package witness
 
 import (
 	"bytes"
+	"encoding/json"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -226,6 +227,24 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	}
 	if !commitResult.CanonicalCommit {
 		t.Fatal("CometBFT returned a non-canonical commit for the requested height")
+	}
+	nextProofHeight := proofHeight + 1
+	nextCommitResult, err := local.New(nodes[0]).Commit(ctx, &nextProofHeight)
+	if err != nil {
+		t.Fatalf("query follow-up LightBlock for independent verifier: %v", err)
+	}
+	if fixturePath := os.Getenv("SNN_WITNESS_LIGHTBLOCK_FIXTURE"); fixturePath != "" {
+		if err := writeCometBFTLightClientFixture(
+			fixturePath,
+			commitResult.Header,
+			commitResult.Commit,
+			nextCommitResult.Header,
+			nextCommitResult.Commit,
+			trustedValidatorSet,
+			string(nodeKeys[0].ID()),
+		); err != nil {
+			t.Fatalf("write CometBFT light-client fixture: %v", err)
+		}
 	}
 	verified, err := VerifyCommitProof(chainID, trustedValidatorSet, commitResult.Header, commitResult.Commit)
 	if err != nil {
@@ -514,4 +533,61 @@ func waitForWitnessStores(
 		case <-ticker.C:
 		}
 	}
+}
+
+func writeCometBFTLightClientFixture(
+	path string,
+	trustedHeader *types.Header,
+	trustedCommit *types.Commit,
+	untrustedHeader *types.Header,
+	untrustedCommit *types.Commit,
+	validators *types.ValidatorSet,
+	provider string,
+) error {
+	type signedHeader struct {
+		Header *types.Header `json:"header"`
+		Commit *types.Commit `json:"commit"`
+	}
+	type lightBlock struct {
+		SignedHeader     signedHeader        `json:"signed_header"`
+		ValidatorSet     *types.ValidatorSet `json:"validator_set"`
+		NextValidatorSet *types.ValidatorSet `json:"next_validator_set"`
+		Provider         string              `json:"provider"`
+	}
+	fixture := struct {
+		Trusted   lightBlock `json:"trusted"`
+		Untrusted lightBlock `json:"untrusted"`
+		Options   struct {
+			TrustThreshold [2]uint64 `json:"trust_threshold"`
+			TrustingPeriod uint64    `json:"trusting_period"`
+			ClockDrift     uint64    `json:"clock_drift"`
+		} `json:"options"`
+		Now time.Time `json:"now"`
+	}{
+		Trusted: lightBlock{
+			SignedHeader: signedHeader{Header: trustedHeader, Commit: trustedCommit},
+			ValidatorSet: validators,
+			NextValidatorSet: validators,
+			Provider: provider,
+		},
+		Untrusted: lightBlock{
+			SignedHeader: signedHeader{Header: untrustedHeader, Commit: untrustedCommit},
+			ValidatorSet: validators,
+			NextValidatorSet: validators,
+			Provider: provider,
+		},
+		Now: untrustedHeader.Time.Add(time.Second).UTC(),
+	}
+	fixture.Options.TrustThreshold = [2]uint64{1, 3}
+	fixture.Options.TrustingPeriod = 14 * 24 * 60 * 60
+	fixture.Options.ClockDrift = 5
+
+	encoded, err := json.MarshalIndent(fixture, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(encoded, '\n'), 0o600)
 }

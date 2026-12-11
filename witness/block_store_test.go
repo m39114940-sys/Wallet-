@@ -133,6 +133,49 @@ func TestBlockStoreStageBlockExactRetryBeforeCommit(t *testing.T) {
 	}
 }
 
+
+func TestBlockStoreABCICommittedFinalizeRetryHasIdempotentCommit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocks.wal")
+	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+
+	blockID := digestByte(0x81)
+	txs := [][]byte{enrollCommand(t, digestByte(0x82))}
+	first, err := store.StageBlock(1, blockID, txs)
+	if err != nil { t.Fatal(err) }
+	committed, err := store.CommitPending()
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(first.AppHash, committed.AppHash) { t.Fatal("initial commit changed staged app hash") }
+
+	// ABCI may replay FinalizeBlock for a block already committed before a
+	// process restart. FinalizeBlock must reproduce its deterministic results,
+	// and the following Commit must be an idempotent no-op.
+	replayed, err := store.StageBlock(1, blockID, txs)
+	if err != nil { t.Fatalf("committed block FinalizeBlock retry failed: %v", err) }
+	if !bytes.Equal(replayed.AppHash, committed.AppHash) ||
+		!bytes.Equal(replayed.PreviousAppHash, committed.PreviousAppHash) ||
+		len(replayed.Results) != len(committed.Results) ||
+		replayed.Results[0] != committed.Results[0] {
+		t.Fatal("committed block retry did not reproduce the original deterministic result")
+	}
+	commitRetry, err := store.CommitPending()
+	if err != nil { t.Fatalf("Commit after committed FinalizeBlock retry was not idempotent: %v", err) }
+	if !bytes.Equal(commitRetry.AppHash, committed.AppHash) || commitRetry.Height != committed.Height {
+		t.Fatal("idempotent Commit retry changed the committed state")
+	}
+	if _, err := store.CommitPending(); !errors.Is(err, ErrBlockPending) {
+		t.Fatalf("unpaired duplicate Commit should remain rejected, got %v", err)
+	}
+
+	if _, err := store.StageBlock(1, digestByte(0x83), txs); !errors.Is(err, ErrBlockHeight) {
+		t.Fatalf("conflicting committed-height replay was not rejected: %v", err)
+	}
+	if _, err := store.CommitPending(); !errors.Is(err, ErrBlockPending) {
+		t.Fatalf("rejected replay incorrectly authorized Commit: %v", err)
+	}
+}
+
 func TestBlockStoreDiscardsUncommittedStageOnRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocks.wal")
 	store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})

@@ -188,6 +188,15 @@ test("startup gate accepts matching replay, safety state, signer journal and a v
   assert.match(result.reconciliationDigest, /^[0-9a-f]{64}$/);
 });
 
+test("startup gate fails closed when v3 reconciliation cannot be committed", async () => {
+  const input = fixture();
+  input.provider.commitReconciliation = async () => { throw new Error("commit unavailable"); };
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
+    { code: "STARTUP_WITNESS_COMMIT_FAILED" },
+  );
+});
+
 test("startup gate refuses a missing or incomplete provider", async () => {
   const input = fixture();
   await assert.rejects(

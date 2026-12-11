@@ -386,7 +386,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     "chainDigest", "chainGeneration", "chainRecordsDigest", "chainTipHash", "chainTipHeight",
     "chainId", "challenge", "committedHash", "committedHeight", "genesisHash",
     "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest", "nodeSafetyHeight",
-    "quorumCertificate", "signerDigest", "signerGeneration", "signerRecordCount",
+    "recordProof", "untrustedLightBlock", "signerDigest", "signerGeneration", "signerRecordCount",
     "signerRecordsDigest", "signerInstanceId", "validator", "version", "witnessAppHash", "reconciliationDigest",
     "witnessHeight", "witnessValidatorSetHash",
   ].sort().join("|");
@@ -410,8 +410,8 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !Number.isSafeInteger(proof.witnessHeight) || proof.witnessHeight < 1 ||
       !HASH.test(proof.witnessAppHash ?? "") ||
       !HASH.test(proof.witnessValidatorSetHash ?? "") ||
-      !proof.quorumCertificate || typeof proof.quorumCertificate !== "object" ||
-      Array.isArray(proof.quorumCertificate)) {
+      !proof.recordProof || typeof proof.recordProof !== "object" || Array.isArray(proof.recordProof) ||
+      !proof.untrustedLightBlock || typeof proof.untrustedLightBlock !== "object" || Array.isArray(proof.untrustedLightBlock)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
   let verified = false;

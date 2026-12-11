@@ -524,8 +524,8 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   const [v1, v2, v3, v4] = nodes;
   for (const n of nodes) await waitFor(() => get(n, "/status"), `${n.name} up`);
 
-  // A peer must not be able to commit or gossip EVM payloads on this non-EVM Genesis,
-  // even when the enclosing block has a genuine three-of-four precommit certificate.
+  // A peer must not commit an EVM payload on this non-EVM Genesis, even when the
+  // enclosing block has a genuine three-of-four precommit certificate.
   const testGenesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
   const genesisBlock_ = genesisBlock(testGenesis);
   const invalidEvmBlock = await withWork(buildBlock({

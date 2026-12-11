@@ -117,3 +117,10 @@ test("fee is gasUsed times the Testnet gas price, and gasUsed cannot exceed the 
 test("maximum fee is the gas limit times the gas price", () => {
   assert.equal(maxFeeFor(50000n), 50000n * TESTNET_GAS_POLICY.gasPriceBase);
 });
+
+test("snnToBase rejects values outside the uint256 base-unit range", () => {
+  const max = (1n << 256n) - 1n;
+  assert.equal(snnToBase(baseToSnn(max)), max);
+  expectEvmError(() => snnToBase(baseToSnn(max + 1n)), "BAD_AMOUNT");
+  expectEvmError(() => snnToBase("9".repeat(1000)), "BAD_AMOUNT");
+});

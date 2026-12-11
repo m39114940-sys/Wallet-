@@ -326,7 +326,7 @@ test("lost mTLS signing response can be retried without invoking the key twice",
   const server = createRemoteValidatorSignerHttpsServer({
     service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const request = createSignerRequest({
       chainId,
@@ -342,7 +342,7 @@ test("lost mTLS signing response can be retried without invoking the key twice",
     // disconnected client; the retry must recover the exact durable signature.
     const disconnected = new Promise((resolve) => {
       const req = https.request({
-        hostname: "localhost",
+        hostname: "127.0.0.1",
         port: server.address().port,
         path: "/v1/sign",
         method: "POST",

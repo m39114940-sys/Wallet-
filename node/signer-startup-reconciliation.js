@@ -260,6 +260,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !HASH.test(chain.tipHash ?? "") ||
       !Number.isSafeInteger(node.height) || node.height < 1 ||
       !Number.isSafeInteger(node.committedHeight) || node.committedHeight < 0 ||
+      node.committedHeight > node.height ||
       node.committedHeight > chain.tipHeight ||
       (node.committedHeight === 0 && node.committedHash !== null) ||
       (node.committedHeight > 0 && (!HASH.test(node.committedHash ?? "") ||

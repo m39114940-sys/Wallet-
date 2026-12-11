@@ -320,7 +320,9 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 		case CommandRevoke:
 			current.Status = RecordRevoked
 		case CommandChallenge:
-			if len(body.StartupChallenge) != HashBytes { return ApplyResult{}, ErrNonCanonicalBody }
+			if len(body.StartupChallenge) != HashBytes || bytes.Equal(body.StartupChallenge, make([]byte, HashBytes)) {
+				return ApplyResult{}, ErrNonCanonicalBody
+			}
 			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
 			current.SchemaVersion = 2
 			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)

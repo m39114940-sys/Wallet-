@@ -105,6 +105,9 @@ function bodyParts(tag, command) {
       if (bytes(command.startupChallenge, "startupChallenge", HASH_BYTES).every((byte) => byte === 0)) {
         fail("startupChallenge must be non-zero");
       }
+      if (bytes(command.reconciliationDigest, "reconciliationDigest", HASH_BYTES).every((byte) => byte === 0)) {
+        fail("reconciliationDigest must be non-zero");
+      }
       return [...parts,
         writeU64(u64(command.expectedOwnerEpoch, "expectedOwnerEpoch")),
         writeU64(u64(command.expectedJournalGeneration, "expectedJournalGeneration")),

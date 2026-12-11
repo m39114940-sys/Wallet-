@@ -7,6 +7,7 @@ import { reconcileSignerStartup } from "../node/signer-startup-reconciliation.js
 
 const chainId = "snn-startup-gate-test";
 const validator = "a".repeat(64);
+const signerInstanceId = "signer-test";
 const genesis = { chainId, validators: [] };
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const emptyRecordsDigest = sha256("[]");
@@ -104,7 +105,7 @@ function fixture(overrides = {}) {
 test("startup gate accepts matching replay, safety state, signer journal and a verified nonce-bound witness proof", async () => {
   const input = fixture();
   const result = await reconcileSignerStartup({
-    ...input, genesis, chainId, validator,
+    ...input, genesis, chainId, validator, signerInstanceId,
   });
   assert.equal(result.status, "reconciled");
   assert.equal(result.signingAllowed, true);
@@ -115,7 +116,7 @@ test("startup gate accepts matching replay, safety state, signer journal and a v
 test("startup gate refuses a missing or incomplete provider", async () => {
   const input = fixture();
   await assert.rejects(
-    reconcileSignerStartup({ ...input, provider: {}, genesis, chainId, validator }),
+    reconcileSignerStartup({ ...input, provider: {}, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_RECONCILIATION_PROVIDER_INVALID" },
   );
   input.provider.readNodeSafety = async () => ({ ...input.nodeSafety, complete: false });

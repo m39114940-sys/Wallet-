@@ -94,7 +94,15 @@ function normalizeVerdict(raw) {
   if (Object.hasOwn(raw.Ok, "Ok")) {
     return { ok: true, value: raw.Ok.Ok };
   }
-  return { ok: false, error: { type: "unexpected-verifier-response" } };
+  return {
+    ok: false,
+    error: {
+      type: "unexpected-verifier-response",
+      rawType: typeof raw,
+      rawKeys: isRecord(raw) ? Object.keys(raw) : null,
+      rawValue: raw ?? null,
+    },
+  };
 }
 
 /**

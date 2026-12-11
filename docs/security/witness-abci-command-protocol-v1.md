@@ -47,7 +47,7 @@ Command-specific suffixes:
 - ADVANCE: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), nextJournalDigest (32), authorizationProof.
 - TRANSFER: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), authorizationProof.
 - REVOKE: expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), reasonCode (u16), authorizationProof.
-- RECOVER: expectedStateCommitment (u8 optional marker 0 = absent, 1 = followed by 32 bytes), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), proposedOwnershipEpoch (u64), recoveredJournalGeneration (u64), recoveredJournalDigest (32), recoveryEvidenceCommitment (32), authorizationProof.
+- RECOVER: expectedStateCommitment (u8 optional marker 0 = absent, 1 = followed by 32 bytes), proposedOwnerSignerInstanceId (length-prefixed ASCII identifier), proposedOwnershipEpoch (u64), recoveredJournalGeneration (u64), recoveredJournalDigest (32), recoveryEvidenceCommitment (32), authorizationProof.\n- CHALLENGE (tag 6): expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), non-zero startupChallenge (32), authorizationProof.\n- RECONCILE (tag 7): expectedOwnerEpoch (u64), expectedJournalGeneration (u64), expectedJournalDigest (32), non-zero startupChallenge (32), reconciliationDigest (32), authorizationProof.
 
 All identifiers match [A-Za-z0-9._:-]{1,128}. All u64 values are unsigned and must not overflow. The JavaScript codec in `node/witness-command-body.js` is the reference parser/encoder for these byte layouts; its tests are in `tests/witness-command-body.test.js`. It intentionally does not verify authorization proofs or execute state transitions. A Go implementation must match the fixed vectors and malformed-input rejection before interoperability is claimed. The Go reference codec lives in `witness/command_body.go` and `witness/command_envelope.go`; run `cd witness && go test ./...`. The pinned Go CI workflow is `.github/workflows/witness-codec.yml`.
 
@@ -73,7 +73,7 @@ The semantic command digest is SHA256(domain-separator || canonicalEnvelope). Op
 
 ## 4. State record
 
-Each validator record contains schemaVersion, chainId, validatorPublicKey, status (ACTIVE or REVOKED), ownerSignerInstanceId, ownershipEpoch (u64, starts at 1 and never decreases or wraps), journalGeneration (u64), journalDigest (32 bytes), auditSequence (u64), lastTransitionDigest (32 bytes), and lastOperationId (32 bytes).
+Each validator record contains schemaVersion, chainId, validatorPublicKey, status (ACTIVE or REVOKED), ownerSignerInstanceId, ownershipEpoch (u64, starts at 1 and never decreases or wraps), journalGeneration (u64), journalDigest (32 bytes), auditSequence (u64), lastTransitionDigest (32 bytes), and lastOperationId (32 bytes). Schema v2 appends startupChallenge (32) and startupChallengeSequence (u64). Schema v3 appends reconciliationDigest (32) after those v2 fields. v1/v2 canonical bytes remain unchanged and readable.
 
 ### 4.1 Deterministic commitments and application root
 
@@ -84,7 +84,7 @@ The reference state-machine encoding uses these exact domain-separated SHA-256 c
 - transition digest: `SHA256("SNN-WITNESS-TRANSITION-v1" || previousTransitionDigest32 || commandDigest32 || auditSequenceU64BE || operationId32)`. ENROLL uses 32 zero bytes as the previous transition digest;
 - record commitment: `SHA256("SNN-WITNESS-RECORD-v1" || canonicalRecordBytes)`.
 
-Canonical record bytes are: schemaVersion u16; length-prefixed chain ID; validator public key (32); status u8 (1 ACTIVE, 2 REVOKED); length-prefixed owner signer instance ID; ownership epoch u64; journal generation u64; journal digest (32); audit sequence u64; last transition digest (32); last operation ID (32). All integers are big-endian.
+Canonical record bytes are: schemaVersion u16; length-prefixed chain ID; validator public key (32); status u8 (1 ACTIVE, 2 REVOKED); length-prefixed owner signer instance ID; ownership epoch u64; journal generation u64; journal digest (32); audit sequence u64; last transition digest (32); last operation ID (32). Schema v2 appends startupChallenge (32) and startupChallengeSequence u64; schema v3 appends reconciliationDigest (32). All integers are big-endian. Schema v1/v2 encodings are never reinterpreted.
 
 The application root includes three separately sorted Merkle trees: records, accepted operations, and authorized operation-ID conflict evidence. Record leaves hash the record key and record commitment. Operation leaves hash record key, operation ID, command digest, transition digest, audit sequence, and resulting record commitment. Conflict leaves hash record key, operation ID, first command digest, and conflicting command digest. Each tree sorts leaves by its canonical key; internal nodes are `SHA256("SNN-WITNESS-MERKLE-NODE-v1" || left32 || right32)`; an unpaired final node is promoted unchanged. An empty tree root is `SHA256("SNN-WITNESS-MERKLE-EMPTY-v1" || treeNameASCII)`. The final app hash is `SHA256("SNN-WITNESS-APP-v1" || u32(chainId length) || chainId ASCII || recordsRoot32 || operationsRoot32 || conflictsRoot32)`.
 

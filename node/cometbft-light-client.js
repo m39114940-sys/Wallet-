@@ -76,31 +76,52 @@ function validateOptions(options) {
   }
 }
 
+function hasVariant(value, name) {
+  if (value instanceof Map) return value.has(name);
+  return isRecord(value) && Object.hasOwn(value, name);
+}
+
+function getVariant(value, name) {
+  return value instanceof Map ? value.get(name) : value?.[name];
+}
+
 function normalizeVerdict(raw) {
-  // The upstream WASM API returns Result<Result<(), Verdict>, Error>:
-  // the outer Result is deserialization, the inner Result is verification.
+  // The upstream WASM API returns Result<Result<(), Verdict>, Error>.
+  // serde-wasm-bindgen may represent enum variants as Maps rather than
+  // ordinary objects, so support both representations explicitly.
   if (!isRecord(raw)) {
-    return { ok: false, error: { type: "unexpected-verifier-response", rawType: typeof raw, rawValue: raw ?? null } };
+    return {
+      ok: false,
+      error: { type: "unexpected-verifier-response", rawType: typeof raw, rawValue: raw ?? null },
+    };
   }
-  if (Object.hasOwn(raw, "Err")) {
-    return { ok: false, error: raw.Err };
+  if (hasVariant(raw, "Err")) {
+    return { ok: false, error: getVariant(raw, "Err") };
   }
-  if (!Object.hasOwn(raw, "Ok") || !isRecord(raw.Ok)) {
-    return { ok: false, error: { type: "unexpected-verifier-response", rawKeys: Object.keys(raw), okType: typeof raw.Ok, okValue: raw.Ok ?? null } };
+  if (!hasVariant(raw, "Ok")) {
+    return {
+      ok: false,
+      error: {
+        type: "unexpected-verifier-response",
+        rawKeys: raw instanceof Map ? [...raw.keys()] : Object.keys(raw),
+        rawValue: raw,
+      },
+    };
   }
-  if (Object.hasOwn(raw.Ok, "Err")) {
-    return { ok: false, error: raw.Ok.Err };
+  const inner = getVariant(raw, "Ok");
+  if (hasVariant(inner, "Err")) {
+    return { ok: false, error: getVariant(inner, "Err") };
   }
-  if (Object.hasOwn(raw.Ok, "Ok")) {
-    return { ok: true, value: raw.Ok.Ok };
+  if (hasVariant(inner, "Ok")) {
+    return { ok: true, value: getVariant(inner, "Ok") };
   }
   return {
     ok: false,
     error: {
       type: "unexpected-verifier-response",
-      rawType: typeof raw,
-      rawKeys: isRecord(raw) ? Object.keys(raw) : null,
-      rawValue: raw ?? null,
+      outerOkType: typeof inner,
+      outerOkKeys: inner instanceof Map ? [...inner.keys()] : isRecord(inner) ? Object.keys(inner) : null,
+      outerOkValue: inner ?? null,
     },
   };
 }

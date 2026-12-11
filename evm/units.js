@@ -4,6 +4,8 @@ import { BASE_PER_SNN, MIN_TRANSFER_BASE, SNN_DECIMALS } from "./params.js";
 import { EvmError } from "./errors.js";
 
 const DECIMAL_PATTERN = /^(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+const MAX_UINT256 = (1n << 256n) - 1n;
+const MAX_WHOLE_DIGITS = 60;
 
 export function snnToBase(input) {
   if (typeof input !== "string" || !DECIMAL_PATTERN.test(input)) {

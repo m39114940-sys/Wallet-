@@ -31,7 +31,7 @@ function tupleFromMessage(message, chainId, validator) {
   } else {
     fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");
   }
-  const parse = (value) => /^(0|[1-9]\\d*)$/.test(value) && Number.isSafeInteger(Number(value));
+  const parse = (value) => /^(0|[1-9][0-9]*)$/.test(value) && Number.isSafeInteger(Number(value));
   if (parts[1] !== chainId || !OPERATIONS.has(operation) ||
       !parse(height) || Number(height) < 1 || !parse(round)) {
     fail("STARTUP_SOURCE_RECORD_MESSAGE_INVALID");

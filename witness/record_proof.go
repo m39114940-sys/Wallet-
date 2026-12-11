@@ -169,6 +169,7 @@ func VerifyWitnessRecordProof(proof WitnessRecordProof, expected WitnessRecordPr
 		len(record.LastTransitionDigest) != HashBytes || len(record.LastOperationID) != HashBytes ||
 		(record.SchemaVersion == 3 && (len(record.ReconciliationDigest) != HashBytes ||
 			len(expected.ReconciliationDigest) != HashBytes ||
+			bytes.Equal(expected.ReconciliationDigest, make([]byte, HashBytes)) ||
 			!bytes.Equal(record.ReconciliationDigest, expected.ReconciliationDigest))) ||
 		(record.SchemaVersion == 2 && len(expected.ReconciliationDigest) != 0) {
 		return reject("Witness record does not match the expected active owner, journal, or challenge")

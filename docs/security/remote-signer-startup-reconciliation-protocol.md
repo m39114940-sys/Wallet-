@@ -1,7 +1,7 @@
 # Remote signer startup reconciliation protocol
 
-**Status:** design specification; not implemented.
-**Scope:** fail-closed recovery for the remote validator signer path in PR #183.
+**Status:** design specification plus executable local reconciliation orchestration and CLI startup gate; production Witness adapter and external anti-rollback trust are not implemented.
+**Scope:** fail-closed recovery for the remote validator signer path in PR #185.
 **Non-goals:** changing consensus rules, Genesis, validator economics, key rotation policy, or enabling Mainnet.
 
 ## 1. Security objective
@@ -18,13 +18,15 @@ A reconciliation failure MUST keep remote signing disabled. There is no automati
 
 ## 2. Current implementation boundary
 
-The current HTTPS signer exposes `POST /v1/sign`. The signer journal persists a write-ahead intent before invoking the key provider and serializes requests within one process. The node independently replays its chain and loads its V2 consensus safety journal.
+The current HTTPS signer exposes `POST /v1/sign` and an authenticated, bounded read-only history endpoint (`POST /v1/history`). The signer journal persists a write-ahead intent before invoking the key provider and serializes requests within one process. Complete history snapshots include a challenge echo, deterministic record ordering, record count, and state digest; truncated snapshots are explicitly marked incomplete.
 
-The implementation now exposes an authenticated, bounded read-only signer-history endpoint (`POST /v1/history`) and a pinned-mTLS client method. Complete local snapshots include a challenge echo, deterministic record ordering, record count, and state digest; truncated snapshots are explicitly marked incomplete. This is a local consistency/integrity view only: its `freshness` field is `unproven-local`, so it does **not** establish anti-rollback freshness. The node still does not perform three-way startup reconciliation, and no independent multi-host anti-rollback witness/backend is deployed. A local lock file and a valid journal digest do not prove that an older valid journal was not restored.
+The node-side executable orchestration is now implemented in `node/signer-startup-reconciliation.js`. It reads and validates complete chain-replay, node-safety, and signer-history views; checks record/preimage consistency and local signatures; obtains a per-startup challenge-bound Witness proof; calls the provider's quorum verifier; re-reads chain/node tokens and signer history; and returns a reconciled receipt only when these checks pass. `node/signer-cli.js` requires `--startup-reconciliation-module` and opens the HTTPS listener only after the gate returns `signingAllowed: true`. Missing, incomplete, conflicting, changed, or unverifiable evidence halts startup. CLI integration tests use an explicitly test-only deterministic provider.
 
-**Additional first-enrollment/rollback ambiguity:** `ValidatorSignerJournal.load()` currently treats a missing `validator-signer-journal.json` as a valid empty journal. The code cannot distinguish a genuinely new signer deployment from deletion, storage loss, or restoration to a state predating the first record. Because the journal is the source of the signer's local high-water mark, accepting that absence can reset the in-process anti-regression floor. This is a concrete fail-closed gap, not merely a future multi-host concern. Production design must require an explicit, auditable first-enrollment state anchored outside the journal rollback domain; after enrollment, a missing journal or enrollment marker MUST halt signing. A local marker stored beside the journal is insufficient if both can be rolled back together.
+This is **local orchestration, not a production trust implementation**. No production adapter is supplied that independently extracts replay-verified chain/node snapshots and verifies actual Witness quorum signatures against an independently pinned, versioned validator-set trust root. The Node CometBFT LightBlock verifier and Go commit-proof envelope are not wired into that adapter. The local history snapshot's `freshness` remains `unproven-local`; it does **not** establish anti-rollback freshness. No independent multi-host anti-rollback witness/backend is deployed. A local lock file and valid journal digest do not prove that an older valid journal was not restored.
 
-The provider-neutral external witness HTTPS client and wire contract are now specified in [signer-witness-http-api.md](signer-witness-http-api.md). The client is not yet wired into the journal or CLI, and this document still specifies a required future startup protocol. PR #183 does not yet meet it.
+**First-enrollment/rollback ambiguity remains open:** `ValidatorSignerJournal.load()` currently treats a missing `validator-signer-journal.json` as a valid empty journal. The code cannot distinguish a genuinely new signer deployment from deletion, storage loss, or restoration to a state predating the first record. Because the journal is the source of the signer's local high-water mark, accepting that absence can reset the in-process anti-regression floor. Production design must require an explicit, auditable first-enrollment state anchored outside the journal rollback domain; after enrollment, a missing journal or enrollment marker MUST halt signing. A local marker stored beside the journal is insufficient if both can be rolled back together.
+
+The provider-neutral external Witness HTTPS client and wire contract are specified in [signer-witness-http-api.md](signer-witness-http-api.md), but they do not provide a deployed quorum or rollback trust root. The production adapter, trusted validator-set bootstrap/transitions, external freshness anchor, and independent operational review remain release gates. The executable gate is not evidence that real-key production signing is safe.
 
 ## 3. Trust and identity binding
 

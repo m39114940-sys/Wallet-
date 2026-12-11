@@ -114,6 +114,52 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     import { createHash } from "node:crypto";
     import { canonicalJson } from ${JSON.stringify(cryptoModuleUrl)};
     const hash = (value) => createHash("sha256").update(value).digest("hex");
+    const hashDomain = (domain, ...parts) => createHash("sha256").update(domain).update(Buffer.concat(parts)).digest();
+    const field = (value) => { const n = Buffer.alloc(4); n.writeUInt32BE(value.length); return Buffer.concat([n, value]); };
+    const u64 = (value) => { const n = Buffer.alloc(8); n.writeBigUInt64BE(BigInt(value)); return n; };
+    function buildProof(expected) {
+      const chain = Buffer.from(expected.chainId, "ascii");
+      const publicKey = Buffer.from(expected.validator, "hex");
+      const owner = Buffer.from(expected.signerInstanceId, "ascii");
+      const journalDigest = Buffer.from(expected.signerDigest, "hex");
+      const challenge = Buffer.from(expected.challenge, "hex");
+      const reconciliationDigest = Buffer.from(expected.reconciliationDigest, "hex");
+      const transition = Buffer.alloc(32, 0x33);
+      const operation = Buffer.alloc(32, 0x44);
+      const record = {
+        schema_version: 3, chain_id: expected.chainId,
+        validator_public_key: publicKey.toString("base64"), status: 1,
+        owner_signer_instance_id: expected.signerInstanceId, ownership_epoch: "1",
+        journal_generation: String(expected.signerGeneration),
+        journal_digest: journalDigest.toString("base64"), audit_sequence: "3",
+        last_transition_digest: transition.toString("base64"),
+        last_operation_id: operation.toString("base64"),
+        startup_challenge: challenge.toString("base64"), startup_challenge_sequence: "3",
+        reconciliation_digest: reconciliationDigest.toString("base64"),
+      };
+      const canonical = Buffer.concat([
+        Buffer.from([0, 3]), field(chain), publicKey, Buffer.from([1]), field(owner),
+        u64(1), u64(expected.signerGeneration), journalDigest, u64(3),
+        transition, operation, challenge, u64(3), reconciliationDigest,
+      ]);
+      const key = hashDomain("SNN-WITNESS-RECORD-KEY-v1", field(chain), publicKey);
+      const leaf = hashDomain("SNN-WITNESS-RECORD-LEAF-v1", key, hashDomain("SNN-WITNESS-RECORD-v1", canonical));
+      const operations = hashDomain("SNN-WITNESS-MERKLE-EMPTY-v1", Buffer.from("OPERATIONS"));
+      const conflicts = hashDomain("SNN-WITNESS-MERKLE-EMPTY-v1", Buffer.from("CONFLICTS"));
+      const app = hashDomain("SNN-WITNESS-APP-v1", field(chain), leaf, operations, conflicts);
+      return {
+        appHash: app.toString("hex"),
+        recordProof: {
+          version: 1, chain_id: expected.chainId, height: "9", record,
+          index: "0", total: "1", siblings: [],
+          records_root: leaf.toString("base64"), operations_root: operations.toString("base64"),
+          conflicts_root: conflicts.toString("base64"), app_hash: app.toString("base64"),
+        },
+        untrustedLightBlock: { signed_header: { header: {
+          chain_id: expected.chainId, height: "10", app_hash: app.toString("base64"),
+        } } },
+      };
+    }
     export async function createStartupReconciliationProvider({ chainId, validator, genesis }) {
       const signerInstanceId = "signer-cli-test";
       const identity = { chainId, validator };
@@ -134,12 +180,13 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
         async readChainReplay() { return structuredClone(chain); },
         async readNodeSafety() { return structuredClone(nodeSafety); },
         async readWitnessProof(expected) {
+          const proof = buildProof(expected);
           return {
-            ...expected, signerGeneration: 0, witnessHeight: 1,
-            witnessAppHash: "f".repeat(64),
+            ...expected, witnessHeight: 10,
+            witnessAppHash: proof.appHash,
             witnessValidatorSetHash: "1".repeat(64),
-            recordProof: { version: 1, record: { schema_version: 3 } },
-            untrustedLightBlock: { signed_header: { header: {} } },
+            recordProof: proof.recordProof,
+            untrustedLightBlock: proof.untrustedLightBlock,
           };
         },
         async verifyWitnessProof(proof, expected) {

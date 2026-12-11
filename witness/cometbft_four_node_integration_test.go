@@ -263,6 +263,14 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	if _, err := DecodeCommitProofEnvelope(withTrailingJSON, trustedValidatorSet); err == nil {
 		t.Fatal("proof envelope accepted trailing JSON")
 	}
+	withUnknownField := bytes.Replace(envelope, []byte(`"chain_id":`), []byte(`"unknown":true,"chain_id":`), 1)
+	if _, err := DecodeCommitProofEnvelope(withUnknownField, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted an unknown field")
+	}
+	oversizedEnvelope := make([]byte, maxCommitProofEnvelopeBytes+1)
+	if _, err := DecodeCommitProofEnvelope(oversizedEnvelope, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted an oversized payload")
+	}
 
 	// Two signatures cannot satisfy the strict greater-than-two-thirds rule.
 	weakCommit := commitResult.Commit.Clone()

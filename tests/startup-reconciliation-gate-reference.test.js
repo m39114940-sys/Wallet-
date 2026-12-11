@@ -206,7 +206,8 @@ test("incomplete history is never treated as an empty or complete view", async (
   const input = fixture();
   input.signerHistory.complete = false;
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => true }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true }),
     { code: "RECONCILE_SIGNER_HISTORY_INCOMPLETE" },
   );
 });
@@ -215,7 +216,8 @@ test("stale or mismatched witness generation fails closed", async () => {
   const input = fixture();
   input.witness.signerGeneration -= 1;
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => true }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true }),
     { code: "RECONCILE_WITNESS_NOT_FRESH" },
   );
 });
@@ -226,7 +228,8 @@ test("same tuple with different envelope is a hard conflict", async () => {
   input.signerHistory.digest = hash(JSON.stringify(input.signerHistory.records));
   input.witness.signerDigest = input.signerHistory.digest;
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => true }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true }),
     { code: "RECONCILE_RECORD_CONFLICT" },
   );
 });
@@ -308,7 +311,8 @@ test("a chain record absent from the safety journals is a conflict", async () =>
   });
   input.chainReplay.digest = hash(JSON.stringify(input.chainReplay.records));
   await assert.rejects(
-    reconcileStartupReference({ ...input, verifySignature: async () => true }),
+    reconcileStartupReference({ ...input, verifyWitness: async (candidate) => candidate.proof === "verified-witness-proof",
+      verifySignature: async () => true }),
     { code: "RECONCILE_CHAIN_JOURNAL_CONFLICT" },
   );
 });

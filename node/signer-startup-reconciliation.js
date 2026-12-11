@@ -308,6 +308,7 @@ function sameToken(left, right) {
 export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId }) {
   if (!provider || typeof provider.readChainReplay !== "function" ||
       typeof provider.readNodeSafety !== "function" ||
+      typeof provider.commitReconciliation !== "function" ||
       typeof provider.readWitnessProof !== "function" ||
       typeof provider.verifyWitnessProof !== "function" ||
       typeof provider.readCurrent !== "function" ||
@@ -380,6 +381,15 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   };
   const reconciliationDigest = computeStartupReconciliationDigest(expectedBase);
   const expected = Object.freeze({ ...expectedBase, reconciliationDigest });
+
+  // Explicitly submit the nonce-bound v3 commitment before asking for its proof.
+  // The returned acknowledgement is not trusted as evidence; the proof and
+  // independently anchored CometBFT light-client update below remain mandatory.
+  try {
+    await provider.commitReconciliation(expected);
+  } catch {
+    fail("STARTUP_WITNESS_COMMIT_FAILED");
+  }
 
   let proof;
   try {

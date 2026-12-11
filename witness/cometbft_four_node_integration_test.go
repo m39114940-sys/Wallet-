@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	abci "github.com/cometbft/cometbft/abci/types"
 	cfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/crypto/ed25519"
 	"github.com/cometbft/cometbft/libs/log"
@@ -259,7 +260,7 @@ func broadcastWitnessTx(t *testing.T, ctx context.Context, n *node.Node, tx []by
 	if err != nil {
 		t.Fatalf("broadcast witness transaction: %v", err)
 	}
-	if result.Code != types.CodeTypeOK {
+	if result.Code != abci.CodeTypeOK {
 		t.Fatalf("witness transaction rejected by CheckTx: code=%d log=%s", result.Code, result.Log)
 	}
 }

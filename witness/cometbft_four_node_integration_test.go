@@ -238,6 +238,32 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		t.Fatal("verified commit proof returned data different from the committed header")
 	}
 
+	envelope, err := EncodeCommitProofEnvelope(chainID, trustedValidatorSet, commitResult.Header, commitResult.Commit)
+	if err != nil {
+		t.Fatalf("encode valid commit proof envelope: %v", err)
+	}
+	decoded, err := DecodeCommitProofEnvelope(envelope, trustedValidatorSet)
+	if err != nil {
+		t.Fatalf("decode valid commit proof envelope: %v", err)
+	}
+	if decoded.Height != verified.Height ||
+		!bytes.Equal(decoded.BlockHash, verified.BlockHash) ||
+		!bytes.Equal(decoded.HeaderAppHash, verified.HeaderAppHash) {
+		t.Fatal("proof envelope round trip changed verified commit data")
+	}
+	versionTwo := bytes.Replace(envelope, []byte(`"version":1`), []byte(`"version":2`), 1)
+	if _, err := DecodeCommitProofEnvelope(versionTwo, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted an unsupported version")
+	}
+	duplicateVersion := bytes.Replace(envelope, []byte(`"version":1,`), []byte(`"version":1,"version":1,`), 1)
+	if _, err := DecodeCommitProofEnvelope(duplicateVersion, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted a duplicate JSON key")
+	}
+	withTrailingJSON := append(append([]byte(nil), envelope...), []byte(`{}`)...)
+	if _, err := DecodeCommitProofEnvelope(withTrailingJSON, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted trailing JSON")
+	}
+
 	// Two signatures cannot satisfy the strict greater-than-two-thirds rule.
 	weakCommit := commitResult.Commit.Clone()
 	if len(weakCommit.Signatures) < 2 {

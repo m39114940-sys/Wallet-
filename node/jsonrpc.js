@@ -67,8 +67,11 @@ function addressOf(raw) {
 const addressParam = (params) => addressOf(params?.[0]);
 
 const HEX_QUANTITY = /^0x[0-9a-fA-F]+$/;
+const MAX_UINT256_HEX_DIGITS = 64;
 const quantityOf = (raw) => {
-  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw)) throw new RpcParamError("value must be a 0x-prefixed hex quantity");
+  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw) || raw.length > MAX_UINT256_HEX_DIGITS + 2) {
+    throw new RpcParamError("value must be a uint256 0x-prefixed hex quantity");
+  }
   return BigInt(raw);
 };
 

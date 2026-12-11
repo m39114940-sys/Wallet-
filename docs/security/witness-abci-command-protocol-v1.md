@@ -184,7 +184,7 @@ Run focused tests after each state-machine change and full repository CI once af
 
 ## 11. Explicit unresolved gates
 
-Do not guess: durable state/WAL and verified replay; authority keys, threshold and operator ceremony; signer-consumed commit-proof envelope and independent signer-side verification; validator-set trust chain and freshness policy; transaction-inclusion and record-Merkle proof construction; snapshot/WAL and external anti-rollback checkpoint; membership/recovery policy; key-custody enforcement; operators, hosting, retention and measured cost.
+Do not guess: a durable serializable backend for the signer-witness service (its current in-memory backend remains test-only); a signer-consumed commit-proof envelope and independent signer-side verification; validator-set trust chain and freshness policy; transaction-inclusion and record-Merkle proof construction; snapshot/WAL restore and external anti-rollback checkpoint testing; authority keys, threshold and operator ceremony; membership/recovery policy; key-custody enforcement and fencing; separate-process/multi-host deployment; operators, hosting, retention and measured cost.
 
 The 3-of-4 fault target is not itself proof of a correct deployment. All gates require prototype evidence and independent review.
 

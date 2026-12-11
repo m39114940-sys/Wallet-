@@ -59,8 +59,8 @@ func TestExperimentalABCIRecordProofQueryFailsClosedForUnsupportedRequests(t *te
 
 	requests := []*abci.RequestQuery{
 		{Path: "/v1/witness/unknown", Data: publicKey, Height: 1, Prove: true},
-		{Path: "/v1/witness/record", Data: publicKey, Height: 0, Prove: true},
 		{Path: "/v1/witness/record", Data: publicKey[:31], Height: 1, Prove: true},
+		{Path: "/v1/witness/record", Data: digestByte(0xbb), Height: 1, Prove: true},
 		{Path: "/v1/witness/record", Data: publicKey, Height: 2, Prove: true},
 	}
 	for i, request := range requests {

@@ -27,3 +27,20 @@ func TestEnvelopeRejectsTrailingBytesAndInvalidIdentifiers(t *testing.T) {
 		t.Fatal("accepted invalid chain ID")
 	}
 }
+
+func TestEnvelopeAcceptsReconcileTagAndRejectsFutureUnknownTag(t *testing.T) {
+	for tag := uint8(CommandEnroll); tag <= CommandReconcile; tag++ {
+		encoded, err := EncodeEnvelope(CommandEnvelope{
+			Version: 1, CommandTag: tag, ChainID: "chain-v3", Body: []byte{0x01},
+		})
+		if err != nil { t.Fatalf("tag %d rejected: %v", tag, err) }
+		decoded, err := DecodeEnvelope(encoded)
+		if err != nil { t.Fatalf("tag %d failed to decode: %v", tag, err) }
+		if decoded.CommandTag != tag { t.Fatalf("tag changed: got %d want %d", decoded.CommandTag, tag) }
+	}
+	if _, err := EncodeEnvelope(CommandEnvelope{
+		Version: 1, CommandTag: CommandReconcile + 1, ChainID: "chain-v3", Body: []byte{0x01},
+	}); err == nil {
+		t.Fatal("accepted unknown future command tag")
+	}
+}

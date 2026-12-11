@@ -20,6 +20,8 @@ const (
 	CommandTransfer uint8 = 3
 	CommandRevoke uint8 = 4
 	CommandRecover uint8 = 5
+	CommandChallenge uint8 = 6
+	CommandReconcile uint8 = 7
 )
 
 var ErrNonCanonicalBody = errors.New("non-canonical witness command body")
@@ -41,6 +43,8 @@ type CommandBody struct {
 	RecoveredJournalGeneration uint64
 	RecoveredJournalDigest []byte
 	RecoveryEvidenceCommitment []byte
+	StartupChallenge []byte
+	ReconciliationDigest []byte
 	AuthorizationProof []byte
 }
 
@@ -116,6 +120,20 @@ func EncodeCommandBody(tag uint8, c CommandBody) ([]byte, error) {
 		if err := checkFixed("recovered journal digest", c.RecoveredJournalDigest); err != nil { return nil, err }
 		if err := checkFixed("recovery evidence commitment", c.RecoveryEvidenceCommitment); err != nil { return nil, err }
 		w.Write(c.RecoveredJournalDigest); w.Write(c.RecoveryEvidenceCommitment)
+	case CommandChallenge:
+		if err := checkFixed("expected journal digest", c.ExpectedJournalDigest); err != nil { return nil, err }
+		if err := checkFixed("startup challenge", c.StartupChallenge); err != nil { return nil, err }
+		if bytes.Equal(c.StartupChallenge, make([]byte, HashBytes)) { return nil, invalid("startup challenge must be non-zero") }
+		writeU64(&w, c.ExpectedOwnerEpoch); writeU64(&w, c.ExpectedJournalGeneration)
+		w.Write(c.ExpectedJournalDigest); w.Write(c.StartupChallenge)
+	case CommandReconcile:
+		if err := checkFixed("expected journal digest", c.ExpectedJournalDigest); err != nil { return nil, err }
+		if err := checkFixed("startup challenge", c.StartupChallenge); err != nil { return nil, err }
+		if bytes.Equal(c.StartupChallenge, make([]byte, HashBytes)) { return nil, invalid("startup challenge must be non-zero") }
+		if err := checkFixed("reconciliation digest", c.ReconciliationDigest); err != nil { return nil, err }
+		if bytes.Equal(c.ReconciliationDigest, make([]byte, HashBytes)) { return nil, invalid("reconciliation digest must be non-zero") }
+		writeU64(&w, c.ExpectedOwnerEpoch); writeU64(&w, c.ExpectedJournalGeneration)
+		w.Write(c.ExpectedJournalDigest); w.Write(c.StartupChallenge); w.Write(c.ReconciliationDigest)
 	default:
 		return nil, invalid("unknown command tag %d", tag)
 	}
@@ -190,6 +208,17 @@ func DecodeCommandBody(tag uint8, input []byte) (CommandBody, error) {
 		c.RecoveredJournalGeneration, err = r.u64("recovered journal generation"); if err != nil { return c, err }
 		c.RecoveredJournalDigest, err = r.fixed("recovered journal digest"); if err != nil { return c, err }
 		c.RecoveryEvidenceCommitment, err = r.fixed("recovery evidence commitment")
+	case CommandChallenge:
+		c.ExpectedOwnerEpoch, err = r.u64("expected owner epoch"); if err != nil { return c, err }
+		c.ExpectedJournalGeneration, err = r.u64("expected journal generation"); if err != nil { return c, err }
+		c.ExpectedJournalDigest, err = r.fixed("expected journal digest"); if err != nil { return c, err }
+		c.StartupChallenge, err = r.fixed("startup challenge")
+	case CommandReconcile:
+		c.ExpectedOwnerEpoch, err = r.u64("expected owner epoch"); if err != nil { return c, err }
+		c.ExpectedJournalGeneration, err = r.u64("expected journal generation"); if err != nil { return c, err }
+		c.ExpectedJournalDigest, err = r.fixed("expected journal digest"); if err != nil { return c, err }
+		c.StartupChallenge, err = r.fixed("startup challenge"); if err != nil { return c, err }
+		c.ReconciliationDigest, err = r.fixed("reconciliation digest")
 	default:
 		return c, invalid("unknown command tag %d", tag)
 	}

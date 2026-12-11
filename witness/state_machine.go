@@ -25,6 +25,7 @@ var (
 	ErrRecoveryNotConfigured = errors.New("witness recovery is not configured")
 	ErrInitialJournalDigest = errors.New("witness initial journal digest mismatch")
 	ErrDigestUnchanged = errors.New("witness journal digest did not change")
+	ErrChallengeUnchanged = errors.New("witness startup challenge did not change")
 	ErrCounterExhausted = errors.New("witness monotonic counter exhausted")
 )
 
@@ -40,17 +41,20 @@ type AuthorizationVerifier interface {
 }
 
 type WitnessRecord struct {
-	SchemaVersion uint16
-	ChainID string
-	ValidatorPublicKey []byte
-	Status uint8
-	OwnerSignerInstanceID string
-	OwnershipEpoch uint64
-	JournalGeneration uint64
-	JournalDigest []byte
-	AuditSequence uint64
-	LastTransitionDigest []byte
-	LastOperationID []byte
+	SchemaVersion uint16 `json:"schema_version"`
+	ChainID string `json:"chain_id"`
+	ValidatorPublicKey []byte `json:"validator_public_key"`
+	Status uint8 `json:"status"`
+	OwnerSignerInstanceID string `json:"owner_signer_instance_id"`
+	OwnershipEpoch uint64 `json:"ownership_epoch,string"`
+	JournalGeneration uint64 `json:"journal_generation,string"`
+	JournalDigest []byte `json:"journal_digest"`
+	AuditSequence uint64 `json:"audit_sequence,string"`
+	LastTransitionDigest []byte `json:"last_transition_digest"`
+	LastOperationID []byte `json:"last_operation_id"`
+	StartupChallenge []byte `json:"startup_challenge,omitempty"`
+	StartupChallengeSequence uint64 `json:"startup_challenge_sequence,omitempty,string"`
+	ReconciliationDigest []byte `json:"reconciliation_digest,omitempty"`
 }
 
 type WitnessReceipt struct {
@@ -135,6 +139,16 @@ func canonicalRecordBytes(r WitnessRecord) []byte {
 	_ = binary.Write(&b, binary.BigEndian, r.AuditSequence)
 	b.Write(r.LastTransitionDigest)
 	b.Write(r.LastOperationID)
+	// Schema v1/v2 bytes are persisted consensus commitments. Keep them exactly
+	// unchanged; CommandChallenge upgrades legacy records to v2, and CommandReconcile
+	// upgrades records to v3 by appending the reconciliation digest after v2 fields.
+	if r.SchemaVersion == 2 || r.SchemaVersion == 3 {
+		b.Write(r.StartupChallenge)
+		_ = binary.Write(&b, binary.BigEndian, r.StartupChallengeSequence)
+	}
+	if r.SchemaVersion == 3 {
+		b.Write(r.ReconciliationDigest)
+	}
 	return b.Bytes()
 }
 func recordCommitment(r WitnessRecord) []byte {
@@ -162,7 +176,7 @@ func merkleRoot(treeName string, leaves [][]byte) []byte {
 	return level[0]
 }
 
-func (m *StateMachine) appHashLocked() []byte {
+func (m *StateMachine) recordLeavesLocked() ([]string, [][]byte) {
 	recordKeys := make([]string, 0, len(m.records))
 	for key := range m.records { recordKeys = append(recordKeys, key) }
 	sort.Strings(recordKeys)
@@ -172,6 +186,11 @@ func (m *StateMachine) appHashLocked() []byte {
 		recordLeaves = append(recordLeaves, hashDomain("SNN-WITNESS-RECORD-LEAF-v1",
 			witnessRecordKey(r.ChainID, r.ValidatorPublicKey), recordCommitment(r)))
 	}
+	return recordKeys, recordLeaves
+}
+
+func (m *StateMachine) merkleRootsLocked() ([]byte, []byte, []byte) {
+	_, recordLeaves := m.recordLeavesLocked()
 	opKeys := make([]string, 0, len(m.operations))
 	for key := range m.operations { opKeys = append(opKeys, key) }
 	sort.Strings(opKeys)
@@ -186,8 +205,6 @@ func (m *StateMachine) appHashLocked() []byte {
 			recordKey, opID, op.CommandDigest, op.TransitionDigest,
 			u64Bytes(op.AuditSequence), op.RecordCommitment))
 	}
-	recordsRoot := merkleRoot("RECORDS", recordLeaves)
-	operationsRoot := merkleRoot("OPERATIONS", opLeaves)
 	conflictKeys := make([]string, 0, len(m.conflicts))
 	for key := range m.conflicts { conflictKeys = append(conflictKeys, key) }
 	sort.Strings(conflictKeys)
@@ -197,11 +214,21 @@ func (m *StateMachine) appHashLocked() []byte {
 		conflictLeaves = append(conflictLeaves, hashDomain("SNN-WITNESS-CONFLICT-LEAF-v1",
 			e.RecordKey, e.OperationID, e.FirstCommandDigest, e.ConflictingCommandDigest))
 	}
-	conflictsRoot := merkleRoot("CONFLICTS", conflictLeaves)
+	return merkleRoot("RECORDS", recordLeaves), merkleRoot("OPERATIONS", opLeaves), merkleRoot("CONFLICTS", conflictLeaves)
+}
+
+func appHashFromRoots(chainID string, recordsRoot, operationsRoot, conflictsRoot []byte) []byte {
 	var appState bytes.Buffer
-	appendField(&appState, []byte(m.chainID))
-	appState.Write(recordsRoot); appState.Write(operationsRoot); appState.Write(conflictsRoot)
+	appendField(&appState, []byte(chainID))
+	appState.Write(recordsRoot)
+	appState.Write(operationsRoot)
+	appState.Write(conflictsRoot)
 	return hashDomain("SNN-WITNESS-APP-v1", appState.Bytes())
+}
+
+func (m *StateMachine) appHashLocked() []byte {
+	recordsRoot, operationsRoot, conflictsRoot := m.merkleRootsLocked()
+	return appHashFromRoots(m.chainID, recordsRoot, operationsRoot, conflictsRoot)
 }
 
 func cloneRecord(r WitnessRecord) WitnessRecord {
@@ -209,6 +236,8 @@ func cloneRecord(r WitnessRecord) WitnessRecord {
 	r.JournalDigest = append([]byte(nil), r.JournalDigest...)
 	r.LastTransitionDigest = append([]byte(nil), r.LastTransitionDigest...)
 	r.LastOperationID = append([]byte(nil), r.LastOperationID...)
+	r.StartupChallenge = append([]byte(nil), r.StartupChallenge...)
+	r.ReconciliationDigest = append([]byte(nil), r.ReconciliationDigest...)
 	return r
 }
 func cloneReceipt(r WitnessReceipt) WitnessReceipt {
@@ -296,8 +325,37 @@ func (m *StateMachine) Apply(envelopeBytes []byte) (ApplyResult, error) {
 			current.OwnershipEpoch++
 		case CommandRevoke:
 			current.Status = RecordRevoked
+		case CommandChallenge:
+			if len(body.StartupChallenge) != HashBytes || bytes.Equal(body.StartupChallenge, make([]byte, HashBytes)) {
+				return ApplyResult{}, ErrNonCanonicalBody
+			}
+			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
+			if current.SchemaVersion < 2 { current.SchemaVersion = 2 }
+			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)
+			current.StartupChallengeSequence = current.AuditSequence + 1
+			if current.SchemaVersion == 3 { current.ReconciliationDigest = make([]byte, HashBytes) }
+		case CommandReconcile:
+			if len(body.StartupChallenge) != HashBytes || bytes.Equal(body.StartupChallenge, make([]byte, HashBytes)) ||
+				len(body.ReconciliationDigest) != HashBytes ||
+				bytes.Equal(body.ReconciliationDigest, make([]byte, HashBytes)) {
+				return ApplyResult{}, ErrNonCanonicalBody
+			}
+			if bytes.Equal(body.StartupChallenge, current.StartupChallenge) { return ApplyResult{}, ErrChallengeUnchanged }
+			current.SchemaVersion = 3
+			current.StartupChallenge = append([]byte(nil), body.StartupChallenge...)
+			current.StartupChallengeSequence = current.AuditSequence + 1
+			current.ReconciliationDigest = append([]byte(nil), body.ReconciliationDigest...)
 		default:
 			return ApplyResult{}, ErrNonCanonicalBody
+		}
+		// Any later state transition invalidates the v3 startup snapshot. Keep the
+		// schema version and committed field layout, but zero the authorization digest.
+		if current.SchemaVersion == 3 && envelope.CommandTag != CommandReconcile {
+			current.ReconciliationDigest = make([]byte, HashBytes)
+			if envelope.CommandTag != CommandChallenge {
+				current.StartupChallenge = make([]byte, HashBytes)
+				current.StartupChallengeSequence = 0
+			}
 		}
 		current.AuditSequence++
 	}

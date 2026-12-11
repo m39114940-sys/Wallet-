@@ -7,7 +7,7 @@ const VERSION = 1;
 const MAX_COMMAND_BYTES = 16 * 1024;
 const MIN_HEADER_BYTES = MAGIC.length + 2 + 1 + 4 + 4;
 const CHAIN_ID = /^[A-Za-z0-9._:-]{1,128}$/;
-const COMMAND_TAGS = new Set([1, 2, 3, 4, 5]);
+const COMMAND_TAGS = new Set([1, 2, 3, 4, 5, 6, 7]);
 
 function invalid(message) {
   const error = new TypeError(message);
@@ -96,6 +96,6 @@ export const WITNESS_COMMAND_PROTOCOL = Object.freeze({
   version: VERSION,
   maxCommandBytes: MAX_COMMAND_BYTES,
   commandTags: Object.freeze({
-    ENROLL: 1, ADVANCE: 2, TRANSFER: 3, REVOKE: 4, RECOVER: 5,
+    ENROLL: 1, ADVANCE: 2, TRANSFER: 3, REVOKE: 4, RECOVER: 5, CHALLENGE: 6, RECONCILE: 7,
   }),
 });

@@ -2,6 +2,7 @@ package witness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -117,8 +118,27 @@ func (a *ExperimentalABCIApplication) Commit(context.Context, *types.RequestComm
 	return &types.ResponseCommit{RetainHeight:0}, nil
 }
 
-func (a *ExperimentalABCIApplication) Query(context.Context, *types.RequestQuery) (*types.ResponseQuery, error) {
-	return &types.ResponseQuery{Code:witnessTxRejected, Log:"witness query API is not enabled in this prototype"}, nil
+func (a *ExperimentalABCIApplication) Query(_ context.Context, req *types.RequestQuery) (*types.ResponseQuery, error) {
+	reject := func() (*types.ResponseQuery, error) {
+		return &types.ResponseQuery{Code: witnessTxRejected, Log: "invalid or unavailable witness record proof query"}, nil
+	}
+	if req == nil || req.Path != "/v1/witness/record" || len(req.Data) != HashBytes || req.Height < 0 {
+		return reject()
+	}
+	proof, err := a.store.RecordProof(req.Data)
+	if err != nil { return reject() }
+	// The prototype stores only the latest committed state. Height zero means latest;
+	// any explicit historical/future height is rejected rather than served incorrectly.
+	if req.Height != 0 && uint64(req.Height) != proof.Height {
+		return reject()
+	}
+	value, err := json.Marshal(proof)
+	if err != nil { return reject() }
+	return &types.ResponseQuery{
+		Code: types.CodeTypeOK,
+		Height: int64(proof.Height),
+		Value: value,
+	}, nil
 }
 
 func (*ExperimentalABCIApplication) ExtendVote(context.Context, *types.RequestExtendVote) (*types.ResponseExtendVote, error) {

@@ -3,7 +3,7 @@ name: Witness light client
 on:
   push:
     branches:
-      - work/reconcile-pqc-remote-signer-2026-12-10
+      - work/witness-state-proof-2026-12-11
     paths:
       - "scripts/build-cometbft-light-client.sh"
       - "node/cometbft-light-client.js"

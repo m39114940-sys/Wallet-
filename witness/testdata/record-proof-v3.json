@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "chain_id": "snn-proof-vector",
+  "height": "9",
+  "record": {
+    "schema_version": 3,
+    "chain_id": "snn-proof-vector",
+    "validator_public_key": "ERERERERERERERERERERERERERERERERERERERERERE=",
+    "status": 1,
+    "owner_signer_instance_id": "signer-vector",
+    "ownership_epoch": "1",
+    "journal_generation": "7",
+    "journal_digest": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
+    "audit_sequence": "3",
+    "last_transition_digest": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM=",
+    "last_operation_id": "REREREREREREREREREREREREREREREREREREREREREQ=",
+    "startup_challenge": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=",
+    "startup_challenge_sequence": "3",
+    "reconciliation_digest": "ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY="
+  },
+  "index": "0",
+  "total": "1",
+  "siblings": [],
+  "records_root": "qGhhfve1SRRAgK2M/gSfC9Rwg5HCwXDuCDyZkrUGoXQ=",
+  "operations_root": "z9bOv0CsvaNYG+5YbIJmj15N6lInWU0FAZJn4fzXk7o=",
+  "conflicts_root": "Dof0x+QhlltxWWDxYsCQkkjDWMisylsqJd/txEjW9G4=",
+  "app_hash": "dcPILdU/MhRfOpL1tPH+syKHdNml35hI7n5xoEQYNNE="
+}

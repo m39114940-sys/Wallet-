@@ -24,14 +24,19 @@ const fixtures = [
     proposedOwnerSignerInstanceId: "signer-b", proposedOwnershipEpoch: 2n,
     recoveredJournalGeneration: 3n, recoveredJournalDigest: h("d"),
     recoveryEvidenceCommitment: h("e") }],
+  [P.commandTags.CHALLENGE, { ...common, expectedOwnerEpoch: 1n,
+    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: h("9") }],
+  [P.commandTags.RECONCILE, { ...common, expectedStateVersion: 2n, expectedOwnerEpoch: 1n,
+    expectedJournalGeneration: 0n, expectedJournalDigest: h("c"), startupChallenge: Buffer.alloc(32, 0x98),
+    reconciliationDigest: Buffer.alloc(32, 0x97) }],
 ];
 
-test("all five Witness command bodies round-trip canonically", () => {
+test("all seven Witness command bodies round-trip canonically", () => {
   for (const [tag, command] of fixtures) {
     const encoded = encodeWitnessCommandBody(tag, command);
     const decoded = decodeWitnessCommandBody(tag, encoded);
     assert.deepEqual(encodeWitnessCommandBody(tag, decoded), encoded);
-    assert.equal(decoded.expectedStateVersion, 0n);
+    assert.equal(decoded.expectedStateVersion, command.expectedStateVersion);
     assert.deepEqual(decoded.validatorPublicKey, command.validatorPublicKey);
   }
 });
@@ -43,6 +48,22 @@ test("RECOVER encodes an explicit present commitment with marker one", () => {
   });
   const decoded = decodeWitnessCommandBody(tag, encoded);
   assert.deepEqual(decoded.expectedStateCommitment, h("f"));
+});
+
+test("RECONCILE body matches the Go codec golden vector", () => {
+  const command = fixtures.find(([tag]) => tag === P.commandTags.RECONCILE)[1];
+  assert.equal(
+    encodeWitnessCommandBody(P.commandTags.RECONCILE, command).toString("hex"),
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000087369676e65722d61bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb000000000000000200000000000000010000000000000000cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc9898989898989898989898989898989898989898989898989898989898989898979797979797979797979797979797979797979797979797979797979797979700000003010203",
+  );
+});
+
+test("RECONCILE rejects a zero reconciliation digest", () => {
+  const command = {
+    ...fixtures.find(([tag]) => tag === P.commandTags.RECONCILE)[1],
+    reconciliationDigest: Buffer.alloc(32),
+  };
+  assert.throws(() => encodeWitnessCommandBody(P.commandTags.RECONCILE, command));
 });
 
 test("body decoder rejects unknown tags, truncation and trailing bytes", () => {

@@ -1,11 +1,81 @@
 import { createHash, randomBytes } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { canonicalJson, verifyText } from "../chain/crypto.js";
+import {
+  assertWitnessProofMatchesHeader,
+  verifyWitnessRecordProof,
+} from "./signer-witness-record-proof.js";
 
 const HASH = /^[a-f0-9]{64}$/;
 const SIGNATURE = /^[a-f0-9]{128}$/;
 const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+
+const COMMITMENT_HASH = /^[0-9a-f]{64}$/;
+function commitmentBytes(value, name) {
+  if (typeof value !== "string" || !COMMITMENT_HASH.test(value)) fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  return Buffer.from(value, "hex");
+}
+function commitmentUint64(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  const out = Buffer.alloc(8);
+  out.writeBigUInt64BE(BigInt(value));
+  return out;
+}
+function commitmentField(value, name) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(value)) {
+    fail(`STARTUP_COMMITMENT_${name.toUpperCase()}_INVALID`);
+  }
+  const raw = Buffer.from(value, "ascii");
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(raw.length);
+  return Buffer.concat([length, raw]);
+}
+
+/**
+ * Canonical byte encoding for Witness reconciliation v1.
+ * signerGeneration is the append-only journal record count; signerDigest also
+ * commits status changes such as intent -> signed when the count is unchanged.
+ */
+export function computeStartupReconciliationDigest(value) {
+  if (!value || value.version !== 1 ||
+      value.signerGeneration !== value.signerRecordCount ||
+      !Number.isSafeInteger(value.committedHeight) ||
+      (value.committedHeight === 0 ? value.committedHash !== null : !COMMITMENT_HASH.test(value.committedHash ?? ""))) {
+    fail("STARTUP_COMMITMENT_SCHEMA_INVALID");
+  }
+  const validator = commitmentBytes(value.validator, "validator");
+  const parts = [
+    Buffer.from([0, 1]),
+    commitmentField(value.chainId, "chain_id"),
+    validator,
+    commitmentField(value.signerInstanceId, "signer_instance_id"),
+    commitmentBytes(value.genesisHash, "genesis_hash"),
+    commitmentUint64(value.chainGeneration, "chain_generation"),
+    commitmentBytes(value.chainDigest, "chain_digest"),
+    commitmentBytes(value.chainRecordsDigest, "chain_records_digest"),
+    commitmentUint64(value.chainTipHeight, "chain_tip_height"),
+    commitmentBytes(value.chainTipHash, "chain_tip_hash"),
+    commitmentUint64(value.nodeSafetyGeneration, "node_safety_generation"),
+    commitmentBytes(value.nodeSafetyDigest, "node_safety_digest"),
+    commitmentBytes(value.nodeSafetyRecordsDigest, "node_safety_records_digest"),
+    commitmentUint64(value.nodeSafetyHeight, "node_safety_height"),
+    commitmentUint64(value.committedHeight, "committed_height"),
+    value.committedHeight === 0
+      ? Buffer.from([0])
+      : Buffer.concat([Buffer.from([1]), commitmentBytes(value.committedHash, "committed_hash")]),
+    commitmentUint64(value.signerGeneration, "signer_generation"),
+    commitmentBytes(value.signerDigest, "signer_digest"),
+    commitmentBytes(value.signerRecordsDigest, "signer_records_digest"),
+    commitmentUint64(value.signerRecordCount, "signer_record_count"),
+    commitmentBytes(value.challenge, "challenge"),
+  ];
+  if (parts.at(-1).every((byte) => byte === 0)) fail("STARTUP_COMMITMENT_CHALLENGE_INVALID");
+  return sha256(Buffer.concat([
+    Buffer.from("SNN-WITNESS-STARTUP-RECONCILIATION-v1", "ascii"),
+    ...parts,
+  ]));
+}
 
 function fail(code) {
   const error = new Error(code);
@@ -147,7 +217,7 @@ async function readCompleteSignerHistory(journal, chainId, validator, challenge)
   }
 
   return Object.freeze({
-    generation: null,
+    generation: recordCount,
     digest,
     recordCount,
     records: Object.freeze(records),
@@ -230,18 +300,21 @@ function sameToken(left, right) {
  * Production startup gate orchestration.
  *
  * The provider is a trusted adapter boundary: it must read complete, replay-verified
- * chain/node snapshots and cryptographically verify a fresh Witness quorum proof against
- * an independently pinned, versioned Witness validator set. A local hash, HTTPS response,
- * or provider's unconditional "true" is not a production proof.
+ * chain/node snapshots and verify a fresh CometBFT light-client update against an
+ * independently pinned, versioned Witness trust anchor. Record inclusion and header
+ * AppHash binding are verified locally; a local hash, HTTPS response, or unconditional
+ * provider "true" is not a production proof.
  */
-export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator }) {
+export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId }) {
   if (!provider || typeof provider.readChainReplay !== "function" ||
       typeof provider.readNodeSafety !== "function" ||
+      typeof provider.commitReconciliation !== "function" ||
       typeof provider.readWitnessProof !== "function" ||
       typeof provider.verifyWitnessProof !== "function" ||
       typeof provider.readCurrent !== "function" ||
       !journal || typeof journal.historySnapshot !== "function" ||
-      !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "")) {
+      !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "") ||
+      typeof signerInstanceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(signerInstanceId)) {
     fail("STARTUP_RECONCILIATION_PROVIDER_INVALID");
   }
 
@@ -283,7 +356,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     }
   }
 
-  const expected = Object.freeze({
+  const expectedBase = {
     version: 1,
     challenge,
     chainId,
@@ -297,12 +370,26 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     nodeSafetyRecordsDigest: node.recordsDigest,
     signerDigest: signerHistory.digest,
     signerRecordsDigest: signerHistory.recordsDigest,
+    signerGeneration: signerHistory.generation,
     signerRecordCount: signerHistory.recordCount,
+    signerInstanceId,
+    nodeSafetyHeight: node.height,
     chainTipHeight: chain.tipHeight,
     chainTipHash: chain.tipHash,
     committedHeight: node.committedHeight,
     committedHash: node.committedHash,
-  });
+  };
+  const reconciliationDigest = computeStartupReconciliationDigest(expectedBase);
+  const expected = Object.freeze({ ...expectedBase, reconciliationDigest });
+
+  // Explicitly submit the nonce-bound v3 commitment before asking for its proof.
+  // The returned acknowledgement is not trusted as evidence; the proof and
+  // independently anchored CometBFT light-client update below remain mandatory.
+  try {
+    await provider.commitReconciliation(expected);
+  } catch {
+    fail("STARTUP_WITNESS_COMMIT_FAILED");
+  }
 
   let proof;
   try {
@@ -313,9 +400,9 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   const proofKeys = [
     "chainDigest", "chainGeneration", "chainRecordsDigest", "chainTipHash", "chainTipHeight",
     "chainId", "challenge", "committedHash", "committedHeight", "genesisHash",
-    "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest",
-    "quorumCertificate", "signerDigest", "signerGeneration", "signerRecordCount",
-    "signerRecordsDigest", "validator", "version", "witnessAppHash",
+    "nodeSafetyDigest", "nodeSafetyGeneration", "nodeSafetyRecordsDigest", "nodeSafetyHeight",
+    "recordProof", "untrustedLightBlock", "signerDigest", "signerGeneration", "signerRecordCount",
+    "signerRecordsDigest", "signerInstanceId", "validator", "version", "witnessAppHash", "reconciliationDigest",
     "witnessHeight", "witnessValidatorSetHash",
   ].sort().join("|");
   if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
@@ -327,21 +414,56 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       proof.chainRecordsDigest !== chain.recordsDigest ||
       proof.nodeSafetyGeneration !== node.generation || proof.nodeSafetyDigest !== node.digest ||
       proof.nodeSafetyRecordsDigest !== node.recordsDigest ||
+      proof.nodeSafetyHeight !== node.height || proof.signerInstanceId !== signerInstanceId ||
       proof.signerDigest !== signerHistory.digest ||
       proof.signerRecordsDigest !== signerHistory.recordsDigest ||
+      proof.reconciliationDigest !== reconciliationDigest ||
       proof.signerRecordCount !== signerHistory.recordCount ||
       proof.chainTipHeight !== chain.tipHeight || proof.chainTipHash !== chain.tipHash ||
       proof.committedHeight !== node.committedHeight || proof.committedHash !== node.committedHash ||
-      !Number.isSafeInteger(proof.signerGeneration) || proof.signerGeneration < 0 ||
+      proof.signerGeneration !== expected.signerGeneration ||
       !Number.isSafeInteger(proof.witnessHeight) || proof.witnessHeight < 1 ||
       !HASH.test(proof.witnessAppHash ?? "") ||
       !HASH.test(proof.witnessValidatorSetHash ?? "") ||
-      !proof.quorumCertificate || typeof proof.quorumCertificate !== "object" ||
-      Array.isArray(proof.quorumCertificate)) {
+      !proof.recordProof || typeof proof.recordProof !== "object" || Array.isArray(proof.recordProof) ||
+      !proof.untrustedLightBlock || typeof proof.untrustedLightBlock !== "object" || Array.isArray(proof.untrustedLightBlock)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
+  let recordProofResult;
+  let headerProofResult;
+  try {
+    const record = proof.recordProof.record;
+    if (!record || typeof record.ownership_epoch !== "string") {
+      fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+    }
+    recordProofResult = verifyWitnessRecordProof(proof.recordProof, {
+      chainId,
+      validatorPublicKey: validator,
+      signerInstanceId,
+      ownershipEpoch: record.ownership_epoch,
+      journalGeneration: signerHistory.generation,
+      journalDigest: signerHistory.digest,
+      startupChallenge: challenge,
+      reconciliationDigest,
+    });
+    headerProofResult = assertWitnessProofMatchesHeader(
+      proof.recordProof,
+      proof.untrustedLightBlock.signed_header?.header,
+      chainId,
+    );
+  } catch {
+    fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+  }
+  if (recordProofResult.appHash !== proof.witnessAppHash ||
+      headerProofResult.headerHeight !== String(proof.witnessHeight)) {
+    fail("STARTUP_WITNESS_COMMITMENT_MISMATCH");
+  }
+
   let verified = false;
   try {
+    // This adapter callback verifies the CometBFT LightBlock update against an
+    // independently pinned trust anchor. Record inclusion and header binding
+    // have already been checked locally above.
     verified = await provider.verifyWitnessProof(proof, expected);
   } catch {
     verified = false;
@@ -371,6 +493,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     signingAllowed: true,
     chainId,
     validator,
+    signerInstanceId,
     genesisHash,
     challenge,
     chainTipHeight: chain.tipHeight,
@@ -378,6 +501,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     nodeSafetyGeneration: node.generation,
     signerGeneration: proof.signerGeneration,
     signerDigest: signerHistory.digest,
+    reconciliationDigest,
     witnessHeight: proof.witnessHeight,
     witnessValidatorSetHash: proof.witnessValidatorSetHash,
     signerRecordCount: signerHistory.recordCount,

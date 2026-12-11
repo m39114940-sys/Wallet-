@@ -166,6 +166,9 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		}
 		started[i] = true
 	}
+	if err := waitForWitnessNodesReady(ctx, nodes); err != nil {
+		t.Fatalf("CometBFT nodes did not finish startup: %v", err)
+	}
 
 	initialHash := append([]byte(nil), genesis.AppHash...)
 	firstTx := witnessEnrollCommand(t, chainID, 0xaa, 0x11)
@@ -252,6 +255,29 @@ func witnessEnrollCommand(t *testing.T, chainID string, validatorByte, operation
 		t.Fatal(err)
 	}
 	return tx
+}
+
+func waitForWitnessNodesReady(ctx context.Context, nodes []*node.Node) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		allReady := true
+		for _, n := range nodes {
+			status, err := local.New(n).Status(ctx)
+			if err != nil || status.SyncInfo.CatchingUp {
+				allReady = false
+				break
+			}
+		}
+		if allReady {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out waiting for nodes to become ready: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 func broadcastWitnessTx(t *testing.T, ctx context.Context, n *node.Node, tx []byte) {

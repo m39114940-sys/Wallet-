@@ -223,7 +223,8 @@ test("startup gate rejects stale, mismatched, or unverifiable witness quorum pro
           witnessHeight: 1,
           witnessAppHash: "f".repeat(64),
           witnessValidatorSetHash: "1".repeat(64),
-          quorumCertificate: { signatures: ["test-only"] },
+          recordProof: { version: 1, record: { schema_version: 3 } },
+          untrustedLightBlock: { signed_header: { header: {} } },
         };
       },
     },
@@ -252,7 +253,8 @@ test("startup gate rejects a Witness proof with a changed reconciliation digest 
           witnessHeight: 1,
           witnessAppHash: "f".repeat(64),
           witnessValidatorSetHash: "1".repeat(64),
-          quorumCertificate: { signatures: ["test-only"] },
+          recordProof: { version: 1, record: { schema_version: 3 } },
+          untrustedLightBlock: { signed_header: { header: {} } },
         };
       },
     },
@@ -270,7 +272,8 @@ test("startup gate rejects a Witness proof with a changed reconciliation digest 
           witnessHeight: 1,
           witnessAppHash: "f".repeat(64),
           witnessValidatorSetHash: "1".repeat(64),
-          quorumCertificate: { signatures: ["test-only"] },
+          recordProof: { version: 1, record: { schema_version: 3 } },
+          untrustedLightBlock: { signed_header: { header: {} } },
         };
       },
     },

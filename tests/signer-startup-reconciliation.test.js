@@ -19,6 +19,74 @@ function digestRecords(records) {
   return sha256(JSON.stringify(normalized));
 }
 
+function hashDomain(domain, ...parts) {
+  return createHash("sha256").update(domain).update(Buffer.concat(parts)).digest();
+}
+function field(value) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(value.length);
+  return Buffer.concat([length, value]);
+}
+function u64(value) {
+  const out = Buffer.alloc(8);
+  out.writeBigUInt64BE(BigInt(value));
+  return out;
+}
+function buildV3RecordProof(expected) {
+  const publicKey = Buffer.from(expected.validator, "hex");
+  const chain = Buffer.from(expected.chainId, "ascii");
+  const owner = Buffer.from(expected.signerInstanceId, "ascii");
+  const journalDigest = Buffer.from(expected.signerDigest, "hex");
+  const challenge = Buffer.from(expected.challenge, "hex");
+  const reconciliationDigest = Buffer.from(expected.reconciliationDigest, "hex");
+  const transitionDigest = Buffer.alloc(32, 0x33);
+  const operationId = Buffer.alloc(32, 0x44);
+  const record = {
+    schema_version: 3,
+    chain_id: expected.chainId,
+    validator_public_key: publicKey.toString("base64"),
+    status: 1,
+    owner_signer_instance_id: expected.signerInstanceId,
+    ownership_epoch: "1",
+    journal_generation: String(expected.signerGeneration),
+    journal_digest: journalDigest.toString("base64"),
+    audit_sequence: "3",
+    last_transition_digest: transitionDigest.toString("base64"),
+    last_operation_id: operationId.toString("base64"),
+    startup_challenge: challenge.toString("base64"),
+    startup_challenge_sequence: "3",
+    reconciliation_digest: reconciliationDigest.toString("base64"),
+  };
+  const canonicalRecord = Buffer.concat([
+    Buffer.from([0, 3]), field(chain), publicKey, Buffer.from([1]), field(owner),
+    u64(1), u64(expected.signerGeneration), journalDigest, u64(3),
+    transitionDigest, operationId, challenge, u64(3), reconciliationDigest,
+  ]);
+  const key = hashDomain("SNN-WITNESS-RECORD-KEY-v1", field(chain), publicKey);
+  const commitment = hashDomain("SNN-WITNESS-RECORD-v1", canonicalRecord);
+  const leaf = hashDomain("SNN-WITNESS-RECORD-LEAF-v1", key, commitment);
+  const operationsRoot = hashDomain("SNN-WITNESS-MERKLE-EMPTY-v1", Buffer.from("OPERATIONS"));
+  const conflictsRoot = hashDomain("SNN-WITNESS-MERKLE-EMPTY-v1", Buffer.from("CONFLICTS"));
+  const appHash = hashDomain("SNN-WITNESS-APP-v1", field(chain), leaf, operationsRoot, conflictsRoot);
+  const recordProof = {
+    version: 1, chain_id: expected.chainId, height: "9", record,
+    index: "0", total: "1", siblings: [],
+    records_root: leaf.toString("base64"),
+    operations_root: operationsRoot.toString("base64"),
+    conflicts_root: conflictsRoot.toString("base64"),
+    app_hash: appHash.toString("base64"),
+  };
+  return {
+    recordProof,
+    appHash: appHash.toString("hex"),
+    untrustedLightBlock: {
+      signed_header: { header: {
+        chain_id: expected.chainId, height: "10", app_hash: appHash.toString("base64"),
+      } },
+    },
+  };
+}
+
 function fixture(overrides = {}) {
   const journalDigest = "e".repeat(64);
   const chain = {
@@ -64,14 +132,14 @@ function fixture(overrides = {}) {
     async readChainReplay() { return structuredClone(chain); },
     async readNodeSafety() { return structuredClone(nodeSafety); },
     async readWitnessProof(expected) {
+      const proof = buildV3RecordProof(expected);
       return {
         ...expected,
-        signerGeneration: 0,
-        witnessHeight: 1,
-        witnessAppHash: "f".repeat(64),
+        witnessHeight: 10,
+        witnessAppHash: proof.appHash,
         witnessValidatorSetHash: "1".repeat(64),
-        recordProof: { version: 1, record: { schema_version: 3 } },
-        untrustedLightBlock: { signed_header: { header: {} } },
+        recordProof: proof.recordProof,
+        untrustedLightBlock: proof.untrustedLightBlock,
       };
     },
     async verifyWitnessProof(proof, expected) {
@@ -216,15 +284,15 @@ test("startup gate rejects stale, mismatched, or unverifiable witness quorum pro
   const stale = fixture({
     provider: {
       async readWitnessProof(expected) {
+        const proof = buildV3RecordProof(expected);
         return {
           ...expected,
           challenge: "0".repeat(64),
-          signerGeneration: 0,
-          witnessHeight: 1,
-          witnessAppHash: "f".repeat(64),
+          witnessHeight: 10,
+          witnessAppHash: proof.appHash,
           witnessValidatorSetHash: "1".repeat(64),
-          recordProof: { version: 1, record: { schema_version: 3 } },
-          untrustedLightBlock: { signed_header: { header: {} } },
+          recordProof: proof.recordProof,
+          untrustedLightBlock: proof.untrustedLightBlock,
         };
       },
     },
@@ -246,15 +314,15 @@ test("startup gate rejects a Witness proof with a changed reconciliation digest 
   const badDigest = fixture({
     provider: {
       async readWitnessProof(expected) {
+        const proof = buildV3RecordProof(expected);
         return {
           ...expected,
           reconciliationDigest: "0".repeat(64),
-          signerGeneration: expected.signerGeneration,
-          witnessHeight: 1,
-          witnessAppHash: "f".repeat(64),
+          witnessHeight: 10,
+          witnessAppHash: proof.appHash,
           witnessValidatorSetHash: "1".repeat(64),
-          recordProof: { version: 1, record: { schema_version: 3 } },
-          untrustedLightBlock: { signed_header: { header: {} } },
+          recordProof: proof.recordProof,
+          untrustedLightBlock: proof.untrustedLightBlock,
         };
       },
     },
@@ -266,14 +334,15 @@ test("startup gate rejects a Witness proof with a changed reconciliation digest 
   const badGeneration = fixture({
     provider: {
       async readWitnessProof(expected) {
+        const proof = buildV3RecordProof(expected);
         return {
           ...expected,
           signerGeneration: expected.signerGeneration + 1,
-          witnessHeight: 1,
-          witnessAppHash: "f".repeat(64),
+          witnessHeight: 10,
+          witnessAppHash: proof.appHash,
           witnessValidatorSetHash: "1".repeat(64),
-          recordProof: { version: 1, record: { schema_version: 3 } },
-          untrustedLightBlock: { signed_header: { header: {} } },
+          recordProof: proof.recordProof,
+          untrustedLightBlock: proof.untrustedLightBlock,
         };
       },
     },

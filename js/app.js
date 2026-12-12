@@ -464,8 +464,12 @@ $("#create-form").addEventListener("submit", async (event) => {
   try {
     await assertEd25519Support();
     const { keystore, privateKeyDer } = await createKeystore(passphrase);
-    const signingKey = await importSigningKey(privateKeyDer);
-    privateKeyDer.fill(0);
+    let signingKey;
+    try {
+      signingKey = await importSigningKey(privateKeyDer);
+    } finally {
+      privateKeyDer.fill(0);
+    }
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {

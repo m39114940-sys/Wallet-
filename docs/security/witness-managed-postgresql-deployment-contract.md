@@ -1,60 +1,85 @@
 # Managed PostgreSQL deployment contract for Witness
 
 Date: 2026-12-12  
-Decision: **Managed PostgreSQL preferred; provider not yet selected**  
+Decision: **Amazon RDS for PostgreSQL, Multi-AZ DB instance deployment, Europe (Paris) eu-west-3 — selected as the preferred target, not provisioned**  
 Related: PR #218; Issue #206.
 
 ## Decision
 
-The project owner selected a managed PostgreSQL service rather than operating the database on a self-managed VPS.
+The project owner selected a managed PostgreSQL service rather than operating the database on a self-managed VPS. The preferred provider is **Amazon Web Services (AWS), using Amazon RDS for PostgreSQL**.
 
-This selects the operating model, not a vendor, region, service tier, or production topology. No provider account, database, credentials, endpoint, or cloud resource has been created by this repository change.
+Preferred initial target:
+- Region: Europe (Paris), `eu-west-3`.
+- Deployment: **Multi-AZ DB instance deployment with one synchronous standby**, not a single-AZ instance.
+- Engine: a currently supported PostgreSQL major version compatible with the tested adapter and schema (initial candidate PostgreSQL 17; pin the exact minor release at provisioning).
+- Network: private subnets in a VPC; public accessibility disabled.
+- Storage encryption at rest and TLS with certificate verification in transit.
+- Automated backups and point-in-time recovery (PITR), with independent encrypted backup/export and rehearsed restore.
+- Runtime and migration identities separated; MFA and audited break-glass administration.
 
-## Non-negotiable security requirements
+Why this choice:
+- AWS documents RDS PostgreSQL support for VPC deployment, SSL/TLS, snapshots, point-in-time restore, and Multi-AZ.
+- The RDS Multi-AZ DB instance deployment maintains a synchronous standby in a different Availability Zone.
+- Paris is an AWS RDS region and supports PostgreSQL Multi-AZ DB cluster/instance features.
+- RDS pricing is usage-based and varies by region, instance class, storage, backup, and data transfer. Obtain an estimate before provisioning; do not assume this is the cheapest option.
 
-A candidate managed service is acceptable only if its documented product tier and actual configuration can satisfy all of the following:
+This is an architectural target only. No AWS account, database, credentials, endpoint, or cloud resource has been created by this repository change. The selected configuration must still be validated against the exact AWS documentation and behavior at provisioning time.
 
-1. PostgreSQL 15 or later with supported transactions, constraints, row locks, and required trigger behavior.
-2. Durable acknowledged commits. The provider must document what an acknowledged commit means under host, storage, and availability-zone failure.
-3. High availability with a promotion model that does not silently discard acknowledged Witness commits. If the provider cannot prove this, the Witness service must stop signing-related operations during uncertain failover.
-4. Authoritative status reads. The adapter must route operation resolution to the primary or a provider-guaranteed linearizable/read-after-write endpoint; asynchronous read replicas cannot answer authoritative ABSENT.
-5. Point-in-time recovery and backups, with documented retention and a tested restore procedure.
-6. TLS for all database connections, certificate validation, and private networking or tightly restricted network policy.
-7. Separate least-privilege identities for the Witness runtime, schema migration, backup/restore, and human administration.
-8. Auditability for privileged database operations, credential rotation, access revocation, and security events.
-9. Connection limits, resource quotas, maintenance windows, upgrade policy, and availability commitments suitable for a security-critical service.
-10. Export/restore portability so the project is not locked into an untestable recovery path.
+## Why Multi-AZ DB instance rather than Multi-AZ DB cluster
 
-Marketing labels such as “managed”, “high availability”, or “multi-zone” are not sufficient evidence. Obtain product-tier documentation and test the selected configuration.
+Use the Multi-AZ DB instance deployment with a synchronous standby for the first Witness adapter target. AWS documents PITR for RDS DB instances; AWS documents limitations for Multi-AZ DB clusters, including that PITR is not supported for deleted clusters and cross-Region automated backups are unsupported. Re-evaluate the cluster option only if its recovery and operational trade-offs are explicitly tested and documented.
+
+## Threat model: database or Witness-host compromise
+
+**A managed database is not a security boundary against an attacker who obtains privileged database credentials or compromises the cloud account.** Encryption at rest and private networking reduce exposure but do not stop an authorized malicious administrator or compromised runtime from issuing valid SQL writes.
+
+Potential effects:
+- database-only read compromise: disclosure of validator identifiers, operation metadata, digests, and receipts; private keys must never be stored there;
+- database write/admin compromise: tampering with Witness state, operation outcomes, audit rows, or fencing metadata; possible rollback or false status answers;
+- Witness application-host compromise: abuse of its database credentials and API authority; possible unauthorized operation submissions;
+- cloud-account/control-plane compromise: potential control over database, backups, network policy, secrets, and service deployment.
+
+Required containment:
+1. The database stores Witness coordination state only. It never stores validator private signing keys, seed phrases, or wallet secrets.
+2. Validator signing keys remain outside the database and outside the general-purpose Witness host; use separately controlled signer/key custody (HSM or equivalent protected signing boundary) before any production signing.
+3. A database response alone must not be treated as proof that an operation is safe to sign. Signed, validator-bound receipts and monotonic/fencing checks must be verified by the signer.
+4. Keep a durable local signer journal and enforce anti-rollback locally as an additional independent control. A database restore or rollback must not reset the signer's monotonic safety state.
+5. For production, require independent Witness attestations across separate security domains (separate credentials/accounts and preferably separate providers/operators) before authorizing a validator signature. Define the quorum and fail-closed behavior in the protocol before production; one compromised database must not be able to fabricate a quorum.
+6. Export critical operation receipts/audit checkpoints to separately administered immutable or append-only storage. Database triggers are defense-in-depth, not protection against a database superuser.
+7. Use separate cloud accounts/projects for production and recovery where feasible; restrict IAM by role, require MFA, short-lived credentials, and alert on privileged changes, snapshot access, security-group changes, secret reads, and backup deletion.
+8. If database integrity, failover history, witness quorum, signer journal, or receipt verification is uncertain, stop signing-related operations. Do not accept stale replica reads or treat an ambiguous `NOT_FOUND` as proof that an operation never existed.
+9. A database or Witness outage may reduce validator availability. It must not cause fallback to local-only signing or a relaxation of consensus validation.
+10. Restore into an isolated environment first; reconcile operation IDs, generations, fencing epochs, signed receipts, and independent checkpoints before returning the Witness service to signing authorization.
+
+This architecture can contain a single database compromise, but it cannot honestly promise zero network impact if the Witness service, signer boundary, cloud account, and independent witnesses are all compromised or if the consensus implementation itself has a flaw.
+
+## Non-negotiable service requirements
+
+The selected AWS account, region, and exact RDS configuration are acceptable only if all of the following are demonstrated:
+
+1. PostgreSQL 15 or later with tested transactions, constraints, row locks, and trigger behavior.
+2. Documented durability semantics for acknowledged commits and synchronous standby behavior.
+3. Failover behavior that does not silently discard acknowledged Witness commits. If this cannot be demonstrated, stop signing-related operations during uncertain failover.
+4. Authoritative operation-status reads from the primary; asynchronous read replicas must never answer authoritative ABSENT.
+5. Automated backups, PITR, retention policy, and a tested restore procedure.
+6. TLS with certificate validation and private networking; database public access disabled.
+7. Separate least-privilege identities for Witness runtime, schema migration, backup/restore, and human administration.
+8. CloudTrail/RDS/audit visibility for privileged database and control-plane actions, plus alerting and credential rotation.
+9. Resource limits, maintenance windows, patch policy, and service availability commitments suitable for a security-critical service.
+10. Export/restore portability and an independently tested recovery path.
+
+Marketing labels such as “managed”, “high availability”, or “multi-zone” are not sufficient evidence. Test the exact configuration.
 
 ## Required deployment topology
 
-Preferred initial production candidate:
 - Witness HTTPS service deployed independently from validator signer processes.
-- Managed PostgreSQL primary with provider-supported synchronous HA/failover semantics.
-- Private network path from Witness service to database.
-- No direct database access from mobile validators or public clients.
-- Database credentials available only to the Witness service and controlled operations roles.
+- RDS PostgreSQL private in a VPC, with public access disabled.
+- Witness service is the only application component with runtime database credentials.
+- No direct database access from mobile validators, server validators, or public clients.
 - Independent encrypted backups and a rehearsed restore process.
+- Independent Witness attestations and external immutable checkpoints are required before production signing.
 
 Do not assume cross-region replication is synchronous. A geographically distant asynchronous replica may be useful for disaster recovery but must never be promoted if doing so can lose an acknowledged operation. During uncertain recovery, fail closed.
-
-## Provider selection checklist
-
-Before selecting a vendor/tier, record:
-- exact PostgreSQL major version and managed service tier;
-- primary/standby topology and synchronous replication guarantees;
-- behavior during automatic failover and network partitions;
-- whether acknowledged transactions can be lost during promotion;
-- primary endpoint and read-after-write guarantees;
-- private networking, TLS and certificate rotation support;
-- backup retention, PITR window, export format, and restore test procedure;
-- region and availability-zone choices;
-- connection/resource limits and maintenance policy;
-- audit logs, admin MFA, role separation, and secret management;
-- monthly cost, data egress, and ability to migrate away.
-
-If any critical durability or failover claim is ambiguous, treat it as unsupported until the provider confirms it in writing and the behavior is tested.
 
 ## Mobile and server participants
 
@@ -68,7 +93,7 @@ Admission to the network is separate from authority to sign:
 
 ## Secrets and access lifecycle
 
-- Store database credentials in the hosting platform's secret manager, not source code, mobile apps, environment examples, or logs.
+- Store database credentials in AWS Secrets Manager or an equivalent secret manager, not source code, mobile apps, environment examples, or logs.
 - Rotate credentials with overlapping controlled deployment and revoke old credentials after verification.
 - Use separate credentials for runtime and migrations.
 - Require MFA and audited break-glass access for human administrators.
@@ -76,15 +101,16 @@ Admission to the network is separate from authority to sign:
 
 ## Rollout gates
 
-1. Select provider, region, tier, and topology using the checklist above.
-2. Obtain written durability/failover semantics for acknowledged commits.
-3. Provision a non-production instance with private networking and TLS.
+1. Confirm the selected AWS region, engine version, instance class, Multi-AZ configuration, backup retention, and cost estimate.
+2. Obtain and review the exact durability/failover semantics for acknowledged commits.
+3. Provision a non-production RDS instance with private networking and TLS.
 4. Apply the reviewed schema through a migration-only identity.
 5. Implement and test the adapter against that exact managed PostgreSQL tier.
-6. Inject connection loss, primary failover, stale reads, restore, and ambiguous commit outcomes.
+6. Inject connection loss, primary failover, stale reads, restore, malicious row mutation, privileged role compromise, and ambiguous commit outcomes.
 7. Verify signer fail-closed behavior during every uncertain state.
-8. Complete independent security review and approve production enablement separately.
+8. Design and test independent Witness quorum, signer-side receipt verification, and immutable checkpoint recovery.
+9. Complete independent security review and approve production enablement separately.
 
 ## Current status
 
-The managed-service operating model is approved by the project owner. The provider, service tier, region, topology, credentials, and infrastructure remain unselected/unprovisioned. This document does not authorize production signing and does not claim the DDL is deployable without migration tests.
+The managed-service operating model and preferred AWS RDS target have been selected. The AWS account, exact tier, database, credentials, endpoint, and infrastructure remain unprovisioned. The threat model and containment requirements are design requirements, not implemented protections yet. This document does not authorize production signing and does not claim the DDL or adapter is production-ready.

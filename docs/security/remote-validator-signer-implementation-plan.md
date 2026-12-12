@@ -224,3 +224,20 @@ The required behavior matrix and focused acceptance list in the protocol documen
 The current witness service is keyed by the full signer identity including `signerInstanceId`. Different instances for the same validator can therefore maintain independent witness generations. This does not provide validator-wide single-writer exclusion.
 
 A design-only proposal now exists at [validator-scoped-signer-fencing-design.md](./validator-scoped-signer-fencing-design.md). It requires one validator-scoped authoritative record, monotonic ownership epochs, dual-controlled handoff, and enforcement at the actual signing-key custody boundary. The design is not implemented. Do not deploy multiple signer instances for one validator or describe the current witness prototype as providing cross-instance fencing.
+
+
+## 10. Ambiguous external-provider outcome and restart recovery
+
+The signer journal persists an `intent` before invoking `signMessage(preimage)`. If the provider completes an Ed25519 operation but its response is lost, or the signer process stops before the `signed` record is durably renamed and directory-synced, restart finds the durable intent and invokes the provider again for the exact same consensus preimage.
+
+This is safe only under the following provider contract:
+
+- The provider implements the repository's Ed25519 signing semantics. Ed25519 signatures are deterministic for a fixed private key and exact message; a retry for the same configured key and byte-identical preimage must therefore produce the same signature.
+- The provider must not reinterpret, normalize, prepend, or otherwise transform the preimage.
+- A retry of an existing intent must not silently select a different key version. Key rotation requires a separately authorized migration/reconciliation procedure; an old intent cannot be completed with an unrelated key.
+- Providers must tolerate repeated calls for the same preimage. Hardware audit counters or billing side effects may record multiple attempts, but must not change the signature semantics.
+- If the provider cannot guarantee the same Ed25519 key and deterministic result across restart, the journal must remain fail-closed for that intent until an operator reconciles it. It must not discard the intent or sign a conflicting tuple.
+
+A regression test now simulates a provider that computes a valid signature and then loses its response. The first process retains the durable intent; after restart the same preimage is submitted again, the returned signature is verified and persisted, exact subsequent retries return the persisted signature, and a conflicting target for the same height/round/operation is rejected.
+
+**Boundary:** this test validates local journal recovery semantics with a deterministic test provider. It does not prove HSM behavior, cross-host idempotency, atomicity with a distributed Witness, or fencing of a retired signer instance. The production provider must be independently qualified against this contract.

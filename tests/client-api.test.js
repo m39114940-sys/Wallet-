@@ -220,3 +220,40 @@ test("client API rejects malformed UTF-8 instead of silently replacing invalid b
     assert.equal(calls.length, 0);
   });
 });
+
+test("client API rejects duplicate keys whose JSON escape spellings decode identically", async () => {
+  await withServer(async (server, calls) => {
+    const body = '{"transaction":{"a":1,"\\u0061":2}}';
+    const result = await request(server, { method: "POST", path: "/client/v1/transactions", body });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "DUPLICATE_JSON_KEY");
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("client API rejects a UTF-8 BOM instead of silently stripping it", async () => {
+  await withServer(async (server, calls) => {
+    const body = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('{"transaction":{}}', "utf8"),
+    ]);
+    const result = await request(server, { method: "POST", path: "/client/v1/transactions", body });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "BAD_JSON");
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("client API enforces the strict JSON nesting boundary", async () => {
+  await withServer(async (server, calls) => {
+    const acceptedDepth = "[".repeat(256) + "0" + "]".repeat(256);
+    const rejectedDepth = "[".repeat(257) + "0" + "]".repeat(257);
+    const accepted = await request(server, { method: "POST", path: "/client/v1/transactions", body: acceptedDepth });
+    assert.equal(accepted.status, 400);
+    assert.equal(accepted.body.code, "BAD_TRANSACTION_REQUEST");
+    const rejected = await request(server, { method: "POST", path: "/client/v1/transactions", body: rejectedDepth });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.body.code, "BAD_JSON");
+    assert.equal(calls.length, 0);
+  });
+});

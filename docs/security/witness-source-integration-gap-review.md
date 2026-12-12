@@ -94,3 +94,14 @@ The initial PostgreSQL DDL used PostgreSQL `uuid` identifiers. A UUIDv4 carries 
 This is a pre-deployment schema correction; do not apply the earlier draft migration to a live database. The client API still does not generate, persist, or submit these IDs, and no PostgreSQL adapter currently enforces the uniqueness or transaction semantics.
 
 Important scope distinction: migration 001 currently models Witness enrollment and validator-generation advances. It is **not yet** the per-consensus-signature intent/result ledger required to reserve a signing operation before invoking a private-key provider and commit its signature result before returning it. That requires a separate signing-operation schema and mandatory signer integration. Do not describe migration 001 alone as completing anti-equivocation signing protection.
+
+
+## 2026-12-12 follow-up: per-consensus-signature schema foundation
+
+Added `migrations/postgresql/002_witness_signing_operation_ledger.sql` and `tests/witness-signing-operation-schema.test.js`, with a separate contract in `witness-per-signature-ledger-contract.md`.
+
+The proposed schema binds one caller-generated 256-bit operation ID to one validator and one exact consensus tuple (chain, validator, height, round, operation). It models `INTENT_PENDING -> INTENT_COMMITTED -> COMMITTED`, with `REJECTED` allowed only before intent commit. A committed result requires the exact Ed25519 signature bytes and a result receipt. A committed intent with an unknown key-provider outcome remains unresolved and must halt signing.
+
+Additional database guards check enrolled validator identity and current fencing epoch, immutable operation fields, legal phase transitions, matching append-only audit events, deferred audit completeness, and non-deletable tombstones.
+
+This remains **schema-only**. The PostgreSQL transaction adapter, signed-receipt verifier, HTTP operation routes, remote client methods, operation-ID persistence, and mandatory `ValidatorSignerJournal.signOne()` guard are not implemented. Static source assertions are not PostgreSQL execution evidence. Do not deploy Migration 002 or enable production signing until the full end-to-end path and fault-injection gates pass.

@@ -375,7 +375,9 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   }
   let verified = false;
   try {
-    verified = await provider.verifyWitnessProof(proof, expected);
+    // Pass the independently obtained trust pin into the cryptographic verifier.
+    // The proof's own validator-set hash is only a binding field; it is never a trust root.
+    verified = await provider.verifyWitnessProof(proof, expected, trustedWitnessSet);
   } catch {
     verified = false;
   }

@@ -14,7 +14,8 @@ function request(server, { method = "GET", path, body, origin, contentType = "ap
       port: server.address().port,
       path,
       method,
-      rejectUnauthorized: false,
+      ca: server.testCa,
+        servername: server.testServername,
       headers: {
         ...(body === undefined ? {} : { "content-type": contentType }),
         ...(origin === undefined ? {} : { origin }),
@@ -62,6 +63,9 @@ async function withServer(run, options = {}) {
     ...nodeOverrides,
   };
   const server = createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, ...serverOptions });
+  // Trust only this test server certificate and retain normal hostname verification.
+  server.testCa = tls.cert;
+  server.testServername = "snn-client-api-server";
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -268,7 +272,8 @@ test("client API enforces the byte cap across multiple chunked request-body chun
         port: server.address().port,
         path: "/client/v1/transactions",
         method: "POST",
-        rejectUnauthorized: false,
+        ca: server.testCa,
+        servername: server.testServername,
         headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
       }, (res) => {
         const chunks = [];
@@ -299,7 +304,8 @@ test("client API request timeout closes a stalled upload before transaction subm
         port: server.address().port,
         path: "/client/v1/transactions",
         method: "POST",
-        rejectUnauthorized: false,
+        ca: server.testCa,
+        servername: server.testServername,
         headers: { "content-type": "application/json" },
       }, (res) => {
         const chunks = [];

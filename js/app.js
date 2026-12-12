@@ -185,6 +185,11 @@ function renderDashboard() {
 function showDashboard() {
   showView("dashboard");
   renderDashboard();
+  if (networkClient && session) {
+    refreshNetworkAccount().catch((err) => {
+      $("#network-state").textContent = err.message || "تعذّر تحديث بيانات العقدة.";
+    });
+  }
 }
 
 // Removes the displayed backup text, so it does not stay on screen after the wallet is locked.

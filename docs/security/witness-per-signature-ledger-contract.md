@@ -67,7 +67,18 @@ The adapter must use serializable transactions (or an independently reviewed equ
 - Return the signature only after authoritative durable commit and matching 3-of-4 result receipts are verified.
 - If the response is lost, query the exact operation ID from the authoritative writable consistency domain. Never infer `NOT_FOUND` from an asynchronous replica.
 
-## 5. Important boundaries
+## 5. Database privilege boundary
+
+The runtime adapter role must be a dedicated non-owner role. It must not own either table or any trigger function, and must not have privileges to:
+
+- `ALTER`, `DROP`, or `TRUNCATE` either table;
+- disable or replace triggers;
+- create or replace functions in the schema;
+- change migration history or assume the migration-owner role.
+
+Grant only the minimum `SELECT`, `INSERT`, and column-scoped `UPDATE` privileges required by the reviewed adapter. Keep migration ownership separate from runtime credentials. Audit privileged role changes and database administrative access outside the database itself. PostgreSQL superusers and cloud-account administrators remain trusted infrastructure principals; database triggers cannot defend against them.
+
+## 6. Important boundaries
 
 This schema does not:
 - implement PostgreSQL connection pooling, transaction adapter, migrations runner, or IAM roles;
@@ -80,7 +91,7 @@ This schema does not:
 
 A database owner/superuser can bypass ordinary trigger protections. Independent authority keys, quorum verification in the signer, external checkpoints, restricted runtime roles, and independent operations remain mandatory.
 
-## 6. Required tests before any deployment
+## 7. Required tests before any deployment
 
 - Apply migrations 001 and 002 to a clean supported PostgreSQL version.
 - Verify migration rollback on failure and repeatable deployment behavior.
@@ -95,6 +106,6 @@ A database owner/superuser can bypass ordinary trigger protections. Independent 
 - Prove fewer than three matching authority signatures never invokes the key provider.
 - Prove no signature is returned before durable result commit and result quorum verification.
 
-## 7. Release gate
+## 8. Release gate
 
 Keep PR #218 Draft and Issue #206 open. Do not deploy this migration to the selected AWS RDS target yet. Do not enable production signing or merge to `main` based on schema-only evidence. Required next work is the PostgreSQL adapter, signed authority receipt verification, HTTP reserve/resolve/commit API, mandatory signer integration, exact-head CI, PostgreSQL fault-injection tests, and independent security review.

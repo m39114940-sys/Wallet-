@@ -156,3 +156,10 @@ This still does not provide a deployed endpoint, database credentials, role prov
 PR #218 now includes a separately authorizable authority-state service in `node/witness-authority-state-service.js` and an optional `POST /v1/authority/state` route in the TLS 1.3 mutual-authentication transport. The service binds each verified TLS client fingerprint to explicit chain/validator/signer identity keys, then delegates to the authority-local Ed25519 issuer. The HTTPS regression test verifies a returned statement cryptographically and rejects a trusted-but-not-authorized client certificate.
 
 This is an implemented transport and service boundary, not a deployed authority. The route is available only when an `authorityState` handler is explicitly supplied; the existing signer-Witness service does not automatically expose it. A deployment must compose the issuer with the PostgreSQL sequence allocator and a real authoritative-primary state reader, provision per-authority TLS and signing keys, and run four independent instances. No endpoint is currently deployed or wired into validator signing.
+
+
+## 15. PostgreSQL-backed issuer composition
+
+The helper `node/witness-authority-postgres-issuer.js` composes the authority-local Ed25519 issuer with the primary-only PostgreSQL sequence allocator, reducing the chance that a production caller accidentally supplies a volatile sequence callback. The live PostgreSQL integration suite now constructs this composed issuer, obtains a statement sequence from the actual database, and verifies the returned Ed25519 statement against the pinned authority key set.
+
+The state-reader callback remains deployment-owned and must perform a serializable authoritative-primary read that binds all request identity fields. This composition does not by itself implement the four-authority quorum, persist signer-side high-water marks, or make a database restore safe.

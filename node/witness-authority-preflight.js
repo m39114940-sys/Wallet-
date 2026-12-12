@@ -9,7 +9,7 @@ const OP_TYPES = new Set(["proposal", "prevote", "precommit"]);
 const UNAVAILABLE = new Set([
   "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH",
   "ENETUNREACH", "EAI_AGAIN", "WITNESS_UNAVAILABLE",
-  "WITNESS_PRIMARY_UNAVAILABLE",
+  "WITNESS_PRIMARY_UNAVAILABLE", "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE",
 ]);
 const REQUEST_KEYS = [
   "chainId", "validatorPublicKey", "signerInstanceId", "consensusHeight",

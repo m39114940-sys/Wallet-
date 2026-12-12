@@ -7,6 +7,7 @@ import { createSignerWitnessHttpsServer } from "../node/signer-witness-https.js"
 import { createWitnessAuthorityStateIssuer } from "../node/witness-authority-state-issuer.js";
 import { createWitnessAuthorityStateService } from "../node/witness-authority-state-service.js";
 import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
+import { createRemoteWitnessAuthorityStateClient } from "../node/witness-authority-state-client.js";
 import { createHash, generateKeyPairSync } from "node:crypto";
 
 const identity = Object.freeze({
@@ -307,13 +308,14 @@ test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 stateme
   await new Promise((resolve) => server.listen(0, "localhost", resolve));
   try {
     const port = server.address().port;
-    const response = await post({
-      port, client: clientIdentity, server: serverIdentity,
-      path: "/v1/authority/state", body: request,
+    const remoteClient = createRemoteWitnessAuthorityStateClient({
+      endpoint: `https://localhost:${port}`,
+      clientIdentity,
+      serverFingerprint: serverIdentity.fingerprint,
     });
-    assert.equal(response.status, 200);
+    const signedStatement = await remoteClient.state(request);
     const verified = verifyWitnessAuthorityStateStatement({
-      statement: response.body,
+      statement: signedStatement,
       authoritySet,
       expected: {
         protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",

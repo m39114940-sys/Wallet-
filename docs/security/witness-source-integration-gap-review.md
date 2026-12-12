@@ -86,3 +86,11 @@ A follow-up inspection of the current remote client and service confirms an addi
 ### Explicit release gate
 
 Do not claim that a single Witness compromise is contained until signed receipts, independent authority key custody, and signer-side 3-of-4 verification are implemented and tested. The current receipt hash is an integrity checksum, not an authenticity proof. Keep the signer faulted on any missing, stale, conflicting, or unverifiable authority response.
+
+## 2026-12-12 follow-up: operation identifier entropy and scope
+
+The initial PostgreSQL DDL used PostgreSQL `uuid` identifiers. A UUIDv4 carries 122 random bits, which does not satisfy the operation-ledger contract's minimum 128-bit caller-generated randomness. The DDL now uses 64 lowercase hexadecimal characters (32 random bytes / 256 bits) and adds a unique index on `(chain_id, validator_public_key, operation_id)`, so an ID cannot be reused under another operation type. The audit row uses the same representation.
+
+This is a pre-deployment schema correction; do not apply the earlier draft migration to a live database. The client API still does not generate, persist, or submit these IDs, and no PostgreSQL adapter currently enforces the uniqueness or transaction semantics.
+
+Important scope distinction: migration 001 currently models Witness enrollment and validator-generation advances. It is **not yet** the per-consensus-signature intent/result ledger required to reserve a signing operation before invoking a private-key provider and commit its signature result before returning it. That requires a separate signing-operation schema and mandatory signer integration. Do not describe migration 001 alone as completing anti-equivocation signing protection.

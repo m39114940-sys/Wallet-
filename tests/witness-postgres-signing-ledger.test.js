@@ -310,3 +310,19 @@ test("status remains readable after validator fencing changes", async () => {
   assert.equal(status.status, "FOUND");
   assert.equal(status.operation.phase, "INTENT_PENDING");
 });
+
+test("intent transition stays pending when the quorum verifier rejects the receipt set", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool,
+    verifyReceiptQuorum: async () => ({ threshold: 3, matchingReceipts: 2, authorityIds: ["a", "b"] }),
+    verifySignature: async () => true,
+    authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  await assert.rejects(ledger.commitIntent({
+    operation: input, receiptBundle: receiptBundle("INTENT"), expectedReceipt,
+  }), (error) => error.code === "WITNESS_QUORUM_NOT_REACHED");
+  assert.equal(pool.operations.get(input.operationId).phase, "INTENT_PENDING");
+  assert.deepEqual(pool.audit.map((event) => event.event), ["RESERVED"]);
+});

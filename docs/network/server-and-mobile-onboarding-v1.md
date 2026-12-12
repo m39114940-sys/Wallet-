@@ -149,7 +149,20 @@ The isolated API factory in `node/client-api.js` has focused tests in `tests/cli
 
 **Important limitation:** the CLI integration and tests have not yet been executed locally or confirmed by CI at this revision. This is not a production-ready internet gateway: certificate issuance/renewal, reverse-proxy configuration, proxy-level rate limiting, observability, end-to-end startup/shutdown/restart tests, and mobile integration remain. Do not bind publicly until those controls are deployed and reviewed.
 
-## 11. Example opt-in Relay configuration
+## 11. Browser wallet connection
+
+The browser wallet now includes an explicit Relay connection panel. The operator supplies the HTTPS origin (for example, https://relay.example:9443); the client validates API version 1 and requires the exact snn-testnet chain ID before switching to network mode. The wallet then reads the account balance and nonce from the Relay and submits a transaction signed locally in the browser. The passphrase, decrypted private key, and signing key are never sent to the Relay.
+
+The client distinguishes:
+- **Gateway-reported balance/status:** a Relay response, not a trustless light-client proof.
+- **Transaction accepted/known:** accepted into or already present in the node's mempool; it is not block confirmation or finality.
+- **Transaction history:** not yet exposed by this bounded API, so the browser does not fabricate network history.
+
+The client uses HTTPS only, rejects endpoint paths and credentials, disables fetch credentials and caching, and requires the browser to validate the server certificate normally. The site's Content Security Policy permits HTTPS connections so the user can explicitly select a Relay; deployments should additionally use a restrictive connect-src allowlist when the set of Relay origins is fixed. The Relay must allow the wallet site's exact HTTPS origin via repeated --client-api-origin options. Do not use wildcard CORS.
+
+This browser integration is an opt-in Testnet feature. The local demo ledger and local test faucet remain available when disconnected. Do not treat the local faucet balance as network funds. No private key is uploaded.
+
+## 12. Example opt-in Relay configuration
 
 The client API can be enabled on a Relay with a separate HTTPS key and certificate:
 
@@ -161,6 +174,6 @@ node node/cli.js --mode relay --port 8001 --data ./data/relay --genesis ./net/ge
 
 This binds the wallet API to `127.0.0.1:9443` by default. Put a hardened reverse proxy with a publicly trusted certificate in front of it; apply connection limits, request-rate limits, DDoS protection, and logging redaction at that boundary. If a browser wallet is used, pass one or more exact HTTPS origins using repeated `--client-api-origin https://wallet.example` options. Do not add wildcard origins. Use `--client-api-host` only when the operator intentionally needs a different bind address and has configured network/firewall controls.
 
-## 12. Security boundary
+## 13. Security boundary
 
 This document is a design/acceptance contract only. It does not authorize a public listener, mobile release, validator enrollment, Witness activation, Mainnet launch, or real-fund use. Implement each phase in a separate reviewed change with focused tests and exact-head CI evidence.

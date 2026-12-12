@@ -196,6 +196,7 @@ test("lost COMMIT acknowledgement returns unknown outcome, never a false success
   const status = await ledger.status(input);
   assert.equal(status.status, "FOUND");
   assert.equal(status.operation.phase, "INTENT_PENDING");
+  assert.equal(status.mayGenerateReplacementId, false);
 });
 
 test("status lookup cannot be configured without an authoritative primary", () => {
@@ -281,4 +282,31 @@ test("result refuses a signature rejected by the independent verifier", async ()
     receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
   }), (error) => error.code === "WITNESS_SIGNATURE_INVALID");
   assert.equal(pool.operations.get(input.operationId).phase, "INTENT_COMMITTED");
+});
+
+test("NOT_FOUND after the validator lock barrier permits only the same operation ID", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  const status = await ledger.status(input);
+  assert.equal(status.status, "NOT_FOUND");
+  assert.equal(status.authoritative, true);
+  assert.equal(status.retrySameOperationIdOnly, true);
+  assert.equal(status.mayGenerateReplacementId, false);
+  assert.ok(pool.statements.some((sql) => sql.startsWith("BEGIN ISOLATION LEVEL READ COMMITTED")));
+  assert.ok(pool.statements.findIndex((sql) => sql.includes("FROM witness_validator_state")) <
+    pool.statements.findIndex((sql) => sql.includes("FROM witness_signing_operations")));
+});
+
+test("status remains readable after validator fencing changes", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  pool.state.fence_epoch += 1;
+  const status = await ledger.status(input);
+  assert.equal(status.status, "FOUND");
+  assert.equal(status.operation.phase, "INTENT_PENDING");
 });

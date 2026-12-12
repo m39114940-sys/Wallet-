@@ -224,7 +224,7 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
     chainId: genesis.chainId,
     trustedLightBlock: lightClientFixture.trusted,
     options: lightClientFixture.options,
-  }), { flag: "wx", mode: 0o600 });
+  }), { flag: "wx", mode: 0o400 });
 
   const port = await freePort();
   const args = [

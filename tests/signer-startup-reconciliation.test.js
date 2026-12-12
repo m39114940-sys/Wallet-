@@ -81,8 +81,11 @@ function fixture(overrides = {}) {
         quorumCertificate: { signatures: ["test-only"] },
       };
     },
-    async verifyWitnessProof(proof, expected) {
-      return proof.challenge === expected.challenge &&
+    async verifyWitnessProof(proof, expected, trustedWitnessSet) {
+      return trustedWitnessSet?.source === "out-of-band-pinned" &&
+        trustedWitnessSet?.chainId === expected.chainId &&
+        trustedWitnessSet?.validatorSetHash === proof.witnessValidatorSetHash &&
+        proof.challenge === expected.challenge &&
         proof.signerDigest === expected.signerDigest &&
         proof.chainDigest === expected.chainDigest &&
         proof.nodeSafetyDigest === expected.nodeSafetyDigest;
@@ -392,4 +395,29 @@ test("startup gate rejects Witness trust-pin rotation during reconciliation", as
     { code: "STARTUP_WITNESS_TRUST_ROOT_CHANGED" },
   );
   assert.equal(reads, 2, "the trust pin must be checked again before startup is authorized");
+});
+
+
+test("startup gate passes the independently pinned validator-set metadata to the cryptographic verifier", async () => {
+  let verifierTrustPin = null;
+  const input = fixture({
+    provider: {
+      async verifyWitnessProof(proof, expected, trustedWitnessSet) {
+        verifierTrustPin = trustedWitnessSet;
+        return trustedWitnessSet?.source === "out-of-band-pinned" &&
+          trustedWitnessSet?.chainId === expected.chainId &&
+          trustedWitnessSet?.validatorSetHash === proof.witnessValidatorSetHash &&
+          proof.challenge === expected.challenge;
+      },
+    },
+  });
+  const result = await reconcileSignerStartup({ ...input, genesis, chainId, validator });
+  assert.equal(result.signingAllowed, true);
+  assert.deepEqual(verifierTrustPin, {
+    version: 1,
+    chainId,
+    source: "out-of-band-pinned",
+    validFromHeight: 1,
+    validatorSetHash: "1".repeat(64),
+  });
 });

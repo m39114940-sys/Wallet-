@@ -12,12 +12,28 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage, withWork } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage, withWork } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
 import { RecordLog } from "../js/record-log.js";
+
+test("committed SNN transaction index rebuilds deterministically and drops replaced-chain entries", () => {
+  const transaction = { from: "snn1" + "a".repeat(40), to: "snn1" + "b".repeat(40), amount: "1", nonce: 0, publicKey: "pub", signature: "sig" };
+  const block = { height: 7, hash: "c".repeat(64), txs: [transaction] };
+  const node = Object.create(ChainNode.prototype);
+  node.blocks = [block];
+  node.snnTransactionIndex = new Map();
+  node.rebuildSnnTransactionIndex();
+  const found = node.findSnnTransaction(txId(transaction));
+  assert.equal(found.height, 7);
+  assert.equal(found.blockHash, block.hash);
+  assert.equal(found.transaction, transaction);
+  assert.equal(node.findSnnTransaction("invalid"), null);
+  node.rebuildSnnTransactionIndex([{ height: 8, hash: "d".repeat(64), txs: [] }]);
+  assert.equal(node.findSnnTransaction(txId(transaction)), null);
+});
 
 test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
   const node = Object.create(ChainNode.prototype);

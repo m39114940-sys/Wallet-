@@ -135,7 +135,7 @@ This is a cryptographic building block, not a deployed endpoint or a production 
 
 ## 12. PostgreSQL authority-local sequence allocator
 
-PR #218 adds migration `003_witness_authority_statement_sequence.sql`. It creates a per-authority sequence row and a `SECURITY DEFINER` allocator that atomically increments and returns the next value. Concurrent calls serialize on the authority row; each authority ID has an independent sequence. The table rejects non-unit increments, row deletion, and TRUNCATE. Public table access and public execution of the allocator are revoked.
+PR #218 adds migration `003_witness_authority_statement_sequence.sql`. It creates a per-authority sequence row and a `SECURITY DEFINER` allocator that atomically increments and returns the next value. Concurrent calls serialize on the authority row; each authority ID has an independent sequence. The table rejects non-unit increments, row deletion, and TRUNCATE. Public table access and public execution of the allocator are revoked. Values are capped at JavaScript's maximum safe integer; exhaustion fails closed rather than returning an imprecise sequence.
 
 The integration test applies all three migrations to a fresh PostgreSQL instance and checks concurrent allocation, strict monotonic values, isolation between authority IDs, invalid IDs, and rollback/deletion/truncate rejection.
 

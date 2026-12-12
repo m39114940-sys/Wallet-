@@ -172,3 +172,10 @@ The new `node/witness-authority-preflight.js` performs the read-only quorum stag
 Both signer-side sequence checkpoint callbacks are mandatory. The load callback must return all four high-water marks. The persist callback must atomically compare-and-set the supplied prior map to the next map and return `true` only after durable commit. Concurrent preflights that race on the same checkpoint must cause one compare-and-set to fail, preventing either caller from proceeding with an uncommitted freshness checkpoint.
 
 This is still a standalone protocol primitive. It is not yet called by `ValidatorSignerJournal.signOne()`, the signer CLI, or the quorum coordinator's reserve/intent/result methods. Its checkpoint callbacks are not backed by a production rollback-resistant signer store in this PR. Do not treat a successful preflight alone as authorization to invoke the validator key or release a signature.
+
+
+## 17. Pinned remote authority-state client
+
+The new `node/witness-authority-state-client.js` provides the matching signer-side HTTPS client. It sends the exact challenge-bound request to `/v1/authority/state`, uses the configured mTLS client identity, pins the authority server SPKI fingerprint, validates the response envelope, and classifies transport/primary-unavailability separately from authorization or malformed-response failures. Its `state(request)` method matches the client interface expected by the preflight coordinator.
+
+The HTTPS integration test now exercises this pinned remote client against the TLS 1.3 mTLS server and verifies the returned Ed25519 statement. This establishes one authority transport path in tests; it does not establish four independent deployed endpoints or signer runtime integration.

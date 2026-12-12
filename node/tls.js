@@ -25,6 +25,16 @@ export function fingerprintOfCertificate(certificate) {
 
 export const fingerprintOfPem = (pem) => fingerprintOfCertificate(new X509Certificate(pem));
 
+// SPKI pinning identifies the expected key, but it does not enforce X.509 validity dates.
+// Check the certificate's validity interval explicitly because peerRequest intentionally
+// replaces CA-chain validation with a pinned self-managed validator identity.
+export function isCertificateCurrentlyValid(certificate, now = Date.now()) {
+  const validFrom = Date.parse(certificate?.validFrom);
+  const validTo = Date.parse(certificate?.validTo);
+  return Number.isFinite(validFrom) && Number.isFinite(validTo) &&
+    Number.isFinite(now) && validFrom <= now && now <= validTo;
+}
+
 // Creates a self-signed Ed25519 certificate with OpenSSL. This runs at setup time, not while the node runs.
 export function createTlsIdentity(commonName) {
   if (!/^[a-z0-9-]{1,40}$/.test(commonName)) throw new Error("اسم الشهادة غير صالح.");
@@ -115,12 +125,25 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
 
     req.on("socket", (socket) => {
       socket.on("secureConnect", () => {
-        const fingerprint = fingerprintOfCertificate(new X509Certificate(socket.getPeerCertificate().raw));
+        let certificate;
+        try {
+          const raw = socket.getPeerCertificate()?.raw;
+          if (!raw) throw new Error("peer certificate missing");
+          certificate = new X509Certificate(raw);
+        } catch {
+          req.destroy(new ChainError("TLS_CERT_INVALID", "شهادة النظير غير صالحة."));
+          return;
+        }
+        if (!isCertificateCurrentlyValid(certificate)) {
+          req.destroy(new ChainError("TLS_CERT_EXPIRED", "شهادة النظير خارج فترة الصلاحية."));
+          return;
+        }
+        const fingerprint = fingerprintOfCertificate(certificate);
         if (!pins || !pins.has(fingerprint)) {
           req.destroy(new ChainError("TLS_PIN_MISMATCH", "شهادة النظير غير معتمدة."));
           return;
         }
-        req.end(payload ?? undefined); // the body is sent only after the pin matches
+        req.end(payload ?? undefined); // body is sent only after validity and pin checks
       });
     });
     req.on("timeout", () => req.destroy(new ChainError("TIMEOUT", "انتهت مهلة النظير.")));

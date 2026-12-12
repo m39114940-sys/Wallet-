@@ -42,6 +42,7 @@ func TestSchemaV3ReconciliationProducesVerifiableRecordProof(t *testing.T) {
 		t.Fatalf("challenge: %v", err)
 	}
 
+	reconcileChallenge := digestByte(0x55)
 	reconciliationDigest := digestByte(0x54)
 	reconcileCommand := CommandBody{
 		ValidatorPublicKey: publicKey,
@@ -51,7 +52,7 @@ func TestSchemaV3ReconciliationProducesVerifiableRecordProof(t *testing.T) {
 		ExpectedOwnerEpoch: 1,
 		ExpectedJournalGeneration: 0,
 		ExpectedJournalDigest: emptyDigest,
-		StartupChallenge: challenge,
+		StartupChallenge: reconcileChallenge,
 		ReconciliationDigest: reconciliationDigest,
 		AuthorizationProof: []byte{0x7f},
 	}
@@ -65,7 +66,7 @@ func TestSchemaV3ReconciliationProducesVerifiableRecordProof(t *testing.T) {
 	}
 	proof.Height = 7
 	if proof.Record.SchemaVersion != 3 ||
-		!bytes.Equal(proof.Record.StartupChallenge, challenge) ||
+		!bytes.Equal(proof.Record.StartupChallenge, reconcileChallenge) ||
 		!bytes.Equal(proof.Record.ReconciliationDigest, reconciliationDigest) ||
 		proof.Record.StartupChallengeSequence != proof.Record.AuditSequence {
 		t.Fatalf("record is not a complete schema-v3 reconciliation snapshot: %+v", proof.Record)
@@ -78,7 +79,7 @@ func TestSchemaV3ReconciliationProducesVerifiableRecordProof(t *testing.T) {
 		OwnershipEpoch: 1,
 		JournalGeneration: 0,
 		JournalDigest: emptyDigest,
-		StartupChallenge: challenge,
+		StartupChallenge: reconcileChallenge,
 		ReconciliationDigest: reconciliationDigest,
 	}
 	if err := VerifyWitnessRecordProof(proof, expected); err != nil {

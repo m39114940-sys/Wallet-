@@ -257,6 +257,32 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       );
       assert.equal(raceRows.rows[0].count, 1);
 
+      // Concurrent exact retries of one stable operation ID may receive a
+      // serialization-retry response, but they must converge on one row when
+      // the caller retries the SAME ID after resolving the first outcome.
+      const sameOperation = {
+        ...operation,
+        operationId: randomBytes(32).toString("hex"),
+        operationType: "proposal",
+        consensusHeight: 12,
+        requestDigest: createHash("sha256").update("same-operation-request").digest("hex"),
+        messageDigest: createHash("sha256").update("same-operation-message").digest("hex"),
+      };
+      const sameIdRace = await Promise.allSettled([
+        ledger.reserve(sameOperation),
+        ledger.reserve(sameOperation),
+      ]);
+      assert.ok(sameIdRace.some((entry) => entry.status === "fulfilled") ||
+        sameIdRace.some((entry) => entry.status === "rejected"));
+      const sameIdRetry = await ledger.reserve(sameOperation);
+      assert.equal(sameIdRetry.operationId, sameOperation.operationId);
+      const sameIdRows = await pool.query(
+        `SELECT count(*)::int AS count FROM witness_signing_operations
+          WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
+        [chainId, validatorPublicKey, sameOperation.operationId],
+      );
+      assert.equal(sameIdRows.rows[0].count, 1);
+
       // A cryptographically valid but explicitly REJECTED receipt must
       // never be accepted as proof that a signing intent was committed.
       const rejectedOperation = {

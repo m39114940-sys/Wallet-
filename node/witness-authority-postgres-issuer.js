@@ -23,6 +23,7 @@ export function createPostgresWitnessAuthorityStateIssuer({
     try {
       const role = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
       if (role.rows?.[0]?.in_recovery !== false) {
+        discard = true;
         const error = new Error("WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE");
         error.code = "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE";
         throw error;

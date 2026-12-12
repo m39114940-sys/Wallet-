@@ -1,8 +1,7 @@
 -- Witness PostgreSQL schema foundation.
--- This migration defines durable storage constraints only. It does NOT implement
--- the transaction protocol, backend adapter, HTTP operation API, or signer guard.
--- Apply only through a reviewed migration runner against a dedicated Witness DB.
--- PostgreSQL 15+ is the proposed baseline; no extensions are required.
+-- Storage constraints only: no transaction adapter, HTTP operation API, or signer guard.
+-- Apply once via a reviewed migration runner to a dedicated Witness database.
+-- PostgreSQL 15+; no extensions required.
 
 BEGIN;
 
@@ -45,23 +44,30 @@ CREATE TABLE witness_operations (
   completed_at              timestamptz,
 
   PRIMARY KEY (chain_id, validator_public_key, operation_type, operation_id),
-  FOREIGN KEY (chain_id, validator_public_key)
-    REFERENCES witness_validator_state (chain_id, validator_public_key)
-    DEFERRABLE INITIALLY DEFERRED,
   CHECK (chain_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
   CHECK (validator_public_key ~ '^[0-9a-f]{64}$'),
   CHECK (signer_instance_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
   CHECK (
-    (status = 'PENDING' AND receipt IS NULL AND rejection_code IS NULL AND completed_at IS NULL)
+    (operation_type = 'ENROLL' AND expected_generation IS NULL)
     OR
-    (status = 'COMMITTED' AND receipt IS NOT NULL AND rejection_code IS NULL AND completed_at IS NOT NULL)
+    (operation_type = 'ADVANCE' AND expected_generation IS NOT NULL)
+  ),
+  CHECK (
+    (status = 'PENDING' AND receipt IS NULL AND rejection_code IS NULL AND
+      result_generation IS NULL AND completed_at IS NULL)
     OR
-    (status = 'REJECTED' AND receipt IS NULL AND rejection_code IS NOT NULL AND completed_at IS NOT NULL)
+    (status = 'COMMITTED' AND receipt IS NOT NULL AND rejection_code IS NULL AND
+      result_generation IS NOT NULL AND completed_at IS NOT NULL)
+    OR
+    (status = 'REJECTED' AND receipt IS NULL AND rejection_code IS NOT NULL AND
+      completed_at IS NOT NULL)
   )
 );
 
--- One accepted mutation at a time per validator. This is a safety backstop;
--- the adapter must still lock the validator row and check the fence epoch.
+-- A pending enrollment can exist before the validator state row exists.
+-- The adapter must create the state row only in the atomic COMMIT transaction.
+-- One accepted mutation at a time per validator; also lock the state row and
+-- compare the stored fencing epoch in every transition.
 CREATE UNIQUE INDEX witness_one_pending_operation_per_validator
   ON witness_operations (chain_id, validator_public_key)
   WHERE status = 'PENDING';
@@ -72,10 +78,12 @@ CREATE INDEX witness_operations_status_lookup
   );
 
 CREATE TABLE witness_audit (
-  audit_sequence            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  audit_id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  validator_sequence        bigint      NOT NULL CHECK (validator_sequence >= 1),
   chain_id                  text        NOT NULL,
   validator_public_key      char(64)    NOT NULL,
-  operation_type            text        NOT NULL,
+  operation_type            text        NOT NULL
+    CHECK (operation_type IN ('ENROLL', 'ADVANCE')),
   operation_id              uuid        NOT NULL,
   signer_instance_id        text        NOT NULL,
   request_digest            bytea       NOT NULL CHECK (octet_length(request_digest) = 32),
@@ -88,16 +96,24 @@ CREATE TABLE witness_audit (
   fence_epoch               bigint      NOT NULL CHECK (fence_epoch >= 1),
   recorded_at               timestamptz NOT NULL DEFAULT clock_timestamp(),
 
+  UNIQUE (chain_id, validator_public_key, validator_sequence),
   UNIQUE (chain_id, validator_public_key, operation_type, operation_id),
   FOREIGN KEY (chain_id, validator_public_key, operation_type, operation_id)
     REFERENCES witness_operations (
       chain_id, validator_public_key, operation_type, operation_id
     )
     DEFERRABLE INITIALLY DEFERRED,
-  CHECK (operation_type IN ('ENROLL', 'ADVANCE')),
   CHECK (chain_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
   CHECK (validator_public_key ~ '^[0-9a-f]{64}$'),
-  CHECK (signer_instance_id ~ '^[A-Za-z0-9._:-]{1,128}$')
+  CHECK (signer_instance_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
+  CHECK (
+    (operation_type = 'ENROLL' AND previous_generation IS NULL AND
+      previous_journal_digest IS NULL AND resulting_generation = 0 AND validator_sequence = 1)
+    OR
+    (operation_type = 'ADVANCE' AND previous_generation IS NOT NULL AND
+      previous_generation >= 0 AND resulting_generation = previous_generation + 1 AND
+      validator_sequence = resulting_generation + 1 AND previous_journal_digest IS NOT NULL)
+  )
 );
 
 CREATE FUNCTION witness_reject_audit_mutation()
@@ -139,26 +155,46 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION witness_reject_operation_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE EXCEPTION 'WITNESS_OPERATION_TOMBSTONE_REQUIRED';
+END;
+$$;
+
 DROP TRIGGER IF EXISTS witness_operation_transition_guard ON witness_operations;
 CREATE TRIGGER witness_operation_transition_guard
   BEFORE UPDATE ON witness_operations
   FOR EACH ROW EXECUTE FUNCTION witness_guard_operation_transition();
 
+DROP TRIGGER IF EXISTS witness_operation_no_delete ON witness_operations;
+CREATE TRIGGER witness_operation_no_delete
+  BEFORE DELETE ON witness_operations
+  FOR EACH ROW EXECUTE FUNCTION witness_reject_operation_delete();
+
 COMMIT;
 
--- IMPORTANT DEPLOYMENT NOTES:
--- 1. The application must execute RESERVE and APPLY/REJECT in explicit
---    transactions with SELECT ... FOR UPDATE and fence_epoch predicates.
--- 2. State row, audit insert, operation terminal result and receipt must commit
---    atomically. This DDL alone does not enforce that cross-table invariant.
--- 3. Route authoritative status reads to the writable primary/linearizable
---    consistency domain, never an asynchronously replicated read replica.
--- 4. Give the runtime role only the minimum required privileges. It must not own
---    these tables or be able to disable triggers; migrations use a separate role.
--- 5. Configure synchronous durability/failover and prove acknowledged-commit
---    preservation. Never promote a stale replica that can lose acknowledged data.
--- 6. Retain terminal operation rows as non-reusable tombstones. No cleanup job
---    is authorized by this migration.
--- 7. This schema is a review candidate. It must pass SQL linting, migration tests,
---    constraint tests, crash/failover tests, and independent database security review
---    before production use.
+-- DEPLOYMENT AND ADAPTER REQUIREMENTS:
+-- 1. Reserve and Apply/Reject must use explicit transactions, row locks, and
+--    fence_epoch predicates. Never trust a caller-supplied fence value alone.
+-- 2. The validator state, audit row, operation terminal result, and exact
+--    receipt must commit atomically. This DDL does not prove that invariant.
+-- 3. For ENROLL, reserve PENDING without a state row; create the state row,
+--    audit row, and COMMITTED operation in one transaction. Reads must not
+--    expose enrollment before that transaction commits.
+-- 4. ADVANCE must lock the state row, verify owner/generation/digest/fence,
+--    then atomically append audit, update state and commit the operation.
+-- 5. validator_sequence is per-validator and maps to last_committed_sequence;
+--    audit_id is only a global storage identifier and must not enter receipts.
+-- 6. Resolve status only from the authoritative writable consistency domain,
+--    never an asynchronously replicated read replica.
+-- 7. Runtime roles must not own tables, disable triggers, alter schema, or
+--    delete operation/audit rows. Use separate migration and runtime roles.
+-- 8. Synchronous durability/failover must preserve every acknowledged commit.
+--    Never promote a stale replica that can lose acknowledged data.
+-- 9. Keep terminal operations as non-reusable tombstones. No cleanup job is
+--    authorized by this migration.
+-- 10. This schema is a review candidate. Require SQL linting, migration and
+--     constraint tests, crash/failover tests, and independent database review.

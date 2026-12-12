@@ -187,3 +187,23 @@ test("peer response parser rejects a UTF-8 BOM instead of stripping it", async (
     server.close();
   }
 });
+
+
+test("peer response parser rejects a response whose connection closes before the JSON frame completes", async () => {
+  const identity = createTlsIdentity("snn-test-truncated-peer-response");
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"ok":');
+    res.destroy();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(
+      peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }),
+      { code: "RESPONSE_ABORTED" },
+    );
+  } finally {
+    server.close();
+  }
+});

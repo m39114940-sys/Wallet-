@@ -184,10 +184,16 @@ function fixture(overrides = {}) {
 
 test("startup gate rejects a provider boolean when no locally trusted CometBFT LightBlock is supplied", async () => {
   const input = fixture();
+  let providerBooleanCalled = false;
+  input.provider.verifyWitnessProof = async () => {
+    providerBooleanCalled = true;
+    return true;
+  };
   await assert.rejects(
     reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
     { code: "STARTUP_WITNESS_QUORUM_INVALID" },
   );
+  assert.equal(providerBooleanCalled, false);
 });
 
 test("startup gate fails closed when v3 reconciliation cannot be committed", async () => {

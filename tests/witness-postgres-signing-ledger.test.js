@@ -147,7 +147,8 @@ const verifier = async ({ receipts, authoritySet: set, expected: binding }) => {
   assert.equal(binding.requestDigest, input.requestDigest);
   assert.equal(binding.fenceEpoch, input.fenceEpoch);
   if (binding.operationType === "SIGNATURE_RESULT") {
-    assert.match(binding.resultDigest, /^[0-9a-f]{64}$/);
+    assert.equal(binding.resultDigest,
+      createHash("sha256").update(Buffer.from("9".repeat(128), "hex")).digest("hex"));
   } else {
     assert.equal(binding.resultDigest, null);
   }

@@ -980,3 +980,28 @@ test("node shutdown releases its storage lock and reports signer shutdown failur
   assert.equal(node.closed, true);
   assert.equal(node.initialized, false);
 });
+
+
+test("peer rate limiter bounds source buckets, reclaims only expired LRU entries, and survives clock rollback", () => {
+  let now = 100_000;
+  const allow = makeLimiter({ maxBuckets: 2, now: () => now });
+
+  assert.equal(allow("source-a"), true);
+  assert.equal(allow("source-b"), true);
+  assert.equal(allow("source-c"), false, "a full live bucket map fails closed for new sources");
+
+  // At exactly the expiry boundary, the oldest bucket is still retained.
+  now += 60_000;
+  assert.equal(allow("source-c"), false);
+
+  // A backwards wall-clock adjustment is clamped and must not expire live buckets.
+  now -= 120_000;
+  assert.equal(allow("source-c"), false);
+
+  // Once the monotonic effective time passes the expiry boundary, only the oldest
+  // entry is reclaimed; the table remains bounded and the new source is admitted.
+  now = 160_001;
+  assert.equal(allow("source-c"), true);
+  assert.equal(allow("source-b"), true, "the non-evicted bucket remains available");
+  assert.equal(allow("source-a"), false, "the evicted source must allocate a fresh bucket only if capacity permits");
+});

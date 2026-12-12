@@ -53,7 +53,7 @@ function memoryBackend() {
 
 function post({ port, client, server, path, body, contentType = "application/json" }) {
   return new Promise((resolve, reject) => {
-    const payload = typeof body === "string" ? body : JSON.stringify(body);
+    const payload = Buffer.isBuffer(body) ? body : (typeof body === "string" ? body : JSON.stringify(body));
     const req = https.request({
       hostname: "localhost",
       port,
@@ -200,6 +200,20 @@ test("witness HTTPS transport rejects anonymous clients, oversized requests, dup
     });
     assert.equal(duplicate.status, 400);
     assert.equal(duplicate.body.error, "BAD_JSON");
+
+    const invalidUtf8 = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/witness/read", body: Buffer.from([0x7b, 0xff, 0x7d]),
+    });
+    assert.equal(invalidUtf8.status, 400);
+    assert.equal(invalidUtf8.body.error, "BAD_JSON");
+
+    const utf8Bom = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/witness/read", body: Buffer.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d]),
+    });
+    assert.equal(utf8Bom.status, 400);
+    assert.equal(utf8Bom.body.error, "BAD_JSON");
 
     const unknown = await post({
       port, client: clientIdentity, server: serverIdentity,

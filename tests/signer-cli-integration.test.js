@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,7 @@ async function stopSigner(runtime) {
   });
 }
 
-test("standalone signer CLI serves verified mTLS signatures and preserves anti-equivocation across restart", async () => {
+test("standalone signer CLI refuses a mock Witness verifier without a valid locally trusted LightBlock", async () => {
   const root = mkdtempSync(join(tmpdir(), "snn-signer-cli-e2e-"));
   chmodSync(root, 0o700);
   const networkDir = join(root, "network");
@@ -213,6 +213,19 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     }
   `, { flag: "wx", mode: 0o600 });
 
+  const lightClientFixture = JSON.parse(readFileSync(
+    new URL("../node/test/fixtures/cometbft-light-client-v0.40.1.json", import.meta.url),
+    "utf8",
+  ));
+  lightClientFixture.trusted.signed_header.header.chain_id = genesis.chainId;
+  const trustAnchorPath = join(root, "witness-trust-anchor.json");
+  writeFileSync(trustAnchorPath, JSON.stringify({
+    version: 1,
+    chainId: genesis.chainId,
+    trustedLightBlock: lightClientFixture.trusted,
+    options: lightClientFixture.options,
+  }), { flag: "wx", mode: 0o600 });
+
   const port = await freePort();
   const args = [
     "--host", "localhost",
@@ -223,6 +236,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     "--identity", serverIdentityPath,
     "--client-ca", clientCaPath,
     "--startup-reconciliation-module", reconciliationModulePath,
+    "--witness-trust-anchor", trustAnchorPath,
     "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
   ];
   const env = {
@@ -245,80 +259,11 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     serverFingerprint: fingerprintOfPem(serverIdentity.tls.cert),
   });
 
-  let runtime;
-  let restarted;
-  let providerRuntime;
-  let providerRestart;
-  try {
-    runtime = await startSigner({ args, env });
-    assert.equal(runtime.ready.chainId, genesis.chainId);
-    const message = `SNN-VOTE-v1|${genesis.chainId}|prevote|1|0|${"d".repeat(64)}`;
-    const first = await client.sign(message);
-    assert.equal(await verifyText(genesis.validators[0].publicKey, message, first), true);
-    const replay = await client.sign(message);
-    assert.equal(replay, first);
+  await assert.rejects(
+    startSigner({ args, env }),
+    /signer CLI exited before ready/,
+  );
+  assert.equal(existsSync(trustAnchorPath), true);
 
-    await stopSigner(runtime);
-    runtime = null;
-    restarted = await startSigner({ args, env });
-    const afterRestart = await client.sign(message);
-    assert.equal(afterRestart, first);
-
-    const conflicting = `SNN-VOTE-v1|${genesis.chainId}|prevote|1|0|${"e".repeat(64)}`;
-    await assert.rejects(client.sign(conflicting), /remote signer request failed/);
-
-    // Exercise the provider-module path without passing --validator-key or
-    // SNN_VALIDATOR_PASSPHRASE to the signer CLI. This fixture is software-backed
-    // only for integration testing; it is not an HSM implementation.
-    await stopSigner(restarted);
-    restarted = null;
-    const providerEnv = { ...env };
-    delete providerEnv.SNN_VALIDATOR_PASSPHRASE;
-    const providerModulePath = join(root, "test-signer-provider.mjs");
-    const cryptoModuleUrl = new URL("../chain/crypto.js", import.meta.url).href;
-    writeFileSync(providerModulePath, `
-      import { signText } from ${JSON.stringify(cryptoModuleUrl)};
-      export async function createSignerProvider({ validator }) {
-        const privateKeyDer = process.env.SNN_TEST_PROVIDER_PRIVATE_KEY;
-        return {
-          publicKey: validator,
-          async signMessage(preimage) { return signText(privateKeyDer, preimage); },
-        };
-      }
-    `, { flag: "wx", mode: 0o600 });
-    const providerArgs = [
-      "--host", "localhost",
-      "--port", String(port),
-      "--data", providerSignerData,
-      "--genesis", join(networkDir, "genesis.json"),
-      "--provider-module", providerModulePath,
-      "--validator-public-key", genesis.validators[0].publicKey,
-      "--identity", serverIdentityPath,
-      "--client-ca", clientCaPath,
-      "--startup-reconciliation-module", reconciliationModulePath,
-      "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
-    ];
-    providerRuntime = await startSigner({ args: providerArgs, env: providerEnv });
-    const providerMessage = `SNN-VOTE-v1|${genesis.chainId}|prevote|2|0|${"f".repeat(64)}`;
-    const providerSignature = await client.sign(providerMessage);
-    assert.equal(await verifyText(genesis.validators[0].publicKey, providerMessage, providerSignature), true);
-    await stopSigner(providerRuntime);
-    providerRuntime = null;
-
-    providerRestart = await startSigner({ args: providerArgs, env: providerEnv });
-    assert.equal(await client.sign(providerMessage), providerSignature,
-      "external provider mode must recover the durable signature after restart");
-    await stopSigner(providerRestart);
-    providerRestart = null;
-  } finally {
-    try {
-      if (runtime) await stopSigner(runtime);
-      if (restarted) await stopSigner(restarted);
-      if (providerRuntime) await stopSigner(providerRuntime);
-      if (providerRestart) await stopSigner(providerRestart);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
 });
 

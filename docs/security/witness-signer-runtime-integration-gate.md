@@ -66,3 +66,7 @@ Before this coordinator can be wired to a live signer, the protocol must add a r
 - Treat a timeout during preflight as unknown state, not as permission to enroll, reset, or allocate a new operation ID.
 
 Until that authenticated preflight API and its independent-store tests exist, passing a caller-constructed expected receipt is suitable only for protocol tests, not a production signer path.
+
+## Quorum evidence persistence requirement
+
+The signer checkpoint must retain the complete authority-signed receipt envelopes for both the intent quorum and result quorum, not merely a list of authority IDs. On every restart or retry, the signer must re-verify those persisted envelopes against the pinned authority set and exact operation/result binding before treating a previously committed phase as valid. A checkpoint with missing, altered, duplicate, revoked, or invalidly signed receipt evidence is not a recoverable quorum; it must fail closed and preserve the evidence for investigation. The coordinator now persists intent and result receipt envelopes in its checkpoint and re-verifies the intent evidence before result processing, and both receipt sets before accepting an already committed result phase. This remains library-level behavior; the durable checkpoint backend still needs tamper-evident, rollback-resistant implementation.

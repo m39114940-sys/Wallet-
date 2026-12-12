@@ -245,6 +245,12 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "")) {
     fail("STARTUP_RECONCILIATION_PROVIDER_INVALID");
   }
+  // This gate only authorizes an already-enrolled signer. First enrollment must
+  // use a separate, explicit Witness ceremony; an absent local journal can equally
+  // mean deletion or rollback and must never be silently treated as first use.
+  if (journal.journalWasMissingAtStartup === true) {
+    fail("STARTUP_SIGNER_JOURNAL_MISSING_AFTER_ENROLLMENT");
+  }
 
   const genesisHash = sha256(canonicalJson(genesis));
   const challenge = sha256(randomBytes(32));

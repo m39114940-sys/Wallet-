@@ -88,12 +88,17 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
 }
 function setup(options = {}) {
   const checkpoints = [];
+  const stored = new Map();
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: clients(options),
-    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); },
+    persistCheckpoint: async (checkpoint) => {
+      checkpoints.push(checkpoint);
+      stored.set(checkpoint.operationId, checkpoint);
+    },
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  return { coordinator, checkpoints };
+  return { coordinator, checkpoints, stored };
 }
 const expectedIntent = {
   ...intentExpected,
@@ -152,6 +157,7 @@ test("authority endpoint cannot return another authority's receipt", async () =>
 
 test("result quorum binds exact signature digest and persists before and after collection", async () => {
   const { coordinator, checkpoints } = setup();
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
   const signature = "ab".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
@@ -165,9 +171,10 @@ test("result quorum binds exact signature digest and persists before and after c
   });
   assert.equal(result.matchingReceipts, 4);
   assert.deepEqual(checkpoints.map((entry) => entry.phase), [
+    "INTENT_SUBMITTING", "INTENT_QUORUM_COMMITTED",
     "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED",
   ]);
-  assert.equal(checkpoints[0].resultDigest, resultDigest);
+  assert.equal(checkpoints[2].resultDigest, resultDigest);
 });
 
 test("result quorum rejects a caller-supplied digest that differs from signature bytes", async () => {
@@ -189,7 +196,18 @@ test("result quorum rejects a caller-supplied digest that differs from signature
 });
 
 test("result quorum cannot be reached with only two authority responses", async () => {
-  const { coordinator } = setup({ unavailable: [1, 2] });
+  const checkpoints = [];
+  const stored = new Map();
+  const authorityClients = clients();
+  authorityClients[1].commitResult = async () => { throw new Error("unavailable"); };
+  authorityClients[2].commitResult = async () => { throw new Error("unavailable"); };
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); },
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
   const signature = "ab".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(
@@ -215,6 +233,25 @@ test("coordinator recomputes the canonical operation digest before contacting au
       expectedReceipt: intentBinding,
     }),
     (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID",
+  );
+  assert.equal(checkpoints.length, 0);
+});
+
+test("result receipts cannot be collected before a durable intent quorum", async () => {
+  const { coordinator, checkpoints } = setup();
+  const signature = "ab".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  await assert.rejects(
+    coordinator.commitResult({
+      operation, signature,
+      expectedReceipt: {
+        ...intentExpected,
+        operationType: "SIGNATURE_RESULT",
+        resultDigest,
+        resultCode: "SIGNATURE_COMMITTED",
+      },
+    }),
+    (error) => error.code === "WITNESS_INTENT_QUORUM_REQUIRED",
   );
   assert.equal(checkpoints.length, 0);
 });

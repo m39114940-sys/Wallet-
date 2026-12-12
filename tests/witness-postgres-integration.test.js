@@ -171,7 +171,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           receiptBundle: receiptBundle(forgedResultExpected),
           expectedReceipt,
         }),
-        (error) => error.code === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
+        (error) => error.message === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
       );
       const stillIntent = await ledger.status(operation);
       assert.equal(stillIntent.operation.phase, "INTENT_COMMITTED",

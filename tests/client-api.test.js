@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import https from "node:https";
 import { createClientApiServer } from "../node/client-api.js";
 import { createTlsIdentity } from "../node/tls.js";
+import { txId } from "../chain/core.js";
 
 function request(server, { method = "GET", path, body, origin, contentType = "application/json" }) {
   return new Promise((resolve, reject) => {
@@ -37,10 +38,14 @@ function request(server, { method = "GET", path, body, origin, contentType = "ap
 async function withServer(run, options = {}) {
   const tls = createTlsIdentity("snn-client-api-server");
   const calls = [];
+  const pendingTransaction = { from: "SNN1pending", to: "SNN1recipient", amount: "5", nonce: 4, signature: "pending" };
+  const confirmedTransaction = { from: "SNN1sender", to: "SNN1recipient", amount: "7", nonce: 2, signature: "confirmed" };
   const node = {
     genesis: { chainId: "snn-testnet-client-api" },
     status: () => ({ chainId: "snn-testnet-client-api", height: 12, tipHash: "a".repeat(64), peers: ["private-peer"] }),
     balance: (address) => ({ address, units: "42", nonce: 3 }),
+    mempool: new Map([[txId(pendingTransaction), pendingTransaction]]),
+    blocks: [{ height: 12, hash: "c".repeat(64), txs: [confirmedTransaction] }],
     mempoolState: { ledger: { balanceOf: () => 31n, nextNonce: () => 4 } },
     run: (fn) => fn(),
     submitTx: async (transaction) => {
@@ -87,6 +92,28 @@ test("client API forwards only an already-signed transaction and never reports f
     assert.equal(result.status, 202);
     assert.deepEqual(calls, [transaction]);
     assert.match(result.body.finality, /not block confirmation/);
+  });
+});
+
+test("client API reports pending, confirmed and unknown SNN transaction status without exposing payloads", async () => {
+  const pendingId = txId({ from: "SNN1pending", to: "SNN1recipient", amount: "5", nonce: 4, signature: "pending" });
+  const confirmedId = txId({ from: "SNN1sender", to: "SNN1recipient", amount: "7", nonce: 2, signature: "confirmed" });
+  await withServer(async (server) => {
+    const pending = await request(server, { path: "/client/v1/transactions/" + pendingId });
+    assert.equal(pending.status, 200);
+    assert.equal(pending.body.status, "pending");
+    assert.equal(Object.hasOwn(pending.body, "signature"), false);
+    const confirmed = await request(server, { path: "/client/v1/transactions/" + confirmedId });
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.body.status, "confirmed");
+    assert.equal(confirmed.body.height, 12);
+    assert.equal(confirmed.body.blockHash, "c".repeat(64));
+    assert.equal(Object.hasOwn(confirmed.body, "signature"), false);
+    const unknown = await request(server, { path: "/client/v1/transactions/" + "d".repeat(64) });
+    assert.equal(unknown.status, 200);
+    assert.equal(unknown.body.status, "unknown");
+    const malformed = await request(server, { path: "/client/v1/transactions/not-a-hash" });
+    assert.equal(malformed.status, 404);
   });
 });
 

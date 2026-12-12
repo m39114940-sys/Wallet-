@@ -399,6 +399,31 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     fail("STARTUP_SIGNER_HISTORY_CHANGED");
   }
 
+  // Re-read the out-of-band trust pin at the end of reconciliation. A trust
+  // configuration rotation during proof verification must not authorize
+  // startup against a validator set that is no longer the active pin.
+  let trustedWitnessSetAfter;
+  try {
+    trustedWitnessSetAfter = await provider.readTrustedWitnessValidatorSet({
+      chainId,
+      validator,
+      genesisHash,
+    });
+  } catch {
+    fail("STARTUP_WITNESS_TRUST_ROOT_RECHECK_UNAVAILABLE");
+  }
+  if (!trustedWitnessSetAfter || typeof trustedWitnessSetAfter !== "object" ||
+      Array.isArray(trustedWitnessSetAfter) ||
+      Object.keys(trustedWitnessSetAfter).sort().join("|") !==
+        "chainId|source|validFromHeight|validatorSetHash|version" ||
+      trustedWitnessSetAfter.version !== trustedWitnessSet.version ||
+      trustedWitnessSetAfter.chainId !== trustedWitnessSet.chainId ||
+      trustedWitnessSetAfter.source !== trustedWitnessSet.source ||
+      trustedWitnessSetAfter.validFromHeight !== trustedWitnessSet.validFromHeight ||
+      trustedWitnessSetAfter.validatorSetHash !== trustedWitnessSet.validatorSetHash) {
+    fail("STARTUP_WITNESS_TRUST_ROOT_CHANGED");
+  }
+
   return Object.freeze({
     status: "reconciled",
     signingAllowed: true,

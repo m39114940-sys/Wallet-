@@ -422,3 +422,28 @@ test("result receipt must advance exactly from the committed intent generation",
   }), (error) => error.code === "WITNESS_RESULT_GENERATION_CHAIN_INVALID");
   assert.equal(resultCalls, 0);
 });
+
+test("restart rejects tampered persisted result receipt evidence", async () => {
+  const { coordinator, stored } = setup();
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const signature = "de".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  const expectedResult = {
+    ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT",
+    resultDigest, resultCode: "SIGNATURE_COMMITTED",
+  };
+  await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  const checkpoint = stored.get(operation.operationId);
+  checkpoint.resultReceipts[0] = {
+    ...checkpoint.resultReceipts[0],
+    payload: { ...checkpoint.resultReceipts[0].payload, resultDigest: "9".repeat(64) },
+  };
+  const resumed = createIndependentWitnessQuorumCoordinator({
+    authoritySet, authorities: clients(),
+    persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await assert.rejects(resumed.commitResult({
+    operation, signature, expectedReceipt: expectedResult,
+  }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
+});

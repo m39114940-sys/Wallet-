@@ -305,6 +305,36 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
     committedHash: node.committedHash,
   });
 
+  // The quorum verifier must not choose its own trust root from the proof.
+  // Obtain the validator-set pin independently from the provider's out-of-band
+  // trust configuration, then bind the proof to that exact static set.
+  let trustedWitnessSet;
+  try {
+    if (typeof provider.readTrustedWitnessValidatorSet !== "function") {
+      fail("STARTUP_WITNESS_TRUST_ROOT_UNAVAILABLE");
+    }
+    trustedWitnessSet = await provider.readTrustedWitnessValidatorSet({
+      chainId,
+      validator,
+      genesisHash,
+    });
+  } catch (error) {
+    if (error?.code?.startsWith("STARTUP_")) throw error;
+    fail("STARTUP_WITNESS_TRUST_ROOT_UNAVAILABLE");
+  }
+  if (!trustedWitnessSet || typeof trustedWitnessSet !== "object" ||
+      Array.isArray(trustedWitnessSet) ||
+      Object.keys(trustedWitnessSet).sort().join("|") !==
+        "chainId|source|validFromHeight|validatorSetHash|version" ||
+      trustedWitnessSet.version !== 1 ||
+      trustedWitnessSet.chainId !== chainId ||
+      trustedWitnessSet.source !== "out-of-band-pinned" ||
+      !Number.isSafeInteger(trustedWitnessSet.validFromHeight) ||
+      trustedWitnessSet.validFromHeight < 1 ||
+      !HASH.test(trustedWitnessSet.validatorSetHash ?? "")) {
+    fail("STARTUP_WITNESS_TRUST_ROOT_INVALID");
+  }
+
   let proof;
   try {
     proof = await provider.readWitnessProof(expected);
@@ -337,6 +367,8 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !Number.isSafeInteger(proof.witnessHeight) || proof.witnessHeight < 1 ||
       !HASH.test(proof.witnessAppHash ?? "") ||
       !HASH.test(proof.witnessValidatorSetHash ?? "") ||
+      proof.witnessValidatorSetHash !== trustedWitnessSet.validatorSetHash ||
+      proof.witnessHeight < trustedWitnessSet.validFromHeight ||
       !proof.quorumCertificate || typeof proof.quorumCertificate !== "object" ||
       Array.isArray(proof.quorumCertificate)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");

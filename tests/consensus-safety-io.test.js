@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, openSync, writeSync, fsyncSync, closeSync, renameSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, openSync, writeSync, fsyncSync, closeSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConsensusSafetyStore } from "../node/consensus-safety.js";
@@ -159,5 +159,40 @@ test("SIGKILL immediately after journal rename recovers the durable vote intent"
     const reopened = store(dir);
     reopened.load({ chainHeight: 0, blocks: [], allowInitialize: true });
     assert.equal(reopened.getVote(1, 0, "prevote"), "e".repeat(64));
+  });
+});
+
+
+test("consensus safety startup rejects malformed UTF-8 journal bytes before publishing state", async () => {
+  await withDir(async (dir) => {
+    store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const path = join(dir, "consensus-safety.json");
+    // Invalid byte is embedded in a JSON string. Replacement decoding would
+    // normalize it into parseable JSON and conceal the original byte corruption.
+    writeFileSync(path, Buffer.from([
+      0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d,
+    ]));
+    const reopened = store(dir);
+    assert.throws(
+      () => reopened.load({ chainHeight: 0, blocks: [] }),
+      TypeError,
+    );
+    assert.equal(reopened.state, null, "corrupt journal must never be published");
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name === "consensus-safety.json"),
+      ["consensus-safety.json"],
+      "rejected canonical journal is preserved for operator recovery",
+    );
+  });
+});
+
+test("consensus safety startup does not silently strip a UTF-8 BOM", async () => {
+  await withDir(async (dir) => {
+    store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const path = join(dir, "consensus-safety.json");
+    writeFileSync(path, Buffer.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d]));
+    const reopened = store(dir);
+    assert.throws(() => reopened.load({ chainHeight: 0, blocks: [] }), SyntaxError);
+    assert.equal(reopened.state, null);
   });
 });

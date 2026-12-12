@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   canonicalizeWitnessReceiptPayload,
   verifyWitnessReceiptQuorum,
@@ -33,6 +33,7 @@ const expected = {
   fenceEpoch: 2,
   terminalStatus: "COMMITTED",
   resultCode: "INTENT_ACCEPTED",
+  resultDigest: null,
 };
 
 function makeReceipt(index, changes = {}) {
@@ -212,4 +213,42 @@ test("receipt envelope rejects malformed signature encoding", () => {
     authoritySet,
     expected,
   }), /WITNESS_RECEIPT_ENVELOPE_INVALID/);
+});
+
+
+test("signature-result receipts bind the exact committed signature digest", () => {
+  const signatureBytes = Buffer.from("ab".repeat(64), "hex");
+  const resultDigest = createHash("sha256").update(signatureBytes).digest("hex");
+  const resultExpected = {
+    ...expected,
+    operationType: "SIGNATURE_RESULT",
+    resultDigest,
+    resultCode: "SIGNATURE_COMMITTED",
+  };
+  const resultReceipts = [0, 1, 2].map((index) => makeReceipt(index, {
+    ...resultExpected,
+    auditCheckpoint: `result-checkpoint-${index + 1}`,
+  }));
+  const result = verifyWitnessReceiptQuorum({
+    receipts: resultReceipts,
+    authoritySet,
+    expected: resultExpected,
+  });
+  assert.equal(result.matchingReceipts, 3);
+
+  const mismatchedExpected = { ...resultExpected, resultDigest: "9".repeat(64) };
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: resultReceipts,
+    authoritySet,
+    expected: mismatchedExpected,
+  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+});
+
+test("intent receipts cannot carry a signature-result digest", () => {
+  const malformed = makeReceipt(0, { resultDigest: "9".repeat(64) });
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [malformed, makeReceipt(1), makeReceipt(2)],
+    authoritySet,
+    expected,
+  }), /WITNESS_RECEIPT_PAYLOAD_INVALID/);
 });

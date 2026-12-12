@@ -146,3 +146,17 @@ func TestWALLockAndDataStayInSameOpenedParentAfterRename(t *testing.T) {
   }
  }
 }
+
+
+func TestWALCombinedOpenRejectsWritableParentDirectory(t *testing.T) {
+ root := t.TempDir()
+ dir := filepath.Join(root, "shared")
+ if err := os.Mkdir(dir, 0700); err != nil { t.Fatal(err) }
+ if err := os.Chmod(dir, 0770); err != nil { t.Fatal(err) }
+ if _, _, err := openWALFiles(filepath.Join(dir, "state.wal")); err == nil {
+  t.Fatal("accepted group-writable WAL parent directory")
+ }
+ entries, err := os.ReadDir(dir)
+ if err != nil { t.Fatal(err) }
+ if len(entries) != 0 { t.Fatalf("rejected directory was modified: %v", entries) }
+}

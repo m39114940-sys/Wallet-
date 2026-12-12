@@ -1,0 +1,139 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import https from "node:https";
+import { createClientApiServer } from "../node/client-api.js";
+import { createTlsIdentity } from "../node/tls.js";
+
+function request(server, { method = "GET", path, body, origin, contentType = "application/json" }) {
+  return new Promise((resolve, reject) => {
+    const tls = createTlsIdentity("snn-client-api-test");
+    // The test uses a disposable self-signed certificate; production clients must validate
+    // a publicly trusted server certificate and must not disable certificate validation.
+    const options = {
+      hostname: "127.0.0.1",
+      port: server.address().port,
+      path,
+      method,
+      rejectUnauthorized: false,
+      headers: {
+        ...(body === undefined ? {} : { "content-type": contentType }),
+        ...(origin === undefined ? {} : { origin }),
+      },
+    };
+    const req = https.request(options, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString("utf8") ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : null,
+      }));
+    });
+    req.on("error", reject);
+    if (body !== undefined) req.write(typeof body === "string" ? body : JSON.stringify(body));
+    req.end();
+  });
+}
+
+async function withServer(run, options = {}) {
+  const tls = createTlsIdentity("snn-client-api-server");
+  const calls = [];
+  const node = {
+    genesis: { chainId: "snn-testnet-client-api" },
+    status: () => ({ chainId: "snn-testnet-client-api", height: 12, tipHash: "a".repeat(64), peers: ["private-peer"] }),
+    balance: (address) => ({ address, units: "42", nonce: 3 }),
+    run: (fn) => fn(),
+    submitTx: async (transaction) => {
+      calls.push(transaction);
+      return { txId: "b".repeat(64), status: "accepted" };
+    },
+  };
+  const server = createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, ...options });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try { await run(server, calls); }
+  finally { await new Promise((resolve) => server.close(resolve)); }
+}
+
+test("client API exposes bounded capabilities, status and balance without peer metadata", async () => {
+  await withServer(async (server) => {
+    const capabilities = await request(server, { path: "/client/v1/capabilities" });
+    assert.equal(capabilities.status, 200);
+    assert.equal(capabilities.body.chainId, "snn-testnet-client-api");
+    assert.equal(capabilities.body.version, 1);
+    assert.equal(capabilities.body.finality.includes("gateway-reported"), true);
+
+    const status = await request(server, { path: "/client/v1/status" });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.height, 12);
+    assert.equal(Object.hasOwn(status.body, "peers"), false);
+
+    const balance = await request(server, { path: "/client/v1/balance?address=SNN1example" });
+    assert.equal(balance.status, 200);
+    assert.equal(balance.body.units, "42");
+    assert.equal(balance.body.observation, "gateway-reported");
+  });
+});
+
+test("client API forwards only an already-signed transaction and never reports finality", async () => {
+  const transaction = { from: "SNN1a", to: "SNN1b", amount: "1", nonce: 0, signature: "signed" };
+  await withServer(async (server, calls) => {
+    const result = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction } });
+    assert.equal(result.status, 202);
+    assert.deepEqual(calls, [transaction]);
+    assert.match(result.body.finality, /not block confirmation/);
+  });
+});
+
+test("client API does not expose peer, validator, Witness, block or arbitrary RPC routes", async () => {
+  await withServer(async (server) => {
+    for (const path of ["/identity", "/hello", "/peers", "/consensus", "/block", "/sync", "/rpc", "/client/v1/validators"]) {
+      const result = await request(server, { path });
+      assert.equal(result.status, 404, path);
+    }
+  });
+});
+
+test("client API rejects disallowed browser origins and only grants exact configured origins", async () => {
+  await withServer(async (server) => {
+    const denied = await request(server, { path: "/client/v1/status", origin: "https://evil.example" });
+    assert.equal(denied.status, 403);
+  }, { allowedOrigins: ["https://wallet.example"] });
+
+  await withServer(async (server) => {
+    const allowed = await request(server, { path: "/client/v1/status", origin: "https://wallet.example" });
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers["access-control-allow-origin"], "https://wallet.example");
+    const preflight = await request(server, { method: "OPTIONS", path: "/client/v1/transactions", origin: "https://wallet.example" });
+    assert.equal(preflight.status, 204);
+  }, { allowedOrigins: ["https://wallet.example"] });
+});
+
+test("client API validates transaction content type and exact request shape", async () => {
+  await withServer(async (server, calls) => {
+    const wrongType = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: {} }, contentType: "text/plain" });
+    assert.equal(wrongType.status, 415);
+    const extra = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: {}, role: "validator" } });
+    assert.equal(extra.status, 400);
+    const missing = await request(server, { method: "POST", path: "/client/v1/transactions", body: {} });
+    assert.equal(missing.status, 400);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("client API rejects oversized JSON bodies", async () => {
+  await withServer(async (server, calls) => {
+    const result = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: { data: "x".repeat(70_000) } } });
+    assert.equal(result.status, 413);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("client API requires a separate TLS server identity and valid origin configuration", () => {
+  const node = { status() {}, balance() {}, submitTx() {}, run() {} };
+  assert.throws(() => createClientApiServer(node), /separate HTTPS/);
+  const tls = createTlsIdentity("snn-client-api-config-test");
+  assert.throws(() => createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, allowedOrigins: ["*"] }), /exact HTTP/);
+});

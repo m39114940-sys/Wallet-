@@ -119,7 +119,9 @@ The branch now contains `node/witness-authority-receipts.js` and
 - verifies Ed25519 signatures over the domain-separated payload;
 - rejects unknown/revoked/duplicate authority identities and reused keys in the pinned set;
 - binds every operation-critical field to caller-supplied expected values;
-- rejects inconsistent generations, malformed payload fields, and unsafe numeric values.
+- rejects inconsistent generations, malformed payload fields, unsafe numeric values, and invalid Unicode in both values and object keys;
+- enforces exact top-level authority-set and authority-entry schemas;
+- has negative tests for unknown authorities, wrong key IDs, malformed signatures, and positive coverage for both 3-of-4 and 4-of-4 quorums.
 
 The payload serializer is deliberately restricted to the receipt schema's JSON types
 (strings, null, booleans, and safe integers). It sorts object keys and uses ECMAScript

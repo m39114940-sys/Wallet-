@@ -131,7 +131,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       assert.equal(reserved.phase, "INTENT_PENDING");
       assert.equal((await ledger.reserve(operation)).operationId, operation.operationId);
 
-      const conflictingTuple = { ...operation, operationId: randomBytes(32).toString("hex") };
+      const conflictingTuple = withRequestDigest({ ...operation, operationId: randomBytes(32).toString("hex") });
       await assert.rejects(
         ledger.reserve(conflictingTuple),
         (error) => error.code === "WITNESS_CONSENSUS_TUPLE_ALREADY_RESERVED",

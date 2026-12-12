@@ -1,0 +1,98 @@
+# Per-signature Witness operation ledger (schema proposal)
+
+Date: 2026-12-12  
+Status: **schema proposal only; not wired to service/client/signer; not production-ready**  
+Depends on: `001_witness_operation_ledger.sql`, the signed-receipt protocol, and the independent 3-of-4 authority profile.
+
+## 1. Why this is separate
+
+Migration 001 protects validator enrollment and monotonically advancing Witness journal generations. It does not reserve each consensus signature before key use. This migration adds a distinct ledger for each exact consensus signing tuple.
+
+The signer journal currently identifies a tuple by chain, validator, height, round, and operation (`proposal`, `prevote`, or `precommit`). The database therefore enforces uniqueness on that same tuple. A caller cannot bypass anti-equivocation by generating a second operation ID for the same tuple.
+
+## 2. State machine
+
+| Phase | Meaning | May call private key? | Allowed next phase |
+|---|---|---:|---|
+| `INTENT_PENDING` | Request ID and exact request/message digests reserved | No | `INTENT_COMMITTED` or `REJECTED` |
+| `INTENT_COMMITTED` | Durable, authority-signed intent receipt committed | Yes, only after signer verifies 3 distinct authorities | `COMMITTED` |
+| `COMMITTED` | Exact 64-byte Ed25519 signature and signed result receipt durably stored | Already called | Terminal |
+| `REJECTED` | Request rejected before intent was committed | No | Terminal |
+
+**Critical recovery rule:** an `INTENT_COMMITTED` operation with an unknown key-provider outcome is unresolved. It must remain unresolved and keep the signer faulted. It must not be changed to `REJECTED`, retried with a new ID, or blindly invoke the key again. The signer may only recover by resolving the exact same operation ID and following a separately reviewed safe key-provider recovery procedure.
+
+## 3. Database invariants in migration 002
+
+- 256-bit caller-generated operation ID, represented as 64 lowercase hex characters.
+- Unique operation ID per validator.
+- Unique consensus tuple `(chain, validator, height, round, operation)`, even if a caller changes operation ID.
+- Foreign key to an enrolled Witness validator record.
+- Signer-instance identity and current fence epoch checked against the validator row on insert/update.
+- Immutable operation identity, request digest, message digest, consensus tuple, and fence.
+- Only the explicit state transitions above are accepted.
+- A committed result requires an exact 64-byte signature and object-shaped intent/result receipts.
+- An intent/result/rejection audit event must match the operation's phase, request digest, and fence.
+- Deferred constraint trigger requires the matching audit row to exist before the transaction commits.
+- Audit rows are append-only; operation rows cannot be deleted.
+
+The migration is intentionally independent of Migration 001's generic enrollment/advance operation table. Do not overload that table to represent signature lifecycle.
+
+## 4. Required transaction and lock order
+
+Every transaction must use the same lock order to avoid deadlocks:
+
+1. Lock `witness_validator_state` for the validator.
+2. Verify enrolled status, signer instance, and current fence epoch.
+3. Lock/update the exact signing operation row.
+4. Insert the corresponding audit row in the same transaction.
+5. Commit atomically.
+
+The adapter must use serializable transactions (or an independently reviewed equivalent) and handle serialization retries using the same operation ID and digest. The trigger's row lock is a final guard, not a substitute for a consistent lock order in the adapter.
+
+### Reserve and commit intent
+
+- Validate strict envelope and caller-supplied operation ID.
+- Compute canonical request digest and exact signing-message digest.
+- Insert `INTENT_PENDING`; duplicate exact request returns the existing operation, while same ID/different digest or same consensus tuple/different digest is rejected.
+- Commit `INTENT_COMMITTED`, signed intent receipt, and `INTENT_COMMITTED` audit event atomically.
+- Signer verifies matching 3-of-4 authority signatures against its pinned authority set before key use.
+
+### Commit signature result
+
+- Invoke the private-key provider only after intent quorum verification.
+- Verify the returned signature locally against the expected validator public key and exact message.
+- Commit the exact signature bytes, signed result receipt, `COMMITTED` phase, and `RESULT_COMMITTED` audit event atomically.
+- Return the signature only after authoritative durable commit and matching 3-of-4 result receipts are verified.
+- If the response is lost, query the exact operation ID from the authoritative writable consistency domain. Never infer `NOT_FOUND` from an asynchronous replica.
+
+## 5. Important boundaries
+
+This schema does not:
+- implement PostgreSQL connection pooling, transaction adapter, migrations runner, or IAM roles;
+- implement reserve/resolve/commit HTTPS routes;
+- add operation ID generation or persistence to the signer journal;
+- install a mandatory guard into every `signOne()` path;
+- create independent authority operators or HSM keys;
+- implement JCS canonicalization or authority signature verification;
+- prove PostgreSQL parser/runtime correctness, failover durability, or backup/restore safety.
+
+A database owner/superuser can bypass ordinary trigger protections. Independent authority keys, quorum verification in the signer, external checkpoints, restricted runtime roles, and independent operations remain mandatory.
+
+## 6. Required tests before any deployment
+
+- Apply migrations 001 and 002 to a clean supported PostgreSQL version.
+- Verify migration rollback on failure and repeatable deployment behavior.
+- Concurrent same-ID/same-digest reserve returns one operation.
+- Same ID/different digest is permanently rejected.
+- Same consensus tuple/different ID/digest is rejected.
+- Non-enrolled, revoked, wrong-instance, stale-fence inserts and updates fail.
+- Invalid phase skips, terminal mutation, signature replacement, and row deletion fail.
+- A phase transition without its matching audit row fails at commit.
+- Audit mismatch in operation ID, digest, event type, or fence fails.
+- Crash before/after each transaction commit; lost responses; process restart; failover; stale replica; backup/restore.
+- Prove fewer than three matching authority signatures never invokes the key provider.
+- Prove no signature is returned before durable result commit and result quorum verification.
+
+## 7. Release gate
+
+Keep PR #218 Draft and Issue #206 open. Do not deploy this migration to the selected AWS RDS target yet. Do not enable production signing or merge to `main` based on schema-only evidence. Required next work is the PostgreSQL adapter, signed authority receipt verification, HTTP reserve/resolve/commit API, mandatory signer integration, exact-head CI, PostgreSQL fault-injection tests, and independent security review.

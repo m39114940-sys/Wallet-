@@ -118,7 +118,7 @@ The branch now contains `node/witness-authority-receipts.js` and
 - accepts exactly four pinned authority entries and requires three distinct valid signatures;
 - verifies Ed25519 signatures over the domain-separated payload;
 - rejects unknown/revoked/duplicate authority identities and reused keys in the pinned set;
-- binds every operation-critical field to caller-supplied expected values;
+- binds every operation-critical field to caller-supplied expected values, including the result digest;\n- requires `resultDigest` to be null for enrollment/intent and a SHA-256 digest for signature-result receipts;
 - rejects inconsistent generations, malformed payload fields, unsafe numeric values, and invalid Unicode in both values and object keys;
 - enforces exact top-level authority-set and authority-entry schemas;
 - has negative tests for unknown authorities, wrong key IDs, malformed signatures, and positive coverage for both 3-of-4 and 4-of-4 quorums.
@@ -129,7 +129,7 @@ JSON string/number serialization. It is intended to match the schema's RFC 8785 
 subset; it has **not** yet been cross-checked against an independent JCS implementation
 or published interoperability vectors.
 
-This is a verification primitive, not an end-to-end authorization path. The current
+The PostgreSQL adapter now derives the result digest from the exact signature bytes and requires the signed `SIGNATURE_RESULT` quorum to bind that digest. The signer must still verify the result receipts against the same operation before releasing a signature.\n\nThis is a verification primitive, not an end-to-end authorization path. The current
 remote Witness client still accepts the legacy unkeyed `receiptId`; the HTTPS service
 does not issue signed authority envelopes; the CLI does not load/pin this authority set;
 and `ValidatorSignerJournal.signOne()` does not call this verifier. Therefore this

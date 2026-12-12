@@ -23,6 +23,7 @@ import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 import { LedgerError } from "../js/ledger.js";
@@ -1174,9 +1175,20 @@ async function readJson(req) {
     if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
     chunks.push(chunk);
   }
+
+  let source;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
   } catch {
+    throw new ChainError("INVALID_UTF8", "الطلب يجب أن يحتوي على UTF-8 صالح.");
+  }
+
+  try {
+    return source.length === 0 ? null : parseJsonWithoutDuplicateKeys(source);
+  } catch (cause) {
+    if (cause?.code === "JSON_DUPLICATE_OBJECT_KEY") {
+      throw new ChainError("DUPLICATE_JSON_KEY", "الطلب لا يجوز أن يحتوي على مفاتيح JSON مكررة.");
+    }
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً.");
   }
 }

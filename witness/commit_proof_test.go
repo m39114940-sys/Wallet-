@@ -3,6 +3,7 @@ package witness
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -168,7 +169,8 @@ func TestCommitProofEnvelopeRoundTripAndRejectsNonCanonicalInputs(t *testing.T) 
 	if _, err := DecodeCommitProofEnvelope(wrongHeight, vals); err == nil {
 		t.Fatal("accepted envelope height that differs from the header and commit")
 	}
-	wrongSetHash := bytes.Replace(encoded, []byte(`"validator_set_hash":"`), []byte(`"validator_set_hash":"`+"0000000000000000000000000000000000000000000000000000000000000000"), 1)
+	originalSetHash := `"validator_set_hash":"` + hex.EncodeToString(vals.Hash()) + `"`
+	wrongSetHash := bytes.Replace(encoded, []byte(originalSetHash), []byte(`"validator_set_hash":"`+strings.Repeat("0", 64)+`"`), 1)
 	if _, err := DecodeCommitProofEnvelope(wrongSetHash, vals); err == nil {
 		t.Fatal("accepted envelope with a different validator-set hash")
 	}

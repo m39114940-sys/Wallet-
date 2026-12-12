@@ -394,3 +394,31 @@ test("durable result checkpoint retains both intent and result receipt evidence"
   assert.equal(checkpoint.resultReceipts.length, 4);
   assert.equal(checkpoint.resultAuthorityIds.length, 4);
 });
+
+test("result receipt must advance exactly from the committed intent generation", async () => {
+  let resultCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitResult;
+    authority.commitResult = async (...args) => { resultCalls += 1; return original(...args); };
+  }
+  const stored = new Map();
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet, authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const signature = "ef".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  await assert.rejects(coordinator.commitResult({
+    operation, signature,
+    expectedReceipt: {
+      ...intentExpected, ...resultTransition,
+      previousGeneration: intentExpected.previousGeneration,
+      operationType: "SIGNATURE_RESULT", resultDigest,
+      resultCode: "SIGNATURE_COMMITTED",
+    },
+  }), (error) => error.code === "WITNESS_RESULT_GENERATION_CHAIN_INVALID");
+  assert.equal(resultCalls, 0);
+});

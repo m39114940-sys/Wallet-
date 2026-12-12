@@ -51,7 +51,11 @@ function validateReceiptBundle(bundle) {
 }
 
 function validateExpectedReceipt(expected, operation, receiptOperationType) {
-  if (!plainObject(expected)) fail("WITNESS_RECEIPT_EXPECTATION_INVALID");
+  if (!plainObject(expected) || expected.terminalStatus !== "COMMITTED") {
+    // A signed REJECTED receipt is authentic evidence of rejection, never
+    // authorization to advance the signing ledger into a committed phase.
+    fail("WITNESS_RECEIPT_EXPECTATION_INVALID");
+  }
   const required = [
     "authoritySetVersion", "previousGeneration", "resultingGeneration",
     "previousJournalDigest", "resultingJournalDigest",

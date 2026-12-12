@@ -12,10 +12,10 @@ const valid = {
   trustedLightBlock: {
     signed_header: {
       header: { chain_id: chainId, height: "42" },
-      commit: { height: "42" },
+      commit: { height: "42", signatures: [{ block_id_flag: 2, signature: "test" }] },
     },
-    validator_set: { validators: [] },
-    next_validator_set: { validators: [] },
+    validator_set: { validators: [{ address: "validator-a" }] },
+    next_validator_set: { validators: [{ address: "validator-a" }] },
     provider: "trusted-bootstrap",
   },
   options: { trust_threshold: [1, 3], trusting_period: 1209600, clock_drift: 5 },
@@ -98,4 +98,37 @@ test("rejects trust-anchor files when the parent directory is writable by others
     chmodSync(root, 0o700);
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("rejects a trust anchor without a complete pinned LightBlock", () => {
+  withTrustFile(({ path }) => {
+    const value = structuredClone(valid);
+    delete value.trustedLightBlock.signed_header.commit;
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    assert.throws(
+      () => loadSignerWitnessTrustAnchor(path, chainId),
+      { code: "SIGNER_TRUST_ANCHOR_LIGHT_BLOCK_INVALID" },
+    );
+  });
+});
+
+test("rejects malformed or unknown trust policy fields", () => {
+  withTrustFile(({ path }) => {
+    const value = structuredClone(valid);
+    value.options.trust_threshold = [2, 2];
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    assert.throws(
+      () => loadSignerWitnessTrustAnchor(path, chainId),
+      { code: "SIGNER_TRUST_ANCHOR_OPTIONS_INVALID" },
+    );
+  });
+  withTrustFile(({ path }) => {
+    const value = structuredClone(valid);
+    value.options.skip_verification = true;
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    assert.throws(
+      () => loadSignerWitnessTrustAnchor(path, chainId),
+      { code: "SIGNER_TRUST_ANCHOR_OPTIONS_INVALID" },
+    );
+  });
 });

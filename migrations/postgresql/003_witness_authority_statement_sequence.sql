@@ -8,7 +8,7 @@ CREATE TABLE witness_authority_statement_sequence (
   authority_id       text   PRIMARY KEY
     CHECK (authority_id ~ '^[A-Za-z0-9._:-]{1,128}$'),
   statement_sequence bigint NOT NULL DEFAULT 0
-    CHECK (statement_sequence >= 0)
+    CHECK (statement_sequence BETWEEN 0 AND 9007199254740991)
 );
 
 CREATE FUNCTION witness_guard_authority_statement_sequence()
@@ -20,7 +20,8 @@ BEGIN
     RAISE EXCEPTION 'WITNESS_AUTHORITY_SEQUENCE_TOMBSTONE_REQUIRED';
   END IF;
   IF NEW.authority_id IS DISTINCT FROM OLD.authority_id OR
-     NEW.statement_sequence <> OLD.statement_sequence + 1 THEN
+     NEW.statement_sequence <> OLD.statement_sequence + 1 OR
+     NEW.statement_sequence > 9007199254740991 THEN
     RAISE EXCEPTION 'WITNESS_AUTHORITY_SEQUENCE_MUST_INCREMENT_BY_ONE';
   END IF;
   RETURN NEW;
@@ -62,8 +63,12 @@ BEGIN
   VALUES (p_authority_id, 1)
   ON CONFLICT (authority_id) DO UPDATE
     SET statement_sequence = current_sequence.statement_sequence + 1
+    WHERE current_sequence.statement_sequence < 9007199254740991
   RETURNING statement_sequence INTO allocated;
 
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'WITNESS_AUTHORITY_SEQUENCE_EXHAUSTED';
+  END IF;
   RETURN allocated;
 END;
 $$;

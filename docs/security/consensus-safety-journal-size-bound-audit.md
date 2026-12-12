@@ -35,3 +35,14 @@ Copying the signer's 16 MiB cap, choosing a convenient large number, or using th
 ## Release gate
 
 This audit does not set consensus or Genesis limits. Those are protocol decisions and require explicit review. Until an approved maximum is defined and enforced, the consensus-safety journal loader remains vulnerable to memory exhaustion from an oversized local journal. Do not describe bounded reads as fully closed across both durable safety journals.
+
+## Follow-up implementation — 2026-12-12
+
+The previously identified unbounded read was fixed in the same PR branch:
+- `node/consensus-safety.js` now exports and enforces `MAX_CONSENSUS_SAFETY_JOURNAL_BYTES = 4,000,000` before reading and before writing.
+- The bound is based on the existing 1,000,000-byte inbound peer request body cap in `node/node.js`: the durable state can retain one proposal intent and one lock, each carrying a block and polka received/handled through the bounded proposal message path. Four megabytes leaves room for both retained snapshots and journal metadata. The value is a local persistence resource bound, not a change to consensus rules or Genesis.
+- Oversized and empty journals fail closed with `CONSENSUS_SAFETY_JOURNAL_SIZE_LIMIT`; the store does not publish partially parsed state.
+- Writes exceeding the same bound are rejected before the temporary journal can replace the canonical file.
+- Added regression coverage for oversized read rejection, no state publication, oversized write rejection, preservation of the previous canonical journal, and temporary-file cleanup in `tests/consensus-safety.test.js`.
+
+The source and test changes are committed, but this environment has not executed the test suite. CI status for the resulting head must be checked before treating the fix as verified. Keep the inbound peer-body limit and this derived journal cap synchronized if either changes. A future protocol change that permits larger consensus proposal messages must revisit this bound before release.

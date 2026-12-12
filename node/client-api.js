@@ -3,7 +3,8 @@
 // This server never authenticates clients as peers and exposes no consensus/administrative routes.
 
 import https from "node:https";
-import { txId } from "../chain/core.js";
+import { ChainError, txId } from "../chain/core.js";
+import { LedgerError, isValidAddress } from "../js/ledger.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ADDRESS_LENGTH = 128;
@@ -80,13 +81,13 @@ async function readJson(req) {
 }
 
 function clientError(res, error, corsHeaders) {
-  const status = Number.isInteger(error?.status) ? error.status :
-    error?.code === "STORAGE_FAULT" ? 503 :
-    error?.code === "MEMPOOL_FULL" ? 503 :
-    error?.code ? 400 : 500;
+  const typed = error instanceof ChainError || error instanceof LedgerError;
+  const parserError = error?.code === "BODY_TOO_LARGE" || error?.code === "BAD_JSON";
+  const storageFault = error?.code === "STORAGE_FAULT";
+  const status = storageFault ? 503 : parserError ? (error.status === 413 ? 413 : 400) : typed ? 400 : 500;
   json(res, status, {
-    error: status === 500 ? "internal error" : error.message,
-    code: status === 500 ? "INTERNAL" : (error.code ?? "REQUEST_REJECTED"),
+    error: status === 500 ? "internal error" : storageFault ? "node storage is unavailable" : error.message,
+    code: status === 500 ? "INTERNAL" : storageFault ? "STORAGE_FAULT" : (error.code ?? "REQUEST_REJECTED"),
   }, corsHeaders);
 }
 
@@ -191,7 +192,7 @@ export function createClientApiServer(node, {
       }
       if (readRoute && path === "/client/v1/balance") {
         const address = url.searchParams.get("address");
-        if (!address || address.length > MAX_ADDRESS_LENGTH) {
+        if (!isValidAddress(address) || address.length > MAX_ADDRESS_LENGTH) {
           return json(res, 400, { error: "a valid bounded address is required", code: "BAD_ADDRESS" }, cors);
         }
         const balance = node.balance(address);
@@ -223,7 +224,7 @@ export function createClientApiServer(node, {
         return json(res, 200, { txId: requestedId, status: "unknown", observation: "gateway-reported" }, cors);
       }
       if (submitRoute) {
-        if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        if (String(req.headers["content-type"] ?? "").split(";", 1)[0].trim().toLowerCase() !== "application/json") {
           return json(res, 415, { error: "application/json required", code: "CONTENT_TYPE_REQUIRED" }, cors);
         }
         const body = await readJson(req);

@@ -134,7 +134,7 @@ test("peer response parser rejects duplicate JSON keys, including escaped-equiva
   const identity = createTlsIdentity("snn-test-duplicate-peer-json");
   const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
-    res.end('{"result":{"height":4,"\\\\u0068eight":5}}');
+    res.end('{"result":{"height":4,"\\u0068eight":5}}');
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;

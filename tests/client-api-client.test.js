@@ -18,7 +18,7 @@ test("connect validates API version, capabilities, chain ID and status", async (
   const client = new ClientApiClient("https://relay.example", async (url, options) => {
     calls.push({ url, options });
     return url.endsWith("/capabilities")
-      ? response({ api: "snn-wallet-client", version: 1, chainId: "snn-testnet", capabilities: ["status", "snn-balance", "signed-snn-transaction-submit"] })
+      ? response({ api: "snn-wallet-client", version: 1, chainId: "snn-testnet", capabilities: ["status", "snn-balance", "signed-snn-transaction-submit", "snn-transaction-status"] })
       : response({ chainId: "snn-testnet", height: 9, tipHash: "a".repeat(64) });
   });
   const connected = await client.connect("snn-testnet");
@@ -78,6 +78,20 @@ test("submit sends only the signed transaction envelope and requires pending ack
   assert.equal(captured.options.method, "POST");
   assert.equal(captured.options.headers["content-type"], "application/json");
   assert.deepEqual(JSON.parse(captured.options.body), { transaction });
+});
+
+test("transaction status lookup validates IDs and pending/confirmed/unknown responses", async () => {
+  const id = "a".repeat(64);
+  const client = new ClientApiClient("https://relay.example", async (url) => {
+    assert.equal(url, "https://relay.example/client/v1/transactions/" + id);
+    return response({ txId: id, status: "confirmed", height: 5, blockHash: "b".repeat(64) });
+  });
+  const result = await client.getTransactionStatus(id);
+  assert.equal(result.status, "confirmed");
+  assert.equal(result.height, 5);
+  await assert.rejects(() => client.getTransactionStatus("bad-id"), (err) => err.code === "BAD_TRANSACTION_ID");
+  const malformed = new ClientApiClient("https://relay.example", async () => response({ txId: id, status: "confirmed", height: -1, blockHash: "b".repeat(64) }));
+  await assert.rejects(() => malformed.getTransactionStatus(id), (err) => err.code === "BAD_TRANSACTION_STATUS");
 });
 
 test("API errors are surfaced with stable code and status", async () => {

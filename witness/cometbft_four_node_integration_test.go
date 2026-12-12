@@ -357,23 +357,34 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 
 func reserveWitnessP2PPorts(t *testing.T, count int) []int {
 	t.Helper()
-	listeners := make([]net.Listener, count)
-	ports := make([]int, count)
-	for i := 0; i < count; i++ {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			for _, opened := range listeners {
-				if opened != nil {
-					_ = opened.Close()
-				}
-			}
-			t.Fatalf("reserve P2P port: %v", err)
+	// Avoid the OS ephemeral range: while earlier CometBFT nodes start, their
+	// outbound dials can otherwise select a later node's just-released listen
+	// port as a local source port. That creates a flaky bind failure under -race.
+	const firstPort, portCount = 20_000, 10_000
+	start := int(os.Getpid()) % portCount
+	listeners := make([]net.Listener, 0, count)
+	ports := make([]int, 0, count)
+	closeReserved := func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
 		}
-		listeners[i] = listener
-		ports[i] = listener.Addr().(*net.TCPAddr).Port
+	}
+	for attempt := 0; attempt < portCount && len(ports) < count; attempt++ {
+		port := firstPort + (start+attempt)%portCount
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		listeners = append(listeners, listener)
+		ports = append(ports, port)
+	}
+	if len(ports) != count {
+		closeReserved()
+		t.Fatalf("could not reserve %d P2P ports outside the ephemeral range; reserved %d", count, len(ports))
 	}
 	for _, listener := range listeners {
 		if err := listener.Close(); err != nil {
+			closeReserved()
 			t.Fatalf("release reserved P2P port: %v", err)
 		}
 	}

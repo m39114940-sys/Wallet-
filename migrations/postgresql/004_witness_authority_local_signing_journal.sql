@@ -52,7 +52,9 @@ CREATE TABLE witness_local_signing_operations (
   previous_journal_digest bytea CHECK (previous_journal_digest IS NULL OR octet_length(previous_journal_digest) = 32),
   resulting_journal_digest bytea CHECK (resulting_journal_digest IS NULL OR octet_length(resulting_journal_digest) = 32),
   result_digest bytea CHECK (result_digest IS NULL OR octet_length(result_digest) = 32),
-  receipt_payload jsonb,
+  intent_receipt_payload jsonb,
+  result_receipt_payload jsonb,
+  rejection_receipt_payload jsonb,
   rejection_code text,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   completed_at timestamptz,
@@ -64,27 +66,28 @@ CREATE TABLE witness_local_signing_operations (
   CHECK (
     (phase = 'RESERVED' AND previous_generation IS NULL AND resulting_generation IS NULL
       AND previous_journal_digest IS NULL AND resulting_journal_digest IS NULL
-      AND result_digest IS NULL AND receipt_payload IS NULL
+      AND result_digest IS NULL AND intent_receipt_payload IS NULL AND result_receipt_payload IS NULL AND rejection_receipt_payload IS NULL
       AND rejection_code IS NULL AND completed_at IS NULL)
     OR
     (phase = 'INTENT_COMMITTED' AND previous_generation IS NOT NULL
       AND resulting_generation = previous_generation + 1
       AND previous_journal_digest IS NOT NULL AND resulting_journal_digest IS NOT NULL
-      AND result_digest IS NULL AND receipt_payload IS NOT NULL
-      AND jsonb_typeof(receipt_payload) = 'object'
-      AND rejection_code IS NULL AND completed_at IS NULL)
+      AND result_digest IS NULL AND intent_receipt_payload IS NOT NULL
+      AND jsonb_typeof(intent_receipt_payload) = 'object' AND result_receipt_payload IS NULL
+      AND rejection_receipt_payload IS NULL AND rejection_code IS NULL AND completed_at IS NULL)
     OR
     (phase = 'RESULT_COMMITTED' AND previous_generation IS NOT NULL
       AND resulting_generation = previous_generation + 1
       AND previous_journal_digest IS NOT NULL AND resulting_journal_digest IS NOT NULL
-      AND result_digest IS NOT NULL AND receipt_payload IS NOT NULL
-      AND jsonb_typeof(receipt_payload) = 'object'
+      AND result_digest IS NOT NULL AND intent_receipt_payload IS NOT NULL
+      AND jsonb_typeof(intent_receipt_payload) = 'object' AND result_receipt_payload IS NOT NULL
+      AND jsonb_typeof(result_receipt_payload) = 'object' AND rejection_receipt_payload IS NULL
       AND rejection_code IS NULL AND completed_at IS NOT NULL)
     OR
     (phase = 'REJECTED' AND previous_generation IS NULL AND resulting_generation IS NULL
       AND previous_journal_digest IS NULL AND resulting_journal_digest IS NULL
-      AND result_digest IS NULL AND receipt_payload IS NOT NULL
-      AND jsonb_typeof(receipt_payload) = 'object'
+      AND result_digest IS NULL AND intent_receipt_payload IS NULL AND result_receipt_payload IS NULL
+      AND rejection_receipt_payload IS NOT NULL AND jsonb_typeof(rejection_receipt_payload) = 'object'
       AND rejection_code IS NOT NULL AND completed_at IS NOT NULL)
   )
 );
@@ -123,87 +126,23 @@ BEGIN
      NEW.audit_sequence < OLD.audit_sequence THEN
     RAISE EXCEPTION 'WITNESS_LOCAL_HEAD_ROLLBACK';
   END IF;
+  IF NEW.audit_sequence <> OLD.audit_sequence + 1 THEN
+    RAISE EXCEPTION 'WITNESS_LOCAL_AUDIT_SEQUENCE_MUST_ADVANCE_ONCE';
+  END IF;
   IF NEW.generation = OLD.generation THEN
-    IF NEW.journal_digest IS DISTINCT FROM OLD.journal_digest OR
-       NEW.audit_sequence <> OLD.audit_sequence THEN
+    IF NEW.journal_digest IS DISTINCT FROM OLD.journal_digest THEN
       RAISE EXCEPTION 'WITNESS_LOCAL_DIGEST_WITHOUT_GENERATION';
     END IF;
-  ELSIF NEW.generation <> OLD.generation + 1 OR
-        NEW.audit_sequence <> OLD.audit_sequence + 1 THEN
+  ELSIF NEW.generation <> OLD.generation + 1 THEN
     RAISE EXCEPTION 'WITNESS_LOCAL_HEAD_MUST_ADVANCE_ONCE';
   END IF;
   RETURN NEW;
 END;
 $$;
 
+-- Operation transition guard. The adapter MUST lock the head row before
+-- touching this operation row; this trigger deliberately takes no head lock.
 CREATE FUNCTION witness_local_guard_operation()
-RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-  h witness_local_journal_head%ROWTYPE;
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    SELECT * INTO h FROM witness_local_journal_head
-      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
-      FOR UPDATE;
-    IF NOT FOUND OR h.enrollment_status <> 'ENROLLED' OR
-       h.signer_instance_id <> NEW.signer_instance_id OR h.fence_epoch <> NEW.fence_epoch THEN
-      RAISE EXCEPTION 'WITNESS_LOCAL_RESERVATION_FENCE_INVALID';
-    END IF;
-    IF NEW.phase <> 'RESERVED' THEN
-      RAISE EXCEPTION 'WITNESS_LOCAL_OPERATION_MUST_START_RESERVED';
-    END IF;
-    RETURN NEW;
-  END IF;
-
-  IF ROW(NEW.chain_id, NEW.validator_public_key, NEW.operation_id,
-         NEW.signer_instance_id, NEW.operation_type, NEW.consensus_height,
-         NEW.consensus_round, NEW.request_digest, NEW.message_digest,
-         NEW.fence_epoch, NEW.created_at)
-     IS DISTINCT FROM
-     ROW(OLD.chain_id, OLD.validator_public_key, OLD.operation_id,
-         OLD.signer_instance_id, OLD.operation_type, OLD.consensus_height,
-         OLD.consensus_round, OLD.request_digest, OLD.message_digest,
-         OLD.fence_epoch, OLD.created_at) THEN
-    RAISE EXCEPTION 'WITNESS_LOCAL_OPERATION_IDENTITY_IMMUTABLE';
-  END IF;
-
-  SELECT * INTO h FROM witness_local_journal_head
-    WHERE chain_id = OLD.chain_id AND validator_public_key = OLD.validator_public_key
-    FOR UPDATE;
-  IF NOT FOUND OR h.enrollment_status <> 'ENROLLED' OR
-     h.signer_instance_id <> OLD.signer_instance_id OR h.fence_epoch <> OLD.fence_epoch THEN
-    RAISE EXCEPTION 'WITNESS_LOCAL_OPERATION_FENCE_INVALID';
-  END IF;
-
-  IF OLD.phase = 'RESERVED' AND NEW.phase = 'INTENT_COMMITTED' THEN
-    IF NEW.result_digest IS NOT NULL OR NEW.receipt_payload IS NULL OR
-       NEW.resulting_generation <> h.generation + 1 OR
-       NEW.previous_generation <> h.generation OR
-       NEW.previous_journal_digest IS DISTINCT FROM encode(h.journal_digest, 'hex')::text::bytea THEN
-      -- Digest fields are bytea; compare below using exact bytea conversion.
-      RAISE EXCEPTION 'WITNESS_LOCAL_INTENT_TRANSITION_INVALID';
-    END IF;
-  ELSIF OLD.phase = 'RESERVED' AND NEW.phase = 'REJECTED' THEN
-    IF NEW.receipt_payload IS NULL OR NEW.rejection_code IS NULL THEN
-      RAISE EXCEPTION 'WITNESS_LOCAL_REJECTION_INVALID';
-    END IF;
-  ELSIF OLD.phase = 'INTENT_COMMITTED' AND NEW.phase = 'RESULT_COMMITTED' THEN
-    IF NEW.result_digest IS NULL OR NEW.receipt_payload IS NULL OR
-       NEW.previous_generation <> OLD.resulting_generation OR
-       NEW.previous_journal_digest IS DISTINCT FROM OLD.resulting_journal_digest OR
-       NEW.resulting_generation <> NEW.previous_generation + 1 THEN
-      RAISE EXCEPTION 'WITNESS_LOCAL_RESULT_TRANSITION_INVALID';
-    END IF;
-  ELSE
-    RAISE EXCEPTION 'WITNESS_LOCAL_PHASE_TRANSITION_INVALID';
-  END IF;
-  RETURN NEW;
-END;
-$$;
-
--- The digest columns are bytea. This separate trigger function avoids implicit
--- text/bytea casts and binds the operation transition to the locked journal head.
-CREATE OR REPLACE FUNCTION witness_local_guard_operation()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   h witness_local_journal_head%ROWTYPE;
@@ -234,21 +173,21 @@ BEGIN
 
   SELECT * INTO h FROM witness_local_journal_head
     WHERE chain_id = OLD.chain_id AND validator_public_key = OLD.validator_public_key
-    FOR UPDATE;
+    ;
   IF NOT FOUND OR h.enrollment_status <> 'ENROLLED' OR
      h.signer_instance_id <> OLD.signer_instance_id OR h.fence_epoch <> OLD.fence_epoch THEN
     RAISE EXCEPTION 'WITNESS_LOCAL_OPERATION_FENCE_INVALID';
   END IF;
 
   IF OLD.phase = 'RESERVED' AND NEW.phase = 'INTENT_COMMITTED' THEN
-    IF NEW.result_digest IS NOT NULL OR NEW.receipt_payload IS NULL OR
+    IF NEW.result_digest IS NOT NULL OR NEW.intent_receipt_payload IS NULL OR
        NEW.previous_generation <> h.generation OR
        NEW.resulting_generation <> h.generation + 1 OR
        NEW.previous_journal_digest IS DISTINCT FROM h.journal_digest THEN
       RAISE EXCEPTION 'WITNESS_LOCAL_INTENT_TRANSITION_INVALID';
     END IF;
   ELSIF OLD.phase = 'RESERVED' AND NEW.phase = 'REJECTED' THEN
-    IF NEW.receipt_payload IS NULL OR NEW.rejection_code IS NULL OR NEW.completed_at IS NULL THEN
+    IF NEW.result_receipt_payload IS NULL OR NEW.rejection_code IS NULL OR NEW.completed_at IS NULL THEN
       RAISE EXCEPTION 'WITNESS_LOCAL_REJECTION_INVALID';
     END IF;
   ELSIF OLD.phase = 'INTENT_COMMITTED' AND NEW.phase = 'RESULT_COMMITTED' THEN
@@ -280,7 +219,7 @@ BEGIN
   END IF;
   SELECT * INTO h FROM witness_local_journal_head
     WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
-    FOR UPDATE;
+    ;
   IF NOT FOUND OR NEW.audit_sequence <> h.audit_sequence + 1 THEN
     RAISE EXCEPTION 'WITNESS_LOCAL_AUDIT_SEQUENCE_INVALID';
   END IF;

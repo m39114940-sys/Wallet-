@@ -46,12 +46,14 @@ Enrolled response:
     "status": "enrolled",
     "generation": 0,
     "journalDigest": "<64 lowercase hex>",
-    "lastCommittedSequence": 0
+    "lastCommittedSequence": 1
   }
 }
 ```
 
 An unknown identity returns the explicit `unenrolled` state with only the identity fields and status. A revoked identity returns status `revoked` with generation, digest, and sequence. A missing, stale, unauthenticated, or unavailable witness is never represented as an empty journal.
+
+The sequence is a monotonic audit counter, not the journal generation itself: enrollment creates generation `0` with sequence `1`; every successful advance increments both by one, so the invariant is always `lastCommittedSequence === generation + 1`.
 
 ### First enrollment
 

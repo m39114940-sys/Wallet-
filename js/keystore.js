@@ -126,19 +126,24 @@ export async function unlockKeystore(keystore, passphrase) {
   } catch {
     throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
   }
-  if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
-    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
-  }
+  try {
+    if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
 
-  const publicKey = fromHex(parsed.publicKey);
-  if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
-  if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
-    throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
-  }
+    const publicKey = fromHex(parsed.publicKey);
+    if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
+      throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
+    }
 
-  const signingKey = await importSigningKey(privateKeyDer);
-  if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
-    throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
+      throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    }
+    return { signingKey, publicKey, address: parsed.address };
+  } finally {
+    // The decrypted PKCS#8 bytes are needed only while importing the non-extractable CryptoKey.
+    privateKeyDer.fill(0);
   }
-  return { signingKey, publicKey, address: parsed.address };
 }

@@ -305,3 +305,49 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
     (error) => error.code === "WITNESS_CHECKPOINT_QUORUM_INVALID",
   );
 });
+
+test("coordinator does not contact authorities when durable intent-submission checkpoint fails", async () => {
+  let authorityCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitIntent;
+    authority.commitIntent = async (...args) => { authorityCalls += 1; return original(...args); };
+  }
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => { throw new Error("durable checkpoint unavailable"); },
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(coordinator.commitIntent({
+    operation, expectedReceipt: intentBinding,
+  }), /durable checkpoint unavailable/);
+  assert.equal(authorityCalls, 0);
+});
+
+test("coordinator withholds result quorum when final durable checkpoint write fails", async () => {
+  const stored = new Map();
+  let failFinalWrite = false;
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async (checkpoint) => {
+      if (failFinalWrite && checkpoint.phase === "RESULT_QUORUM_COMMITTED") {
+        throw new Error("result checkpoint durability uncertain");
+      }
+      stored.set(checkpoint.operationId, checkpoint);
+    },
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const signature = "ab".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  failFinalWrite = true;
+  await assert.rejects(coordinator.commitResult({
+    operation, signature,
+    expectedReceipt: {
+      ...intentExpected, operationType: "SIGNATURE_RESULT", resultDigest,
+      resultCode: "SIGNATURE_COMMITTED",
+    },
+  }), /result checkpoint durability uncertain/);
+});

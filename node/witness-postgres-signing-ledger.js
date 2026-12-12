@@ -124,6 +124,7 @@ export function createPostgresWitnessSigningLedger({
     const client = await pool.connect();
     let began = false;
     let commitAttempted = false;
+    let discardClient = false;
     try {
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
       began = true;
@@ -133,38 +134,49 @@ export function createPostgresWitnessSigningLedger({
       began = false;
       return result;
     } catch (error) {
-      if (began && !commitAttempted) {
-        try { await client.query("ROLLBACK"); } catch {}
+      if (commitAttempted) {
+        // COMMIT may have reached PostgreSQL even when its acknowledgement was
+        // lost. Never return a connection with an unknown transaction state to
+        // the pool; the caller must resolve the outcome by the SAME operation ID.
+        discardClient = true;
+        fail("WITNESS_COMMIT_OUTCOME_UNKNOWN");
       }
-      if (commitAttempted) fail("WITNESS_COMMIT_OUTCOME_UNKNOWN");
+      if (began) {
+        try { await client.query("ROLLBACK"); } catch { discardClient = true; }
+      }
       if (error?.code === "40001" || error?.code === "40P01") {
         fail("WITNESS_TRANSACTION_RETRY_SAME_OPERATION_ID");
       }
       throw error;
     } finally {
-      client.release();
+      client.release(discardClient ? true : undefined);
     }
   }
 
   async function withStatusBarrier(work) {
     const client = await pool.connect();
     let began = false;
+    let commitAttempted = false;
+    let discardClient = false;
     try {
       // READ COMMITTED gives the operation SELECT a fresh snapshot after the
       // validator-row lock has waited out any in-flight adapter transaction.
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       began = true;
       const result = await work(client);
+      commitAttempted = true;
       await client.query("COMMIT");
       began = false;
       return result;
     } catch (error) {
-      if (began) {
-        try { await client.query("ROLLBACK"); } catch {}
+      if (commitAttempted) {
+        discardClient = true;
+      } else if (began) {
+        try { await client.query("ROLLBACK"); } catch { discardClient = true; }
       }
       throw error;
     } finally {
-      client.release();
+      client.release(discardClient ? true : undefined);
     }
   }
 

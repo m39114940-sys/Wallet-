@@ -75,13 +75,21 @@ test("client API exposes bounded capabilities, status and balance without peer m
     assert.equal(status.body.height, 12);
     assert.equal(Object.hasOwn(status.body, "peers"), false);
 
-    const balance = await request(server, { path: "/client/v1/balance?address=SNN1example" });
+    const balance = await request(server, { path: "/client/v1/balance?address=snn1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
     assert.equal(balance.status, 200);
     assert.equal(balance.body.units, "42");
     assert.equal(balance.body.nonce, 3);
     assert.equal(balance.body.pendingUnits, "31");
     assert.equal(balance.body.pendingNonce, 4);
     assert.equal(balance.body.observation, "gateway-reported");
+  });
+});
+
+test("client API rejects malformed wallet addresses before reading balances", async () => {
+  await withServer(async (server) => {
+    const result = await request(server, { path: "/client/v1/balance?address=snn1invalid" });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "BAD_ADDRESS");
   });
 });
 

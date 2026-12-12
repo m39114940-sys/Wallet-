@@ -109,3 +109,21 @@ A database owner/superuser can bypass ordinary trigger protections. Independent 
 ## 8. Release gate
 
 Keep PR #218 Draft and Issue #206 open. Do not deploy this migration to the selected AWS RDS target yet. Do not enable production signing or merge to `main` based on schema-only evidence. Required next work is the PostgreSQL adapter, signed authority receipt verification, HTTP reserve/resolve/commit API, mandatory signer integration, exact-head CI, PostgreSQL fault-injection tests, and independent security review.
+
+
+## Adapter implementation status (partial)
+
+`node/witness-postgres-signing-ledger.js` now provides a pg-compatible,
+injected-pool adapter for reserve, commit-intent, commit-result, and status
+operations. It requires caller-supplied operation IDs, a signed-receipt quorum
+verifier, and a validator-signature verifier. It uses SERIALIZABLE transactions
+and locks validator state before the per-signature operation row. A lost COMMIT
+acknowledgement returns an explicit unknown-outcome error; callers must resolve
+the same operation ID and must not create a replacement ID.
+
+The companion tests exercise transaction orchestration with a fake pool only.
+No live PostgreSQL migration application, SQL trigger execution, concurrency,
+crash recovery, failover, or backup/restore test has been completed. The
+adapter is not yet wired to the HTTPS service, remote client, CLI, or
+`ValidatorSignerJournal.signOne()`. It must not be treated as an active signing
+guard.

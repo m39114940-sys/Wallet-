@@ -8,6 +8,8 @@ import {
 } from "../node/witness-authority-receipts.js";
 import { createPostgresWitnessSigningLedger, computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
 import { createPostgresWitnessAuthoritySequenceAllocator } from "../node/witness-authority-postgres-sequence.js";
+import { createPostgresWitnessAuthorityStateIssuer } from "../node/witness-authority-postgres-issuer.js";
+import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
 
 const databaseUrl = process.env.WITNESS_POSTGRES_URL;
 
@@ -74,6 +76,61 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         pool, authorityId: "authority-sequence-exhausted",
       });
       await assert.rejects(exhaustedAllocator(), /WITNESS_AUTHORITY_SEQUENCE_EXHAUSTED/);
+
+      // Exercise the complete issuer -> PostgreSQL sequence -> Ed25519 verifier
+      // composition against this real primary, not a mocked sequence callback.
+      const preflightPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+      const preflightAuthoritySet = {
+        version: 5,
+        authorities: preflightPairs.map((pair, index) => ({
+          authorityId: `preflight-authority-${index + 1}`,
+          keyId: `preflight-key-${index + 1}`,
+          publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+          revoked: false,
+        })),
+      };
+      const preflightRequest = {
+        challenge: randomBytes(32).toString("hex"),
+        chainId: "snn-preflight-integration",
+        validatorPublicKey: "b".repeat(64),
+        signerInstanceId: "ci-preflight-signer",
+        consensusHeight: 12,
+        consensusRound: 0,
+        consensusOperationType: "prevote",
+        operationId: randomBytes(32).toString("hex"),
+        requestDigest: createHash("sha256").update("preflight-integration-request").digest("hex"),
+      };
+      const preflightIssuer = createPostgresWitnessAuthorityStateIssuer({
+        pool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: preflightAuthoritySet.version,
+        privateKey: preflightPairs[0].privateKey,
+        readAuthoritativeState: async (identity) => ({
+          ...identity,
+          generation: 4,
+          journalDigest: "e".repeat(64),
+          fenceEpoch: 2,
+          signerStatus: "ACTIVE",
+          operationPhase: "ABSENT",
+          resultDigest: null,
+          auditCheckpoint: "integration-audit-checkpoint",
+          resultCode: "STATE_OK",
+        }),
+      });
+      const preflightStatement = await preflightIssuer.issue(preflightRequest);
+      const preflightVerified = verifyWitnessAuthorityStateStatement({
+        statement: preflightStatement,
+        authoritySet: preflightAuthoritySet,
+        expected: {
+          protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+          authoritySetVersion: preflightAuthoritySet.version,
+          ...preflightRequest,
+        },
+        highestAcceptedSequence: 0,
+      });
+      assert.equal(preflightVerified.authorityId, "preflight-authority-1");
+      assert.equal(preflightVerified.statementSequence, 1);
 
       const validatorKeys = generateKeyPairSync("ed25519");
       const validatorPublicKey = validatorKeys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");

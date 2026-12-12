@@ -31,7 +31,6 @@ let pendingSend = null; // { to, amount } waiting for user confirmation
 let networkClient = null;
 let networkBalance = null;
 let networkStatus = null;
-let networkPendingNonce = null;
 
 // ---------- Storage helpers (storage can be disabled in private mode) ----------
 
@@ -228,10 +227,6 @@ async function refreshNetworkAccount() {
   }
   networkBalance = balance;
   networkStatus = status;
-  if (networkPendingNonce !== null && balance.nonce > networkPendingNonce) {
-    networkPendingNonce = null;
-    $("#network-state").textContent = "تم رصد زيادة رقم المعاملة في السلسلة؛ المعاملة السابقة لم تعد معلقة.";
-  }
   renderDashboard();
 }
 
@@ -247,7 +242,7 @@ $("#network-connect-form").addEventListener("submit", async (event) => {
   networkStatus = null;
   try {
     const candidate = new ClientApiClient(form.endpoint.value);
-    if (previousEndpoint !== null && previousEndpoint !== candidate.endpoint) networkPendingNonce = null;
+  
     const connected = await candidate.connect(TESTNET_CHAIN_ID);
     networkClient = candidate;
     networkStatus = connected.status;
@@ -270,7 +265,6 @@ $("#network-disconnect").addEventListener("click", () => {
   networkClient = null;
   networkBalance = null;
   networkStatus = null;
-  networkPendingNonce = null;
   $("#network-state").textContent = "غير متصل — تعرض المحفظة السجل المحلي التجريبي.";
   renderDashboard();
 });
@@ -302,9 +296,6 @@ function cancelPendingSend() {
 async function reviewSend(form) {
   const to = form.to.value.trim();
   const amountText = form.amount.value.trim();
-  if (networkClient && networkPendingNonce !== null) {
-    return setMessage(form, "لديك معاملة مقبولة بانتظار إدراجها في كتلة. حدّث الرصيد وانتظر تغيّر رقم المعاملة قبل إرسال معاملة أخرى.");
-  }
 
   if (!isValidAddress(to)) return setMessage(form, "عنوان المستلم غير صالح.");
   if (to === session.address) return setMessage(form, "لا يمكن الإرسال إلى المحفظة نفسها.");
@@ -320,7 +311,7 @@ async function reviewSend(form) {
   if (networkClient) {
     try {
       networkBalance = await networkClient.getBalance(session.address);
-      availableBalance = BigInt(networkBalance.units);
+      availableBalance = BigInt(networkBalance.pendingUnits);
       renderDashboard();
     } catch (err) {
       return setMessage(form, err.message || "تعذّر قراءة الرصيد من العقدة.");
@@ -363,8 +354,8 @@ async function executeSend(form) {
     if (networkClient) {
       // Use the latest confirmed account nonce from the node, then sign locally.
       const account = await networkClient.getBalance(session.address);
-      if (BigInt(account.units) < units) throw new Error("الرصيد المتاح في الشبكة غير كافٍ.");
-      const nonce = account.nonce;
+      if (BigInt(account.pendingUnits) < units) throw new Error("الرصيد المتاح في الشبكة غير كافٍ.");
+      const nonce = account.pendingNonce;
       const signature = await signTransfer(session.signingKey, {
         chainId: TESTNET_CHAIN_ID,
         from: session.address,
@@ -381,7 +372,6 @@ async function executeSend(form) {
         publicKey: session.publicKey,
         signature,
       });
-      networkPendingNonce = nonce;
       cancelPendingSend();
       form.reset();
       setMessage(form);

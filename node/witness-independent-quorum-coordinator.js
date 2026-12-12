@@ -37,13 +37,22 @@ function validateOperation(operation) {
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
       !OPERATION_ID.test(operation.operationId ?? "") ||
       !HASH.test(operation.requestDigest ?? "") ||
-      typeof operation.chainId !== "string" || operation.chainId.length < 1 ||
-      typeof operation.validatorPublicKey !== "string" ||
-      !HASH.test(operation.validatorPublicKey) ||
-      typeof operation.signerInstanceId !== "string" || operation.signerInstanceId.length < 1 ||
+      typeof operation.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(operation.chainId) ||
+      typeof operation.validatorPublicKey !== "string" || !HASH.test(operation.validatorPublicKey) ||
+      typeof operation.signerInstanceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(operation.signerInstanceId) ||
+      !["proposal", "prevote", "precommit"].includes(operation.operationType) ||
+      !Number.isSafeInteger(operation.consensusHeight) || operation.consensusHeight < 1 ||
+      !Number.isSafeInteger(operation.consensusRound) || operation.consensusRound < 0 ||
+      !HASH.test(operation.messageDigest ?? "") ||
       !Number.isSafeInteger(operation.fenceEpoch) || operation.fenceEpoch < 1) {
     fail("WITNESS_QUORUM_OPERATION_INVALID");
   }
+  const calculated = createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1", operation.chainId, operation.validatorPublicKey,
+    operation.signerInstanceId, operation.operationId, operation.operationType,
+    operation.consensusHeight, operation.consensusRound, operation.messageDigest, operation.fenceEpoch,
+  ]), "utf8").digest("hex");
+  if (calculated !== operation.requestDigest) fail("WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
 }
 
 function assertAuthorityResponse(authority, response, operationType) {

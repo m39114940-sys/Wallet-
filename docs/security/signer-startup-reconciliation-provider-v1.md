@@ -39,9 +39,12 @@ export async function createStartupReconciliationProvider({
     async readWitnessProof(expected) {
       // Return a nonce-bound quorum proof binding every expected digest and tip.
     },
-    async verifyWitnessProof(proof, expected) {
-      // Verify actual quorum signatures and pinned, versioned witness membership.
-      // This must not be an unconditional true or a check of a local receipt hash.
+    async verifyWitnessProof(proof, expected, trustedWitnessSet) {
+      // Verify actual quorum signatures against this independently read trust pin.
+      // Require trustedWitnessSet.source === "out-of-band-pinned" and bind its
+      // chainId, validatorSetHash, and validFromHeight to the verified proof.
+      // The proof's own validator-set hash is never a trust root.
+      // This must not be an unconditional true or a local receipt-hash check.
     },
     async readCurrent({ challenge, expected }) {
       // Re-read chain and node snapshots after proof verification.
@@ -127,3 +130,10 @@ The gate returns a startup receipt only after all checks pass. The HTTPS server 
 `tests/signer-startup-reconciliation.test.js` exercises the decision logic and fail-closed cases. `tests/signer-cli-integration.test.js` uses an explicitly test-only deterministic provider to exercise listener ordering and signer restart behavior. That test provider does **not** implement a Witness quorum and must never be used with real keys.
 
 No production adapter currently supplies authenticated chain/node snapshot extraction plus independent Witness quorum proof verification. Therefore the new CLI gate is an integration barrier and contract, not evidence that production signer startup is ready. A real adapter, trusted Witness validator-set bootstrap, distributed quorum, rollback anchor, and independent security review remain release blockers.
+
+
+## Trust-pin handoff into the verifier — 2026-12-12
+
+The executable orchestrator now calls `verifyWitnessProof(proof, expected, trustedWitnessSet)`. The third argument is the exact out-of-band trust-pin object returned by `readTrustedWitnessValidatorSet`, and the orchestrator still re-reads and compares that pin after verification.
+
+This closes an interface omission: the verifier is explicitly given the trust-pin metadata whose hash the proof must match. It does **not** make an arbitrary provider trustworthy and does not implement signature verification, a persisted LightBlock trust store, validator-set transitions, or external anti-rollback. The provider module remains a trusted deployment component that must be content-pinned and independently reviewed. The unit test proves argument propagation only; it is not cryptographic evidence.

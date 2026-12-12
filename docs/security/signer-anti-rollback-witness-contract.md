@@ -56,7 +56,7 @@ Enrollment must not be inferred merely because the local journal file is absent.
 - Stale generation, unexpected digest, skipped generation, or conflicting update is rejected.
 - Receipt binds identity, old/new generations, old/new digests, and witness audit sequence.
 
-The signer must never treat a timeout as proof that advance failed. It must re-read and compare exact values before continuing.
+The signer must never treat a timeout as proof that advance failed. Under the current protocol, a read-back of the prior state is not proof that the timed-out request cannot commit later. The signer must halt and preserve the exact request context; automatic resolution is prohibited until the operation-ID/status protocol in section 11 is implemented end to end.
 
 ## 5. Safe local write and witness ordering
 
@@ -68,7 +68,7 @@ The signer must never treat a timeout as proof that advance failed. It must re-r
 6. Only after the write-ahead intent is locally durable and externally witnessed may the signer invoke the private-key provider.
 7. Persist the signed result locally and advance the witness again before reporting completion.
 
-If local write succeeds but witness advancement fails or is ambiguous, the signer enters a persistent faulted state and performs no private-key operation for that intent. If a signature was already produced but the final witness update is ambiguous, the result remains unknown; a different request for that tuple is forbidden. Recovery reconciles exact local and witness state.
+If local write succeeds but witness advancement fails or is ambiguous, the signer enters a persistent faulted state and performs no private-key operation for that intent. If a signature was already produced but the final witness update is ambiguous, the result remains unknown; a different request for that tuple is forbidden. Recovery requires terminal resolution of the original operation ID; the current implementation cannot safely automate this and requires operator-controlled halt/recovery.
 
 This ordering prefers safety over availability. A crash between local write and witness advancement may require operator recovery; it must never cause automatic reset or a conflicting signature.
 

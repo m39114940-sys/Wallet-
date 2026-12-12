@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertTrustedModulePath } from "../node/trusted-module-path.js";
@@ -54,6 +54,22 @@ test("trusted module path rejects a writable module file", { skip: !supported },
     writeFileSync(file, "export const ok = true;\n", { mode: 0o666 });
     chmodSync(file, 0o666);
     assert.throws(() => assertTrustedModulePath(file), /must not be group\/world writable/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("trusted module path rejects a symlinked parent directory", { skip: !supported }, () => {
+  const root = mkdtempSync(join(tmpdir(), "snn-trusted-module-"));
+  try {
+    chmodSync(root, 0o700);
+    const realDir = join(root, "real");
+    const linkedDir = join(root, "linked");
+    const file = join(realDir, "provider.mjs");
+    mkdirSync(realDir, { mode: 0o700 });
+    writeFileSync(file, "export const ok = true;\\n", { mode: 0o600 });
+    symlinkSync(realDir, linkedDir, "dir");
+    assert.throws(() => assertTrustedModulePath(join(linkedDir, "provider.mjs")), /must not contain symbolic links/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

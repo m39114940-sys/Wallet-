@@ -51,6 +51,17 @@ test("a plain HTTP peer is refused before anything is sent", async () => {
   });
 });
 
+test("outbound peer requests reject malformed pin configuration before dialing", async () => {
+  await assert.rejects(
+    peerRequest({ url: "https://127.0.0.1:1", path: "/", pins: {} }),
+    { code: "TLS_PINS_INVALID" },
+  );
+  await assert.rejects(
+    peerRequest({ url: "https://127.0.0.1:1", path: "/", pins: new Set(["not-a-fingerprint"]) }),
+    { code: "TLS_PINS_INVALID" },
+  );
+});
+
 test("the fingerprint of a fresh identity is a 64-character hex digest", () => {
   const identity = createTlsIdentity("snn-test-format");
   assert.match(identity.fingerprint, /^[0-9a-f]{64}$/);

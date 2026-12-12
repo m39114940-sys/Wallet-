@@ -76,6 +76,34 @@ func TestBlockStoreRejectsLockAndDataSymlinks(t *testing.T) {
  for p,w:=range map[string]string{lockTarget:"lock",dataTarget:"data"} { got,err:=os.ReadFile(p); if err!=nil || string(got)!=w { t.Fatalf("target changed: %s %v",got,err) } }
 }
 
+func TestWALRejectsFilesOwnedByAnotherUser(t *testing.T) {
+ if os.Geteuid() != 0 {
+  t.Skip("changing file ownership requires root; exercised in privileged Linux CI")
+ }
+ otherUID := 65534
+ if uint32(otherUID) == uint32(os.Geteuid()) { otherUID = 65533 }
+
+ t.Run("lock", func(t *testing.T) {
+  dir := t.TempDir()
+  path := filepath.Join(dir, "foreign-lock.wal")
+  if err := os.WriteFile(path+".lock", nil, 0600); err != nil { t.Fatal(err) }
+  if err := os.Chown(path+".lock", otherUID, -1); err != nil { t.Skipf("chown unavailable: %v", err) }
+  if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+   t.Fatal("accepted WAL lock owned by another user")
+  }
+ })
+
+ t.Run("data", func(t *testing.T) {
+  dir := t.TempDir()
+  path := filepath.Join(dir, "foreign-data.wal")
+  if err := os.WriteFile(path, nil, 0600); err != nil { t.Fatal(err) }
+  if err := os.Chown(path, otherUID, -1); err != nil { t.Skipf("chown unavailable: %v", err) }
+  if _, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+   t.Fatal("accepted WAL data file owned by another user")
+  }
+ })
+}
+
 func TestWALCrashHelper(t *testing.T) {
  path:=os.Getenv("SNN_WAL_CRASH_HELPER_PATH"); if path=="" { return }
  store,err:=OpenDurableStore(path,"snn-machine-test",testAuthorizationVerifier{}); if err!=nil { t.Fatal(err) }

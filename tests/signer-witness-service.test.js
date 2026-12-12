@@ -268,3 +268,17 @@ test("enrollment approval denial and revoked identities fail closed", async () =
     },
   }), (error) => error.code === "WITNESS_REVOKED");
 });
+
+
+test("witness service rejects unknown fields in persisted backend records", async () => {
+  const { service, backend } = setup();
+  await enroll(service);
+  await backend.transact(key(identity), (current) => ({
+    nextState: { ...current, operatorOverride: true },
+    result: null,
+  }));
+  await assert.rejects(service.read({
+    clientFingerprint: fingerprint,
+    request: { identity },
+  }), (error) => error.code === "WITNESS_BACKEND_STATE_INVALID");
+});

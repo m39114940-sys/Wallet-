@@ -29,16 +29,41 @@ function validateIdentity(input) {
   }
 }
 
-function validateOperation(input) {
+function operationRequestDigestFields(input) {
+  return [
+    "SNN-WITNESS-OPERATION-v1",
+    input.chainId,
+    input.validatorPublicKey,
+    input.signerInstanceId,
+    input.operationId,
+    input.operationType,
+    input.consensusHeight,
+    input.consensusRound,
+    input.messageDigest,
+    input.fenceEpoch,
+  ];
+}
+
+export function computeWitnessOperationRequestDigest(input) {
   validateIdentity(input);
   if (!HASH.test(input.operationId ?? "") ||
       !OP_TYPES.has(input.operationType) ||
       !Number.isSafeInteger(input.consensusHeight) || input.consensusHeight < 1 ||
       !Number.isSafeInteger(input.consensusRound) || input.consensusRound < 0 ||
-      !HASH.test(input.requestDigest ?? "") ||
       !HASH.test(input.messageDigest ?? "") ||
       !Number.isSafeInteger(input.fenceEpoch) || input.fenceEpoch < 1) {
     fail("WITNESS_OPERATION_REQUEST_INVALID");
+  }
+  return createHash("sha256")
+    .update(JSON.stringify(operationRequestDigestFields(input)), "utf8")
+    .digest("hex");
+}
+
+function validateOperation(input) {
+  if (!HASH.test(input?.requestDigest ?? "")) fail("WITNESS_OPERATION_REQUEST_INVALID");
+  const expectedDigest = computeWitnessOperationRequestDigest(input);
+  if (input.requestDigest !== expectedDigest) {
+    fail("WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
   }
 }
 

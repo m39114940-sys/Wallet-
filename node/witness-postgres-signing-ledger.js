@@ -142,6 +142,42 @@ export function createPostgresWitnessSigningLedger({
     }
   }
 
+  async function withStatusBarrier(work) {
+    const client = await pool.connect();
+    let began = false;
+    try {
+      // READ COMMITTED gives the operation SELECT a fresh snapshot after the
+      // validator-row lock has waited out any in-flight adapter transaction.
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY");
+      began = true;
+      const result = await work(client);
+      await client.query("COMMIT");
+      began = false;
+      return result;
+    } catch (error) {
+      if (began) {
+        try { await client.query("ROLLBACK"); } catch {}
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function lockValidatorForStatus(client, input) {
+    const result = await client.query(
+      `SELECT chain_id, validator_public_key, signer_instance_id
+         FROM witness_validator_state
+        WHERE chain_id = $1 AND validator_public_key = $2
+        FOR UPDATE`,
+      [input.chainId, input.validatorPublicKey],
+    );
+    const state = result.rows[0];
+    if (!state || state.signer_instance_id !== input.signerInstanceId) {
+      fail("WITNESS_OPERATION_IDENTITY_INVALID");
+    }
+  }
+
   async function lockValidator(client, input) {
     // Universal lock order: validator row first, operation row second.
     const result = await client.query(
@@ -350,18 +386,35 @@ export function createPostgresWitnessSigningLedger({
 
     async status(input) {
       validateOperation(input);
-      // This method is safe only when pool is wired directly to the writable
-      // primary with synchronous acknowledged commits; never point it at a replica.
-      const result = await pool.query(
-        `SELECT * FROM witness_signing_operations
-          WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
-        [input.chainId, input.validatorPublicKey, input.operationId],
-      );
-      const row = result.rows[0];
-      if (!row) return Object.freeze({ status: "NOT_FOUND", authoritative: true });
-      assertSameRequest(row, input);
-      if (!PHASES.has(row.phase)) fail("WITNESS_OPERATION_PHASE_INVALID");
-      return Object.freeze({ status: "FOUND", authoritative: true, operation: operationView(row) });
+      // The barrier waits for adapter transactions holding the validator row,
+      // then reads the operation with a fresh READ COMMITTED statement snapshot.
+      // A NOT_FOUND result permits only an exact retry using this SAME operation ID;
+      // it never authorizes a replacement ID or private-key invocation.
+      return withStatusBarrier(async (client) => {
+        await lockValidatorForStatus(client, input);
+        const result = await client.query(
+          `SELECT * FROM witness_signing_operations
+            WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
+          [input.chainId, input.validatorPublicKey, input.operationId],
+        );
+        const row = result.rows[0];
+        if (!row) {
+          return Object.freeze({
+            status: "NOT_FOUND",
+            authoritative: true,
+            retrySameOperationIdOnly: true,
+            mayGenerateReplacementId: false,
+          });
+        }
+        assertSameRequest(row, input);
+        if (!PHASES.has(row.phase)) fail("WITNESS_OPERATION_PHASE_INVALID");
+        return Object.freeze({
+          status: "FOUND",
+          authoritative: true,
+          operation: operationView(row),
+          mayGenerateReplacementId: false,
+        });
+      });
     },
   });
 }

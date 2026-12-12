@@ -44,7 +44,7 @@ test("Witness validator revocation is monotonic and cannot be reversed", () => {
 });
 
 test("Witness operation IDs use 256-bit lowercase-hex values and are unique across operation types", () => {
-  const declarations = migration.match(/operation_id\\s+text\\s+NOT NULL CHECK \(operation_id ~ '\^\[0-9a-f\]\{64\}\$'\)/g) ?? [];
+  const declarations = migration.match(/operation_id\s+text\s+NOT NULL CHECK \(operation_id ~ '\^\[0-9a-f\]\{64\}\$'\)/g) ?? [];
   assert.equal(declarations.length, 2, "operation and audit IDs must use 256-bit lowercase-hex identifiers");
   assert.ok(
     migration.includes("CREATE UNIQUE INDEX witness_operation_id_unique_per_validator"),

@@ -78,12 +78,16 @@ export class ClientApiClient {
 
   async getBalance(address) {
     const result = await this.request(`/client/v1/balance?address=${encodeURIComponent(address)}`);
+    const pendingUnits = result.pendingUnits ?? result.units;
+    const pendingNonce = result.pendingNonce ?? result.nonce;
     if (result.address !== address || typeof result.units !== "string" ||
         !/^(0|[1-9][0-9]*)$/.test(result.units) ||
-        !Number.isSafeInteger(result.nonce) || result.nonce < 0) {
+        !Number.isSafeInteger(result.nonce) || result.nonce < 0 ||
+        typeof pendingUnits !== "string" || !/^(0|[1-9][0-9]*)$/.test(pendingUnits) ||
+        !Number.isSafeInteger(pendingNonce) || pendingNonce < result.nonce) {
       throw new ClientApiError("بيانات الرصيد أو رقم المعاملة غير صالحة.", "BAD_BALANCE");
     }
-    return result;
+    return { ...result, pendingUnits, pendingNonce };
   }
 
   async submitTransaction(transaction) {

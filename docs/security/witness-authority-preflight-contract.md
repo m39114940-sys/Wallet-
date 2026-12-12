@@ -105,3 +105,17 @@ Preflight state statements are not counted as intent receipts and cannot substit
 ## 8. Release decision
 
 This contract is not an endpoint implementation. It does not establish current state or authorize signatures. The existing coordinator remains a protocol-test primitive until this contract is implemented in four independent authority services, integrated into the signer, and tested against real independent stores and failure scenarios.
+
+## 9. Verifier implementation status
+
+PR #218 now includes `node/witness-authority-state.js` with:
+- Ed25519 verification against the pinned four-authority key set;
+- strict state payload schema and authority/key identity binding;
+- challenge and full operation-request binding;
+- per-authority monotonic statement-sequence checks when the caller supplies its durably stored highest accepted sequence;
+- 3-of-4 state quorum verification;
+- rejection of any valid conflicting fourth statement rather than selecting a matching subset.
+
+Tests cover valid signed statements, replayed sequence, stale challenge, wrong chain, payload tampering, revoked authority, invalid phase/result-digest combinations, matching 3-of-4, conflicting fourth authority, fewer than three statements, and duplicate authority identity.
+
+This is deliberately only the verification layer. It does not implement the HTTPS state endpoint, generate challenges, persist sequence high-water marks, or establish authoritative-primary reads. The caller must durably persist each accepted authority sequence before relying on the state result; the verifier must not be described as production preflight until those service and persistence controls exist.

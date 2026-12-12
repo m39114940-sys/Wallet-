@@ -230,3 +230,27 @@ The production integration blockers remain unchanged:
 Keep PR #218 in Draft. Do not deploy the migrations to a live database, merge
 as production-ready, or enable production validator signing based solely on
 this integration job.
+
+
+## 2026-12-12 follow-up: reject negative authority receipts at commit boundary
+
+The first negative-receipt integration regression test exposed a real adapter
+authorization gap: `validateExpectedReceipt()` accepted an otherwise valid,
+authority-signed `terminalStatus: REJECTED` receipt as input to the
+`INTENT_COMMITTED` transition. A signature proves who issued a receipt; it
+does not turn a rejection into authorization.
+
+Fixed in `node/witness-postgres-signing-ledger.js` by requiring
+`expected.terminalStatus === "COMMITTED"` before any receipt bundle can
+authorize a commit transition. The same shared validation path is used for
+both intent and signature-result commits. The regression test signs a real
+3-of-4-format receipt set with ephemeral Ed25519 authority keys and proves a
+validly signed negative receipt leaves the operation in `INTENT_PENDING`.
+
+Verification:
+- The regression test failed before the fix with `Missing expected rejection`,
+  confirming the test exercised the actual gap.
+- PostgreSQL integration workflow run `49030798842` on commit
+  `0481169f005aa2569d79671c07a45b5b2de78c5a`: **success** after the fix.
+- This is an adapter-level authorization correction, not evidence that the
+  HTTPS API, remote client, or signer call path is integrated.

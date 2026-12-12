@@ -147,11 +147,18 @@ export function verifyWitnessAuthorityStateQuorum({
   if (!Array.isArray(statements) || statements.length < 3 || statements.length > 4) {
     fail("WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
   }
+  if (!highestAcceptedSequences || typeof highestAcceptedSequences !== "object" ||
+      Array.isArray(highestAcceptedSequences) ||
+      (Object.getPrototypeOf(highestAcceptedSequences) !== Object.prototype &&
+       Object.getPrototypeOf(highestAcceptedSequences) !== null)) {
+    fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+  }
   const accepted = new Map();
   let common = null;
   for (const statement of statements) {
     const authorityId = statement?.payload?.authorityId;
-    const highest = highestAcceptedSequences[authorityId] ?? 0;
+    const highest = Object.hasOwn(highestAcceptedSequences, authorityId)
+      ? highestAcceptedSequences[authorityId] : 0;
     const verified = verifyWitnessAuthorityStateStatement({
       statement, authoritySet, expected, highestAcceptedSequence: highest,
     });

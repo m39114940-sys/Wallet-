@@ -92,7 +92,7 @@ test("a changed payload with an old signature is rejected", () => {
 
 test("a signed receipt for a different operation-critical field is rejected", () => {
   assert.throws(() => verifyWitnessReceiptQuorum({
-    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, { resultingGeneration: 6 })],
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, { chainId: "snn-mainnet" })],
     authoritySet,
     expected,
   }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);

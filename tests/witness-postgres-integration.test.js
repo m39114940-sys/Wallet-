@@ -26,11 +26,37 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration002 = await readFile(
         new URL("../migrations/postgresql/002_witness_signing_operation_ledger.sql", import.meta.url), "utf8",
       );
+      const migration003 = await readFile(
+        new URL("../migrations/postgresql/003_witness_authority_statement_sequence.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
       await pool.query(migration001);
       await pool.query(migration002);
+      await pool.query(migration003);
+
+      // The authority-local sequence allocator must be atomic under concurrent
+      // requests, independent across authority IDs, and never reuse a value.
+      const allocated = await Promise.all(Array.from({ length: 12 }, () =>
+        pool.query("SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence", ["authority-sequence-test"]),
+      ));
+      const sequenceValues = allocated.map((entry) => Number(entry.rows[0].sequence)).sort((a, b) => a - b);
+      assert.deepEqual(sequenceValues, Array.from({ length: 12 }, (_, index) => index + 1));
+      const nextSequence = await pool.query(
+        "SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence",
+        ["authority-sequence-test"],
+      );
+      assert.equal(Number(nextSequence.rows[0].sequence), 13);
+      const independentSequence = await pool.query(
+        "SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence",
+        ["authority-sequence-other"],
+      );
+      assert.equal(Number(independentSequence.rows[0].sequence), 1);
+      await assert.rejects(
+        pool.query("SELECT witness_allocate_authority_statement_sequence($1)", ["invalid authority id"]),
+        /WITNESS_AUTHORITY_ID_INVALID/,
+      );
 
       const validatorKeys = generateKeyPairSync("ed25519");
       const validatorPublicKey = validatorKeys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");

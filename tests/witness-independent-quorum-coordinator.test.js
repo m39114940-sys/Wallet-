@@ -14,13 +14,25 @@ const authoritySet = {
     revoked: false,
   })),
 };
-const operation = Object.freeze({
+const operationFields = {
   chainId: "snn-testnet",
   validatorPublicKey: "b".repeat(64),
   signerInstanceId: "signer-01",
   operationId: "c".repeat(64),
-  requestDigest: "d".repeat(64),
+  operationType: "prevote",
+  consensusHeight: 12,
+  consensusRound: 0,
+  messageDigest: "a".repeat(64),
   fenceEpoch: 2,
+};
+const operation = Object.freeze({
+  ...operationFields,
+  requestDigest: createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1", operationFields.chainId, operationFields.validatorPublicKey,
+    operationFields.signerInstanceId, operationFields.operationId, operationFields.operationType,
+    operationFields.consensusHeight, operationFields.consensusRound, operationFields.messageDigest,
+    operationFields.fenceEpoch,
+  ]), "utf8").digest("hex"),
 });
 const intentExpected = Object.freeze({
   protocol: "SNN-WITNESS-RECEIPT-v1",
@@ -192,4 +204,17 @@ test("result quorum cannot be reached with only two authority responses", async 
     }),
     (error) => error.code === "WITNESS_QUORUM_NOT_REACHED",
   );
+});
+
+
+test("coordinator recomputes the canonical operation digest before contacting authorities", async () => {
+  const { coordinator, checkpoints } = setup();
+  await assert.rejects(
+    coordinator.commitIntent({
+      operation: { ...operation, consensusHeight: operation.consensusHeight + 1 },
+      expectedReceipt: intentBinding,
+    }),
+    (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID",
+  );
+  assert.equal(checkpoints.length, 0);
 });

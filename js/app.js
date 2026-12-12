@@ -376,7 +376,14 @@ async function executeSend(form) {
       form.reset();
       setMessage(form);
       await refreshNetworkAccount().catch(() => {});
-      $("#network-state").textContent = `المعاملة ${result.status === "known" ? "معروفة" : "قُبلت للإدراج"} في قائمة الانتظار. لم يثبت تأكيدها في كتلة بعد.`;
+      let statusText = `المعاملة ${result.status === "known" ? "معروفة" : "قُبلت للإدراج"} في قائمة الانتظار.`;
+      try {
+        const observed = await networkClient.getTransactionStatus(result.txId);
+        if (observed.status === "confirmed") statusText = `المعاملة مؤكدة في الكتلة ${observed.height} (تأكيد العقدة، وليس دليلاً مستقلاً على النهائية).`;
+        else if (observed.status === "pending") statusText = "المعاملة معلّقة في قائمة انتظار العقدة.";
+        else statusText = "قبلت العقدة الإرسال، لكن المعاملة غير ظاهرة حالياً؛ أعد التحقق قبل إعادة الإرسال.";
+      } catch { statusText += " تعذّر التحقق من حالتها الآن؛ احتفظ بمعرّفها ولا تنشئ معاملة جديدة."; }
+      $("#network-state").textContent = statusText;
       toast("قُبل إرسال المعاملة إلى العقدة — بانتظار التأكيد", "ok");
     } else {
       ledger = await loadLedger(session.ledgerKey, session.address);

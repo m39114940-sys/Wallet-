@@ -48,6 +48,7 @@ function canonicalValue(value) {
   if (Array.isArray(value)) return "[" + value.map(canonicalValue).join(",") + "]";
   if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
     const keys = Object.keys(value).sort();
+    for (const key of keys) assertUnicodeScalarString(key);
     return "{" + keys.map((key) => JSON.stringify(key) + ":" + canonicalValue(value[key])).join(",") + "}";
   }
   throw new Error("WITNESS_RECEIPT_VALUE_INVALID");
@@ -123,7 +124,7 @@ function authorityKey(authority) {
 }
 
 function validateAuthoritySet(authoritySet) {
-  if (!authoritySet || typeof authoritySet !== "object" ||
+  if (!exactKeys(authoritySet, ["version", "authorities"]) ||
       !Number.isSafeInteger(authoritySet.version) || authoritySet.version < 1 ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4) {
     throw new Error("WITNESS_AUTHORITY_SET_INVALID");

@@ -21,7 +21,7 @@ const valid = {
   options: { trust_threshold: [1, 3], trusting_period: 1209600, clock_drift: 5 },
 };
 
-function withTrustFile(run, mode = 0o600) {
+function withTrustFile(run, mode = 0o400) {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-"));
   chmodSync(root, 0o700);
   const path = join(root, "trust.json");
@@ -63,7 +63,7 @@ test("rejects symlinked trust-anchor files", () => {
   chmodSync(root, 0o700);
   const target = join(root, "target.json");
   const link = join(root, "trust.json");
-  writeFileSync(target, JSON.stringify(valid), { flag: "wx", mode: 0o600 });
+  writeFileSync(target, JSON.stringify(valid), { flag: "wx", mode: 0o400 });
   symlinkSync(target, link);
   try {
     assert.throws(
@@ -78,7 +78,7 @@ test("rejects symlinked trust-anchor files", () => {
 test("rejects trust-anchor files when the parent directory is writable by others", () => {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-dir-"));
   const path = join(root, "trust.json");
-  writeFileSync(path, JSON.stringify(valid), { flag: "wx", mode: 0o600 });
+  writeFileSync(path, JSON.stringify(valid), { flag: "wx", mode: 0o400 });
   chmodSync(root, 0o777);
   try {
     assert.throws(

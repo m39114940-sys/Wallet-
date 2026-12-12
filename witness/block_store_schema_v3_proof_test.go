@@ -40,6 +40,7 @@ func TestBlockStoreReturnsOnlyCommittedSchemaV3RecordProof(t *testing.T) {
 		StartupChallenge: challenge,
 		AuthorizationProof: []byte{0x7f},
 	}
+	reconcileChallenge := digestByte(0x67)
 	reconciliationDigest := digestByte(0x64)
 	reconcile := CommandBody{
 		ValidatorPublicKey: publicKey,
@@ -49,7 +50,7 @@ func TestBlockStoreReturnsOnlyCommittedSchemaV3RecordProof(t *testing.T) {
 		ExpectedOwnerEpoch: 1,
 		ExpectedJournalGeneration: 0,
 		ExpectedJournalDigest: emptyDigest,
-		StartupChallenge: challenge,
+		StartupChallenge: reconcileChallenge,
 		ReconciliationDigest: reconciliationDigest,
 		AuthorizationProof: []byte{0x7f},
 	}
@@ -83,7 +84,7 @@ func TestBlockStoreReturnsOnlyCommittedSchemaV3RecordProof(t *testing.T) {
 		OwnershipEpoch: 1,
 		JournalGeneration: 0,
 		JournalDigest: emptyDigest,
-		StartupChallenge: challenge,
+		StartupChallenge: reconcileChallenge,
 		ReconciliationDigest: reconciliationDigest,
 	}
 	if err := VerifyWitnessRecordProof(proof, expected); err != nil {

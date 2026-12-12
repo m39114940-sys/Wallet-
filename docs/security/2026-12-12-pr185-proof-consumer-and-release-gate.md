@@ -165,3 +165,12 @@ Added tests for unknown persisted fields, unknown request fields on all three op
 
 ### Remaining boundary
 These changes harden the provider-neutral service and client. The service still requires an injected backend that proves durable linearizable transactions; the repository does not provide an independently administered production backend or an operational deployment. The current in-memory backend is test-only. No signer journal write/advance lifecycle integration has been established, and no CI execution result is available for these latest commits.
+
+
+## Addendum — signer CLI integration fixture compatibility (2026-12-12)
+
+A follow-up source audit found that the end-to-end signer CLI test provider still implemented the pre-hardening startup contract. It omitted both `readTrustedWitnessValidatorSet()` and `readSignerAntiRollbackWitness()`, so the newly mandatory startup gate would reject the fixture before the signer could become ready.
+
+Updated `tests/signer-cli-integration.test.js` to provide explicit test-only pinned validator-set metadata, an enrolled anti-rollback state bound to the current journal digest, and a verifier fixture that checks both anchors. The fixture remains explicitly non-production and does not prove real quorum cryptography or a remote durable backend.
+
+This is a test compatibility correction; no production witness provider or journal-write integration was added.

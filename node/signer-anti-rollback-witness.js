@@ -145,7 +145,7 @@ export function createRemoteSignerWitnessClient({
     } catch {
       throw new SignerWitnessError("WITNESS_UNAVAILABLE");
     }
-    if (!response || response.status !== 200 || !response.body ||
+    if (!response || !Number.isSafeInteger(response.status) || !response.body ||
         typeof response.body !== "object" || Array.isArray(response.body)) {
       throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
     }
@@ -153,11 +153,25 @@ export function createRemoteSignerWitnessClient({
       if (Object.keys(response.body).sort().join("|") !== "error") {
         throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
       }
-      const allowed = new Set([
-        "WITNESS_UNENROLLED", "WITNESS_ALREADY_ENROLLED", "WITNESS_CAS_CONFLICT",
-        "WITNESS_REVOKED", "WITNESS_STALE", "WITNESS_UNAUTHORIZED",
-      ]);
-      throw new SignerWitnessError(allowed.has(response.body.error) ? response.body.error : "WITNESS_REQUEST_REJECTED");
+      const statusByCode = {
+        WITNESS_UNENROLLED: 404,
+        WITNESS_UNAUTHORIZED: 403,
+        WITNESS_ALREADY_ENROLLED: 409,
+        WITNESS_OWNER_MISMATCH: 409,
+        WITNESS_CAS_CONFLICT: 409,
+        WITNESS_REVOKED: 409,
+        WITNESS_IDENTITY_INVALID: 400,
+        WITNESS_ENROLLMENT_INVALID: 400,
+        WITNESS_ADVANCE_INVALID: 400,
+      };
+      const code = response.body.error;
+      if (statusByCode[code] !== response.status) {
+        throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
+      }
+      throw new SignerWitnessError(code);
+    }
+    if (response.status !== 200) {
+      throw new SignerWitnessError("WITNESS_REQUEST_REJECTED");
     }
     return response.body;
   }

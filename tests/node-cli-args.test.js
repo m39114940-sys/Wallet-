@@ -35,7 +35,7 @@ test("node CLI refuses non-loopback plaintext wallet API binds", () => {
     const result = runCli(["--port", "8000", "--wallet-api-port", "8545", "--wallet-api-host", host,
       "--data", "./unused", "--genesis", "./missing-genesis.json"]);
     assert.equal(result.status, 2, host);
-    assert.match(result.stderr, /--wallet-api-host must be localhost, 127\\.0\\.0\\.0\\/8, or ::1/, host);
+    assert.ok(result.stderr.includes("--wallet-api-host must be localhost, 127.0.0.0/8, or ::1"), host);
   }
 });
 

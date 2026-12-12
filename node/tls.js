@@ -79,6 +79,9 @@ export function isPinnedSocket(socket, pins) {
 // and in that case no request bytes leave the process.
 // identity: { key, cert } of this validator, presented as the client certificate (mutual TLS).
 export function peerRequest({ url, method = "GET", path, body, headers = {}, pins, identity = null, timeoutMs = 3000 }) {
+  if (!(pins instanceof Set) || [...pins].some((pin) => typeof pin !== "string" || !/^[0-9a-f]{64}$/.test(pin))) {
+    return Promise.reject(new ChainError("TLS_PINS_INVALID", "قائمة بصمات شهادات النظير غير صالحة."));
+  }
   const target = new URL(path, url);
   if (target.protocol !== "https:") {
     return Promise.reject(new ChainError("INSECURE_PEER", "النظير يجب أن يُخدم عبر https."));

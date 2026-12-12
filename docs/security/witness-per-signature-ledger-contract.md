@@ -127,3 +127,17 @@ crash recovery, failover, or backup/restore test has been completed. The
 adapter is not yet wired to the HTTPS service, remote client, CLI, or
 `ValidatorSignerJournal.signOne()`. It must not be treated as an active signing
 guard.
+
+
+## Status resolution and retry safety
+
+The adapter's status lookup uses a READ COMMITTED transaction and locks the
+validator-state row before reading the operation row. This is intended to wait
+behind in-flight adapter transactions that already hold the validator lock.
+A NOT_FOUND response still does **not** authorize a replacement operation ID,
+a signature, or any key invocation. It permits only an exact reservation retry
+with the same caller-supplied operation ID and identical request/message
+digests. Every operation mutation must continue to use that same ID; a
+committed INTENT with unknown signer outcome remains unresolved and blocks
+signing. This lock-barrier behavior has only fake-pool orchestration tests so
+far and still requires PostgreSQL concurrency and failure-injection proof.

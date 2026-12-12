@@ -110,3 +110,43 @@ The three code/document commits are:
 - `6dccbde90ecefbc8555e3357b1ea340b240aafcf` — provider contract update.
 
 No GitHub Actions workflow run or commit status was returned for the current exact head `6dccbde90ecefbc8555e3357b1ea340b240aafcf`. The changes have not been executed in CI in this session. PR #185 remains Draft and unmerged.
+
+
+## Addendum — external anti-rollback state is now a mandatory startup gate (2026-12-12)
+
+### Implemented orchestration change
+
+The startup reconciliation provider contract now requires
+`readSignerAntiRollbackWitness({ chainId, validator, signerDigest })`.
+The gate checks that the independent witness state:
+- is enrolled and bound to the exact chain and validator;
+- has a valid signer-instance identifier;
+- has `lastCommittedSequence === generation + 1`;
+- matches the startup proof's `signerGeneration`;
+- matches the complete local signer-history digest;
+- remains unchanged when read again immediately before startup authorization.
+
+The verifier receives both independent trust inputs: the pinned Witness validator set and the anti-rollback witness state. Missing, revoked, stale, mismatched, or concurrently changed state fails closed.
+
+### Changed files
+
+- `node/signer-startup-reconciliation.js`
+- `tests/signer-startup-reconciliation.test.js`
+- `docs/security/signer-startup-reconciliation-provider-v1.md`
+- `docs/security/signer-anti-rollback-witness-contract.md`
+
+Regression tests added for missing/revoked witness state, generation/digest mismatch, and state changes during reconciliation.
+
+### Critical limitation
+
+This is a mandatory fail-closed startup adapter contract and orchestration logic, **not a deployed independent witness service**. The repository still lacks:
+- an independent Witness server with linearizable durable compare-and-set;
+- integration of every local journal intent/signature write with remote witness advance;
+- authenticated signer-instance provisioning and ownership fencing;
+- integration/fault tests against an independently operated backend.
+
+Therefore this change does not yet prove rollback prevention across actual signing operations. A provider that fabricates witness state remains inside the trusted deployment boundary. Keep production signing disabled.
+
+### Current validation
+
+The latest source and test files were re-fetched from the PR branch and confirmed to contain the required method, two independent state reads, and all three new regression-test cases. No test execution result is available from this GitHub session for the new head; treat tests as added but unverified until CI completes.

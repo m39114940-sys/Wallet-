@@ -40,6 +40,10 @@ export function normalizeUrl(url) {
 export class PeerBook {
   // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
   constructor({ trusted = new Map(), maxCandidates = 64, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
+    if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 1 ||
+        !Number.isSafeInteger(maxActive) || maxActive < 1 || typeof now !== "function") {
+      throw new TypeError("invalid peer-book configuration");
+    }
     this.now = now;
     this.rejected = new Map(); // url -> time until which it is ignored
     this.trusted = new Map(trusted);
@@ -116,7 +120,13 @@ export class PeerBook {
   reject(url) {
     const key = normalizeUrl(url);
     this.candidates.delete(key);
-    if (this.rejected.size >= MAX_REJECTED) this.rejected.delete(this.rejected.keys().next().value);
+    // Refresh recency when the same address is rejected again. Otherwise a refreshed
+    // entry could remain oldest and be evicted immediately by unrelated rejection churn.
+    if (this.rejected.has(key)) {
+      this.rejected.delete(key);
+    } else if (this.rejected.size >= MAX_REJECTED) {
+      this.rejected.delete(this.rejected.keys().next().value);
+    }
     this.rejected.set(key, this.now() + REJECT_MS);
   }
 

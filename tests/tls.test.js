@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
-import { createTlsIdentity, peerRequest } from "../node/tls.js";
+import { createTlsIdentity, peerRequest, isCertificateCurrentlyValid } from "../node/tls.js";
 
 test("a pinned request succeeds, and a request with a wrong or missing pin never sends its body", async () => {
   const identity = createTlsIdentity("snn-test-pin");
@@ -98,4 +98,24 @@ test("TLS 1.2 clients are refused by the node server", async () => {
   } finally {
     server.close();
   }
+});
+
+test("pinned peer certificates must be inside their X.509 validity interval", () => {
+  const now = Date.parse("2026-12-12T12:00:00.000Z");
+  assert.equal(isCertificateCurrentlyValid({
+    validFrom: "Dec 12 11:00:00 2026 GMT",
+    validTo: "Dec 12 13:00:00 2026 GMT",
+  }, now), true);
+  assert.equal(isCertificateCurrentlyValid({
+    validFrom: "Dec 12 13:00:00 2026 GMT",
+    validTo: "Dec 13 13:00:00 2026 GMT",
+  }, now), false);
+  assert.equal(isCertificateCurrentlyValid({
+    validFrom: "Dec 11 13:00:00 2026 GMT",
+    validTo: "Dec 12 11:00:00 2026 GMT",
+  }, now), false);
+  assert.equal(isCertificateCurrentlyValid({
+    validFrom: "not-a-date",
+    validTo: "Dec 13 13:00:00 2026 GMT",
+  }, now), false);
 });

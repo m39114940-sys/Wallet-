@@ -151,10 +151,10 @@ The isolated API factory in `node/client-api.js` has focused tests in `tests/cli
 
 ## 11. Browser wallet connection
 
-The browser wallet now includes an explicit Relay connection panel. The operator supplies the HTTPS origin (for example, https://relay.example:9443); the client validates API version 1 and requires the exact snn-testnet chain ID before switching to network mode. The wallet then reads the account balance and nonce from the Relay and submits a transaction signed locally in the browser. The passphrase, decrypted private key, and signing key are never sent to the Relay.
+The browser wallet now includes an explicit Relay connection panel. The operator supplies the HTTPS origin (for example, https://relay.example:9443); the client validates API version 1 and requires the exact snn-testnet chain ID before switching to network mode. The wallet reads both the confirmed account balance/nonce and the Relay's pending mempool account balance/next nonce. The latter allows sequential submissions without reusing a confirmed nonce or spending the same confirmed funds twice. The wallet submits transactions signed locally in the browser. The passphrase, decrypted private key, and signing key are never sent to the Relay.
 
 The client distinguishes:
-- **Gateway-reported balance/status:** a Relay response, not a trustless light-client proof.
+- **Gateway-reported balance/status:** confirmed and pending account views are Relay responses, not trustless light-client proofs. Pending balance reflects the node's current mempool shadow state and can change if pending transactions are removed.
 - **Transaction accepted/known:** accepted into or already present in the node's mempool; it is not block confirmation or finality.
 - **Transaction history:** not yet exposed by this bounded API, so the browser does not fabricate network history.
 

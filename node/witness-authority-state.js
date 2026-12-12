@@ -91,12 +91,15 @@ function validatePayload(payload, authoritySet) {
 }
 
 export function verifyWitnessAuthorityStateStatement({
-  statement, authoritySet, expected, highestAcceptedSequence = 0,
+  statement, authoritySet, expected, highestAcceptedSequence,
 }) {
   const authorities = validateAuthoritySet(authoritySet);
   if (!exactKeys(statement, ["payload", "signature"]) ||
       typeof statement.signature !== "string" || !SIGNATURE.test(statement.signature)) {
     fail("WITNESS_AUTHORITY_STATE_ENVELOPE_INVALID");
+  }
+  if (!Number.isSafeInteger(highestAcceptedSequence) || highestAcceptedSequence < 0) {
+    fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
   }
   const payload = statement.payload;
   validatePayload(payload, authoritySet);
@@ -157,8 +160,13 @@ export function verifyWitnessAuthorityStateQuorum({
   let common = null;
   for (const statement of statements) {
     const authorityId = statement?.payload?.authorityId;
-    const highest = Object.hasOwn(highestAcceptedSequences, authorityId)
-      ? highestAcceptedSequences[authorityId] : 0;
+    if (typeof authorityId !== "string" || !Object.hasOwn(highestAcceptedSequences, authorityId)) {
+      fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
+    }
+    const highest = highestAcceptedSequences[authorityId];
+    if (!Number.isSafeInteger(highest) || highest < 0) {
+      fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+    }
     const verified = verifyWitnessAuthorityStateStatement({
       statement, authoritySet, expected, highestAcceptedSequence: highest,
     });

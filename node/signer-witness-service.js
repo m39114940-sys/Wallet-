@@ -91,7 +91,9 @@ function receipt({ operation, identity, oldGeneration, newGeneration,
 }
 
 function validRecord(record, identity) {
-  if (!record || typeof record !== "object" ||
+  if (!record || typeof record !== "object" || Array.isArray(record) ||
+      Object.keys(record).sort().join("|") !==
+        "chainId|generation|journalDigest|lastCommittedSequence|lastReceipt|signerInstanceId|status|validatorPublicKey" ||
       record.chainId !== identity.chainId ||
       record.validatorPublicKey !== identity.validatorPublicKey ||
       record.signerInstanceId !== identity.signerInstanceId ||

@@ -144,6 +144,20 @@ test("authority-set envelope rejects unknown top-level fields", () => {
 });
 
 test("canonicalization rejects unpaired surrogates in object keys", () => {
-  assert.throws(() => canonicalizeWitnessReceiptPayload({ ["\\ud800"]: "value" }),
+  assert.throws(() => canonicalizeWitnessReceiptPayload({ ["\ud800"]: "value" }),
     /WITNESS_RECEIPT_UNICODE_INVALID/);
+});
+
+test("canonical receipt serialization uses deterministic sorted JSON keys", () => {
+  assert.equal(
+    canonicalizeWitnessReceiptPayload({ z: 2, a: { y: true, b: "x" } }).toString("utf8"),
+    '{"a":{"b":"x","y":true},"z":2}',
+  );
+});
+
+test("canonical receipt serialization rejects unsupported object prototypes", () => {
+  const value = Object.create({ inherited: "must-not-serialize" });
+  value.visible = "x";
+  assert.throws(() => canonicalizeWitnessReceiptPayload(value),
+    /WITNESS_RECEIPT_VALUE_INVALID/);
 });

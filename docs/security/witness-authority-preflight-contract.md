@@ -163,3 +163,12 @@ This is an implemented transport and service boundary, not a deployed authority.
 The helper `node/witness-authority-postgres-issuer.js` composes the authority-local Ed25519 issuer with the primary-only PostgreSQL sequence allocator, reducing the chance that a production caller accidentally supplies a volatile sequence callback. The live PostgreSQL integration suite now constructs this composed issuer, obtains a statement sequence from the actual database, and verifies the returned Ed25519 statement against the pinned authority key set.
 
 The state-reader callback remains deployment-owned and must perform a serializable authoritative-primary read that binds all request identity fields. This composition does not by itself implement the four-authority quorum, persist signer-side high-water marks, or make a database restore safe.
+
+
+## 16. Signer-side preflight coordinator primitive
+
+The new `node/witness-authority-preflight.js` performs the read-only quorum stage: it snapshots the operation identity, creates a cryptographically random 256-bit challenge, queries the four pinned authority clients, verifies signed state statements, requires three matching authorities, and persists the accepted per-authority statement sequences before returning the agreed predecessor state. A valid conflicting fourth statement halts the preflight. Invalid signatures and non-availability errors are not silently counted as offline authorities; only explicitly classified transport/primary-availability failures can be omitted, and fewer than three valid statements fails closed.
+
+Both signer-side sequence checkpoint callbacks are mandatory. The load callback must return all four high-water marks. The persist callback must atomically compare-and-set the supplied prior map to the next map and return `true` only after durable commit. Concurrent preflights that race on the same checkpoint must cause one compare-and-set to fail, preventing either caller from proceeding with an uncommitted freshness checkpoint.
+
+This is still a standalone protocol primitive. It is not yet called by `ValidatorSignerJournal.signOne()`, the signer CLI, or the quorum coordinator's reserve/intent/result methods. Its checkpoint callbacks are not backed by a production rollback-resistant signer store in this PR. Do not treat a successful preflight alone as authorization to invoke the validator key or release a signature.

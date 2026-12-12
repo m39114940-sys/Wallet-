@@ -192,7 +192,19 @@ export function createClientApiServer(node, {
           return json(res, 400, { error: "a valid bounded address is required", code: "BAD_ADDRESS" }, cors);
         }
         const balance = node.balance(address);
-        return json(res, 200, { ...balance, observation: "gateway-reported" }, cors);
+        // The mempool shadow ledger contains confirmed state plus every accepted pending SNN transaction.
+        // Expose its account view separately so clients can use the next pending nonce without mistaking it for finality.
+        const pendingLedger = node.mempoolState?.ledger;
+        const pending = pendingLedger && typeof pendingLedger.balanceOf === "function" &&
+          typeof pendingLedger.nextNonce === "function"
+          ? { units: pendingLedger.balanceOf(address).toString(), nonce: pendingLedger.nextNonce(address) }
+          : { units: balance.units, nonce: balance.nonce };
+        return json(res, 200, {
+          ...balance,
+          pendingUnits: pending.units,
+          pendingNonce: pending.nonce,
+          observation: "gateway-reported",
+        }, cors);
       }
       if (submitRoute) {
         if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {

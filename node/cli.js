@@ -12,6 +12,7 @@
 
 import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
+import { createClientApiServer } from "./client-api.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
@@ -24,6 +25,7 @@ import { readBoundedFileDescriptor } from "./bounded-file.js";
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
 const MAX_SIGNER_CA_FILE_BYTES = 256 * 1024;
+const MAX_CLIENT_API_TLS_FILE_BYTES = 256 * 1024;
 
 // Read security-sensitive startup files without following symlinks on platforms that support
 // O_NOFOLLOW. lstat + fstat validate the opened object; the descriptor read independently
@@ -52,6 +54,7 @@ function parseArgs(argv) {
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
+    "--client-api-port", "--client-api-host", "--client-api-key", "--client-api-cert", "--client-api-origin",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -60,6 +63,11 @@ function parseArgs(argv) {
     if (value === undefined || value.startsWith("--")) throw new Error(`missing value for ${key}`);
     if (key === "--peer") {
       args.peers.push(value);
+      continue;
+    }
+    if (key === "--client-api-origin") {
+      args.clientApiOrigins ??= [];
+      args.clientApiOrigins.push(value);
       continue;
     }
     const name = key.slice(2);
@@ -92,6 +100,11 @@ if (mode === "relay" && remoteSignerOptionsPresent) {
   fail("relay mode cannot be configured with a validator remote signer");
 }
 const host = args.host ?? "127.0.0.1";
+const clientApiOptionsPresent = ["client-api-port", "client-api-key", "client-api-cert"].some((name) => args[name] !== undefined);
+const clientApiOptionsComplete = ["client-api-port", "client-api-key", "client-api-cert"].every((name) => args[name] !== undefined);
+if (clientApiOptionsPresent && !clientApiOptionsComplete) fail("wallet client API requires --client-api-port, --client-api-key, and --client-api-cert together");
+const clientApiPort = clientApiOptionsPresent ? Number(args["client-api-port"]) : null;
+if (clientApiOptionsPresent && (!Number.isInteger(clientApiPort) || clientApiPort < 1 || clientApiPort > 65535 || clientApiPort === Number(args.port))) fail("--client-api-port must be a valid port different from the peer --port");
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
   fail("--port must be an integer between 1 and 65535; --data and --genesis are required");
@@ -241,9 +254,23 @@ const node = new ChainNode({
   storage,
 });
 const server = createHttpServer(node, tlsIdentity);
+let clientApiServer = null;
+if (clientApiOptionsPresent) {
+  let clientApiKey;
+  let clientApiCert;
+  try {
+    clientApiKey = readStartupFile(args["client-api-key"], MAX_CLIENT_API_TLS_FILE_BYTES, "wallet client API private key").toString("utf8");
+    clientApiCert = readStartupFile(args["client-api-cert"], MAX_CLIENT_API_TLS_FILE_BYTES, "wallet client API certificate").toString("utf8");
+  } catch (err) { fail("cannot read wallet client API TLS files: " + err.message); }
+  try {
+    clientApiServer = createClientApiServer(node, { tlsOptions: { key: clientApiKey, cert: clientApiCert }, allowedOrigins: args.clientApiOrigins ?? [] });
+  } catch (err) { fail("cannot configure wallet client API: " + err.message); }
+}
 let shuttingDown = false;
 let serverStartPromise = null;
 let serverClosePromise = null;
+let clientApiStartPromise = null;
+let clientApiClosePromise = null;
 
 function closeServer() {
   if (serverClosePromise) return serverClosePromise;
@@ -259,12 +286,23 @@ function closeServer() {
   return serverClosePromise;
 }
 
+function closeClientApiServer() {
+  if (clientApiClosePromise) return clientApiClosePromise;
+  clientApiClosePromise = (async () => {
+    if (clientApiStartPromise) { try { await clientApiStartPromise; } catch { return; } }
+    if (!clientApiServer?.listening) return;
+    await new Promise((resolve, reject) => clientApiServer.close((error) => error ? reject(error) : resolve()));
+  })();
+  return clientApiClosePromise;
+}
+
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   try {
     node.stop();
     await closeServer();
+    await closeClientApiServer();
     await node.close();
     process.exitCode = 0;
   } catch (error) {
@@ -294,18 +332,31 @@ try {
   });
   await serverStartPromise;
 
+  if (clientApiServer) {
+    const clientApiHost = args["client-api-host"] ?? "127.0.0.1";
+    clientApiStartPromise = new Promise((resolve, reject) => {
+      const onError = (error) => { clientApiServer.off("listening", onListening); reject(error); };
+      const onListening = () => { clientApiServer.off("error", onError); resolve(); };
+      clientApiServer.once("error", onError);
+      clientApiServer.once("listening", onListening);
+      clientApiServer.listen(clientApiPort, clientApiHost);
+    });
+    await clientApiStartPromise;
+  }
+
   if (shuttingDown) {
     await closeServer();
+    await closeClientApiServer();
   } else {
     await node.syncFromPeers();
     if (!shuttingDown) {
       node.start();
-      console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));
+      console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height, walletClientApi: clientApiServer ? ("https://" + (args["client-api-host"] ?? "127.0.0.1") + ":" + clientApiPort) : null }));
     }
   }
 } catch (error) {
   console.error(JSON.stringify({ event: "startup-error", message: error.message }));
-  try { await closeServer(); } catch (closeError) {
+  try { await closeServer(); await closeClientApiServer(); } catch (closeError) {
     console.error(JSON.stringify({ event: "server-close-error", message: closeError.message }));
   }
   try { await node.close(); } catch (closeError) {

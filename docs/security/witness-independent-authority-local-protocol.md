@@ -115,6 +115,32 @@ It then durably appends the result, advances its generation once, marks `RESULT_
 
 An authority must never return a result receipt for a different signature, message, or operation ID.
 
+
+## 4.4 Deterministic shared transition digest (v1)
+
+Every authority must derive the same logical journal digest for the same accepted transition. The transition digest is therefore computed from a fixed-position JSON array, not from database row order, local timestamps, authority IDs, generated UUIDs, or authority-specific audit checkpoint values.
+
+The implementation is `node/witness-authority-transition.js`; its public function is `computeWitnessAuthorityTransitionDigest(input)`. The exact input keys are:
+
+- `chainId`, `validatorPublicKey`, `signerInstanceId`, `operationId`, `requestDigest`;
+- `consensusOperationType`, `consensusHeight`, `consensusRound`, `fenceEpoch`;
+- `phase` (`INTENT_COMMITTED` or `RESULT_COMMITTED`);
+- `previousGeneration`, `previousJournalDigest`, and `resultDigest`.
+
+The hash preimage is UTF-8 of this compact JSON array, in exactly this order:
+
+```json
+["SNN-WITNESS-AUTHORITY-TRANSITION-v1","chainId","validatorPublicKey","signerInstanceId","operationId","requestDigest","prevote",12,0,3,"INTENT_COMMITTED",7,"previousJournalDigest",null]
+```
+
+The resulting generation is exactly `previousGeneration + 1`. The resulting journal digest is lowercase SHA-256 of the preimage. For `INTENT_COMMITTED`, `resultDigest` must be null. For `RESULT_COMMITTED`, it must be the lowercase SHA-256 digest of the exact validator signature bytes. The result transition's predecessor must be the intent transition's resulting generation and resulting digest.
+
+Authority-specific values (`authorityId`, authority key ID, local database transaction ID, local audit checkpoint, timestamps, and statement sequence) are deliberately excluded. They are evidence about the local authority's durable commit and must be signed/validated separately; they must not cause honest authorities to derive different shared journal digests. Conversely, the shared transition digest must never be substituted for proof that any particular authority durably committed its own state.
+
+Published intent vector: chain `snn-testnet`, validator key `a` repeated 64 times, signer `signer-01`, operation ID `b` repeated 64 times, request digest `c` repeated 64 times, `prevote`, height 12, round 0, fence 3, predecessor generation 7, predecessor digest `e` repeated 64 times, null result digest. Expected resulting generation: `8`; expected digest: `39585b3274f836a3451209739fd9ab5a5480a9824d078fdf15cdc86f68f98690`.
+
+This is a deterministic encoding contract and reference implementation, not yet an independently reviewed cross-language standard. Before production use, a second implementation must reproduce the vector byte-for-byte, and four-store tests must prove each authority persists the same digest while retaining independent local audit evidence.
+
 ## 5. Quorum formation is signer-side
 
 The authorities do not wait for a quorum bundle to commit their own local transitions. That would create a circular dependency: an authority would need receipts from the quorum before it could commit the state that its own receipt describes.

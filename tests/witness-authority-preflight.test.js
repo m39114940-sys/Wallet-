@@ -109,6 +109,23 @@ test("preflight halts on any valid conflicting fourth authority and does not per
   assert.equal(writes, 0);
 });
 
+test("preflight never treats a TLS pin mismatch as an ordinary unavailable authority", async () => {
+  const clients = clientsFor((index, request) => statement(index, request, 1));
+  clients["authority-4"].state = async () => {
+    const error = new Error("authority TLS pin mismatch");
+    error.code = "WITNESS_AUTHORITY_TLS_PIN_MISMATCH";
+    throw error;
+  };
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  });
+  await assert.rejects(coordinator.preflight(operation),
+    (error) => error.code === "WITNESS_AUTHORITY_PREFLIGHT_RESPONSE_INVALID");
+});
+
 test("preflight rejects invalid signed statements instead of counting them as unavailable", async () => {
   const coordinator = createWitnessAuthorityPreflight({
     authoritySet,

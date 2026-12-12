@@ -259,11 +259,14 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
     serverFingerprint: fingerprintOfPem(serverIdentity.tls.cert),
   });
 
-  await assert.rejects(
-    startSigner({ args, env }),
-    /signer CLI exited before ready/,
-  );
-  assert.equal(existsSync(trustAnchorPath), true);
-
+  try {
+    await assert.rejects(
+      startSigner({ args, env }),
+      /signer CLI exited before ready/,
+    );
+    assert.equal(existsSync(trustAnchorPath), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 

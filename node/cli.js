@@ -103,6 +103,7 @@ const host = args.host ?? "127.0.0.1";
 const clientApiOptionsPresent = ["client-api-port", "client-api-key", "client-api-cert"].some((name) => args[name] !== undefined);
 const clientApiOptionsComplete = ["client-api-port", "client-api-key", "client-api-cert"].every((name) => args[name] !== undefined);
 if (clientApiOptionsPresent && !clientApiOptionsComplete) fail("wallet client API requires --client-api-port, --client-api-key, and --client-api-cert together");
+if (!clientApiOptionsPresent && (args["client-api-host"] !== undefined || (args.clientApiOrigins?.length ?? 0) > 0)) fail("--client-api-host and --client-api-origin require the complete wallet client API option set");
 const clientApiPort = clientApiOptionsPresent ? Number(args["client-api-port"]) : null;
 if (clientApiOptionsPresent && (!Number.isInteger(clientApiPort) || clientApiPort < 1 || clientApiPort > 65535 || clientApiPort === Number(args.port))) fail("--client-api-port must be a valid port different from the peer --port");
 const port = Number(args.port);

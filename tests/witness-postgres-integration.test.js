@@ -195,6 +195,68 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         /WITNESS_SIGNING_TOMBSTONE_REQUIRED/,
       );
 
+      // The deferred constraint trigger must roll back a pending row whose
+      // matching RESERVED audit event is missing at transaction commit.
+      const missingAuditId = randomBytes(32).toString("hex");
+      const rawClient = await pool.connect();
+      try {
+        await rawClient.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+        await rawClient.query(
+          `INSERT INTO witness_signing_operations (
+            chain_id, validator_public_key, signer_instance_id, operation_id,
+            operation_type, consensus_height, consensus_round, request_digest,
+            message_digest, phase, fence_epoch
+          ) VALUES ($1,$2,$3,$4,'proposal',8,0,$5,$6,'INTENT_PENDING',$7)`,
+          [chainId, validatorPublicKey, signerInstanceId, missingAuditId,
+            Buffer.alloc(32, 0x31), Buffer.alloc(32, 0x32), fenceEpoch],
+        );
+        await assert.rejects(
+          rawClient.query("COMMIT"),
+          /WITNESS_SIGNING_RESERVATION_AUDIT_MISSING/,
+        );
+        await rawClient.query("ROLLBACK");
+      } finally {
+        rawClient.release();
+      }
+      const missingAuditRow = await pool.query(
+        `SELECT count(*)::int AS count FROM witness_signing_operations
+          WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
+        [chainId, validatorPublicKey, missingAuditId],
+      );
+      assert.equal(missingAuditRow.rows[0].count, 0);
+
+      // Two independent connections race to reserve the same consensus tuple
+      // with different operation IDs. The unique tuple constraint must allow
+      // exactly one winner; a loser may only retry its own ID and must not sign.
+      const raceBase = {
+        ...operation,
+        operationType: "precommit",
+        consensusHeight: 9,
+        consensusRound: 0,
+      };
+      const raceA = {
+        ...raceBase,
+        operationId: randomBytes(32).toString("hex"),
+        requestDigest: createHash("sha256").update("race-a").digest("hex"),
+        messageDigest: createHash("sha256").update("race-message-a").digest("hex"),
+      };
+      const raceB = {
+        ...raceBase,
+        operationId: randomBytes(32).toString("hex"),
+        requestDigest: createHash("sha256").update("race-b").digest("hex"),
+        messageDigest: createHash("sha256").update("race-message-b").digest("hex"),
+      };
+      const raced = await Promise.allSettled([ledger.reserve(raceA), ledger.reserve(raceB)]);
+      assert.equal(raced.filter((entry) => entry.status === "fulfilled").length, 1);
+      assert.equal(raced.filter((entry) => entry.status === "rejected").length, 1);
+      const raceRows = await pool.query(
+        `SELECT count(*)::int AS count FROM witness_signing_operations
+          WHERE chain_id = $1 AND validator_public_key = $2
+            AND consensus_height = 9 AND consensus_round = 0 AND operation_type = 'precommit'`,
+        [chainId, validatorPublicKey],
+      );
+      assert.equal(raceRows.rows[0].count, 1);
+
       await pool.query(
         `UPDATE witness_validator_state SET fence_epoch = 2
           WHERE chain_id = $1 AND validator_public_key = $2`,

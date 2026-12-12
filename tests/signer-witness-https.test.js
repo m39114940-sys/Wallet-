@@ -277,7 +277,7 @@ test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 stateme
     keyId: "authority-key-1",
     authoritySetVersion: authoritySet.version,
     privateKey: pairs[0].privateKey,
-    readAuthoritativeState: async (identity) => {
+    readAndAllocateStatementSequence: async (identity) => {
       assert.deepEqual(identity, {
         chainId: request.chainId,
         validatorPublicKey: request.validatorPublicKey,
@@ -288,9 +288,8 @@ test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 stateme
         consensusRound: request.consensusRound,
         consensusOperationType: request.consensusOperationType,
       });
-      return structuredClone(state);
+      return { state: structuredClone(state), statementSequence: ++sequence };
     },
-    allocateStatementSequence: async () => ++sequence,
   });
   const authorizedIdentityKey = createHash("sha256").update(JSON.stringify([
     request.chainId, request.validatorPublicKey, request.signerInstanceId,

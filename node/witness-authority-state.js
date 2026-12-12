@@ -4,7 +4,7 @@
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
 
-const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n", "utf8");
+const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8");
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const SIGNATURE = /^[0-9a-f]{128}$/;

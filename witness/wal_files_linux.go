@@ -100,14 +100,6 @@ func openWALFiles(path string) (dataFile, lockFile *os.File, err error) {
  if !ok || owner.Uid != uint32(os.Geteuid()) {
   return nil, nil, errors.New("WAL parent directory must be owned by the effective user")
  }
- defer func() {
-  closeErr := dir.Close()
-  if err == nil && closeErr != nil {
-   if dataFile != nil { _ = dataFile.Close(); dataFile = nil }
-   if lockFile != nil { _ = lockFile.Close(); lockFile = nil }
-   err = closeErr
-  }
- }()
 
  lockFD, err := syscall.Openat(int(dir.Fd()), base+".lock",
   syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)

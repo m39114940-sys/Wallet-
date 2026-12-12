@@ -31,3 +31,14 @@ test("Witness migration retains operation, state, audit and anti-mutation guards
     assert.ok(migration.includes(required), `missing required migration element: ${required}`);
   }
 });
+
+test("Witness validator revocation is monotonic and cannot be reversed", () => {
+  assert.ok(
+    migration.includes("OLD.enrollment_status = 'REVOKED' AND NEW.enrollment_status <> 'REVOKED'"),
+    "a revoked validator must never be reactivated by an update",
+  );
+  assert.ok(
+    migration.includes("WITNESS_VALIDATOR_REVOCATION_ROLLBACK"),
+    "revocation rollback must fail closed with a stable error",
+  );
+});

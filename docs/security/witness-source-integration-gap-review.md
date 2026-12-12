@@ -160,3 +160,21 @@ adapter is not wired into the HTTPS service, CLI, or signer journal. It does
 not yet establish that the configured pool really targets the primary, that
 commits are synchronously durable across the selected RDS topology, or that
 authority receipt issuance and key custody are independent.
+
+
+## 2026-12-12 follow-up: PostgreSQL adapter boundary
+
+A first transaction-adapter implementation now exists in `node/witness-postgres-signing-ledger.js`, with unit tests in `tests/witness-postgres-signing-ledger.test.js`. It requires injected signed-receipt quorum and validator-signature verifiers, uses SERIALIZABLE transactions for mutations, locks validator state before operation rows, and reports a lost COMMIT acknowledgement as an unknown outcome. Its status path uses an authoritative-primary configuration flag and a validator-row lock barrier before returning NOT_FOUND.
+
+This is a meaningful source-code foundation, but it does **not** close the production backend gate:
+
+- The current tests use a FakePool. They do not execute migrations or SQL against PostgreSQL and do not reproduce PostgreSQL MVCC, unique-index races, serialization failures, deadlocks, trigger behavior, WAL durability, or failover.
+- The repository package manifest still has no `pg` driver dependency, database migration runner, connection/TLS configuration, or provisioned PostgreSQL endpoint.
+- The adapter's injected verifier functions are trust boundaries. The production composition root must supply the real Ed25519 quorum verifier and correct validator-signature verifier; a permissive test double must never be reachable from production configuration.
+- `authoritativePrimary: true` is only a caller assertion. Production deployment must enforce primary-only routing and prove that status reads cannot hit a lagging replica.
+- The adapter is not called by `ValidatorSignerJournal.signOne()`, the remote Witness HTTP service, or the CLI. It therefore does not yet prevent an unguarded private-key invocation.
+- A database transaction can ensure atomic state/audit updates, but it cannot itself establish independent authority truth or make an unkeyed receipt authentic.
+
+### Next required gate
+
+Add a dedicated PostgreSQL integration CI job using a pinned PostgreSQL service image, apply migrations 001 and 002 from an empty database, and run adapter tests against the real server. Include two-connection races for duplicate operation IDs and consensus tuples, concurrent fencing changes, trigger rejection, rollback on audit failure, serialization retry with the same ID, and primary-loss/unknown-COMMIT recovery. Keep production signing disabled until this job and the signer integration tests pass.

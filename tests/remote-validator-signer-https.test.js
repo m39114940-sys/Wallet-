@@ -284,6 +284,7 @@ test("remote signer client validates complete history snapshots over pinned mTLS
     assert.equal(snapshot.records.length, 2);
     assert.deepEqual(snapshot.records.map((record) => record.message), [secondMessage, message]);
     assert.ok(snapshot.records.every((record) => record.status === "signed"));
+    assert.ok(snapshot.records.every((record) => /^[0-9a-f]{64}$/.test(record.operationId)));
     assert.equal(snapshot.freshness, "unproven-local");
   } finally {
     await new Promise((resolve) => server.close(resolve));

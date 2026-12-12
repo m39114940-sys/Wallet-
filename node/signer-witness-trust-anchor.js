@@ -54,12 +54,13 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
     const keys = ["version", "chainId", "trustedLightBlock", "options"].sort().join("|");
     if (!value || typeof value !== "object" || Array.isArray(value) ||
         Object.keys(value).sort().join("|") !== keys ||
-        value.version !== 1 || value.chainId !== expectedChainId ||
+        value.version !== 1 ||
         !value.trustedLightBlock || typeof value.trustedLightBlock !== "object" ||
         Array.isArray(value.trustedLightBlock) ||
         !value.options || typeof value.options !== "object" || Array.isArray(value.options)) {
       fail("SIGNER_TRUST_ANCHOR_SCHEMA_INVALID");
     }
+    if (value.chainId !== expectedChainId) fail("SIGNER_TRUST_ANCHOR_IDENTITY_INVALID");
     const header = value.trustedLightBlock.signed_header?.header;
     if (!header || header.chain_id !== expectedChainId ||
         typeof header.height !== "string" || !/^[1-9][0-9]*$/.test(header.height)) {

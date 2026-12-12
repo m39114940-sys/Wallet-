@@ -70,3 +70,33 @@ test("rejects a committed v3 record proof whose AppHash differs from the authent
     expected: fixture.record_expected,
   }));
 });
+
+test("rejects a tampered CometBFT commit when it is used to authenticate the v3 record proof", () => {
+  const untrusted = structuredClone(fixture.untrusted);
+  const signature = untrusted.signed_header.commit.signatures.find(
+    (item) => item.block_id_flag === 2 && typeof item.signature === "string",
+  );
+  assert.ok(signature, "fixture must contain a commit signature");
+  signature.signature = Buffer.alloc(64, 0xa5).toString("base64");
+  assert.throws(() => verifyWitnessCommitProof({
+    recordProof: fixture.record_proof,
+    trustedLightBlock: fixture.trusted,
+    untrustedLightBlock: untrusted,
+    options: fixture.options,
+    now: fixture.now,
+    expected: fixture.record_expected,
+  }));
+});
+
+test("rejects a v3 record proof paired with a different CometBFT chain", () => {
+  const untrusted = structuredClone(fixture.untrusted);
+  untrusted.signed_header.header.chain_id = "snn-witness-wrong-chain";
+  assert.throws(() => verifyWitnessCommitProof({
+    recordProof: fixture.record_proof,
+    trustedLightBlock: fixture.trusted,
+    untrustedLightBlock: untrusted,
+    options: fixture.options,
+    now: fixture.now,
+    expected: fixture.record_expected,
+  }));
+});

@@ -36,6 +36,7 @@ function request(server, { method = "GET", path, body, origin, contentType = "ap
 }
 
 async function withServer(run, options = {}) {
+  const { nodeOverrides = {}, ...serverOptions } = options;
   const tls = createTlsIdentity("snn-client-api-server");
   const calls = [];
   const pendingTransaction = { from: "SNN1pending", to: "SNN1recipient", amount: "5", nonce: 4, signature: "pending" };
@@ -52,8 +53,9 @@ async function withServer(run, options = {}) {
       calls.push(transaction);
       return { txId: "b".repeat(64), status: "accepted" };
     },
+    ...nodeOverrides,
   };
-  const server = createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, ...options });
+  const server = createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, ...serverOptions });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -153,12 +155,24 @@ test("client API validates transaction content type and exact request shape", as
   await withServer(async (server, calls) => {
     const wrongType = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: {} }, contentType: "text/plain" });
     assert.equal(wrongType.status, 415);
+    const spoofedType = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: {} }, contentType: "application/jsonp" });
+    assert.equal(spoofedType.status, 415);
     const extra = await request(server, { method: "POST", path: "/client/v1/transactions", body: { transaction: {}, role: "validator" } });
     assert.equal(extra.status, 400);
     const missing = await request(server, { method: "POST", path: "/client/v1/transactions", body: {} });
     assert.equal(missing.status, 400);
     assert.equal(calls.length, 0);
   });
+});
+
+test("client API hides unexpected coded internal errors instead of leaking implementation details", async () => {
+  await withServer(async (server) => {
+    const result = await request(server, { path: "/client/v1/balance?address=snn1" + "a".repeat(40) });
+    assert.equal(result.status, 500);
+    assert.equal(result.body.code, "INTERNAL");
+    assert.equal(result.body.error, "internal error");
+    assert.equal(JSON.stringify(result.body).includes("private filesystem path"), false);
+  }, { nodeOverrides: { balance: () => { const error = new Error("private filesystem path"); error.code = "EIO"; throw error; } } });
 });
 
 test("client API rejects oversized JSON bodies", async () => {

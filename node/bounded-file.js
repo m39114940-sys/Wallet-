@@ -1,4 +1,5 @@
 import { readSync } from "node:fs";
+import { TextDecoder } from "node:util";
 
 // Read from an already-open descriptor without trusting a prior stat() size check.
 // A concurrent in-place growth is detected by reading at most maxBytes + 1.
@@ -25,5 +26,7 @@ export function readBoundedFileDescriptor(fd, maxBytes, label = "file", expected
   if (bytesRead > maxBytes) {
     throw new Error(`${label} exceeds the size limit`);
   }
-  return buffer.subarray(0, bytesRead).toString("utf8");
+  // Durable safety journals must never accept replacement-character decoding:
+  // invalid UTF-8 could otherwise normalize to valid JSON and hide byte corruption.
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, bytesRead));
 }

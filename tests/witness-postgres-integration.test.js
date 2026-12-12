@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import {
+  canonicalizeWitnessReceiptPayload,
+  verifyWitnessReceiptQuorum,
+} from "../node/witness-authority-receipts.js";
+import { createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
+
+const databaseUrl = process.env.WITNESS_POSTGRES_URL;
+
+test("PostgreSQL migrations and signing ledger enforce real database invariants",
+  { skip: !databaseUrl && "WITNESS_POSTGRES_URL is not configured (dedicated disposable database required)" },
+  async () => {
+    const { Pool } = await import("pg");
+    const pool = new Pool({ connectionString: databaseUrl, max: 8 });
+    try {
+      const migration001 = await readFile(
+        new URL("../migrations/postgresql/001_witness_operation_ledger.sql", import.meta.url), "utf8",
+      );
+      const migration002 = await readFile(
+        new URL("../migrations/postgresql/002_witness_signing_operation_ledger.sql", import.meta.url), "utf8",
+      );
+
+      // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
+      // silently reusing an old schema or concealing a non-idempotent migration.
+      await pool.query(migration001);
+      await pool.query(migration002);
+
+      const validatorKeys = generateKeyPairSync("ed25519");
+      const validatorPublicKey = validatorKeys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+      const chainId = "snn-witness-integration";
+      const signerInstanceId = "ci-signer-01";
+      const fenceEpoch = 1;
+      await pool.query(
+        `INSERT INTO witness_validator_state (
+          chain_id, validator_public_key, signer_instance_id, enrollment_status,
+          generation, journal_digest, last_committed_sequence, fence_epoch
+        ) VALUES ($1,$2,$3,'ENROLLED',0,$4,1,$5)`,
+        [chainId, validatorPublicKey, signerInstanceId, Buffer.alloc(32, 0x11), fenceEpoch],
+      );
+
+      const authorities = Array.from({ length: 4 }, (_, index) => {
+        const pair = generateKeyPairSync("ed25519");
+        return {
+          authorityId: `witness-${index + 1}`,
+          keyId: `key-${index + 1}-v1`,
+          publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+          privateKey: pair.privateKey,
+        };
+      });
+      const authoritySet = {
+        version: 1,
+        authorities: authorities.map(({ privateKey, ...authority }) => ({ ...authority, revoked: false })),
+      };
+      const domain = Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8");
+      const receiptBundle = (expected) => ({
+        authoritySet,
+        receipts: authorities.slice(0, 3).map((authority) => {
+          const payload = {
+            protocol: "SNN-WITNESS-RECEIPT-v1",
+            authoritySetVersion: authoritySet.version,
+            authorityId: authority.authorityId,
+            authorityKeyId: authority.keyId,
+            chainId: expected.chainId,
+            validatorPublicKey: expected.validatorPublicKey,
+            signerInstanceId: expected.signerInstanceId,
+            operationType: expected.operationType,
+            operationId: expected.operationId,
+            requestDigest: expected.requestDigest,
+            previousGeneration: expected.previousGeneration,
+            resultingGeneration: expected.resultingGeneration,
+            previousJournalDigest: expected.previousJournalDigest,
+            resultingJournalDigest: expected.resultingJournalDigest,
+            fenceEpoch: expected.fenceEpoch,
+            terminalStatus: expected.terminalStatus,
+            resultCode: expected.resultCode,
+            auditCheckpoint: `ci-checkpoint-${authority.authorityId}`,
+          };
+          const bytes = Buffer.concat([domain, canonicalizeWitnessReceiptPayload(payload)]);
+          return { payload, signature: sign(null, bytes, authority.privateKey).toString("hex") };
+        }),
+      });
+      const message = "SNN-VOTE-v1|snn-witness-integration|prevote|7|0|" + "e".repeat(64);
+      const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
+      const operation = {
+        chainId,
+        validatorPublicKey,
+        signerInstanceId,
+        operationId: randomBytes(32).toString("hex"),
+        operationType: "prevote",
+        consensusHeight: 7,
+        consensusRound: 0,
+        requestDigest: createHash("sha256").update("integration-request-v1").digest("hex"),
+        messageDigest,
+        fenceEpoch,
+      };
+      const expectedReceipt = {
+        authoritySetVersion: 1,
+        previousGeneration: 4,
+        resultingGeneration: 5,
+        previousJournalDigest: "a".repeat(64),
+        resultingJournalDigest: "b".repeat(64),
+        terminalStatus: "COMMITTED",
+        resultCode: "ACCEPTED",
+      };
+      const ledger = createPostgresWitnessSigningLedger({
+        pool,
+        authoritativePrimary: true,
+        verifyReceiptQuorum: verifyWitnessReceiptQuorum,
+        verifySignature: async ({ validatorPublicKey: keyHex, message: signedMessage, signature }) => {
+          const publicKey = Buffer.concat([
+            Buffer.from("302a300506032b6570032100", "hex"),
+            Buffer.from(keyHex, "hex"),
+          ]);
+          const { createPublicKey } = await import("node:crypto");
+          return verify(
+            null,
+            Buffer.from(signedMessage, "utf8"),
+            createPublicKey({ key: publicKey, format: "der", type: "spki" }),
+            Buffer.from(signature, "hex"),
+          );
+        },
+      });
+
+      const reserved = await ledger.reserve(operation);
+      assert.equal(reserved.phase, "INTENT_PENDING");
+      assert.equal((await ledger.reserve(operation)).operationId, operation.operationId);
+
+      const conflictingTuple = { ...operation, operationId: randomBytes(32).toString("hex") };
+      await assert.rejects(
+        ledger.reserve(conflictingTuple),
+        (error) => error.code === "WITNESS_CONSENSUS_TUPLE_ALREADY_RESERVED",
+      );
+
+      const intentExpected = {
+        ...expectedReceipt,
+        protocol: "SNN-WITNESS-RECEIPT-v1",
+        chainId,
+        validatorPublicKey,
+        signerInstanceId,
+        operationType: "INTENT",
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        fenceEpoch,
+      };
+      const intent = await ledger.commitIntent({
+        operation,
+        receiptBundle: receiptBundle(intentExpected),
+        expectedReceipt,
+      });
+      assert.equal(intent.phase, "INTENT_COMMITTED");
+
+      const validatorSignature = sign(null, Buffer.from(message, "utf8"), validatorKeys.privateKey).toString("hex");
+      const resultExpected = { ...intentExpected, operationType: "SIGNATURE_RESULT" };
+      const committed = await ledger.commitResult({
+        operation,
+        message,
+        signature: validatorSignature,
+        receiptBundle: receiptBundle(resultExpected),
+        expectedReceipt,
+      });
+      assert.equal(committed.phase, "COMMITTED");
+      assert.equal(committed.signature, validatorSignature);
+
+      const status = await ledger.status(operation);
+      assert.equal(status.status, "FOUND");
+      assert.equal(status.operation.phase, "COMMITTED");
+      assert.equal(status.operation.signature, validatorSignature);
+
+      const audit = await pool.query(
+        `SELECT event_type FROM witness_signing_audit
+          WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3
+          ORDER BY audit_id`,
+        [chainId, validatorPublicKey, operation.operationId],
+      );
+      assert.deepEqual(audit.rows.map((row) => row.event_type),
+        ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+
+      await assert.rejects(
+        pool.query(
+          `DELETE FROM witness_signing_audit
+            WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
+          [chainId, validatorPublicKey, operation.operationId],
+        ),
+        /WITNESS_SIGNING_AUDIT_APPEND_ONLY/,
+      );
+      await assert.rejects(
+        pool.query(
+          `DELETE FROM witness_signing_operations
+            WHERE chain_id = $1 AND validator_public_key = $2 AND operation_id = $3`,
+          [chainId, validatorPublicKey, operation.operationId],
+        ),
+        /WITNESS_SIGNING_TOMBSTONE_REQUIRED/,
+      );
+
+      await pool.query(
+        `UPDATE witness_validator_state SET fence_epoch = 2
+          WHERE chain_id = $1 AND validator_public_key = $2`,
+        [chainId, validatorPublicKey],
+      );
+      await assert.rejects(
+        ledger.reserve({ ...operation, operationId: randomBytes(32).toString("hex"),
+          consensusHeight: 8, messageDigest: createHash("sha256").update("next-message").digest("hex"),
+          requestDigest: createHash("sha256").update("next-request").digest("hex") }),
+        (error) => error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID",
+      );
+    } finally {
+      await pool.end();
+    }
+  },
+);

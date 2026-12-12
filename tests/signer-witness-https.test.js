@@ -4,7 +4,10 @@ import https from "node:https";
 import { createTlsIdentity } from "../node/tls.js";
 import { createSignerWitnessService } from "../node/signer-witness-service.js";
 import { createSignerWitnessHttpsServer } from "../node/signer-witness-https.js";
-import { createHash } from "node:crypto";
+import { createWitnessAuthorityStateIssuer } from "../node/witness-authority-state-issuer.js";
+import { createWitnessAuthorityStateService } from "../node/witness-authority-state-service.js";
+import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
+import { createHash, generateKeyPairSync } from "node:crypto";
 
 const identity = Object.freeze({
   chainId: "snn-witness-https-test",
@@ -225,6 +228,110 @@ test("witness HTTPS transport rejects anonymous clients, oversized requests, dup
       path: "/wrong", body: {},
     });
     assert.equal(unknown.status, 404);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 statement", async () => {
+  const serverIdentity = createTlsIdentity("localhost");
+  const clientIdentity = createTlsIdentity("snn-authority-state-client");
+  const unauthorizedIdentity = createTlsIdentity("snn-authority-state-unauthorized-client");
+  const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+  const authoritySet = {
+    version: 8,
+    authorities: pairs.map((pair, index) => ({
+      authorityId: `authority-${index + 1}`,
+      keyId: `authority-key-${index + 1}`,
+      publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+      revoked: false,
+    })),
+  };
+  const request = {
+    challenge: "a".repeat(64),
+    chainId: "snn-authority-state-test",
+    validatorPublicKey: "b".repeat(64),
+    signerInstanceId: "signer-state-01",
+    consensusHeight: 4,
+    consensusRound: 1,
+    consensusOperationType: "prevote",
+    operationId: "c".repeat(64),
+    requestDigest: "d".repeat(64),
+  };
+  const state = {
+    ...request,
+    generation: 3,
+    journalDigest: "e".repeat(64),
+    fenceEpoch: 2,
+    signerStatus: "ACTIVE",
+    operationPhase: "ABSENT",
+    resultDigest: null,
+    auditCheckpoint: "audit-checkpoint-3",
+    resultCode: "STATE_OK",
+  };
+  let sequence = 0;
+  const issuer = createWitnessAuthorityStateIssuer({
+    authorityId: "authority-1",
+    keyId: "authority-key-1",
+    authoritySetVersion: authoritySet.version,
+    privateKey: pairs[0].privateKey,
+    readAuthoritativeState: async (identity) => {
+      assert.deepEqual(identity, {
+        chainId: request.chainId,
+        validatorPublicKey: request.validatorPublicKey,
+        signerInstanceId: request.signerInstanceId,
+        operationId: request.operationId,
+        requestDigest: request.requestDigest,
+        consensusHeight: request.consensusHeight,
+        consensusRound: request.consensusRound,
+        consensusOperationType: request.consensusOperationType,
+      });
+      return structuredClone(state);
+    },
+    allocateStatementSequence: async () => ++sequence,
+  });
+  const authorizedIdentityKey = createHash("sha256").update(JSON.stringify([
+    request.chainId, request.validatorPublicKey, request.signerInstanceId,
+  ])).digest("hex");
+  const service = createWitnessAuthorityStateService({
+    issuer,
+    clients: { [clientIdentity.fingerprint]: [authorizedIdentityKey] },
+  });
+  const server = createSignerWitnessHttpsServer({
+    service,
+    key: serverIdentity.key,
+    cert: serverIdentity.cert,
+    clientCa: [clientIdentity.cert, unauthorizedIdentity.cert],
+  });
+  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  try {
+    const port = server.address().port;
+    const response = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/authority/state", body: request,
+    });
+    assert.equal(response.status, 200);
+    const verified = verifyWitnessAuthorityStateStatement({
+      statement: response.body,
+      authoritySet,
+      expected: {
+        protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+        authoritySetVersion: authoritySet.version,
+        ...request,
+      },
+      highestAcceptedSequence: 0,
+    });
+    assert.equal(verified.authorityId, "authority-1");
+    assert.equal(verified.generation, 3);
+    assert.equal(verified.statementSequence, 1);
+
+    const unauthorized = await post({
+      port, client: unauthorizedIdentity, server: serverIdentity,
+      path: "/v1/authority/state", body: request,
+    });
+    assert.equal(unauthorized.status, 403);
+    assert.equal(unauthorized.body.error, "WITNESS_AUTHORITY_UNAUTHORIZED");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

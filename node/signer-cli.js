@@ -17,6 +17,7 @@ import { ValidatorSignerJournal } from "./validator-signer-journal.js";
 import { RemoteValidatorSignerService } from "./remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signer-https.js";
 import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
+import { loadSignerWitnessTrustAnchor } from "./signer-witness-trust-anchor.js";
 
 const MAX_GENESIS_BYTES = 16 * 1024 * 1024;
 const MAX_KEYFILE_BYTES = 256 * 1024;
@@ -47,7 +48,7 @@ function parseArgs(argv) {
   const values = new Set([
     "--host", "--port", "--data", "--genesis", "--validator-key", "--provider-module",
     "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
-    "--startup-reconciliation-module",
+    "--startup-reconciliation-module", "--witness-trust-anchor",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
@@ -66,7 +67,7 @@ function parseArgs(argv) {
 }
 
 function validateArgs(args) {
-  for (const name of ["data", "genesis", "identity", "client-ca", "startup-reconciliation-module", "port"]) {
+  for (const name of ["data", "genesis", "identity", "client-ca", "startup-reconciliation-module", "witness-trust-anchor", "port"]) {
     if (!args[name]) throw new Error(`--${name} is required`);
   }
   const hasKeyfile = Boolean(args["validator-key"]);
@@ -206,6 +207,10 @@ async function main() {
         !/^[A-Za-z0-9._:-]{1,128}$/.test(reconciliationProvider.signerInstanceId)) {
       throw new Error("startup reconciliation provider must expose its configured signerInstanceId");
     }
+    const trustContext = loadSignerWitnessTrustAnchor(
+      resolve(args["witness-trust-anchor"]),
+      genesis.chainId,
+    );
     reconciliationReceipt = await reconcileSignerStartup({
       provider: reconciliationProvider,
       journal,
@@ -213,6 +218,7 @@ async function main() {
       chainId: genesis.chainId,
       validator: publicKey,
       signerInstanceId: reconciliationProvider.signerInstanceId,
+      trustContext,
     });
     if (reconciliationReceipt.status !== "reconciled" || reconciliationReceipt.signingAllowed !== true) {
       throw new Error("startup reconciliation did not authorize signing");

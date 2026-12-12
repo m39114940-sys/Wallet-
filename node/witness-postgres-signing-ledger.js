@@ -75,7 +75,7 @@ function validateReceiptBundle(bundle) {
   return bundle;
 }
 
-function validateExpectedReceipt(expected, operation, receiptOperationType) {
+function validateExpectedReceipt(expected, operation, receiptOperationType, resultDigest = null) {
   if (!plainObject(expected) || expected.terminalStatus !== "COMMITTED") {
     // A signed REJECTED receipt is authentic evidence of rejection, never
     // authorization to advance the signing ledger into a committed phase.
@@ -96,6 +96,7 @@ function validateExpectedReceipt(expected, operation, receiptOperationType) {
     validatorPublicKey: operation.validator_public_key.trim(),
     signerInstanceId: operation.signer_instance_id,
     operationType: receiptOperationType,
+    resultDigest,
     operationId: operation.operation_id,
     requestDigest: Buffer.from(operation.request_digest).toString("hex"),
     fenceEpoch: Number(operation.fence_epoch),
@@ -260,12 +261,12 @@ export function createPostgresWitnessSigningLedger({
     }
   }
 
-  async function verifyBundle(bundle, expected, receiptOperationType) {
+  async function verifyBundle(bundle, expected, receiptOperationType, resultDigest = null) {
     validateReceiptBundle(bundle);
     const result = await verifyReceiptQuorum({
       receipts: bundle.receipts,
       authoritySet: bundle.authoritySet,
-      expected: validateExpectedReceipt(expected, bundle.operation, receiptOperationType),
+      expected: validateExpectedReceipt(expected, bundle.operation, receiptOperationType, resultDigest),
     });
     if (!result || result.threshold !== 3 || result.matchingReceipts < 3 ||
         !Array.isArray(result.authorityIds) || result.authorityIds.length < 3) {
@@ -392,7 +393,8 @@ export function createPostgresWitnessSigningLedger({
         assertSameRequest(row, operation);
         const verified = await verifyBundle({
           ...receiptBundle, operation: row,
-        }, expectedReceipt, "SIGNATURE_RESULT");
+        }, expectedReceipt, "SIGNATURE_RESULT",
+        createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex"));
         if (row.phase === "COMMITTED") {
           if (Buffer.from(row.signature).toString("hex") !== signature ||
               !isDeepStrictEqual(row.result_receipt, verified)) {

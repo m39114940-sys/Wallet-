@@ -137,3 +137,23 @@ No production adapter currently supplies authenticated chain/node snapshot extra
 The executable orchestrator now calls `verifyWitnessProof(proof, expected, trustedWitnessSet)`. The third argument is the exact out-of-band trust-pin object returned by `readTrustedWitnessValidatorSet`, and the orchestrator still re-reads and compares that pin after verification.
 
 This closes an interface omission: the verifier is explicitly given the trust-pin metadata whose hash the proof must match. It does **not** make an arbitrary provider trustworthy and does not implement signature verification, a persisted LightBlock trust store, validator-set transitions, or external anti-rollback. The provider module remains a trusted deployment component that must be content-pinned and independently reviewed. The unit test proves argument propagation only; it is not cryptographic evidence.
+
+
+## Independent signer anti-rollback witness — required startup gate
+
+The executable startup gate now requires
+`readSignerAntiRollbackWitness({ chainId, validator, signerDigest })`.
+The provider must use the separately administered Witness client/backend, not a file
+or database in the signer journal's backup/rollback domain. It must return the exact
+enrolled state schema defined by `node/signer-anti-rollback-witness.js`.
+
+The gate requires the returned validator identity to match, status to be
+`enrolled`, sequence to equal generation plus one, and both the witness generation
+and journal digest to match the signed startup proof and the complete local signer
+history. It reads the state again at the end of reconciliation and fails closed if
+any field changes.
+
+This is a mandatory adapter contract, not a deployed service. The repository still
+does not include an independently operated Witness server, durable linearizable
+backend, authenticated deployment configuration for the active signer instance,
+or integration tests against such a service. Unit fixtures only test orchestration.

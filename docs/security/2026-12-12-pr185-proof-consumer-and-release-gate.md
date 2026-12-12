@@ -150,3 +150,18 @@ Therefore this change does not yet prove rollback prevention across actual signi
 ### Current validation
 
 The latest source and test files were re-fetched from the PR branch and confirmed to contain the required method, two independent state reads, and all three new regression-test cases. No test execution result is available from this GitHub session for the new head; treat tests as added but unverified until CI completes.
+
+
+## Addendum — Witness service boundary hardening (2026-12-12)
+
+### Implemented
+- Persisted Witness backend records now reject unknown top-level fields, not only malformed known fields.
+- Witness read/enroll/advance request objects now enforce exact key sets; unknown extension fields fail closed.
+- The HTTPS client now preserves typed service errors only when the HTTP status matches the documented code mapping (404 unenrolled, 403 unauthorized, 409 ownership/CAS/revocation conflicts, 400 invalid request). Mismatched status/code pairs are rejected.
+- Corrected the initial enrollment API example: generation 0 has audit sequence 1; invariant is `lastCommittedSequence === generation + 1`.
+
+### Regression coverage
+Added tests for unknown persisted fields, unknown request fields on all three operations, and HTTP status/code pairing including owner mismatch.
+
+### Remaining boundary
+These changes harden the provider-neutral service and client. The service still requires an injected backend that proves durable linearizable transactions; the repository does not provide an independently administered production backend or an operational deployment. The current in-memory backend is test-only. No signer journal write/advance lifecycle integration has been established, and no CI execution result is available for these latest commits.

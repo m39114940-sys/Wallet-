@@ -41,13 +41,15 @@ The migration is intentionally independent of Migration 001's generic enrollment
 
 Every transaction must use the same lock order to avoid deadlocks:
 
-1. For INSERT/reservation, lock `witness_validator_state` for the validator, then insert the operation and audit row.
-2. For UPDATE transitions, PostgreSQL locks the operation row before row-level BEFORE triggers execute. The trigger therefore performs a non-locking validator-state read to avoid reversing the lock order.
+1. For every operation (INSERT and UPDATE), the adapter first locks `witness_validator_state` for the validator with `SELECT ... FOR UPDATE`.
+2. Only after that lock is held may it insert or update the signing-operation row, then insert the matching audit row.
 3. Run every adapter transaction at SERIALIZABLE isolation; concurrent fence/revocation changes must cause a serialization failure or be detected before commit. Retry only the same operation ID and digest.
+
+PostgreSQL acquires the target operation-row lock before executing a row-level UPDATE trigger. Therefore the UPDATE trigger intentionally performs a non-locking read of validator state; the adapter's earlier validator-row lock preserves the validator→operation→audit order and serializes against revocation.
 4. Insert the corresponding audit row in the same transaction.
 5. Commit atomically.
 
-The adapter must use serializable transactions (or an independently reviewed equivalent) and handle serialization retries using the same operation ID and digest. The INSERT trigger's validator-row lock is a final guard. The UPDATE trigger deliberately does not lock the validator row because the operation row is already locked by PostgreSQL; SERIALIZABLE isolation and explicit adapter-side state validation are mandatory.
+The adapter must use serializable transactions (or an independently reviewed equivalent) and handle serialization retries using the same operation ID and digest. The INSERT trigger additionally locks and validates the validator row. The UPDATE trigger deliberately does not acquire that lock because the operation row is already locked by PostgreSQL; it relies on the adapter having locked validator state first. SERIALIZABLE isolation and explicit adapter-side state validation are mandatory.
 
 ### Reserve and commit intent
 

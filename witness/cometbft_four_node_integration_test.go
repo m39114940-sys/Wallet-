@@ -202,22 +202,73 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	}
 	t.Logf("three-node quorum continued at height %d with app hash %x", secondHeight, secondHash)
 
-	// A canonical commit for height H is stored by CometBFT in block H+1.
-	// Submit another deterministic command to force that next block, rather
-	// than relying on the empty-block interval of the test configuration.
+	// Commit a real schema-v3 startup reconciliation on the replicated network.
+	// The enrollment above is at state version 1. Challenge advances it to 2;
+	// Reconcile commits a distinct fresh challenge plus the reconciliation digest.
 	thirdTx := witnessEnrollCommand(t, chainID, 0xcc, 0x33)
 	broadcastWitnessTx(t, ctx, nodes[0], thirdTx)
 	thirdHash, err := waitForWitnessStores(ctx, remainingStores, 3, secondHeight+1, secondHash)
 	if err != nil {
-		t.Fatalf("three validators did not commit the follow-up command: %v", err)
+		t.Fatalf("three validators did not commit the follow-up enrollment: %v", err)
 	}
 	if bytes.Equal(thirdHash, secondHash) {
 		t.Fatal("third authorized enrollment did not change the committed application state")
 	}
 
-	// The second command's three-of-four commit is now canonical and must be
-	// independently verifiable against the explicitly pinned test set.
-	proofHeight := int64(secondHeight)
+	validatorKey := digestByte(0xaa)
+	signerID := "test-signer-aa"
+	journalDigest, err := CanonicalEmptySignerJournalDigest(chainID, hex.EncodeToString(validatorKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	challengeTx := witnessStateCommand(t, chainID, 6, CommandBody{
+		ValidatorPublicKey: validatorKey, SignerInstanceID: signerID,
+		OperationID: digestByte(0x41), ExpectedStateVersion: 1,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: journalDigest, StartupChallenge: digestByte(0x71),
+		AuthorizationProof: []byte{0x7f},
+	})
+	beforeChallengeHeight, beforeChallengeHash := stores[0].Info()
+	broadcastWitnessTx(t, ctx, nodes[0], challengeTx)
+	challengeHash, err := waitForWitnessStores(ctx, remainingStores, 3, beforeChallengeHeight+1, beforeChallengeHash)
+	if err != nil {
+		t.Fatalf("three validators did not commit the startup challenge: %v", err)
+	}
+	reconcileChallenge := digestByte(0x72)
+	reconciliationDigest := digestByte(0x73)
+	reconcileTx := witnessStateCommand(t, chainID, 7, CommandBody{
+		ValidatorPublicKey: validatorKey, SignerInstanceID: signerID,
+		OperationID: digestByte(0x42), ExpectedStateVersion: 2,
+		ExpectedOwnerEpoch: 1, ExpectedJournalGeneration: 0,
+		ExpectedJournalDigest: journalDigest, StartupChallenge: reconcileChallenge,
+		ReconciliationDigest: reconciliationDigest,
+		AuthorizationProof: []byte{0x7f},
+	})
+	beforeReconcileHeight, beforeReconcileHash := stores[0].Info()
+	broadcastWitnessTx(t, ctx, nodes[0], reconcileTx)
+	_, err = waitForWitnessStores(ctx, remainingStores, 3, beforeReconcileHeight+1, beforeReconcileHash)
+	if err != nil {
+		t.Fatalf("three validators did not commit schema-v3 reconciliation: %v", err)
+	}
+
+	proof, err := stores[0].RecordProof(validatorKey)
+	if err != nil {
+		t.Fatalf("extract committed schema-v3 record proof: %v", err)
+	}
+	proofHeight := int64(proof.Height)
+	if proof.Record.SchemaVersion != 3 ||
+		!bytes.Equal(proof.Record.StartupChallenge, reconcileChallenge) ||
+		!bytes.Equal(proof.Record.ReconciliationDigest, reconciliationDigest) {
+		t.Fatal("committed record proof does not contain the expected schema-v3 reconciliation")
+	}
+	committedHeight, committedAppHash := stores[0].Info()
+	if committedHeight != proof.Height || !bytes.Equal(committedAppHash, proof.AppHash) {
+		t.Fatal("record proof is not bound to the current committed application state")
+	}
+
+	// The committed state at H is authenticated by the CometBFT header at H+1.
+	// This fixture now carries both the real record proof and the matching
+	// trusted H / untrusted H+1 LightBlocks for independent Node verification.
 	if err := waitForCometBFTHeight(ctx, nodes[0], proofHeight+1); err != nil {
 		t.Fatalf("CometBFT did not publish the canonical commit height: %v", err)
 	}
@@ -242,6 +293,12 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 			nextCommitResult.Commit,
 			trustedValidatorSet,
 			strings.ToUpper(string(nodeKeys[0].ID())),
+			proof,
+			WitnessRecordProofExpectation{
+				ChainID: chainID, ValidatorPublicKey: validatorKey, SignerInstanceID: signerID,
+				OwnershipEpoch: 1, JournalGeneration: 0, JournalDigest: journalDigest,
+				StartupChallenge: reconcileChallenge, ReconciliationDigest: reconciliationDigest,
+			},
 		); err != nil {
 			t.Fatalf("write CometBFT light-client fixture: %v", err)
 		}
@@ -387,22 +444,24 @@ func witnessEnrollCommand(t *testing.T, chainID string, validatorByte, operation
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := EncodeCommandBody(CommandEnroll, CommandBody{
-		ValidatorPublicKey:   validatorKey,
-		SignerInstanceID:     fmt.Sprintf("test-signer-%x", validatorByte),
-		OperationID:          digestByte(operationByte),
+	return witnessStateCommand(t, chainID, CommandEnroll, CommandBody{
+		ValidatorPublicKey: validatorKey,
+		SignerInstanceID: fmt.Sprintf("test-signer-%x", validatorByte),
+		OperationID: digestByte(operationByte),
 		ExpectedStateVersion: 0,
 		InitialJournalDigest: emptyDigest,
-		AuthorizationProof:  []byte{0x7f},
+		AuthorizationProof: []byte{0x7f},
 	})
+}
+
+func witnessStateCommand(t *testing.T, chainID string, tag uint8, command CommandBody) []byte {
+	t.Helper()
+	body, err := EncodeCommandBody(tag, command)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tx, err := EncodeEnvelope(CommandEnvelope{
-		Version:    1,
-		CommandTag: CommandEnroll,
-		ChainID:    chainID,
-		Body:       body,
+		Version: 1, CommandTag: tag, ChainID: chainID, Body: body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -543,6 +602,8 @@ func writeCometBFTLightClientFixture(
 	untrustedCommit *types.Commit,
 	validators *types.ValidatorSet,
 	provider string,
+	recordProof WitnessRecordProof,
+	recordExpected WitnessRecordProofExpectation,
 ) error {
 	type signedHeader struct {
 		Header *types.Header `json:"header"`
@@ -571,6 +632,17 @@ func writeCometBFTLightClientFixture(
 			ClockDrift     uint32    `json:"clock_drift"`
 		} `json:"options"`
 		Now time.Time `json:"now"`
+		RecordProof WitnessRecordProof `json:"record_proof"`
+		RecordExpected struct {
+			ChainID string `json:"chainId"`
+			ValidatorPublicKey string `json:"validatorPublicKey"`
+			SignerInstanceID string `json:"signerInstanceId"`
+			OwnershipEpoch string `json:"ownershipEpoch"`
+			JournalGeneration string `json:"journalGeneration"`
+			JournalDigest string `json:"journalDigest"`
+			StartupChallenge string `json:"startupChallenge"`
+			ReconciliationDigest string `json:"reconciliationDigest"`
+		} `json:"record_expected"`
 	}{
 		Trusted: lightBlock{
 			SignedHeader: signedHeader{Header: trustedHeader, Commit: trustedCommit},
@@ -585,7 +657,16 @@ func writeCometBFTLightClientFixture(
 			Provider: provider,
 		},
 		Now: untrustedHeader.Time.Add(time.Second).UTC(),
+		RecordProof: recordProof,
 	}
+	fixture.RecordExpected.ChainID = recordExpected.ChainID
+	fixture.RecordExpected.ValidatorPublicKey = hex.EncodeToString(recordExpected.ValidatorPublicKey)
+	fixture.RecordExpected.SignerInstanceID = recordExpected.SignerInstanceID
+	fixture.RecordExpected.OwnershipEpoch = fmt.Sprintf("%d", recordExpected.OwnershipEpoch)
+	fixture.RecordExpected.JournalGeneration = fmt.Sprintf("%d", recordExpected.JournalGeneration)
+	fixture.RecordExpected.JournalDigest = hex.EncodeToString(recordExpected.JournalDigest)
+	fixture.RecordExpected.StartupChallenge = hex.EncodeToString(recordExpected.StartupChallenge)
+	fixture.RecordExpected.ReconciliationDigest = hex.EncodeToString(recordExpected.ReconciliationDigest)
 	fixture.Options.TrustThreshold = [2]uint32{1, 3}
 	fixture.Options.TrustingPeriod = 14 * 24 * 60 * 60
 	fixture.Options.ClockDrift = 5

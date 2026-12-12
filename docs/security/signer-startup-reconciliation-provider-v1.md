@@ -39,11 +39,15 @@ export async function createStartupReconciliationProvider({
     async readWitnessProof(expected) {
       // Return a nonce-bound quorum proof binding every expected digest and tip.
     },
-    async verifyWitnessProof(proof, expected, trustedWitnessSet) {
+    async verifyWitnessProof(proof, expected, trustedWitnessSet, antiRollbackState) {
       // Verify actual quorum signatures against this independently read trust pin.
       // Require trustedWitnessSet.source === "out-of-band-pinned" and bind its
       // chainId, validatorSetHash, and validFromHeight to the verified proof.
       // The proof's own validator-set hash is never a trust root.
+      // Also bind proof.signerGeneration and proof.signerDigest to the independently
+      // read antiRollbackState generation, journalDigest, validator identity,
+      // signer instance, enrolled status, and committed sequence.
+      // The orchestrator re-reads both trust inputs before authorizing startup.
       // This must not be an unconditional true or a local receipt-hash check.
     },
     async readCurrent({ challenge, expected }) {

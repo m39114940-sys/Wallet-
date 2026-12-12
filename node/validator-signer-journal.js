@@ -22,6 +22,8 @@ import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
+const MAX_SIGNER_JOURNAL_BYTES = 16 * 1024 * 1024;
+const MAX_SIGNER_JOURNAL_RECORDS = 10_000;
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 function assertPrivateDataDir(dataDir) {
@@ -248,7 +250,12 @@ export class ValidatorSignerJournal {
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
         throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
       }
-      const serialized = readBoundedFileDescriptor(fd, opened.size, "SIGNER_JOURNAL", opened.size);
+      if (opened.size < 1 || opened.size > MAX_SIGNER_JOURNAL_BYTES) {
+        throw new Error("SIGNER_JOURNAL_SIZE_LIMIT");
+      }
+      const serialized = readBoundedFileDescriptor(
+        fd, MAX_SIGNER_JOURNAL_BYTES, "SIGNER_JOURNAL", opened.size,
+      );
       parsed = JSON.parse(serialized);
       // JSON.parse accepts duplicate keys and silently keeps the last occurrence.
       // Persisted journals are compact JSON.stringify output; require an unambiguous
@@ -270,6 +277,9 @@ export class ValidatorSignerJournal {
         parsed.publicKey !== this.publicKey || !parsed.records ||
         typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
       throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");
+    }
+    if (Object.keys(parsed.records).length > MAX_SIGNER_JOURNAL_RECORDS) {
+      throw new Error("SIGNER_JOURNAL_RECORD_LIMIT");
     }
     for (const [key, record] of Object.entries(parsed.records)) {
       const expectedRecordKeys = record?.status === "signed"
@@ -294,8 +304,17 @@ export class ValidatorSignerJournal {
     const temporary = join(directory, `.validator-signer-journal.${process.pid}.${randomUUID()}.tmp`);
     let fd;
     try {
+      if (!nextState || !nextState.records || typeof nextState.records !== "object" ||
+          Array.isArray(nextState.records) ||
+          Object.keys(nextState.records).length > MAX_SIGNER_JOURNAL_RECORDS) {
+        throw new Error("SIGNER_JOURNAL_RECORD_LIMIT");
+      }
+      const serialized = JSON.stringify(nextState);
+      if (Buffer.byteLength(serialized, "utf8") > MAX_SIGNER_JOURNAL_BYTES) {
+        throw new Error("SIGNER_JOURNAL_SIZE_LIMIT");
+      }
       fd = openSync(temporary, "wx", 0o600);
-      writeFileSync(fd, JSON.stringify(nextState));
+      writeFileSync(fd, serialized);
       fsyncSync(fd);
       closeSync(fd);
       fd = undefined;

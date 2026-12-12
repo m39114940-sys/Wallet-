@@ -157,11 +157,27 @@ test("advance enforces a one-step generation CAS and validates its receipt", asy
   assert.equal(calls[0].body.expectedDigest, digest0);
 });
 
-test("witness CAS conflict and revoked state remain explicit fail-closed errors", async () => {
-  for (const code of ["WITNESS_CAS_CONFLICT", "WITNESS_REVOKED", "WITNESS_STALE"]) {
-    const client = makeClient(() => ({ status: 200, body: { error: code } }));
-    await assert.rejects(client.read(), (error) => error instanceof SignerWitnessError && error.code === code);
+test("witness HTTP error statuses preserve explicit fail-closed service codes", async () => {
+  for (const [code, status] of [
+    ["WITNESS_UNENROLLED", 404],
+    ["WITNESS_UNAUTHORIZED", 403],
+    ["WITNESS_ALREADY_ENROLLED", 409],
+    ["WITNESS_OWNER_MISMATCH", 409],
+    ["WITNESS_CAS_CONFLICT", 409],
+    ["WITNESS_REVOKED", 409],
+    ["WITNESS_IDENTITY_INVALID", 400],
+    ["WITNESS_ENROLLMENT_INVALID", 400],
+    ["WITNESS_ADVANCE_INVALID", 400],
+  ]) {
+    const client = makeClient(() => ({ status, body: { error: code } }));
+    await assert.rejects(client.read(), (error) =>
+      error instanceof SignerWitnessError && error.code === code);
   }
+  const mismatched = makeClient(() => ({
+    status: 200, body: { error: "WITNESS_CAS_CONFLICT" },
+  }));
+  await assert.rejects(mismatched.read(), (error) =>
+    error instanceof SignerWitnessError && error.code === "WITNESS_REQUEST_REJECTED");
 });
 
 test("witness network failures and non-success HTTP responses fail closed", async () => {

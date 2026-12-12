@@ -8,6 +8,7 @@ import {
   openLedgerEnvelope,
   SEALED_LEDGER_FORMAT,
 } from "./ledger-seal.js";
+import { fetchNodeStatus, fetchAccount, fetchHistory, submitTransfer, NodeApiError } from "./node-client.js";
 
 const LEDGER_KEY = "snn.demo.ledger.v2";
 const LEDGER_SEALED_FLAG = "snn.demo.ledger.sealed.v1"; // once set, a plaintext ledger is never accepted again
@@ -27,6 +28,18 @@ const views = {
 let ledger = new Ledger(TESTNET_CHAIN_ID);
 let session = null; // { address, signingKey (non-extractable CryptoKey), publicKey (hex) }
 let pendingSend = null; // { to, amount } waiting for user confirmation
+
+// Network mode: set when the page's origin serves the node wallet API (node/wallet-api.js).
+// Balances, nonces and history then come from the node, and transfers are submitted to it.
+// Without a node the wallet keeps its local demo ledger, exactly as before.
+let network = null; // { chainId, height, feeUnits }
+let nodeAccount = null; // { units, nonce, pendingNonce }
+let nodeHistory = [];
+let refreshTimer = null;
+const NODE_REFRESH_MS = 10_000;
+const nodeFetch = (...args) => window.fetch(...args);
+// Started at load. Create, restore and unlock wait for it, so a session never mixes the two modes.
+let detection = null;
 
 // ---------- Storage helpers (storage can be disabled in private mode) ----------
 
@@ -147,7 +160,8 @@ function historyItem(tx, address) {
   const meta = document.createElement("div");
   meta.className = "tx-meta";
   const counterparty = isFaucet ? "testnet" : shortAddress(incoming ? tx.from : tx.to);
-  meta.textContent = `#${tx.height} · ${counterparty}${tx.nonce !== null ? ` · nonce ${tx.nonce}` : ""}`;
+  const where = tx.status === "pending" ? "قيد الانتظار" : `#${tx.height}`;
+  meta.textContent = `${where} · ${counterparty}${tx.nonce !== null ? ` · nonce ${tx.nonce}` : ""}`;
   body.append(title, meta);
 
   const amount = document.createElement("div");
@@ -158,15 +172,25 @@ function historyItem(tx, address) {
   return li;
 }
 
+function renderNetworkBadge() {
+  const badge = $("#network-badge");
+  badge.textContent = network ? `متصل بالعقدة · ${network.chainId}` : "Testnet · تجريبي محلي";
+  badge.title = network
+    ? "الرصيد والسجل من عقدة الشبكة، والتحويلات تُرسل إليها."
+    : "لا توجد عقدة على هذا العنوان؛ المحفظة تعمل بسجل محلي داخل المتصفح.";
+}
+
 function renderDashboard() {
   if (!session) return;
   const { address } = session;
-  const txs = ledger.transactionsFor(address);
+  const txs = network ? nodeHistory : ledger.transactionsFor(address);
+  const balance = network ? (nodeAccount?.units ?? null) : ledger.balanceOf(address);
+  const height = network ? network.height : ledger.height;
 
-  $("#balance").textContent = formatAmount(ledger.balanceOf(address));
+  $("#balance").textContent = balance === null ? "…" : formatAmount(balance);
   $("#address").textContent = address;
   $("#receive-address").textContent = address;
-  $("#height").textContent = `ارتفاع السلسلة: ${ledger.height}`;
+  $("#height").textContent = `ارتفاع السلسلة: ${height}`;
   $("#history").replaceChildren(...txs.map((tx) => historyItem(tx, address)));
   $("#history-empty").hidden = txs.length > 0;
 }
@@ -174,6 +198,55 @@ function renderDashboard() {
 function showDashboard() {
   showView("dashboard");
   renderDashboard();
+  if (network) {
+    refreshFromNode();
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(() => {
+      if (session && !document.hidden) refreshFromNode();
+    }, NODE_REFRESH_MS);
+  }
+}
+
+function stopRefresh() {
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+}
+
+// Looks for the node wallet API on this origin. Any failure keeps the local demo mode.
+async function detectNode() {
+  try {
+    const status = await fetchNodeStatus(nodeFetch, { timeoutMs: 4000 });
+    network = { chainId: status.chainId, height: status.height, feeUnits: status.feeUnits };
+  } catch {
+    network = null;
+  }
+  renderNetworkBadge();
+}
+
+// Reloads status, balance and history from the node. Errors are shown once, the last good view stays.
+let lastRefreshFailed = false;
+async function refreshFromNode() {
+  if (!network || !session) return;
+  const address = session.address;
+  try {
+    const [status, account, history] = await Promise.all([
+      fetchNodeStatus(nodeFetch),
+      fetchAccount(nodeFetch, address),
+      fetchHistory(nodeFetch, address),
+    ]);
+    if (!session || session.address !== address) return;
+    if (status.chainId !== network.chainId) {
+      throw new NodeApiError("CHAIN_CHANGED", "تغيّر معرّف الشبكة على العقدة. أعد تحميل الصفحة.");
+    }
+    network = { ...network, height: status.height, feeUnits: status.feeUnits };
+    nodeAccount = account;
+    nodeHistory = history;
+    lastRefreshFailed = false;
+    renderDashboard();
+  } catch (err) {
+    if (!lastRefreshFailed) toast(err.message || "تعذّر تحديث البيانات من العقدة.", "error");
+    lastRefreshFailed = true;
+  }
 }
 
 // Removes the displayed backup text, so it does not stay on screen after the wallet is locked.
@@ -184,6 +257,7 @@ function hideBackup() {
 
 function start() {
   session = null;
+  stopRefresh();
   cancelPendingSend();
   hideBackup();
   const hasWallet = Boolean(readStorage(KEYSTORE_KEY));
@@ -223,24 +297,36 @@ async function reviewSend(form) {
     return setMessage(form, err.message);
   }
 
-  try {
-    ledger = await loadLedger(session.ledgerKey, session.address);
-  } catch (err) {
-    return setMessage(form, err.message);
+  let balance;
+  let fee = 0n;
+  let networkName = `Testnet (${TESTNET_CHAIN_ID})`;
+  if (network) {
+    try {
+      nodeAccount = await fetchAccount(nodeFetch, session.address);
+      const status = await fetchNodeStatus(nodeFetch);
+      if (status.chainId !== network.chainId) return setMessage(form, "تغيّر معرّف الشبكة على العقدة. أعد تحميل الصفحة.");
+      network = { ...network, height: status.height, feeUnits: status.feeUnits };
+    } catch (err) {
+      return setMessage(form, err.message);
+    }
+    balance = nodeAccount.units;
+    fee = network.feeUnits;
+    networkName = `${network.chainId} (عقدة الشبكة)`;
+  } else {
+    try {
+      ledger = await loadLedger(session.ledgerKey, session.address);
+    } catch (err) {
+      return setMessage(form, err.message);
+    }
+    balance = ledger.balanceOf(session.address);
   }
-  if (ledger.balanceOf(session.address) < units) {
-    return setMessage(form, "الرصيد غير كافٍ لإتمام التحويل.");
+  if (balance < units + fee) {
+    return setMessage(form, fee > 0n ? "الرصيد غير كافٍ لتغطية المبلغ ورسوم الشبكة." : "الرصيد غير كافٍ لإتمام التحويل.");
   }
 
   pendingSend = { to, amount: amountText };
   setMessage(form);
-  const summary = buildTransferSummary({
-    from: session.address,
-    to,
-    units,
-    balance: ledger.balanceOf(session.address),
-    networkName: `Testnet (${TESTNET_CHAIN_ID})`,
-  });
+  const summary = buildTransferSummary({ from: session.address, to, units, balance, networkName, fee });
   $("#send-confirm-text").textContent = `${summary.text}\n\nلا يمكن التراجع عن التحويل بعد تأكيده.`;
   $("#send-confirm").hidden = false;
   $("#send-submit").hidden = true;
@@ -252,6 +338,43 @@ async function executeSend(form) {
   const { to, amount } = pendingSend;
   const confirmButton = $("#send-yes");
   confirmButton.disabled = true;
+
+  if (network) {
+    try {
+      const units = parseAmount(amount);
+      // pendingNonce counts this wallet's transfers already waiting in the node's mempool.
+      const account = await fetchAccount(nodeFetch, session.address);
+      const nonce = account.pendingNonce;
+      const signature = await signTransfer(session.signingKey, {
+        chainId: network.chainId,
+        from: session.address,
+        to,
+        units: units.toString(),
+        nonce,
+      });
+      const result = await submitTransfer(nodeFetch, {
+        chainId: network.chainId,
+        from: session.address,
+        to,
+        amount: formatAmount(units),
+        nonce,
+        publicKey: session.publicKey,
+        signature,
+      });
+      cancelPendingSend();
+      form.reset();
+      setMessage(form);
+      toast(`أُرسل التحويل إلى العقدة (${formatAmount(units)} SNN) وهو بانتظار التأكيد · ${result.txId.slice(0, 10)}…`, "ok");
+      await refreshFromNode();
+    } catch (err) {
+      cancelPendingSend();
+      setMessage(form, err instanceof NodeApiError || err instanceof LedgerError ? err.message : "حدث خطأ غير متوقع أثناء الإرسال.");
+      if (!(err instanceof NodeApiError || err instanceof LedgerError)) console.error(err);
+    } finally {
+      confirmButton.disabled = false;
+    }
+    return;
+  }
 
   try {
     ledger = await loadLedger(session.ledgerKey, session.address);
@@ -302,6 +425,7 @@ async function executeSend(form) {
 $("#create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
+  await detection;
   const passphrase = form.passphrase.value;
   const repeat = form.confirm.value;
 
@@ -329,16 +453,19 @@ $("#create-form").addEventListener("submit", async (event) => {
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
-    // An existing ledger that cannot be opened is reported, never overwritten.
-    ledger = await loadLedger(ledgerKey, keystore.address);
-    ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
-    await saveLedger(ledgerKey, keystore.address);
+    // On a real node there is no browser faucet: units exist only through Genesis or transfers.
+    if (!network) {
+      // An existing ledger that cannot be opened is reported, never overwritten.
+      ledger = await loadLedger(ledgerKey, keystore.address);
+      ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
+      await saveLedger(ledgerKey, keystore.address);
+    }
 
     session = { address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey };
     form.reset();
     setMessage(form);
     showDashboard();
-    toast("تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
+    toast(network ? "تم إنشاء المحفظة. شارك عنوانك لاستلام SNN على الشبكة." : "تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
   } catch (err) {
     console.error(err);
     setMessage(
@@ -355,6 +482,7 @@ $("#create-form").addEventListener("submit", async (event) => {
 $("#restore-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
+  await detection;
   const file = form.file.files[0];
   const passphrase = form.passphrase.value;
   if (!file) {
@@ -368,7 +496,7 @@ $("#restore-form").addEventListener("submit", async (event) => {
     const keystore = parseKeystoreFile(await file.text());
     const unlocked = await unlockKeystore(keystore, passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
-    ledger = await loadLedger(ledgerKey, unlocked.address);
+    if (!network) ledger = await loadLedger(ledgerKey, unlocked.address);
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
@@ -393,6 +521,7 @@ $("#restore-form").addEventListener("submit", async (event) => {
 $("#unlock-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
+  await detection;
   const passphrase = form.passphrase.value;
 
   setBusy(form, true);
@@ -401,7 +530,7 @@ $("#unlock-form").addEventListener("submit", async (event) => {
     const keystore = parseKeystoreFile(readStorage(KEYSTORE_KEY) ?? "");
     const unlocked = await unlockKeystore(keystore, passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
-    ledger = await loadLedger(ledgerKey, unlocked.address);
+    if (!network) ledger = await loadLedger(ledgerKey, unlocked.address);
     session = {
       address: unlocked.address,
       signingKey: unlocked.signingKey,
@@ -450,6 +579,9 @@ $("#copy-address").addEventListener("click", async () => {
 
 $("#lock").addEventListener("click", () => {
   session = null;
+  stopRefresh();
+  nodeAccount = null;
+  nodeHistory = [];
   cancelPendingSend();
   hideBackup();
   $("#unlock-form").reset();
@@ -495,7 +627,7 @@ $("#reset-locked").addEventListener("click", resetWallet);
 
 // Keeps other open tabs in sync. Each change is re-verified before it is shown.
 window.addEventListener("storage", async (event) => {
-  if (event.key === LEDGER_KEY && session) {
+  if (event.key === LEDGER_KEY && session && !network) {
     try {
       ledger = await loadLedger(session.ledgerKey, session.address);
       renderDashboard();
@@ -508,4 +640,6 @@ window.addEventListener("storage", async (event) => {
   }
 });
 
+renderNetworkBadge();
+detection = detectNode();
 start();

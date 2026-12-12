@@ -44,3 +44,15 @@ test("text contains summary lines and warnings in display order", () => {
   const s = buildTransferSummary({ from: A, to: B, units: 1n, balance: 0n, networkName: "Testnet" });
   assert.equal(s.text, [...s.lines, ...s.warnings].join("\n"));
 });
+
+test("transfer summary adds the network fee to the total and the balance check", async () => {
+  const { buildTransferSummary: build } = await import("../js/txsummary.js");
+  const from = "snn1" + "c".repeat(40);
+  const to = "snn1" + "d".repeat(40);
+  const s = build({ from, to, units: 1_000_000n, balance: 1_500_000n, networkName: "snn-testnet", fee: 600_000n });
+  assert.ok(s.lines.includes("رسوم الشبكة: 0.6 SNN"));
+  assert.ok(s.lines.includes("الإجمالي: 1.6 SNN"));
+  assert.ok(s.lines.includes("الرصيد بعد التحويل: 0 SNN"));
+  assert.deepEqual(s.warnings, ["المبلغ مع الرسوم أكبر من الرصيد."]);
+  assert.throws(() => build({ from, to, units: 1n, balance: 1n, networkName: "x", fee: -1n }));
+});

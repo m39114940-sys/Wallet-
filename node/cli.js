@@ -3,10 +3,14 @@
 //   node node/cli.js --port 8001 --data ./data/1 --genesis ./net/genesis.json \
 //     --validator-key ./net/validator-1.json --peer https://127.0.0.1:8002 --round-ms 1000
 //
+// Add --wallet-api-port 8545 to serve the browser wallet API (node/wallet-api.js) on loopback HTTP.
+// Put it behind a TLS reverse proxy on the wallet's origin; see deploy/Caddyfile.example.
+//
 // Relay mode verifies and forwards certified chain data without validator signing keys.
 
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
+import { createWalletApiServer } from "./wallet-api.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
@@ -41,6 +45,7 @@ function parseArgs(argv) {
   const valueOptions = new Set([
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self",
+    "--wallet-api-port", "--wallet-api-host",
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
@@ -72,6 +77,17 @@ const host = args.host ?? "127.0.0.1";
 const port = Number(args.port);
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.genesis) {
   fail("--port must be an integer between 1 and 65535; --data and --genesis are required");
+}
+
+let walletApiPort = null;
+const walletApiHost = args["wallet-api-host"] ?? "127.0.0.1";
+if (args["wallet-api-port"] !== undefined) {
+  walletApiPort = Number(args["wallet-api-port"]);
+  if (!Number.isInteger(walletApiPort) || walletApiPort < 1 || walletApiPort > 65535 || walletApiPort === port) {
+    fail("--wallet-api-port must be an integer between 1 and 65535 and differ from --port");
+  }
+} else if (args["wallet-api-host"] !== undefined) {
+  fail("--wallet-api-host requires --wallet-api-port");
 }
 
 let genesis;
@@ -161,6 +177,7 @@ const node = new ChainNode({
   storage,
 });
 const server = createHttpServer(node, tlsIdentity);
+const walletApi = walletApiPort === null ? null : createWalletApiServer(node);
 let shuttingDown = false;
 let serverStartPromise = null;
 let serverClosePromise = null;
@@ -171,10 +188,12 @@ function closeServer() {
     if (serverStartPromise) {
       try { await serverStartPromise; } catch { return; }
     }
-    if (!server.listening) return;
-    await new Promise((resolve, reject) => {
-      server.close((error) => error ? reject(error) : resolve());
-    });
+    for (const listener of [walletApi, server]) {
+      if (!listener?.listening) continue;
+      await new Promise((resolve, reject) => {
+        listener.close((error) => error ? reject(error) : resolve());
+      });
+    }
   })();
   return serverClosePromise;
 }
@@ -213,6 +232,16 @@ try {
     server.listen(port, host);
   });
   await serverStartPromise;
+  if (walletApi) {
+    await new Promise((resolve, reject) => {
+      walletApi.once("error", reject);
+      walletApi.listen(walletApiPort, walletApiHost, () => {
+        walletApi.off("error", reject);
+        resolve();
+      });
+    });
+    console.log(JSON.stringify({ event: "wallet-api", url: `http://${walletApiHost.includes(":") ? `[${walletApiHost}]` : walletApiHost}:${walletApiPort}/wallet-api/v1` }));
+  }
 
   if (shuttingDown) {
     await closeServer();

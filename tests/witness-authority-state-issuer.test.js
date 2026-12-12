@@ -39,8 +39,9 @@ function issuer(index, sequence, overrides = {}) {
     keyId: authoritySet.authorities[index].keyId,
     authoritySetVersion: authoritySet.version,
     privateKey: pairs[index].privateKey,
-    readAuthoritativeState: async () => structuredClone(backendState),
-    allocateStatementSequence: async () => sequence,
+    readAndAllocateStatementSequence: async () => ({
+      state: structuredClone(backendState), statementSequence: sequence,
+    }),
     ...overrides,
   });
 }
@@ -68,13 +69,23 @@ test("authority issuer signs independently and three statements form a quorum", 
   assert.equal(quorum.generation, 21);
 });
 
-test("authority issuer requires an authoritative state source and monotonic sequence allocator", async () => {
-  const bad = issuer(0, 9, { readAuthoritativeState: async () => ({ ...backendState, generation: -1 }) });
+test("authority issuer requires an atomic authoritative snapshot and monotonic sequence allocator", async () => {
+  const bad = issuer(0, 9, { readAndAllocateStatementSequence: async () => ({
+    state: { ...backendState, generation: -1 }, statementSequence: 9,
+  }) });
   await assert.rejects(bad.issue(request), (error) => error.code === "WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
-  const wrongOperation = issuer(0, 9, { readAuthoritativeState: async () => ({ ...backendState, operationId: "f".repeat(64) }) });
+  const wrongOperation = issuer(0, 9, { readAndAllocateStatementSequence: async () => ({
+    state: { ...backendState, operationId: "f".repeat(64) }, statementSequence: 9,
+  }) });
   await assert.rejects(wrongOperation.issue(request), (error) => error.code === "WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
   const noSequence = issuer(0, 0);
   await assert.rejects(noSequence.issue(request), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_ALLOCATION_INVALID");
+  const missingSnapshot = createWitnessAuthorityStateIssuer({
+    authorityId: "authority-1", keyId: "key-1", authoritySetVersion: 4,
+    privateKey: pairs[0].privateKey, readAuthoritativeState: async () => backendState,
+    allocateStatementSequence: async () => 9,
+  });
+  assert.throws(() => missingSnapshot, /atomic authoritative snapshot\/sequence allocator/);
 });
 
 test("authority issuer rejects malformed and unbound challenge requests", async () => {

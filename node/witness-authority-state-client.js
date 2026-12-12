@@ -77,7 +77,7 @@ export function createRemoteWitnessAuthorityStateClient({
       if (!response || response.status !== 200 ||
           !response.body || typeof response.body !== "object" || Array.isArray(response.body)) {
         const code = response?.body?.error;
-        if (code === "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE") fail(code);
+        if (code === "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE" || code === "WITNESS_UNAVAILABLE") fail(code);
         if (code === "WITNESS_AUTHORITY_UNAUTHORIZED") fail(code);
         if (code === "WITNESS_AUTHORITY_STATE_REQUEST_INVALID") fail(code);
         fail("WITNESS_AUTHORITY_STATE_RESPONSE_REJECTED");

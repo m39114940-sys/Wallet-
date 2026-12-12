@@ -99,6 +99,13 @@ test("witness HTTPS transport authenticates mTLS and serves read, enrollment, an
   });
   await new Promise((resolve) => server.listen(0, "localhost", resolve));
   try {
+    assert.equal(server.maxConnections, 64);
+    assert.equal(server.maxHeaderSize, 8 * 1024);
+    assert.equal(server.maxHeadersCount, 24);
+    assert.equal(server.maxRequestsPerSocket, 20);
+    assert.equal(server.headersTimeout, 3000);
+    assert.equal(server.requestTimeout, 3000);
+    assert.equal(server.keepAliveTimeout, 1000);
     const port = server.address().port;
     const read = () => post({
       port, client: clientIdentity, server: serverIdentity,

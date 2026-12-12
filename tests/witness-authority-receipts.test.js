@@ -161,3 +161,55 @@ test("canonical receipt serialization rejects unsupported object prototypes", ()
   assert.throws(() => canonicalizeWitnessReceiptPayload(value),
     /WITNESS_RECEIPT_VALUE_INVALID/);
 });
+
+test("all four independent authorities may provide a valid quorum", () => {
+  const result = verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2), makeReceipt(3)],
+    authoritySet,
+    expected,
+  });
+  assert.equal(result.matchingReceipts, 4);
+  assert.equal(result.authorityIds.length, 4);
+});
+
+test("receipt signed by a key not in the pinned authority set is rejected", () => {
+  const unknownPair = generateKeyPairSync("ed25519");
+  const unknownPayload = {
+    ...expected,
+    authorityId: "witness-unknown",
+    authorityKeyId: "unknown-key",
+    auditCheckpoint: "unknown-checkpoint",
+  };
+  const message = Buffer.concat([
+    Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+    canonicalizeWitnessReceiptPayload(unknownPayload),
+  ]);
+  const unknownReceipt = {
+    payload: unknownPayload,
+    signature: sign(null, message, unknownPair.privateKey).toString("hex"),
+  };
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [unknownReceipt, makeReceipt(1), makeReceipt(2)],
+    authoritySet,
+    expected,
+  }), /WITNESS_AUTHORITY_UNKNOWN_OR_REVOKED/);
+});
+
+test("receipt with a wrong authority key ID is rejected", () => {
+  const wrongKeyId = makeReceipt(0, { authorityKeyId: "different-key" });
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [wrongKeyId, makeReceipt(1), makeReceipt(2)],
+    authoritySet,
+    expected,
+  }), /WITNESS_AUTHORITY_UNKNOWN_OR_REVOKED/);
+});
+
+test("receipt envelope rejects malformed signature encoding", () => {
+  const malformed = makeReceipt(0);
+  malformed.signature = "0".repeat(126);
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [malformed, makeReceipt(1), makeReceipt(2)],
+    authoritySet,
+    expected,
+  }), /WITNESS_RECEIPT_ENVELOPE_INVALID/);
+});

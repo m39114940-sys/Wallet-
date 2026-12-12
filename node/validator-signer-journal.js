@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
@@ -271,12 +271,19 @@ export class ValidatorSignerJournal {
         typeof parsed.records !== "object" || Array.isArray(parsed.records)) {
       throw new Error("SIGNER_JOURNAL_IDENTITY_OR_SCHEMA_MISMATCH");
     }
+    let migratedOperationIds = false;
     for (const [key, record] of Object.entries(parsed.records)) {
-      const expectedRecordKeys = record?.status === "signed"
+      const legacyKeys = record?.status === "signed"
         ? "envelope|message|requestId|signature|status"
         : "envelope|message|requestId|status";
+      const currentKeys = record?.status === "signed"
+        ? "envelope|message|operationId|requestId|signature|status"
+        : "envelope|message|operationId|requestId|status";
+      const actualKeys = record && typeof record === "object" && !Array.isArray(record)
+        ? Object.keys(record).sort().join("|") : "";
+      const legacyRecord = actualKeys === legacyKeys;
       if (!record || typeof record !== "object" || Array.isArray(record) ||
-          Object.keys(record).sort().join("|") !== expectedRecordKeys ||
+          (!legacyRecord && actualKeys !== currentKeys) ||
           !record.envelope || key !== tupleKey(record.envelope) ||
           record.requestId !== sha256(canonicalJson(record.envelope)) ||
           typeof record.message !== "string" ||
@@ -285,7 +292,17 @@ export class ValidatorSignerJournal {
           (record.status === "signed" && (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {
         throw new Error("SIGNER_JOURNAL_CORRUPT");
       }
+      if (legacyRecord) {
+        // Upgrade older local journals with a durable random operation identity.
+        // Existing unresolved intents remain blocked; this ID exists only to make
+        // later Witness reconciliation refer to the same exact signing request.
+        record.operationId = randomBytes(32).toString("hex");
+        migratedOperationIds = true;
+      } else if (typeof record.operationId !== "string" || !/^[0-9a-f]{64}$/.test(record.operationId)) {
+        throw new Error("SIGNER_JOURNAL_CORRUPT");
+      }
     }
+    if (migratedOperationIds) this.persist(parsed);
     return parsed;
   }
 
@@ -449,7 +466,7 @@ export class ValidatorSignerJournal {
 
     let createdIntent = false;
     if (!prior) {
-      const intent = { envelope: normalized, requestId, message, status: "intent" };
+      const intent = { envelope: normalized, message, operationId: randomBytes(32).toString("hex"), requestId, status: "intent" };
       const next = { ...this.state, records: { ...this.state.records, [key]: intent } };
       this.persist(next); // durable write-ahead intent before private-key use
       this.state = next;

@@ -140,3 +140,48 @@ export function verifyWitnessAuthorityStateStatement({
     payload: Object.freeze({ ...payload }),
   });
 }
+
+export function verifyWitnessAuthorityStateQuorum({
+  statements, authoritySet, expected, highestAcceptedSequences = {},
+}) {
+  if (!Array.isArray(statements) || statements.length < 3 || statements.length > 4) {
+    fail("WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
+  }
+  const accepted = new Map();
+  let common = null;
+  for (const statement of statements) {
+    const authorityId = statement?.payload?.authorityId;
+    const highest = highestAcceptedSequences[authorityId] ?? 0;
+    const verified = verifyWitnessAuthorityStateStatement({
+      statement, authoritySet, expected, highestAcceptedSequence: highest,
+    });
+    if (accepted.has(verified.authorityId)) fail("WITNESS_DUPLICATE_AUTHORITY");
+    const projection = JSON.stringify([
+      verified.authoritySetVersion,
+      verified.generation,
+      verified.journalDigest,
+      verified.fenceEpoch,
+      verified.signerStatus,
+      verified.operationPhase,
+      verified.resultDigest,
+    ]);
+    if (common !== null && projection !== common) fail("WITNESS_AUTHORITY_STATE_CONFLICT");
+    common = projection;
+    accepted.set(verified.authorityId, verified);
+  }
+  if (accepted.size < 3) fail("WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
+  const first = accepted.values().next().value;
+  return Object.freeze({
+    authoritySetVersion: first.authoritySetVersion,
+    generation: first.generation,
+    journalDigest: first.journalDigest,
+    fenceEpoch: first.fenceEpoch,
+    signerStatus: first.signerStatus,
+    operationPhase: first.operationPhase,
+    resultDigest: first.resultDigest,
+    authorityIds: Object.freeze([...accepted.keys()].sort()),
+    matchingStatements: accepted.size,
+    threshold: 3,
+    statements: Object.freeze([...accepted.values()]),
+  });
+}

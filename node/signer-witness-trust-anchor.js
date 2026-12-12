@@ -1,7 +1,7 @@
 import {
   constants, closeSync, fstatSync, lstatSync, openSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
@@ -12,6 +12,19 @@ function fail(code) {
   const error = new Error(code);
   error.code = code;
   throw error;
+}
+
+function rejectSymlinkedAncestors(path) {
+  const absolute = resolve(path);
+  const parts = absolute.split(sep).filter(Boolean);
+  let current = sep;
+  for (const part of parts.slice(0, -1)) {
+    current = current === sep ? current + part : current + sep + part;
+    const stat = lstatSync(current);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      fail("SIGNER_TRUST_ANCHOR_DIRECTORY_UNSAFE");
+    }
+  }
 }
 
 function validatePinnedLightBlock(block, chainId) {
@@ -63,6 +76,8 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
 
   let fd;
   try {
+    // Reject symlink traversal in every ancestor, not only the immediate parent.
+    rejectSymlinkedAncestors(path);
     const directory = lstatSync(dirname(path));
     if (!directory.isDirectory() || directory.isSymbolicLink() ||
         directory.uid !== process.getuid() || (directory.mode & 0o022) !== 0) {

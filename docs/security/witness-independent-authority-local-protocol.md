@@ -228,3 +228,32 @@ Each signer negative-path test must assert both private-key provider invocation 
 7. Deploy separate operators/accounts/keys only after operational and independent security review.
 
 Until these gates pass, keep PR #218 Draft, Issue #206 open, and production validator signing disabled.
+
+## 2026-12-12 implementation increment: signer-side quorum collector
+
+Added `node/witness-independent-quorum-coordinator.js` with focused tests in `tests/witness-independent-quorum-coordinator.test.js`.
+
+Implemented in this increment:
+
+- Requires exactly four pinned authority identities and exactly four distinct authority client entries.
+- Submits the same operation to each authority-local `commitIntent` or `commitResult` method.
+- Verifies each returned endpoint identity matches the authority identity assigned to that client.
+- Accepts three matching signed receipts when one authority is unavailable.
+- Fails closed with fewer than three receipts.
+- Passes every returned receipt (including a fourth response) into the existing pinned-key quorum verifier. A valid but conflicting fourth receipt therefore halts the operation rather than being silently ignored.
+- Derives the signature result digest from the exact 64-byte signature and rejects caller-supplied digest mismatch before network calls.
+- Requires a caller-supplied durable checkpoint callback and records SUBMITTING before contacting authorities and QUORUM_COMMITTED only after successful verification.
+
+Tests cover 4/4 success, 3/4 availability, 2/4 refusal, a signed conflicting fourth receipt, endpoint/authority identity substitution, result digest mismatch, and result quorum availability.
+
+### Explicit limits of this increment
+
+This is a signer-side coordinator library and contract seam, not a deployed independent authority system:
+
+- The four `commitIntent`/`commitResult` clients are injected; this repository increment does not yet provide four independent authority-local database implementations or HTTPS endpoints for those methods.
+- The durable checkpoint callback is injected. Its storage must be rollback-resistant and independently reviewed; the module cannot prove that a caller's callback is durable.
+- The coordinator is not yet mandatory in `ValidatorSignerJournal.signOne()`, the CLI, or consensus startup.
+- It does not yet resolve partial authority commits through a status endpoint after restart; exact retry must use the same operation ID and authority-local idempotency.
+- No production authority keys or separate operator/cloud/database accounts are provisioned.
+
+Therefore, this increment does not authorize production signing and does not close the release blocker. Keep PR #218 Draft.

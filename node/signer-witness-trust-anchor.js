@@ -37,7 +37,7 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
     }
     const before = lstatSync(path);
     if (!before.isFile() || before.isSymbolicLink() ||
-        before.uid !== process.getuid() || (before.mode & 0o077) !== 0 ||
+        before.uid !== process.getuid() || (before.mode & 0o277) !== 0 ||
         before.size < 1 || before.size > MAX_TRUST_ANCHOR_BYTES) {
       fail("SIGNER_TRUST_ANCHOR_FILE_UNSAFE");
     }
@@ -46,7 +46,7 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
     if (!opened.isFile() || opened.uid !== process.getuid() ||
         opened.dev !== before.dev || opened.ino !== before.ino ||
         opened.size < 1 || opened.size > MAX_TRUST_ANCHOR_BYTES ||
-        (opened.mode & 0o077) !== 0) {
+        (opened.mode & 0o277) !== 0) {
       fail("SIGNER_TRUST_ANCHOR_FILE_CHANGED");
     }
     const bytes = readBoundedFileDescriptor(fd, MAX_TRUST_ANCHOR_BYTES, "Witness trust anchor", opened.size);

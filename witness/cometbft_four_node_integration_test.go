@@ -234,6 +234,9 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 	if err != nil {
 		t.Fatalf("three validators did not commit the startup challenge: %v", err)
 	}
+	if bytes.Equal(challengeHash, beforeChallengeHash) {
+		t.Fatal("committed startup challenge did not change the Witness application state")
+	}
 	reconcileChallenge := digestByte(0x72)
 	reconciliationDigest := digestByte(0x73)
 	reconcileTx := witnessStateCommand(t, chainID, 7, CommandBody{

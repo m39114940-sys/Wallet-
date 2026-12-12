@@ -173,3 +173,35 @@ test("preflight snapshots operation identity before asynchronous storage and net
   assert.equal(seen.chainId, operation.chainId);
   assert.equal(result.quorum.generation, 4);
 });
+
+
+test("concurrent preflights cannot both proceed from the same stale signer checkpoint", async () => {
+  let current = Object.fromEntries(authorityIds.map((id) => [id, 0]));
+  let reads = 0;
+  let releaseReads;
+  const bothRead = new Promise((resolve) => { releaseReads = resolve; });
+  const sequence = [0, 0, 0, 0];
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: clientsFor((index, request) => statement(index, request, ++sequence[index])),
+    loadHighestAcceptedSequences: async () => {
+      const snapshot = { ...current };
+      reads += 1;
+      if (reads === 2) releaseReads();
+      await bothRead;
+      return snapshot;
+    },
+    persistHighestAcceptedSequences: async ({ expected, next }) => {
+      if (JSON.stringify(expected) !== JSON.stringify(current)) return false;
+      current = { ...next };
+      return true;
+    },
+  });
+  const results = await Promise.allSettled([
+    coordinator.preflight(operation),
+    coordinator.preflight(operation),
+  ]);
+  assert.equal(results.filter((entry) => entry.status === "fulfilled").length, 1);
+  const rejected = results.find((entry) => entry.status === "rejected");
+  assert.equal(rejected.reason.code, "WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
+});

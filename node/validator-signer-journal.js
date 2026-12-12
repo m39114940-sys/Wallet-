@@ -3,7 +3,6 @@
 import {
   constants,
   closeSync,
-  existsSync,
   fsyncSync,
   fstatSync,
   lstatSync,
@@ -147,6 +146,9 @@ export class ValidatorSignerJournal {
     this.pendingSignings = 0;
     this.closing = false;
     this.path = join(dataDir, "validator-signer-journal.json");
+    // Expose first-use evidence to the independently trusted startup reconciler.
+    // This is not enrollment proof: only the external Witness may authorize it.
+    this.journalWasMissingAtStartup = false;
     this.lockPath = join(dataDir, "validator-signer-journal.lock");
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     assertPrivateDataDir(dataDir);
@@ -235,13 +237,17 @@ export class ValidatorSignerJournal {
   }
 
   load() {
-    if (!existsSync(this.path)) {
+    let stat;
+    try {
+      stat = lstatSync(this.path);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      this.journalWasMissingAtStartup = true;
       return { version: 1, chainId: this.chainId, publicKey: this.publicKey, records: {} };
     }
     let parsed;
     let fd;
     try {
-      const stat = lstatSync(this.path);
       if (!stat.isFile() || stat.isSymbolicLink()) {
         throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
       }

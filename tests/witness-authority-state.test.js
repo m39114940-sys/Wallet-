@@ -44,7 +44,7 @@ function makeStatement(index = 0, changes = {}) {
     ...changes,
   };
   const bytes = Buffer.concat([
-    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n"),
+    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"),
     canonicalizeWitnessReceiptPayload(payload),
   ]);
   return {

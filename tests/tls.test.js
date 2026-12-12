@@ -165,3 +165,25 @@ test("peer response parser rejects invalid UTF-8 instead of replacing bytes", as
     server.close();
   }
 });
+
+
+test("peer response parser rejects a UTF-8 BOM instead of stripping it", async () => {
+  const identity = createTlsIdentity("snn-test-peer-json-bom");
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('{"ok":true}', "utf8"),
+    ]));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(
+      peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }),
+      { code: "BAD_JSON" },
+    );
+  } finally {
+    server.close();
+  }
+});

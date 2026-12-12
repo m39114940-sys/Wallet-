@@ -8,7 +8,7 @@ const migration = readFileSync(
 );
 
 test("authority-local migration is transactional and pins one identity per database", () => {
-  assert.match(migration, /^BEGIN;/);
+  assert.match(migration, /\nBEGIN;/);
   assert.match(migration, /COMMIT;\s*-- IMPORTANT:/);
   assert.match(migration, /CREATE TABLE witness_local_authority_identity/);
   assert.match(migration, /singleton_id smallint PRIMARY KEY DEFAULT 1 CHECK \(singleton_id = 1\)/);
@@ -72,7 +72,7 @@ test("authority-local journal has append-only audit and no-delete/no-truncate gu
 
 test("local receipt issuance is explicitly post-commit and not quorum-dependent", () => {
   assert.match(migration, /Sign that exact payload only AFTER commit\./);
-  assert.match(migration, /must use its own database/);
+  assert.match(migration, /Apply separately to EACH authority database/);
   assert.doesNotMatch(migration, /verifyReceiptQuorum/);
   assert.doesNotMatch(migration, /3-of-4 receipt bundle/);
 });

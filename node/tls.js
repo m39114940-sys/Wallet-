@@ -138,6 +138,12 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
             ));
           }
         });
+        // A peer that closes a response mid-frame must fail immediately; otherwise callers
+        // can wait until the socket timeout while holding sync/handshake work open.
+        res.on("aborted", () => reject(new ChainError("RESPONSE_ABORTED", "انقطع رد النظير قبل اكتماله.")));
+        res.on("close", () => {
+          if (!res.complete) reject(new ChainError("RESPONSE_ABORTED", "أغلق النظير الاتصال قبل اكتمال الرد."));
+        });
         res.on("error", reject);
       },
     );

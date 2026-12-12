@@ -47,6 +47,12 @@ async function withServer(run, options = {}) {
     balance: (address) => ({ address, units: "42", nonce: 3 }),
     mempool: new Map([[txId(pendingTransaction), pendingTransaction]]),
     blocks: [{ height: 12, hash: "c".repeat(64), txs: [confirmedTransaction] }],
+    findSnnTransaction: (id) => {
+      for (const block of node.blocks) for (const transaction of block.txs ?? []) {
+        if (txId(transaction) === id) return { height: block.height, blockHash: block.hash, transaction };
+      }
+      return null;
+    },
     mempoolState: { ledger: { balanceOf: () => 31n, nextNonce: () => 4 } },
     run: (fn) => fn(),
     submitTx: async (transaction) => {

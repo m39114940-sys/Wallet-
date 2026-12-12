@@ -49,6 +49,15 @@ test("rejects a trust anchor readable by group or other users", () => {
   }, 0o644);
 });
 
+test("rejects an owner-writable trust-anchor file", () => {
+  withTrustFile(({ path }) => {
+    assert.throws(
+      () => loadSignerWitnessTrustAnchor(path, chainId),
+      { code: "SIGNER_TRUST_ANCHOR_FILE_UNSAFE" },
+    );
+  }, 0o600);
+});
+
 test("rejects a trust anchor for another chain", () => {
   withTrustFile(({ path }) => {
     assert.throws(

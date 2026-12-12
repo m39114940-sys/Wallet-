@@ -20,7 +20,7 @@ node/trusted-module-path.js now validates the complete absolute path before impo
 - the final file is opened with O_NOFOLLOW, then checked by descriptor identity against the prior metadata observation;
 - platforms without POSIX effective-UID and O_NOFOLLOW support fail closed.
 
-Both dynamic imports in node/signer-cli.js now use this guard. Regression tests cover private module acceptance, writable parent rejection, symlink rejection, and writable final-file rejection.
+Both dynamic imports in node/signer-cli.js now use this guard. Regression tests cover private module acceptance, writable parent rejection, final-file symlink rejection, parent-directory symlink rejection, and writable final-file rejection.
 
 ## Threat boundary
 

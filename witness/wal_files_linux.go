@@ -11,6 +11,14 @@ import (
  "syscall"
 )
 
+func requireWALFileOwner(info os.FileInfo, label string) error {
+ stat, ok := info.Sys().(*syscall.Stat_t)
+ if !ok || stat.Uid != uint32(os.Geteuid()) {
+  return fmt.Errorf("%s must be owned by the effective user", label)
+ }
+ return nil
+}
+
 func openWALParentDir(path string) (*os.File, string, error) {
  if path == "" { return nil, "", errors.New("WAL path is required") }
  clean := filepath.Clean(path)
@@ -48,6 +56,7 @@ func acquireWALLock(path string) (*os.File, error) {
  info, err := file.Stat()
  if err != nil { return fail(err) }
  if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 { return fail(errors.New("WAL lock must be a private regular file")) }
+ if err := requireWALFileOwner(info, "WAL lock"); err != nil { return fail(err) }
  if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil { return fail(fmt.Errorf("WAL is already locked: %w", err)) }
  if err := file.Sync(); err != nil { return fail(err) }
  if err := dir.Sync(); err != nil { return fail(err) }
@@ -65,6 +74,7 @@ func openWALDataFile(path string) (*os.File, error) {
  if err != nil { _ = file.Close(); return nil, err }
  if !info.Mode().IsRegular() { _ = file.Close(); return nil, errors.New("WAL must be a regular file") }
  if info.Mode().Perm()&0077 != 0 { _ = file.Close(); return nil, errors.New("WAL permissions must not grant group or other access") }
+ if err := requireWALFileOwner(info, "WAL"); err != nil { _ = file.Close(); return nil, err }
  return file, nil
 }
 
@@ -114,6 +124,7 @@ func openWALFiles(path string) (dataFile, lockFile *os.File, err error) {
  if !lockInfo.Mode().IsRegular() || lockInfo.Mode().Perm()&0077 != 0 {
   return fail(errors.New("WAL lock must be a private regular file"))
  }
+ if err := requireWALFileOwner(lockInfo, "WAL lock"); err != nil { return fail(err) }
  if err := syscall.Flock(lockFD, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
   return fail(fmt.Errorf("WAL is already locked: %w", err))
  }

@@ -111,7 +111,7 @@ Each authority verifies:
 - the signature is valid for the pinned validator public key and exact message;
 - the result is not in conflict with any previously recorded result.
 
-It then durably appends the result, advances its generation once, marks `RESULT_COMMITTED`, commits, and signs its own result receipt. A retry returns the same durable result receipt. The result receipt must bind `resultDigest` to SHA-256 of the exact signature bytes stored by that authority; a receipt that only says “committed” without this binding is insufficient.
+It then durably appends the result, advances its generation once, marks `RESULT_COMMITTED`, commits, and signs its own result receipt. The result transition must be exactly sequential from the committed intent: its `previousGeneration` equals the intent receipt's `resultingGeneration`, its `previousJournalDigest` equals the intent receipt's `resultingJournalDigest`, and its own `resultingGeneration` is exactly one greater. A result receipt that repeats the intent generation or skips a generation is invalid even if its signature is valid. A retry returns the same durable result receipt. The result receipt must bind `resultDigest` to SHA-256 of the exact signature bytes stored by that authority; a receipt that only says “committed” without this binding is insufficient.
 
 An authority must never return a result receipt for a different signature, message, or operation ID.
 

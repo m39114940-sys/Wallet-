@@ -132,3 +132,12 @@ The local trust-anchor loader now rejects incomplete pinned LightBlocks before s
 Regression tests cover incomplete LightBlocks, malformed thresholds, unknown policy fields, wrong chain identity, unsafe file/directory permissions, and symlinked trust-anchor files.
 
 This is input hardening only. It does not establish that the trust anchor was bootstrapped authentically, that validator-set transitions are operationally managed, or that the four-node Witness network produces a committed schema-v3 record proof which is then accepted end-to-end by the signer startup gate. Those remain release blockers. CI for the updated head must pass before this change is considered verified.
+
+
+## Trust-anchor ancestor-path hardening — 2026-12-12
+
+The trust-anchor loader now resolves the configured path and checks each lexical ancestor with `lstat` before opening the file. Any ancestor that is a symlink or is not a directory is rejected with `SIGNER_TRUST_ANCHOR_DIRECTORY_UNSAFE`. A regression test exercises a valid trust-anchor file reached through a symlinked parent directory. This supplements the existing immediate-parent ownership/permission checks and final-file `O_NOFOLLOW`/inode checks.
+
+**Residual filesystem risk:** this preflight walk is not an atomic, descriptor-relative traversal. A privileged or concurrent local actor able to mutate directories between the ancestor checks and `openSync` may still create a TOCTOU race on platforms where ancestor replacement is possible. Production deployment must keep the entire signer path in an operator-controlled, non-writable directory hierarchy and use OS isolation/permissions; a future native `openat`/`openat2`-style implementation with no-follow resolution should be evaluated before treating hostile-local-filesystem races as closed. Do not claim this change eliminates TOCTOU.
+
+**Verification status:** commits `e97246aa8dad2727e8a638645465fb9f72199441` and `69e1a059a22c06e6c030f82b962b843eee1846f7` are present on the working branch. At inspection time, the latest PR workflow runs were queued and combined status was empty; therefore these changes are not yet CI-verified. R1 remains open pending the positive real committed Witness record + CometBFT LightBlock startup integration, negative adversarial cases, and complete CI. PR #193 stays Draft; no merge or deployment is authorized by this review.

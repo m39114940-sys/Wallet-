@@ -89,10 +89,25 @@ async function loadLedger(ledgerKey, address) {
 
 // Seals the ledger with a fresh IV and stores it. Returns false if the browser refuses storage.
 async function saveLedger(ledgerKey, address) {
+  const previousLedgerRaw = readStorage(LEDGER_KEY);
+  const previousSealedFlag = readStorage(LEDGER_SEALED_FLAG);
   const envelope = await sealLedgerSnapshot(ledgerKey, JSON.stringify(ledger), { chainId: TESTNET_CHAIN_ID, address });
   if (!writeStorage(LEDGER_KEY, JSON.stringify(envelope))) return false;
-  writeStorage(LEDGER_SEALED_FLAG, "1");
-  return true;
+  if (writeStorage(LEDGER_SEALED_FLAG, "1")) return true;
+
+  // The sealed marker prevents legacy plaintext downgrade. If it cannot be persisted,
+  // best-effort restore both prior values and never report this snapshot as committed.
+  if (previousLedgerRaw === null) removeStorage(LEDGER_KEY);
+  else writeStorage(LEDGER_KEY, previousLedgerRaw);
+  if (previousSealedFlag === null) removeStorage(LEDGER_SEALED_FLAG);
+  else writeStorage(LEDGER_SEALED_FLAG, previousSealedFlag);
+
+  const ledgerRestored = readStorage(LEDGER_KEY) === previousLedgerRaw;
+  const flagRestored = readStorage(LEDGER_SEALED_FLAG) === previousSealedFlag;
+  if (!ledgerRestored || !flagRestored) {
+    throw new LedgerError("STORAGE_ROLLBACK_FAILED", "تعذّر حفظ السجل أو استعادة النسخة السابقة بأمان. أوقف استخدام المحفظة وافحص التخزين قبل المتابعة.");
+  }
+  return false;
 }
 
 // ---------- UI helpers ----------

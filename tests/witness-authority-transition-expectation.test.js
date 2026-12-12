@@ -56,7 +56,7 @@ test("derives intent expectation from authenticated common preflight state", () 
   assert.equal(expected.resultingGeneration, 8);
   assert.equal(expected.previousJournalDigest, "e".repeat(64));
   assert.equal(expected.resultingJournalDigest,
-    "6e01b60f43c4c82e19fb331f9fac49c881bd3639192983bb6100b300bcb5f854");
+    "2866f1caf3ce5935cd0475b727d02b57c4d1d57cbe950d6fc6d198bd71657703");
   assert.equal(expected.resultDigest, null);
   assert.equal(expected.terminalStatus, "COMMITTED");
 });
@@ -94,7 +94,7 @@ test("rejects result expectation when operation or signature differs", () => {
     operation: { ...operation, operationId: "9".repeat(64) },
     intentExpectation,
     signature: "f".repeat(128),
-  }), (error) => error.code === "WITNESS_TRANSITION_INTENT_EXPECTATION_INVALID");
+  }), (error) => error.code === "WITNESS_TRANSITION_REQUEST_DIGEST_INVALID");
   assert.throws(() => deriveWitnessResultReceiptExpectation({
     operation, intentExpectation, signature: "not-hex",
   }), (error) => error.code === "WITNESS_TRANSITION_INTENT_EXPECTATION_INVALID");

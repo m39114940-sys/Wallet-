@@ -257,3 +257,13 @@ This is a signer-side coordinator library and contract seam, not a deployed inde
 - No production authority keys or separate operator/cloud/database accounts are provisioned.
 
 Therefore, this increment does not authorize production signing and does not close the release blocker. Keep PR #218 Draft.
+
+Coordinator hardening follow-up:
+
+- The coordinator now recomputes the canonical operation request digest from chain, validator, signer instance, stable operation ID, consensus type/height/round, message digest, and fence epoch before any network call.
+- The verifier is no longer injectable: the module always uses the repository's pinned Ed25519 receipt-quorum verifier.
+- The authority set and client function objects are snapshotted/frozen at construction so later mutation of caller-owned configuration cannot silently replace pinned trust roots or endpoint methods.
+- A durable checkpoint read callback is mandatory in addition to the write callback. Result collection requires a persisted matching INTENT quorum for the same operation ID, request digest, and authority-set version. Result retries are limited to the same signature digest once RESULT_SUBMITTING has been persisted.
+- The coordinator preserves monotonic checkpoint phases across retries and does not downgrade a result-pending or result-committed record back to intent-pending.
+
+The checkpoint callbacks remain an integration boundary. They must be implemented by a rollback-resistant signer store, and the coordinator must become a mandatory gate in the real signing path before these protections can be relied on in production.

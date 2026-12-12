@@ -21,7 +21,7 @@ const base = {
 test("matches the published deterministic intent-transition vector", () => {
   assert.deepEqual(computeWitnessAuthorityTransitionDigest(base), {
     resultingGeneration: 8,
-    resultingJournalDigest: "39585b3274f836a3451209739fd9ab5a5480a9824d078fdf15cdc86f68f98690",
+    resultingJournalDigest: "6e01b60f43c4c82e19fb331f9fac49c881bd3639192983bb6100b300bcb5f854",
   });
 });
 

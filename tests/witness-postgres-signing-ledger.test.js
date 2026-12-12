@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
+import { computeWitnessOperationRequestDigest, createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
 
 const signingMessage = "SNN-VOTE-v1|snn-testnet|prevote|12|0|"+ "e".repeat(64);
 const messageDigest = createHash("sha256").update(signingMessage, "utf8").digest("hex");
 
-const input = {
+const inputFields = {
   chainId: "snn-testnet",
   validatorPublicKey: "a".repeat(64),
   signerInstanceId: "signer-01",
@@ -14,9 +14,12 @@ const input = {
   operationType: "prevote",
   consensusHeight: 12,
   consensusRound: 0,
-  requestDigest: "c".repeat(64),
   messageDigest,
   fenceEpoch: 3,
+};
+const input = {
+  ...inputFields,
+  requestDigest: computeWitnessOperationRequestDigest(inputFields),
 };
 
 function rowFromInput(value, phase = "INTENT_PENDING") {
@@ -246,9 +249,13 @@ test("same operation ID cannot be reused with a different request digest", async
     pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   await ledger.reserve(input);
-  await assert.rejects(ledger.reserve({
-    ...input, requestDigest: "7".repeat(64),
-  }), (error) => error.code === "WITNESS_OPERATION_ID_REUSE_CONFLICT");
+  const conflictingRequest = {
+    ...input,
+    messageDigest: "7".repeat(64),
+  };
+  conflictingRequest.requestDigest = computeWitnessOperationRequestDigest(conflictingRequest);
+  await assert.rejects(ledger.reserve(conflictingRequest),
+    (error) => error.code === "WITNESS_OPERATION_ID_REUSE_CONFLICT");
   assert.equal(pool.audit.length, 1);
 });
 
@@ -332,4 +339,22 @@ test("intent transition stays pending when the quorum verifier rejects the recei
   }), (error) => error.code === "WITNESS_QUORUM_NOT_REACHED");
   assert.equal(pool.operations.get(input.operationId).phase, "INTENT_PENDING");
   assert.deepEqual(pool.audit.map((event) => event.event), ["RESERVED"]);
+});
+
+
+test("request digest is recomputed from every security-critical operation field", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  await assert.rejects(ledger.reserve({
+    ...input, fenceEpoch: input.fenceEpoch + 1,
+  }), (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
+  await assert.rejects(ledger.reserve({
+    ...input, consensusHeight: input.consensusHeight + 1,
+  }), (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
+  await assert.rejects(ledger.reserve({
+    ...input, signerInstanceId: "signer-02",
+  }), (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
+  assert.equal(pool.operations.size, 0, "invalid digest bindings must be rejected before database mutation");
 });

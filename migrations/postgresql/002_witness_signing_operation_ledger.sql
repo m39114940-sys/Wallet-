@@ -39,15 +39,15 @@ CREATE TABLE witness_signing_operations (
     (phase = 'INTENT_PENDING' AND intent_receipt IS NULL AND signature IS NULL AND
       result_receipt IS NULL AND rejection_code IS NULL AND completed_at IS NULL)
     OR
-    (phase = 'INTENT_COMMITTED' AND intent_receipt IS NOT NULL AND signature IS NULL AND
+    (phase = 'INTENT_COMMITTED' AND intent_receipt IS NOT NULL AND jsonb_typeof(intent_receipt) = 'object' AND signature IS NULL AND
       result_receipt IS NULL AND rejection_code IS NULL AND completed_at IS NULL)
     OR
     (phase = 'COMMITTED' AND intent_receipt IS NOT NULL AND
-      signature IS NOT NULL AND octet_length(signature) = 64 AND result_receipt IS NOT NULL AND
+      signature IS NOT NULL AND octet_length(signature) = 64 AND result_receipt IS NOT NULL AND jsonb_typeof(result_receipt) = 'object' AND
       rejection_code IS NULL AND completed_at IS NOT NULL)
     OR
     (phase = 'REJECTED' AND intent_receipt IS NULL AND signature IS NULL AND
-      result_receipt IS NULL AND rejection_code IS NOT NULL AND completed_at IS NOT NULL)
+      result_receipt IS NULL AND rejection_code IS NOT NULL AND length(rejection_code) BETWEEN 1 AND 128 AND completed_at IS NOT NULL)
   )
 );
 
@@ -121,7 +121,7 @@ BEGIN
   END IF;
 
   IF OLD.phase = 'INTENT_PENDING' AND NEW.phase = 'INTENT_COMMITTED' THEN
-    IF NEW.intent_receipt IS NULL OR NEW.signature IS NOT NULL OR
+    IF NEW.intent_receipt IS NULL OR jsonb_typeof(NEW.intent_receipt) <> 'object' OR NEW.signature IS NOT NULL OR
        NEW.result_receipt IS NOT NULL OR NEW.rejection_code IS NOT NULL THEN
       RAISE EXCEPTION 'WITNESS_SIGNING_INTENT_RESULT_INVALID';
     END IF;
@@ -133,6 +133,7 @@ BEGIN
   ELSIF OLD.phase = 'INTENT_COMMITTED' AND NEW.phase = 'COMMITTED' THEN
     IF NEW.intent_receipt IS DISTINCT FROM OLD.intent_receipt OR
        NEW.signature IS NULL OR octet_length(NEW.signature) <> 64 OR NEW.result_receipt IS NULL OR
+       jsonb_typeof(NEW.result_receipt) <> 'object' OR
        NEW.rejection_code IS NOT NULL OR NEW.completed_at IS NULL THEN
       RAISE EXCEPTION 'WITNESS_SIGNING_RESULT_INVALID';
     END IF;
@@ -250,8 +251,10 @@ CREATE TRIGGER witness_signing_audit_no_mutation
 COMMIT;
 
 -- REQUIRED ADAPTER TRANSACTION ORDER (not implemented by this DDL):
--- A. INSERT INTENT_PENDING using a caller-generated 256-bit operation ID.
--- B. In a serializable transaction, move to INTENT_COMMITTED and append its
+-- A. Lock witness_validator_state first (the universal lock order), then
+--    INSERT INTENT_PENDING using a caller-generated 256-bit operation ID.
+-- B. In a serializable transaction, lock validator state before the operation row,
+--    move to INTENT_COMMITTED and append its
 --    audit event plus authority-signed intent receipt. Commit before key use.
 -- C. Only after a verified 3-of-4 intent quorum may the signer call its key.
 -- D. In one transaction, store the exact 64-byte signature, signed result

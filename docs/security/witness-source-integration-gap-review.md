@@ -131,3 +131,32 @@ rejects unsafe integers and invalid Unicode scalar strings. It still requires
 cross-implementation RFC 8785/JCS vectors and independent cryptographic review.
 No production signing is authorized by this partial module.
 
+
+
+## New partial implementation: PostgreSQL signing-ledger adapter
+
+The branch now includes `node/witness-postgres-signing-ledger.js` and
+`tests/witness-postgres-signing-ledger.test.js`. The adapter is intentionally
+injected with a pg-compatible Pool and mandatory receipt-quorum and validator
+signature verification callbacks; no PostgreSQL driver dependency or database
+credentials are embedded in the repository.
+
+Implemented at source level:
+- SERIALIZABLE transactions with the documented validator-state -> operation-row
+  lock order;
+- caller-supplied 256-bit operation IDs and exact identity/digest checks on retry;
+- atomic reservation plus RESERVED audit event;
+- quorum-verified INTENT_COMMITTED transition plus audit event;
+- result signature message-digest binding and mandatory independent signature
+  verification before COMMITTED transition;
+- exact terminal retry comparison and explicit unknown-commit outcome;
+- status lookup disabled unless the caller explicitly asserts a writable,
+  authoritative primary pool.
+
+This is not production persistence proof. The tests use a fake pg-compatible
+pool to exercise query ordering and state orchestration; they do not execute
+PostgreSQL triggers, constraints, isolation, durability, or failover. The
+adapter is not wired into the HTTPS service, CLI, or signer journal. It does
+not yet establish that the configured pool really targets the primary, that
+commits are synchronously durable across the selected RDS topology, or that
+authority receipt issuance and key custody are independent.

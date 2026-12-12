@@ -111,6 +111,10 @@ Admission to the network is separate from authority to sign:
 8. Design and test independent Witness quorum, signer-side receipt verification, and immutable checkpoint recovery.
 9. Complete independent security review and approve production enablement separately.
 
+## Migration correction and verification boundary
+
+A source review found malformed single-dollar delimiters in two PL/pgSQL function bodies. They were corrected to PostgreSQL `$` dollar-quoted bodies, and `tests/witness-postgresql-schema.test.js` now guards the five function delimiters and required schema elements. This is a static source-level regression test only. It does **not** parse or execute SQL, validate trigger semantics, or prove PostgreSQL 15+ compatibility. A real PostgreSQL migration/rollback test remains mandatory before deployment.
+
 ## Current status
 
 The managed-service operating model and preferred AWS RDS target have been selected. The AWS account, exact tier, database, credentials, endpoint, and infrastructure remain unprovisioned. The threat model and containment requirements are design requirements, not implemented protections yet. This document does not authorize production signing and does not claim the DDL or adapter is production-ready.

@@ -148,7 +148,7 @@ export function createPostgresWitnessSigningLedger({
     try {
       // READ COMMITTED gives the operation SELECT a fresh snapshot after the
       // validator-row lock has waited out any in-flight adapter transaction.
-      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY");
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       began = true;
       const result = await work(client);
       await client.query("COMMIT");

@@ -6,7 +6,7 @@ import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
-const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n", "utf8");
+const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8");
 
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
 

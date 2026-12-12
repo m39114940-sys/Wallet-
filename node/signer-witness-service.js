@@ -162,7 +162,11 @@ export function createSignerWitnessService({
   }
 
   async function read({ clientFingerprint, request }) {
-    const identity = validIdentity(request?.identity);
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        Object.keys(request).sort().join("|") !== "identity") {
+      fail("WITNESS_IDENTITY_INVALID");
+    }
+    const identity = validIdentity(request.identity);
     authorize(clientFingerprint, identity);
     const record = await backend.read(identityKey(identity));
     if (record !== null) {
@@ -179,7 +183,12 @@ export function createSignerWitnessService({
   }
 
   async function enroll({ clientFingerprint, request }) {
-    const identity = validIdentity(request?.identity);
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        Object.keys(request).sort().join("|") !==
+          "approval|expectedAbsent|identity|initialJournalDigest") {
+      fail("WITNESS_ENROLLMENT_INVALID");
+    }
+    const identity = validIdentity(request.identity);
     authorize(clientFingerprint, identity);
     if (request.expectedAbsent !== true || !HASH.test(request.initialJournalDigest ?? "") ||
         typeof request.approval !== "string" || request.approval.length < 16 ||
@@ -221,7 +230,12 @@ export function createSignerWitnessService({
   }
 
   async function advance({ clientFingerprint, request }) {
-    const identity = validIdentity(request?.identity);
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        Object.keys(request).sort().join("|") !==
+          "expectedDigest|expectedGeneration|identity|nextDigest|nextGeneration") {
+      fail("WITNESS_ADVANCE_INVALID");
+    }
+    const identity = validIdentity(request.identity);
     authorize(clientFingerprint, identity);
     const { expectedGeneration, expectedDigest, nextGeneration, nextDigest } = request;
     if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 ||

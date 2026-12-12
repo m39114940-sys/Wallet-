@@ -239,6 +239,7 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       typeof provider.readNodeSafety !== "function" ||
       typeof provider.readWitnessProof !== "function" ||
       typeof provider.verifyWitnessProof !== "function" ||
+      typeof provider.readSignerAntiRollbackWitness !== "function" ||
       typeof provider.readCurrent !== "function" ||
       !journal || typeof journal.historySnapshot !== "function" ||
       !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "")) {
@@ -373,11 +374,45 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       Array.isArray(proof.quorumCertificate)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
+  // A quorum proof alone does not establish freshness against a restored signer disk.
+  // Read the independently administered anti-rollback witness and bind its current
+  // generation/digest to the same signer history carried by the quorum proof.
+  let antiRollbackState;
+  try {
+    antiRollbackState = await provider.readSignerAntiRollbackWitness({
+      chainId,
+      validator,
+      signerDigest: signerHistory.digest,
+    });
+  } catch {
+    fail("STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_UNAVAILABLE");
+  }
+  const antiRollbackKeys =
+    "chainId|generation|journalDigest|lastCommittedSequence|signerInstanceId|status|validatorPublicKey";
+  if (!antiRollbackState || typeof antiRollbackState !== "object" ||
+      Array.isArray(antiRollbackState) ||
+      Object.keys(antiRollbackState).sort().join("|") !== antiRollbackKeys ||
+      antiRollbackState.chainId !== chainId ||
+      antiRollbackState.validatorPublicKey !== validator ||
+      typeof antiRollbackState.signerInstanceId !== "string" ||
+      !/^[A-Za-z0-9._:-]{1,128}$/.test(antiRollbackState.signerInstanceId) ||
+      antiRollbackState.status !== "enrolled" ||
+      !Number.isSafeInteger(antiRollbackState.generation) ||
+      antiRollbackState.generation < 0 ||
+      antiRollbackState.lastCommittedSequence !== antiRollbackState.generation + 1 ||
+      !HASH.test(antiRollbackState.journalDigest ?? "") ||
+      antiRollbackState.generation !== proof.signerGeneration ||
+      antiRollbackState.journalDigest !== signerHistory.digest) {
+    fail("STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_MISMATCH");
+  }
+
   let verified = false;
   try {
-    // Pass the independently obtained trust pin into the cryptographic verifier.
-    // The proof's own validator-set hash is only a binding field; it is never a trust root.
-    verified = await provider.verifyWitnessProof(proof, expected, trustedWitnessSet);
+    // Both trust inputs are independent of the proof: the validator-set pin
+    // authenticates the quorum; the rollback witness authenticates freshness.
+    verified = await provider.verifyWitnessProof(
+      proof, expected, trustedWitnessSet, antiRollbackState,
+    );
   } catch {
     verified = false;
   }
@@ -424,6 +459,31 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       trustedWitnessSetAfter.validFromHeight !== trustedWitnessSet.validFromHeight ||
       trustedWitnessSetAfter.validatorSetHash !== trustedWitnessSet.validatorSetHash) {
     fail("STARTUP_WITNESS_TRUST_ROOT_CHANGED");
+  }
+
+  // Re-read the independent rollback anchor as the final gate. If another signer
+  // instance advanced/revoked it during reconciliation, this startup must stop.
+  let antiRollbackStateAfter;
+  try {
+    antiRollbackStateAfter = await provider.readSignerAntiRollbackWitness({
+      chainId,
+      validator,
+      signerDigest: signerHistory.digest,
+    });
+  } catch {
+    fail("STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_RECHECK_UNAVAILABLE");
+  }
+  if (!antiRollbackStateAfter || typeof antiRollbackStateAfter !== "object" ||
+      Array.isArray(antiRollbackStateAfter) ||
+      Object.keys(antiRollbackStateAfter).sort().join("|") !== antiRollbackKeys ||
+      antiRollbackStateAfter.chainId !== antiRollbackState.chainId ||
+      antiRollbackStateAfter.validatorPublicKey !== antiRollbackState.validatorPublicKey ||
+      antiRollbackStateAfter.signerInstanceId !== antiRollbackState.signerInstanceId ||
+      antiRollbackStateAfter.status !== antiRollbackState.status ||
+      antiRollbackStateAfter.generation !== antiRollbackState.generation ||
+      antiRollbackStateAfter.journalDigest !== antiRollbackState.journalDigest ||
+      antiRollbackStateAfter.lastCommittedSequence !== antiRollbackState.lastCommittedSequence) {
+    fail("STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_CHANGED");
   }
 
   return Object.freeze({

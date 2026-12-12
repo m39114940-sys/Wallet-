@@ -106,7 +106,7 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   res = await post(JSON.stringify({ ...tx, type: "withdraw" }));
   assert.equal(res.status, 400);
   assert.equal((await res.json()).code, "BAD_TX");
-  const duplicateAmount = JSON.stringify(tx).replace('"amount":"1"', '"amount":"1","am\\u006funt":"99"');
+  const duplicateAmount = JSON.stringify(tx).replace('"nonce":', '"am\\u006funt":"99","nonce":');
   res = await post(duplicateAmount);
   assert.equal(res.status, 400);
   assert.equal((await res.json()).code, "BAD_JSON", "escaped duplicate keys must be rejected before transaction validation");

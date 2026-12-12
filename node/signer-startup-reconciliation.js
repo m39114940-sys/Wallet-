@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { canonicalJson, verifyText } from "../chain/crypto.js";
-import { verifyWitnessCommitProof } from "./signer-witness-record-proof.js";
+import {
+  assertWitnessProofMatchesHeader,
+  verifyWitnessCommitProof,
+  verifyWitnessRecordProof,
+} from "./signer-witness-record-proof.js";
 
 const HASH = /^[a-f0-9]{64}$/;
 const SIGNATURE = /^[a-f0-9]{128}$/;
@@ -427,10 +431,58 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !proof.untrustedLightBlock || typeof proof.untrustedLightBlock !== "object" || Array.isArray(proof.untrustedLightBlock)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
+  let recordProofResult;
+  let headerProofResult;
+  try {
+    const record = proof.recordProof.record;
+    if (!record || typeof record.ownership_epoch !== "string") {
+      fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+    }
+    recordProofResult = verifyWitnessRecordProof(proof.recordProof, {
+      chainId,
+      validatorPublicKey: validator,
+      signerInstanceId,
+      ownershipEpoch: record.ownership_epoch,
+      journalGeneration: signerHistory.generation,
+      journalDigest: signerHistory.digest,
+      startupChallenge: challenge,
+      reconciliationDigest,
+    });
+    headerProofResult = assertWitnessProofMatchesHeader(
+      proof.recordProof,
+      proof.untrustedLightBlock.signed_header?.header,
+      chainId,
+    );
+  } catch {
+    fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+  }
+  if (recordProofResult.appHash !== proof.witnessAppHash ||
+      headerProofResult.headerHeight !== String(proof.witnessHeight)) {
+    fail("STARTUP_WITNESS_COMMITMENT_MISMATCH");
+  }
+
+  let current;
+  try {
+    current = await provider.readCurrent({ challenge, expected });
+  } catch {
+    fail("STARTUP_SOURCE_RECHECK_UNAVAILABLE");
+  }
+  if (!sameToken(tokenOf(chain), current?.chain) ||
+      !sameToken(tokenOf(node), current?.nodeSafety)) {
+    fail("STARTUP_SOURCE_CHANGED_DURING_RECONCILIATION");
+  }
+
+  const signerAfter = await readCompleteSignerHistory(journal, chainId, validator, challenge);
+  if (signerAfter.digest !== signerHistory.digest ||
+      signerAfter.recordCount !== signerHistory.recordCount ||
+      signerAfter.recordsDigest !== signerHistory.recordsDigest) {
+    fail("STARTUP_SIGNER_HISTORY_CHANGED");
+  }
+
+  // Final authorization is performed here, not by the untrusted proof adapter.
+  // The trusted LightBlock and policy come only from the local protected trust file.
   let lightClientResult;
   try {
-    // Trust material is loaded by the signer process from a protected local file.
-    // The proof provider cannot supply, replace, or bypass this trust context.
     lightClientResult = verifyWitnessCommitProof({
       recordProof: proof.recordProof,
       trustedLightBlock: trustContext.trustedLightBlock,
@@ -454,24 +506,6 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
   if (lightClientResult.appHash !== proof.witnessAppHash ||
       lightClientResult.headerHeight !== String(proof.witnessHeight)) {
     fail("STARTUP_WITNESS_COMMITMENT_MISMATCH");
-  }
-
-  let current;
-  try {
-    current = await provider.readCurrent({ challenge, expected });
-  } catch {
-    fail("STARTUP_SOURCE_RECHECK_UNAVAILABLE");
-  }
-  if (!sameToken(tokenOf(chain), current?.chain) ||
-      !sameToken(tokenOf(node), current?.nodeSafety)) {
-    fail("STARTUP_SOURCE_CHANGED_DURING_RECONCILIATION");
-  }
-
-  const signerAfter = await readCompleteSignerHistory(journal, chainId, validator, challenge);
-  if (signerAfter.digest !== signerHistory.digest ||
-      signerAfter.recordCount !== signerHistory.recordCount ||
-      signerAfter.recordsDigest !== signerHistory.recordsDigest) {
-    fail("STARTUP_SIGNER_HISTORY_CHANGED");
   }
 
   return Object.freeze({

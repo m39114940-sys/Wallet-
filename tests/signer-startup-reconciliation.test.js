@@ -172,20 +172,22 @@ function fixture(overrides = {}) {
   Object.assign(chain, overrides.chain ?? {});
   Object.assign(nodeSafety, overrides.nodeSafety ?? {});
   Object.assign(page, overrides.page ?? {});
-  return { provider, journal, chain, nodeSafety, page };
+  const trustContext = {
+    version: 1,
+    chainId,
+    // Deliberately incomplete test trust material: it must never authorize signing.
+    trustedLightBlock: { signed_header: { header: { chain_id: chainId, height: "1" } } },
+    options: { trust_threshold: [1, 3], trusting_period: 1209600, clock_drift: 5 },
+  };
+  return { provider, journal, chain, nodeSafety, page, trustContext };
 }
 
-test("startup gate accepts matching replay, safety state, signer journal and a verified nonce-bound witness proof", async () => {
+test("startup gate rejects a provider boolean when no locally trusted CometBFT LightBlock is supplied", async () => {
   const input = fixture();
-  const result = await reconcileSignerStartup({
-    ...input, genesis, chainId, validator, signerInstanceId,
-  });
-  assert.equal(result.status, "reconciled");
-  assert.equal(result.signingAllowed, true);
-  assert.equal(result.chainTipHeight, 0);
-  assert.equal(result.signerRecordCount, 0);
-  assert.equal(result.signerInstanceId, signerInstanceId);
-  assert.match(result.reconciliationDigest, /^[0-9a-f]{64}$/);
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator, signerInstanceId }),
+    { code: "STARTUP_WITNESS_QUORUM_INVALID" },
+  );
 });
 
 test("startup gate fails closed when v3 reconciliation cannot be committed", async () => {

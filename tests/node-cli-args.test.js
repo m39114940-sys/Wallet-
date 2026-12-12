@@ -29,3 +29,22 @@ test("node CLI validates the wallet API listener options", () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--wallet-api-host requires --wallet-api-port/);
 });
+
+test("node CLI refuses non-loopback plaintext wallet API binds", () => {
+  for (const host of ["0.0.0.0", "::", "192.168.1.20", "8.8.8.8", "::ffff:127.0.0.1"]) {
+    const result = runCli(["--port", "8000", "--wallet-api-port", "8545", "--wallet-api-host", host,
+      "--data", "./unused", "--genesis", "./missing-genesis.json"]);
+    assert.equal(result.status, 2, host);
+    assert.match(result.stderr, /--wallet-api-host must be localhost, 127\\.0\\.0\\.0\\/8, or ::1/, host);
+  }
+});
+
+test("node CLI accepts explicit loopback wallet API binds", () => {
+  for (const host of ["127.0.0.1", "127.0.0.2", "localhost", "::1"]) {
+    const result = runCli(["--port", "8000", "--wallet-api-port", "8545", "--wallet-api-host", host,
+      "--data", "./unused", "--genesis", "./missing-genesis.json"]);
+    assert.equal(result.status, 2, host);
+    assert.match(result.stderr, /cannot read Genesis file/, host);
+    assert.doesNotMatch(result.stderr, /--wallet-api-host must be/, host);
+  }
+});

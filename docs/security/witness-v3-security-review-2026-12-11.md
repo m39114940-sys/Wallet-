@@ -110,3 +110,17 @@ A concrete route exists to produce the missing committed Witness record proof, b
 Important remaining design constraint: the production startup gate generates its own random challenge and derives the reconciliation digest from live chain/node/signer snapshots. A static Go fixture cannot simply hard-code a record and claim it represents that runtime gate. The integration harness must coordinate challenge and expected snapshot values across the Go Witness transaction and Node gate without introducing a production override that lets an untrusted provider choose the challenge. A safe design is a dedicated test harness that drives a deterministic, isolated startup-gate scenario with a test-owned challenge source, while production retains randomBytes(32) internally and never accepts challenge/trust material from the provider. The harness must still execute the same production verification path and real WASM verifier.
 
 No source implementation was changed in this pass. R1 remains critical until the real proof is generated, verified by verifyWitnessCommitProof() inside the gate, and negative bypass tests pass. The latest PR-head CI currently has CodeQL success; Witness codec and Witness light-client workflows were still running at the time of this note.
+
+
+## Follow-up implementation — 2026-12-12
+
+A new isolated follow-up branch was fast-forwarded into the existing Draft PR #193. The signer trust boundary now has these code changes:
+
+1. Added `node/signer-witness-trust-anchor.js`. The CLI requires `--witness-trust-anchor`; loading rejects symlinks, files larger than 8 MiB, duplicate JSON keys, wrong chain IDs, non-owner files, group/other permission bits, and group/world-writable immediate parent directories.
+2. Removed `provider.verifyWitnessProof()` from the startup provider contract and runtime gate. The adapter no longer has a boolean callback capable of authorizing the light-client step.
+3. The gate now invokes `verifyWitnessCommitProof()` itself, using the locally loaded trusted LightBlock and policy plus a local timezone-explicit RFC3339 timestamp. The call occurs after source and signer-journal rechecks and before the startup receipt is returned.
+4. Added trust-anchor permission/schema tests and changed the signer CLI integration fixture to prove that an adapter's synthetic boolean cannot open the signer when its LightBlock is incomplete.
+
+**Disposition:** R1's provider-controlled boolean bypass is removed in code, but R1 is not declared fully closed yet. CI for the new head must pass, and a positive integration test must demonstrate a real Witness record proof bound to the same valid CometBFT LightBlock in the startup gate. The current CLI integration test is deliberately negative/fail-closed; it is not a production success-path test.
+
+**Remaining blockers:** trust-anchor bootstrap/rotation ceremony; durable anti-rollback high-water state; production adapter for replay-verified chain/node snapshots and committed Witness commands; replicated independent Witness operators; crash/restart, partition, and Byzantine-provider tests; HSM/key isolation; and independent security review. No Mainnet, Testnet, Genesis, consensus, or real-funds configuration was changed.

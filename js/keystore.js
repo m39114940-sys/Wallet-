@@ -43,23 +43,28 @@ async function deriveWrappingKey(passphrase, salt, iterations) {
 
 export async function createKeystore(passphrase, iterations = DEFAULT_ITERATIONS) {
   const account = await createAccount();
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveWrappingKey(passphrase, salt, iterations);
-  const cipher = new Uint8Array(
-    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
-  );
-  return {
-    keystore: {
-      format: "snn-keystore",
-      version: 2,
-      address: account.address,
-      publicKey: toHex(account.publicKey),
-      kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
-      cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
-    },
-    privateKeyDer: account.privateKeyDer,
-  };
+  try {
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveWrappingKey(passphrase, salt, iterations);
+    const cipher = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
+    );
+    return {
+      keystore: {
+        format: "snn-keystore",
+        version: 2,
+        address: account.address,
+        publicKey: toHex(account.publicKey),
+        kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+        cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
+      },
+      privateKeyDer: account.privateKeyDer,
+    };
+  } catch (error) {
+    account.privateKeyDer.fill(0);
+    throw error;
+  }
 }
 
 // Strict validation of an uploaded file: exact key sets, exact hex lengths, bounded iterations, bounded size.

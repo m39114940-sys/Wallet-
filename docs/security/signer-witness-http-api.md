@@ -123,3 +123,19 @@ The protocol client does not make an ordinary database strongly consistent. The 
 ## 5. Implementation boundary
 
 The provider-neutral HTTPS client and `node/signer-witness-https.js` transport are present, with local mTLS integration tests. The transport is only an adapter over the provider-neutral service; it does not supply a production backend or independently authenticated freshness. Operator enrollment ceremony, signer journal write-order integration, startup reconciliation, and production runbooks remain outstanding. Until those pieces are complete and independently reviewed, the client must not be treated as proof of anti-rollback protection and the remote signer must not be used with production validator keys or real funds.
+
+
+## 6. Required operation-ledger extension (not implemented)
+
+The current HTTP routes do **not** yet accept `operationId`, expose operation status, or retain immutable terminal outcomes. This section records the required next protocol version; it is not a description of current behavior.
+
+A future version MUST add:
+- a caller-generated `operationId` (at least 128 bits of cryptographic randomness) to every mutating enrollment/advance request;
+- a versioned canonical request digest bound to identity, operation type, expected state, and proposed state;
+- `POST /v1/witness/operation-status` with `operationId`, returning exactly one of `PENDING`, `COMMITTED`, or `REJECTED` for an accepted operation;
+- `OPERATION_ID_CONFLICT` when an ID is reused with a different request digest;
+- exact-retry behavior that returns the same terminal result and receipt without reapplying the transition.
+
+The service MUST durably reserve accepted operations and fence delayed handlers. `NOT_FOUND` is permitted only when the authoritative consistency domain proves the request was never accepted and cannot commit later. A read of the old generation is not a substitute for operation-status resolution.
+
+The backend transaction and recovery requirements are specified in [Witness operation ledger backend contract](witness-operation-ledger-backend-contract.md). Until the client, service, HTTPS routes, durable backend, and fault-injection tests implement that contract together, operation-ID semantics remain unavailable and production signing remains prohibited.

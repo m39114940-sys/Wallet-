@@ -134,7 +134,7 @@ export function createSignerWitnessHttpsServer({
       settled = true;
       let request;
       try {
-        request = parseJsonWithoutDuplicateKeys(Buffer.concat(chunks, size).toString("utf8"));
+        request = parseJsonWithoutDuplicateKeys(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, size)));
       } catch {
         sendJson(res, 400, { error: "BAD_JSON" });
         return;

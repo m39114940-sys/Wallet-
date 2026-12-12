@@ -6,6 +6,8 @@ on:
       - "migrations/postgresql/**"
       - "node/witness-postgres-signing-ledger.js"
       - "node/witness-authority-receipts.js"
+      - "node/witness-authority-postgres-sequence.js"
+      - "tests/witness-authority-postgres-sequence.test.js"
       - "tests/witness-postgres-integration.test.js"
       - ".github/workflows/witness-postgresql.yml"
   push:
@@ -15,6 +17,8 @@ on:
       - "migrations/postgresql/**"
       - "node/witness-postgres-signing-ledger.js"
       - "node/witness-authority-receipts.js"
+      - "node/witness-authority-postgres-sequence.js"
+      - "tests/witness-authority-postgres-sequence.test.js"
       - "tests/witness-postgres-integration.test.js"
       - ".github/workflows/witness-postgresql.yml"
   workflow_dispatch:

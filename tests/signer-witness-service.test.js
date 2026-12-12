@@ -282,3 +282,29 @@ test("witness service rejects unknown fields in persisted backend records", asyn
     request: { identity },
   }), (error) => error.code === "WITNESS_BACKEND_STATE_INVALID");
 });
+
+
+test("witness service rejects unknown request fields on read, enrollment, and advance", async () => {
+  const { service } = setup();
+  await assert.rejects(service.read({
+    clientFingerprint: fingerprint,
+    request: { identity, debug: true },
+  }), (error) => error.code === "WITNESS_IDENTITY_INVALID");
+
+  await assert.rejects(service.enroll({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedAbsent: true, initialJournalDigest: digest0,
+      approval: "operator-approval-token-0001", bypassApproval: true,
+    },
+  }), (error) => error.code === "WITNESS_ENROLLMENT_INVALID");
+
+  await enroll(service);
+  await assert.rejects(service.advance({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedGeneration: 0, expectedDigest: digest0,
+      nextGeneration: 1, nextDigest: digest1, force: true,
+    },
+  }), (error) => error.code === "WITNESS_ADVANCE_INVALID");
+});

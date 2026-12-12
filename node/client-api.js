@@ -3,6 +3,7 @@
 // This server never authenticates clients as peers and exposes no consensus/administrative routes.
 
 import https from "node:https";
+import { txId } from "../chain/core.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ADDRESS_LENGTH = 128;
@@ -100,6 +101,7 @@ function clientError(res, error, corsHeaders) {
  *   GET  /client/v1/status
  *   GET  /client/v1/balance?address=<SNN address>
  *   POST /client/v1/transactions  { "transaction": <already signed SNN tx> }
+ *   GET  /client/v1/transactions/:txId
  *
  * No peer discovery, node identity, validator, Witness, signer, block submission,
  * arbitrary JSON-RPC, or filesystem routes are exposed.
@@ -153,8 +155,9 @@ export function createClientApiServer(node, {
 
       const url = new URL(req.url, "https://client-api.invalid");
       const path = url.pathname;
+      const transactionStatusMatch = req.method === "GET" && /^\/client\/v1\/transactions\/([0-9a-f]{64})$/.exec(path);
       const readRoute = req.method === "GET" &&
-        ["/client/v1/capabilities", "/client/v1/status", "/client/v1/balance"].includes(path);
+        (["/client/v1/capabilities", "/client/v1/status", "/client/v1/balance"].includes(path) || Boolean(transactionStatusMatch));
       const submitRoute = req.method === "POST" && path === "/client/v1/transactions";
       if (!readRoute && !submitRoute) {
         return json(res, 404, { error: "not found", code: "NOT_FOUND" }, cors);
@@ -171,7 +174,7 @@ export function createClientApiServer(node, {
           api: "snn-wallet-client",
           version: 1,
           chainId: node.genesis.chainId,
-          capabilities: ["status", "snn-balance", "signed-snn-transaction-submit"],
+          capabilities: ["status", "snn-balance", "signed-snn-transaction-submit", "snn-transaction-status"],
           maxRequestBytes: MAX_BODY_BYTES,
           balanceAddressMaxLength: MAX_ADDRESS_LENGTH,
           finality: "gateway-reported; verify independently before treating as trustless",
@@ -205,6 +208,19 @@ export function createClientApiServer(node, {
           pendingNonce: pending.nonce,
           observation: "gateway-reported",
         }, cors);
+      }
+      if (transactionStatusMatch) {
+        const requestedId = transactionStatusMatch[1];
+        const pending = node.mempool instanceof Map ? node.mempool.get(requestedId) : undefined;
+        if (pending) return json(res, 200, { txId: requestedId, status: "pending", observation: "gateway-reported" }, cors);
+        for (let height = 0; height < (Array.isArray(node.blocks) ? node.blocks.length : 0); height++) {
+          const block = node.blocks[height];
+          const transaction = Array.isArray(block?.txs) ? block.txs.find((entry) => {
+            try { return txId(entry) === requestedId; } catch { return false; }
+          }) : undefined;
+          if (transaction) return json(res, 200, { txId: requestedId, status: "confirmed", height: block.height, blockHash: block.hash, from: transaction.from, to: transaction.to, amount: String(transaction.amount), observation: "gateway-reported; confirmation depth is not finality" }, cors);
+        }
+        return json(res, 200, { txId: requestedId, status: "unknown", observation: "gateway-reported" }, cors);
       }
       if (submitRoute) {
         if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {

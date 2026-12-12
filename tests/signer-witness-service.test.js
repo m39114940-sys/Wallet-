@@ -148,12 +148,12 @@ test("first enrollment is create-if-absent and exact retry returns the same rece
   const service = createSignerWitnessService({
     backend,
     clients: { [fingerprint]: [clientKey(identity)] },
-    authorizeEnrollment: async () => { approvals += 1; return true; },
+    authorizeEnrollment: async () => { approvals += 1; return approvals === 1; },
   });
   const first = await enroll(service);
   const retry = await enroll(service);
   assert.deepEqual(retry, first);
-  assert.equal(approvals, 2);
+  assert.equal(approvals, 1);
   await assert.rejects(service.enroll({
     clientFingerprint: fingerprint,
     request: {

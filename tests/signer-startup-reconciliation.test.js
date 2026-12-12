@@ -539,3 +539,24 @@ test("startup gate passes the independently read anti-rollback anchor to the quo
     journalDigest: "e".repeat(64), lastCommittedSequence: 1,
   });
 });
+
+
+test("startup gate refuses a missing signer journal instead of treating it as first enrollment", async () => {
+  const input = fixture();
+  input.journal.journalWasMissingAtStartup = true;
+  let providerCalls = 0;
+  for (const name of ["readChainReplay", "readNodeSafety", "readWitnessProof",
+    "readSignerAntiRollbackWitness", "readTrustedWitnessValidatorSet"]) {
+    const original = input.provider[name];
+    input.provider[name] = async (...args) => {
+      providerCalls += 1;
+      return original(...args);
+    };
+  }
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_SIGNER_JOURNAL_MISSING_AFTER_ENROLLMENT" },
+  );
+  assert.equal(providerCalls, 0,
+    "missing local signer history must be rejected before trusting external startup responses");
+});

@@ -141,6 +141,15 @@ Published intent vector: chain `snn-testnet`, validator key `a` repeated 64 time
 
 This is a deterministic encoding contract and reference implementation, not yet an independently reviewed cross-language standard. Before production use, a second implementation must reproduce the vector byte-for-byte, and four-store tests must prove each authority persists the same digest while retaining independent local audit evidence.
 
+
+## 4.5 Deriving receipt expectations from authenticated preflight
+
+The signer must not invent or accept caller-supplied predecessor generations and journal digests. `node/witness-authority-transition-expectation.js` derives the expected intent receipt projection only from a verified 3-of-4 preflight result. It requires the same operation identity in every signed state statement, an ACTIVE signer, the current fence, and a common `RESERVED` phase. It derives the next generation and deterministic journal digest with the v1 transition function.
+
+The result expectation is derived from the persisted intent expectation and the SHA-256 digest of the exact 64-byte Ed25519 signature. It advances exactly one generation from the intent result. A different operation, signature, predecessor, or malformed preflight is rejected.
+
+This module is a deterministic expectation builder and tests only; it is not yet wired into `createIndependentWitnessQuorumCoordinator` or `ValidatorSignerJournal.signOne()`. Until that wiring and durable checkpoint verification are implemented, callers can still provide `expectedReceipt` directly to the coordinator, so this helper alone does not close the caller-controlled expectation gap.
+
 ## 5. Quorum formation is signer-side
 
 The authorities do not wait for a quorum bundle to commit their own local transitions. That would create a circular dependency: an authority would need receipts from the quorum before it could commit the state that its own receipt describes.

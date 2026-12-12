@@ -1,0 +1,148 @@
+# SmartNode Server and Mobile Device Onboarding v1
+
+**Status:** preparatory architecture contract; not an implementation or launch approval.  
+**Target:** prepare SmartNode to accept server-operated nodes and ordinary Android/iOS clients from the first public Testnet release without conflating their trust or consensus roles.
+
+## 1. Goals
+
+- Accept public wallet/mobile traffic through a deliberately separate client-facing HTTPS boundary.
+- Allow independently operated servers to run Relay/full-node services and, only after separate approval, validator or Witness services.
+- Keep phones useful when intermittently connected, battery constrained, or behind carrier NAT.
+- Preserve the existing peer trust model: learning an address never grants trust, validator status, Witness authority, or permission to sync consensus state.
+- Keep current Genesis, consensus thresholds, validator roster, economics, EVM/PQC activation, and signing rules unchanged.
+
+## 2. Device roles
+
+| Role | Typical device | Permitted responsibilities | Forbidden by default |
+|---|---|---|---|
+| Wallet client | Android/iOS phone, browser | Create/hold user wallet keys, request status/balance, submit signed transactions, verify responses | Peer admission, block production, validator/Witness votes |
+| Light client (future) | Phone or low-resource computer | Verify compact headers/proofs against independently trusted validator-set data | Treating an unverified gateway response as finality |
+| Relay/full node | Independently operated server or capable desktop | Store and validate blocks, serve bounded read APIs, relay transactions/blocks | Validator votes without explicit validator enrollment |
+| Validator | Dedicated operator-controlled server | Participate in consensus only with Genesis/approved validator membership and protected keys | Enrollment by ordinary mobile registration |
+| Witness operator | Independently administered server | Participate in a separately specified Witness quorum | Trusting a single host/process as a distributed quorum |
+
+A device's declared role is a request/capability hint, never proof of authority. Consensus and Witness permissions must come from authenticated, versioned authorization state—not a client-supplied `role` field.
+
+## 3. Separate two network planes
+
+### A. Peer plane (server-to-server)
+
+Keep the existing node peer protocol and its security properties:
+
+- HTTPS with mutual TLS 1.3 and configured certificate pins.
+- Ed25519 challenge-response bound to chain ID and verifier identity.
+- Operator trust-list admission; discovered peer URLs remain candidates until authenticated and explicitly trusted.
+- Relay nodes have no validator key and cannot vote.
+- Never add mobile clients to the peer book merely because they register or submit a transaction.
+
+The current `node/handshake.js`, `node/peerbook.js`, and `node/node.js` implement parts of this server peer plane. Do not weaken them to make phones connect.
+
+### B. Public client plane (wallet/mobile-to-gateway)
+
+Add a distinct HTTPS client API at a gateway or explicitly enabled public listener:
+
+- Server-authenticated HTTPS with a publicly trusted certificate; ordinary phones must not need a self-signed certificate pin or a client TLS certificate.
+- Client identity is not a consensus identity. Wallet transaction authorization remains the transaction's cryptographic signature.
+- Read-only requests are rate-limited and bounded by response size, pagination, and timeout.
+- Transaction submission accepts signed transactions only; it never receives a user's private key, seed phrase, or wallet password.
+- The gateway forwards validated requests into the node's existing transaction/RPC path and returns a clear accepted/rejected result. HTTP acceptance must not be described as block finality.
+- CORS is restrictive for browser clients; native apps use HTTPS normally. CORS is not authentication.
+- Apply per-IP and per-route quotas, global concurrency/body limits, abuse controls, and operational metrics. Do not rely on client-provided device IDs as a security boundary.
+
+The public client API must not expose peer enrollment, validator key operations, Witness enrollment/advance/recovery, arbitrary filesystem access, or unrestricted administrative RPC.
+
+## 4. Versioned discovery and compatibility
+
+Before a client uses optional features, it should be able to discover a bounded capability document containing at least:
+
+- protocol/API version and supported versions;
+- chain ID and network identifier;
+- node software version;
+- supported read and transaction-submission capabilities;
+- maximum request and response sizes;
+- pagination limits and rate-limit guidance;
+- current chain height and tip hash, clearly marked as a gateway-reported observation.
+
+Unknown mandatory fields or unsupported major versions must fail closed. Capability discovery is informational; it does not establish that the gateway is honest or that a response is finalized.
+
+Do not reuse the current peer `/identity` challenge as public wallet registration. Mobile clients should not need a long-lived node identity merely to read a balance or broadcast a signed transaction.
+
+## 5. Mobile client behavior
+
+- Outbound HTTPS only; do not require inbound ports, static IP addresses, or public reachability.
+- Treat connectivity as intermittent. Use bounded retries with exponential backoff and jitter; never spin in the background.
+- Queue only already-signed transactions, with explicit pending/confirmed/failed states and safe duplicate submission semantics.
+- Persist the transaction ID and exact signed payload needed for retry; never silently create a new nonce or alter a signed payload during retry.
+- Fetch status/balance on demand or with conservative foreground refresh. Respect Android background execution and battery restrictions.
+- Keep private keys and recovery material on the device; never upload them to a gateway.
+- Make clear that local wallet storage is not a network backup. Provide encrypted user-controlled backup and recovery before real funds.
+- Do not claim trustless verification until a mobile light-client verifier validates block/commit proofs and validator-set transitions against an independently trusted checkpoint.
+
+## 6. Server onboarding
+
+A server operator should be able to choose one explicit mode:
+
+1. **Public gateway / API:** serves bounded client requests; no peer or consensus authority by default.
+2. **Relay:** uses the existing node identity, TLS identity, trust configuration, and chain data; stores and relays validated chain data without validator keys.
+3. **Validator:** requires the existing explicit validator enrollment/Genesis authorization and production key custody gates. A public signup form must never create validator authority.
+4. **Witness:** unavailable for production until the replicated backend, independent trust roots, validator-set transition verification, signer-side proof verification, anti-rollback, and independent operator quorum are implemented and reviewed.
+
+Each operator has separate keys and data directories per role. Never reuse a wallet key as a node, validator, or Witness key.
+
+## 7. Trust and finality rules
+
+- A single gateway response is not an independent proof of balance, chain tip, or finality.
+- Until a light client is implemented, wallet UI must label gateway-derived data as provider-reported and may compare multiple configured gateways.
+- A future light client must verify the consensus commit certificate, validator-set transitions, chain ID, height linkage, trusting period/checkpoint policy, and proof freshness. It must reject stale or wrong-chain responses.
+- Witness quorum claims require independently operated infrastructure and independently administered trust roots. Four local processes on one machine are test topology, not independent operators.
+- A mobile app's number of installs or devices does not count as independent consensus voting power.
+
+## 8. Required implementation sequence
+
+### Phase A — API boundary and contract
+- Specify public client routes and schemas separately from peer routes.
+- Add explicit configuration to enable the public listener; default remains disabled until reviewed.
+- Add capability/version endpoint and strict request validation.
+- Ensure no administrative, peer-enrollment, validator, or Witness mutation route is reachable from the public client plane.
+
+### Phase B — tests and gateway hardening
+- Test anonymous read access only where intended, malformed/oversized requests, rate limits, pagination bounds, CORS, timeouts, duplicate signed transaction retries, and route isolation.
+- Prove public client requests cannot enter peer admission or consensus voting paths.
+- Test gateway failure, restart, and duplicate submissions without changing transaction meaning.
+- Add operational logging that excludes secrets, private keys, recovery phrases, and full sensitive payloads.
+
+### Phase C — mobile integration
+- Implement a mobile-compatible client using the public API; do not embed validator or Witness credentials.
+- Test Android background/foreground transitions, captive portals, offline queues, clock skew, app restart, low storage, and interrupted uploads.
+- Show gateway-reported versus cryptographically verified data distinctly.
+
+### Phase D — light-client verification
+- Integrate a maintained light-client verifier into the client or a separately audited component.
+- Pin/bootstrap trust through an explicit checkpoint and verify validator-set transitions and fresh commit proofs.
+- Add adversarial tests for forged, stale, replayed, wrong-chain, and conflicting gateway responses.
+
+### Phase E — independent server/Witness operations
+- Test multiple separately administered hosts, networks, credentials, backups, and failure domains.
+- Run partition/heal, operator outage, key rotation/revocation, restore-to-new-host, and anti-rollback drills.
+- Keep production Witness disabled until the independent quorum and signer verification gates pass.
+
+## 9. Acceptance criteria
+
+This onboarding contract is ready for implementation only when:
+
+- Public client API and peer protocol are separate in routing, authentication, authorization, and tests.
+- A phone can query and submit a signed transaction over ordinary HTTPS without a node certificate or inbound port.
+- A phone cannot become a validator or Witness by setting a request field or registering an account.
+- A Relay can join through the existing operator trust process without acquiring validator authority.
+- Public API exposure is disabled by default and explicitly configured.
+- All public routes have bounded inputs, outputs, timeouts, concurrency, and rate limits.
+- Gateway-reported data is not mislabeled as cryptographically verified finality.
+- No changes to Genesis, consensus thresholds, validator roster, economics, or production Witness activation are included in this work.
+
+## 10. Current repository gap
+
+The repository currently has a server peer protocol, Relay mode, and node read/RPC routes. The README explicitly states that the browser wallet is local and does not automatically connect to a node. The existing peer path requires mutual TLS and operator trust admission. Therefore this document defines the required separation; it does **not** claim that mobile onboarding or a production public gateway has already been implemented.
+
+## 11. Security boundary
+
+This document is a design/acceptance contract only. It does not authorize a public listener, mobile release, validator enrollment, Witness activation, Mainnet launch, or real-fund use. Implement each phase in a separate reviewed change with focused tests and exact-head CI evidence.

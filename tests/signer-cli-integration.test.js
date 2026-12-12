@@ -114,7 +114,7 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
     import { createHash } from "node:crypto";
     import { canonicalJson } from ${JSON.stringify(cryptoModuleUrl)};
     const hash = (value) => createHash("sha256").update(value).digest("hex");
-    export async function createStartupReconciliationProvider({ chainId, validator, genesis }) {
+    export async function createStartupReconciliationProvider({ chainId, validator, genesis, journal }) {
       const identity = { chainId, validator };
       const recordsDigest = hash("[]");
       const chain = {
@@ -139,8 +139,27 @@ test("standalone signer CLI serves verified mTLS signatures and preserves anti-e
             quorumCertificate: { testOnly: true },
           };
         },
-        async verifyWitnessProof(proof, expected) {
-          return proof.challenge === expected.challenge &&
+        async readTrustedWitnessValidatorSet() {
+          return {
+            version: 1, chainId, source: "out-of-band-pinned",
+            validFromHeight: 1, validatorSetHash: "1".repeat(64),
+          };
+        },
+        async readSignerAntiRollbackWitness({ signerDigest }) {
+          return {
+            chainId, validatorPublicKey: validator,
+            signerInstanceId: "cli-integration-signer",
+            status: "enrolled", generation: 0,
+            journalDigest: signerDigest, lastCommittedSequence: 1,
+          };
+        },
+        async verifyWitnessProof(proof, expected, trustedWitnessSet, antiRollbackState) {
+          return trustedWitnessSet?.source === "out-of-band-pinned" &&
+            trustedWitnessSet?.validatorSetHash === proof.witnessValidatorSetHash &&
+            antiRollbackState?.status === "enrolled" &&
+            antiRollbackState?.generation === proof.signerGeneration &&
+            antiRollbackState?.journalDigest === expected.signerDigest &&
+            proof.challenge === expected.challenge &&
             proof.signerDigest === expected.signerDigest &&
             proof.chainDigest === expected.chainDigest &&
             proof.nodeSafetyDigest === expected.nodeSafetyDigest;

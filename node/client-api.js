@@ -122,7 +122,7 @@ export function createClientApiServer(node, {
     if (typeof origin !== "string") return true;
     try {
       const parsed = new URL(origin);
-      return parsed.origin !== origin || !["https:", "http:"].includes(parsed.protocol);
+      return parsed.origin !== origin || parsed.protocol !== "https:";
     } catch { return true; }
   })) {
     throw new TypeError("allowedOrigins must contain exact HTTP(S) origins");

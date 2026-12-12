@@ -140,3 +140,12 @@ PR #218 adds migration `003_witness_authority_statement_sequence.sql`. It create
 The integration test applies all three migrations to a fresh PostgreSQL instance and checks concurrent allocation, strict monotonic values, isolation between authority IDs, invalid IDs, and rollback/deletion/truncate rejection.
 
 This is durable monotonic allocation across ordinary transactions and process restarts on the same surviving PostgreSQL history. **It is not proof against restoring an older database backup, malicious database-owner/superuser action, or loss of the signer's own high-water checkpoint.** Deployment must create a separate database and sequence namespace for each independent authority, grant its runtime role EXECUTE on the allocator only, deny direct table mutation/ownership/DDL, and retain signer-side accepted-sequence checkpoints in independently protected rollback-resistant storage. An old restore must quarantine the authority until reconciled; never reset its sequence to zero. No AWS/RDS instance or runtime role has been provisioned by this change.
+
+
+## 13. PostgreSQL sequence adapter
+
+The repository now includes `node/witness-authority-postgres-sequence.js`. It checks `pg_is_in_recovery()` on the same checked-out connection before calling the atomic allocator; it never routes to a replica. If the allocation query errors or its outcome is uncertain, the pooled connection is destroyed. The allocator returns only a positive JavaScript-safe integer.
+
+Unit tests cover primary enforcement, standby rejection, ambiguous query failure, malformed/unsafe sequence values, and fixed authority identity. The live PostgreSQL integration test now exercises concurrent allocation through this adapter rather than calling the SQL function directly.
+
+This still does not provide a deployed endpoint, database credentials, role provisioning, or independent authority operation. The adapter's primary check is a point-in-time guard on the same connection, not a proof against malicious database administrators or backup rollback. The database function and table must be installed separately in each authority's independently controlled database; production grants must give the runtime role EXECUTE on the allocator only.

@@ -4,6 +4,7 @@ package witness
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -86,4 +87,25 @@ func TestBlockStoreRejectsLockAndDataSymlinks(t *testing.T) {
 		if err != nil { t.Fatal(err) }
 		if string(got) != want { t.Fatalf("symlink target %s was modified", path) }
 	}
+}
+
+func TestWALCrashHelper(t *testing.T) {
+	path := os.Getenv("SNN_WAL_CRASH_HELPER_PATH")
+	if path == "" { return }
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	_ = store // Deliberately abandon the descriptor: os.Exit simulates process death.
+	os.Exit(0)
+}
+
+func TestWALKernelLockReleasedAfterProcessCrash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "crash.wal")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWALCrashHelper$")
+	cmd.Env = append(os.Environ(), "SNN_WAL_CRASH_HELPER_PATH="+path)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("crash helper failed: %v: %s", err, output)
+	}
+	store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatalf("kernel lock remained held after process exit: %v", err) }
+	if err := store.Close(); err != nil { t.Fatal(err) }
 }

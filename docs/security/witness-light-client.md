@@ -31,6 +31,11 @@ The wrapper validates the policy shape before calling WASM and returns `{ ok: tr
 
 This is a reusable signer-side verification primitive, not production authorization.
 
-It does not choose or bootstrap the trusted validator set, select production trust thresholds/trusting periods/clock drift, prove SNN witness-record inclusion in the application state, verify a transaction-to-record Merkle path, or authorize ENROLL/TRANSFER/REVOKE/RECOVER operations. The signer CLI and production startup reconciliation do not consume this helper yet.
+It does not choose or bootstrap the trusted validator set, select production trust thresholds/trusting periods/clock drift, prove SNN witness-record inclusion in the application state, verify a transaction-to-record Merkle path, or authorize ENROLL/TRANSFER/REVOKE/RECOVER operations. The signer startup gate now consumes this helper directly using a protected local trust-anchor file; the provider cannot supply the trusted LightBlock or policy.
 
 Before production use, the owner must approve the trust-anchor distribution/rotation policy, light-client freshness parameters, signer authority threshold and recovery ceremony, durable signer-service backend, and key-custody/fencing model.
+
+
+## Signer integration status
+
+The startup gate requires `--witness-trust-anchor`, loads the anchor from a bounded, non-symlink file owned by the signer OS user with private permissions, and checks the configured chain identity. It invokes `verifyWitnessCommitProof()` locally after record inclusion and source/journal rechecks. Trust-anchor provisioning, validator-set rotation, durable anti-rollback state, and production Witness adapter remain open.

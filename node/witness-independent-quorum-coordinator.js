@@ -221,6 +221,12 @@ export function createIndependentWitnessQuorumCoordinator({
     if (!allowedPrior) fail("WITNESS_INTENT_QUORUM_REQUIRED");
     if (!hasPinnedQuorumIds(prior.authorityIds)) fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
     const storedIntentReceipts = prior.intentReceipts ?? prior.receipts;
+    const intentPayload = storedIntentReceipts?.[0]?.payload;
+    if (!intentPayload || expectedReceipt.previousGeneration !== intentPayload.resultingGeneration ||
+        expectedReceipt.previousJournalDigest !== intentPayload.resultingJournalDigest ||
+        expectedReceipt.resultingGeneration !== expectedReceipt.previousGeneration + 1) {
+      fail("WITNESS_RESULT_GENERATION_CHAIN_INVALID");
+    }
     const verifiedIntent = verifyWitnessReceiptQuorum({
       receipts: storedIntentReceipts,
       authoritySet: pinnedAuthoritySet,
@@ -233,10 +239,10 @@ export function createIndependentWitnessQuorumCoordinator({
         operationType: "INTENT",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
-        previousGeneration: expectedReceipt.previousGeneration,
-        resultingGeneration: expectedReceipt.previousGeneration + 1,
-        previousJournalDigest: expectedReceipt.previousJournalDigest,
-        resultingJournalDigest: expectedReceipt.resultingJournalDigest,
+        previousGeneration: intentPayload.previousGeneration,
+        resultingGeneration: intentPayload.resultingGeneration,
+        previousJournalDigest: intentPayload.previousJournalDigest,
+        resultingJournalDigest: intentPayload.resultingJournalDigest,
         resultDigest: null,
         fenceEpoch: operation.fenceEpoch,
         terminalStatus: "COMMITTED",

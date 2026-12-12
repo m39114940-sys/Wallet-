@@ -20,6 +20,14 @@ const request = {
   consensusOperationType: "precommit", operationId: "c".repeat(64), requestDigest: "d".repeat(64),
 };
 const backendState = {
+  chainId: request.chainId,
+  validatorPublicKey: request.validatorPublicKey,
+  signerInstanceId: request.signerInstanceId,
+  operationId: request.operationId,
+  requestDigest: request.requestDigest,
+  consensusHeight: request.consensusHeight,
+  consensusRound: request.consensusRound,
+  consensusOperationType: request.consensusOperationType,
   generation: 21, journalDigest: "e".repeat(64), fenceEpoch: 7,
   signerStatus: "ACTIVE", operationPhase: "INTENT_COMMITTED", resultDigest: null,
   auditCheckpoint: "audit-seq-21", resultCode: "STATE_OK",
@@ -63,6 +71,8 @@ test("authority issuer signs independently and three statements form a quorum", 
 test("authority issuer requires an authoritative state source and monotonic sequence allocator", async () => {
   const bad = issuer(0, 9, { readAuthoritativeState: async () => ({ ...backendState, generation: -1 }) });
   await assert.rejects(bad.issue(request), (error) => error.code === "WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
+  const wrongOperation = issuer(0, 9, { readAuthoritativeState: async () => ({ ...backendState, operationId: "f".repeat(64) }) });
+  await assert.rejects(wrongOperation.issue(request), (error) => error.code === "WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
   const noSequence = issuer(0, 0);
   await assert.rejects(noSequence.issue(request), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_ALLOCATION_INVALID");
 });

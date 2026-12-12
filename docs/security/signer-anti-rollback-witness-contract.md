@@ -124,3 +124,41 @@ The current local signer journal and remote signer CLI do not implement this con
 The current provider-neutral client computes `receiptId` as a deterministic SHA-256 commitment over the receipt fields. This detects malformed or mismatched fields and provides a stable audit identifier, but it is **not a digital signature, MAC, or independently verifiable server attestation**. Never describe `receiptId` alone as cryptographic proof that the witness committed an operation.
 
 In the current client transport, response authenticity is supplied by the authenticated HTTPS channel: the signer presents its dedicated mTLS client identity, and the client pins the witness server SPKI fingerprint. The selected service must additionally guarantee linearizable state transitions and fresh authenticated reads; the client cannot establish backend consistency or prevent a malicious/compromised pinned service from lying. If receipts must be independently retained and verified outside the live TLS session, the chosen backend must add a signed receipt format with a pinned/rotatable signing key, explicit algorithm and key ID, canonical signed payload, expiry/sequence rules, and revocation/rotation policy. Do not silently treat the current hash receipt as that mechanism.
+
+## 11. Ambiguous CAS outcomes require terminal operation identity
+
+A read-back that observes the old generation immediately after a client timeout is **not** sufficient to conclude that the timed-out advance did not commit. The original request may still be executing, may be queued behind a partitioned/failing replica, or may commit after the read. Retrying with a new operation identity can then create a second transition or leave the signer unable to determine which state is authoritative.
+
+The wire/backend contract MUST therefore give every state-changing request a caller-generated, cryptographically random `operationId` (at least 128 bits of entropy) that is stable across retries of that exact logical operation. The idempotency key is scoped to the validator identity and operation type.
+
+The backend MUST durably retain an operation record with:
+- validator identity and active signer-instance identity;
+- operation type and `operationId`;
+- the complete canonical request digest, including expected generation/digest and proposed next generation/digest;
+- a terminal outcome (`COMMITTED` with the exact resulting receipt, or `REJECTED` with a stable reason);
+- the resulting generation/digest and monotonically ordered audit sequence when committed.
+
+Required semantics:
+
+1. **Single assignment:** an `operationId` can bind to exactly one canonical request digest. Reuse with different bytes is rejected as `OPERATION_ID_CONFLICT`.
+2. **Linearizable submission:** acceptance, conflict detection, state transition, and terminal operation record are one durable serializable transaction.
+3. **No visible pending ambiguity:** if the service exposes `PENDING`, it must provide an authenticated status query and MUST prevent any later conflicting operation for that validator until the pending operation is terminal. The signer stays faulted and cannot call the key provider while pending.
+4. **Exact retry:** retrying the same `operationId` and same request digest returns the same terminal outcome and receipt; it must never apply the transition twice.
+5. **Status resolution:** `getOperation(operationId)` is an authenticated, freshness-checked read from the same consistency domain as the CAS. It returns `NOT_FOUND` only when the backend can guarantee that no accepted/in-flight request with that ID can commit later. A merely lagging replica cannot return authoritative `NOT_FOUND`.
+6. **Fencing:** once an operation is terminally rejected, it can never later commit. Once committed, its exact receipt/result remains queryable across restart, failover, backup restore, and retry.
+7. **Retention:** operation records or compact cryptographic tombstones must be retained for at least the full lifetime of the validator key and all backups that could be restored. Garbage collection must not make an old operation ID reusable.
+8. **Signer recovery:** after timeout, the signer queries the same operation ID until it obtains an authenticated terminal result. It verifies the exact request digest and resulting generation/digest. If the service cannot prove a terminal result, the signer remains fail-closed; it must not create a replacement operation ID or call the key provider.
+
+For intent advancement, the signer must resolve the intent operation to `COMMITTED` before invoking the private-key provider. For signed-state advancement, it must resolve the final operation to `COMMITTED` before returning the signature. The operation receipt must bind the old/new generation and journal digests as well as the operation ID.
+
+### Required additional tests
+
+13. A CAS request times out while still queued; an immediate read reports the prior generation; the queued operation later commits. The signer must remain blocked and resolve the original operation ID, never assume failure.
+14. Exact retry after commit returns the original receipt and does not increment generation twice.
+15. Reuse of an operation ID with a different request digest is rejected.
+16. A stale replica cannot return authoritative `NOT_FOUND` for an in-flight operation.
+17. Terminal rejection is fenced against delayed commit after failover.
+18. Operation status and tombstones survive backend restart, replica failover, and backup/restore.
+19. Two signer processes racing on one validator cannot resolve one another's operation IDs or bypass the active signer-instance fence.
+
+**Implementation gate:** the current provider-neutral client and reference service do not, by themselves, prove these backend guarantees. Do not claim this section is implemented until the selected independent backend demonstrates the semantics under fault injection and the signer integration consumes them. This is a protocol requirement, not a substitute for production implementation.

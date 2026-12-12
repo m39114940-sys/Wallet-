@@ -122,7 +122,7 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         res.on("end", () => {
           let source;
           try {
-            source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, dataBytes));
+            source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, dataBytes));
           } catch {
             reject(new ChainError("INVALID_UTF8", "استجابة النظير ليست UTF-8 صالحاً."));
             return;

@@ -19,7 +19,7 @@ test("a pinned request succeeds, and a request with a wrong or missing pin never
     await assert.rejects(peerRequest({ url, path: "/", pins: new Set(["0".repeat(64)]) }), {
       code: "TLS_PIN_MISMATCH",
     });
-    await assert.rejects(peerRequest({ url, path: "/", pins: null }), { code: "TLS_PIN_MISMATCH" });
+    await assert.rejects(peerRequest({ url, path: "/", pins: null }), { code: "TLS_PINS_INVALID" });
     assert.equal(requestsReached, 1, "only the pinned request reached the server");
   } finally {
     server.close();

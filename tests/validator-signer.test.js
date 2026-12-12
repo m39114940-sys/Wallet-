@@ -1515,6 +1515,7 @@ test("signer journal exposes missing-at-startup evidence without treating it as 
     const first = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
     assert.equal(first.journalWasMissingAtStartup, true,
       "first-use signal must be explicit for the external startup reconciler");
+    first.persist(first.state);
     first.close();
 
     const restarted = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });

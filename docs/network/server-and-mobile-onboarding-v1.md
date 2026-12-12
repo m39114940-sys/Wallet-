@@ -100,10 +100,12 @@ Each operator has separate keys and data directories per role. Never reuse a wal
 ## 8. Required implementation sequence
 
 ### Phase A — API boundary and contract
-- Specify public client routes and schemas separately from peer routes.
-- Add explicit configuration to enable the public listener; default remains disabled until reviewed.
-- Add capability/version endpoint and strict request validation.
-- Ensure no administrative, peer-enrollment, validator, or Witness mutation route is reachable from the public client plane.
+- [x] Specify public client routes and schemas separately from peer routes.
+- [x] Add an explicit, opt-in CLI configuration for the separate HTTPS listener; it remains disabled unless the complete key/certificate/port option set is supplied.
+- [x] Bind the client listener to loopback by default; public exposure requires an explicit host override and should normally be through a hardened reverse proxy.
+- [x] Add capability/version endpoint and strict request validation.
+- [x] Keep administrative, peer-enrollment, validator, Witness, block-injection, and arbitrary RPC routes outside the public client plane.
+- [ ] Complete end-to-end CLI startup/shutdown and reverse-proxy deployment tests.
 
 ### Phase B — tests and gateway hardening
 - Test anonymous read access only where intended, malformed/oversized requests, rate limits, pagination bounds, CORS, timeouts, duplicate signed transaction retries, and route isolation.
@@ -147,6 +149,18 @@ A first isolated API factory now exists in `node/client-api.js`, with focused te
 
 **Important limitation:** this factory is not wired into `node/cli.js`, has not been run through CI at this revision, and is not listening on any port by default. It is an isolated implementation/test seam, not a deployable public gateway or completed mobile integration. A reviewed CLI/reverse-proxy integration, certificate lifecycle, production rate-limit strategy, and end-to-end tests remain required.
 
-## 11. Security boundary
+## 11. Example opt-in Relay configuration
+
+The client API can be enabled on a Relay with a separate HTTPS key and certificate:
+
+```sh
+node node/cli.js --mode relay --port 8001 --data ./data/relay --genesis ./net/genesis.json \\
+  --identity ./net/relay-identity.json --trust ./net/trust.json \\
+  --client-api-port 9443 --client-api-key ./net/client-api.key --client-api-cert ./net/client-api.crt
+```
+
+This binds the wallet API to `127.0.0.1:9443` by default. Put a hardened reverse proxy with a publicly trusted certificate in front of it; apply connection limits, request-rate limits, DDoS protection, and logging redaction at that boundary. If a browser wallet is used, pass one or more exact HTTPS origins using repeated `--client-api-origin https://wallet.example` options. Do not add wildcard origins. Use `--client-api-host` only when the operator intentionally needs a different bind address and has configured network/firewall controls.
+
+## 12. Security boundary
 
 This document is a design/acceptance contract only. It does not authorize a public listener, mobile release, validator enrollment, Witness activation, Mainnet launch, or real-fund use. Implement each phase in a separate reviewed change with focused tests and exact-head CI evidence.

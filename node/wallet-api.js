@@ -20,6 +20,13 @@ export const WALLET_API_PREFIX = "/wallet-api/v1";
 export const WALLET_API_MAX_BODY_BYTES = 8 * 1024;
 export const WALLET_API_HISTORY_SCAN_BLOCKS = 500;
 export const WALLET_API_HISTORY_MAX = 50;
+const WALLET_API_HEADERS_TIMEOUT_MS = 10_000;
+const WALLET_API_REQUEST_TIMEOUT_MS = 15_000;
+const WALLET_API_KEEP_ALIVE_TIMEOUT_MS = 5_000;
+const WALLET_API_MAX_CONNECTIONS = 128;
+const WALLET_API_MAX_HEADER_SIZE = 16 * 1024;
+const WALLET_API_MAX_HEADERS_COUNT = 32;
+const WALLET_API_MAX_REQUESTS_PER_SOCKET = 100;
 const TX_FIELDS = ["chainId", "from", "to", "amount", "nonce", "publicKey", "signature"];
 
 class WalletApiError extends Error {
@@ -31,6 +38,9 @@ class WalletApiError extends Error {
 }
 
 function send(res, status, body) {
+  // A client may disconnect while a request is being parsed or validated. Do not try to write
+  // an error response to a socket that has already gone away.
+  if (res.destroyed || res.writableEnded) return;
   const text = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -131,7 +141,15 @@ export function walletHistory(node, address, limit = WALLET_API_HISTORY_MAX) {
 }
 
 export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets: 1 }) } = {}) {
-  return http.createServer(async (req, res) => {
+  // Bound connection and HTTP parser resources independently of the application-level body
+  // limit/rate limiter. This listener is public behind a reverse proxy, so slow headers/bodies
+  // and idle keep-alive sockets must not occupy unbounded resources.
+  const server = http.createServer({
+    headersTimeout: WALLET_API_HEADERS_TIMEOUT_MS,
+    requestTimeout: WALLET_API_REQUEST_TIMEOUT_MS,
+    keepAliveTimeout: WALLET_API_KEEP_ALIVE_TIMEOUT_MS,
+    maxHeaderSize: WALLET_API_MAX_HEADER_SIZE,
+  }, async (req, res) => {
     try {
       // Behind a reverse proxy every request has the proxy's address, so the bucket is global:
       // it caps the total work this listener can cause. Per-client limits belong in the proxy.
@@ -168,4 +186,12 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
       return send(res, 500, { error: "internal error", code: "INTERNAL" });
     }
   });
+  server.maxConnections = WALLET_API_MAX_CONNECTIONS;
+  server.maxHeadersCount = WALLET_API_MAX_HEADERS_COUNT;
+  // This is a Server property (not a createServer() constructor option).
+  server.maxRequestsPerSocket = WALLET_API_MAX_REQUESTS_PER_SOCKET;
+  server.on("clientError", (_err, socket) => {
+    if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+  });
+  return server;
 }

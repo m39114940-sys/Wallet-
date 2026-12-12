@@ -40,7 +40,7 @@ func makeCommitProofFixture(t *testing.T, validatorCount, signedCount int) (*typ
 	block.Header.ConsensusHash = bytes.Repeat([]byte{0x11}, 32)
 	block.Header.AppHash = bytes.Repeat([]byte{0x22}, 32)
 	block.Header.LastResultsHash = bytes.Repeat([]byte{0x33}, 32)
-	blockIDPartSet, err := block.MakePartSet(1)
+	blockIDPartSet, err := block.MakePartSet(1024)
 	if err != nil {
 		t.Fatal(err)
 	}

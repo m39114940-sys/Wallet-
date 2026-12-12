@@ -195,7 +195,9 @@ BEGIN
        NEW.intent_receipt_payload IS DISTINCT FROM OLD.intent_receipt_payload OR
        NEW.previous_generation <> OLD.resulting_generation OR
        NEW.previous_journal_digest IS DISTINCT FROM OLD.resulting_journal_digest OR
-       NEW.resulting_generation <> NEW.previous_generation + 1 OR
+       NEW.previous_generation <> h.generation OR
+       NEW.previous_journal_digest IS DISTINCT FROM h.journal_digest OR
+       NEW.resulting_generation <> h.generation + 1 OR
        NEW.completed_at IS NULL THEN
       RAISE EXCEPTION 'WITNESS_LOCAL_RESULT_TRANSITION_INVALID';
     END IF;
@@ -265,6 +267,40 @@ BEGIN
   RETURN NULL;
 END;
 $$;
+
+CREATE FUNCTION witness_local_check_head_audit_complete()
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+  a witness_local_signing_audit%ROWTYPE;
+BEGIN
+  SELECT * INTO a FROM witness_local_signing_audit
+    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+      AND audit_sequence = NEW.audit_sequence;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'WITNESS_LOCAL_HEAD_AUDIT_MISSING';
+  END IF;
+  IF a.event_type IN ('INTENT_COMMITTED', 'RESULT_COMMITTED') THEN
+    IF a.resulting_generation IS DISTINCT FROM NEW.generation OR
+       a.resulting_journal_digest IS DISTINCT FROM NEW.journal_digest OR
+       NEW.generation <> OLD.generation + 1 THEN
+      RAISE EXCEPTION 'WITNESS_LOCAL_HEAD_AUDIT_STATE_MISMATCH';
+    END IF;
+  ELSIF a.event_type IN ('RESERVED', 'REJECTED') THEN
+    IF NEW.generation <> OLD.generation OR
+       NEW.journal_digest IS DISTINCT FROM OLD.journal_digest THEN
+      RAISE EXCEPTION 'WITNESS_LOCAL_NONTRANSITION_CHANGED_HEAD';
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'WITNESS_LOCAL_HEAD_AUDIT_EVENT_INVALID';
+  END IF;
+  RETURN NULL;
+END;
+$;
+
+CREATE CONSTRAINT TRIGGER witness_local_head_audit_complete
+  AFTER UPDATE ON witness_local_journal_head
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+  EXECUTE FUNCTION witness_local_check_head_audit_complete();
 
 CREATE FUNCTION witness_local_reject_mutation()
 RETURNS trigger LANGUAGE plpgsql AS $$

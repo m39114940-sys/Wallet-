@@ -342,6 +342,11 @@ test("intent transition stays pending when the quorum verifier rejects the recei
 });
 
 
+test("Witness request digest matches the published fixed-order SHA-256 vector", () => {
+  assert.equal(input.requestDigest,
+    "43e3d024ef9c4f93c092db0fd586f47af4bd779eb94d3c4f5181805776d6a15f");
+});
+
 test("request digest is recomputed from every security-critical operation field", async () => {
   const pool = new FakePool();
   const ledger = createPostgresWitnessSigningLedger({

@@ -74,3 +74,45 @@ func syncWALParentDir(path string) error {
  defer dir.Close()
  return dir.Sync()
 }
+
+
+// openWALFiles acquires the lock and opens the data file relative to the same
+// already-open parent directory descriptor. Resolving the pathname separately
+// for the lock and data file would allow a rename/replacement between opens to
+// split the lock and WAL across different directories.
+func openWALFiles(path string) (dataFile, lockFile *os.File, err error) {
+ dir, base, err := openWALParentDir(path)
+ if err != nil { return nil, nil, err }
+ defer func() { if closeErr := dir.Close(); err == nil && closeErr != nil { err = closeErr } }()
+
+ lockFD, err := syscall.Openat(int(dir.Fd()), base+".lock",
+  syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+ if err != nil { return nil, nil, fmt.Errorf("open WAL lock without following symlinks: %w", err) }
+ lockFile = os.NewFile(uintptr(lockFD), path+".lock")
+ fail := func(cause error) (*os.File, *os.File, error) {
+  _ = lockFile.Close()
+  return nil, nil, cause
+ }
+ lockInfo, err := lockFile.Stat()
+ if err != nil { return fail(err) }
+ if !lockInfo.Mode().IsRegular() || lockInfo.Mode().Perm()&0077 != 0 {
+  return fail(errors.New("WAL lock must be a private regular file"))
+ }
+ if err := syscall.Flock(lockFD, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+  return fail(fmt.Errorf("WAL is already locked: %w", err))
+ }
+ if err := lockFile.Sync(); err != nil { return fail(err) }
+
+ dataFD, err := syscall.Openat(int(dir.Fd()), base,
+  syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+ if err != nil { return fail(fmt.Errorf("open WAL without following symlinks: %w", err)) }
+ dataFile = os.NewFile(uintptr(dataFD), path)
+ dataInfo, err := dataFile.Stat()
+ if err != nil { _ = dataFile.Close(); return fail(err) }
+ if !dataInfo.Mode().IsRegular() || dataInfo.Mode().Perm()&0077 != 0 {
+  _ = dataFile.Close()
+  return fail(errors.New("WAL must be a private regular file"))
+ }
+ if err := dir.Sync(); err != nil { _ = dataFile.Close(); return fail(err) }
+ return dataFile, lockFile, nil
+}

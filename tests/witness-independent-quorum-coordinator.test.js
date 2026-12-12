@@ -227,6 +227,7 @@ test("result quorum cannot be reached with only two authority responses", async 
       operation, signature,
       expectedReceipt: {
         ...intentExpected,
+        ...resultTransition,
         operationType: "SIGNATURE_RESULT",
         resultDigest,
         resultCode: "SIGNATURE_COMMITTED",
@@ -258,6 +259,7 @@ test("result receipts cannot be collected before a durable intent quorum", async
       operation, signature,
       expectedReceipt: {
         ...intentExpected,
+        ...resultTransition,
         operationType: "SIGNATURE_RESULT",
         resultDigest,
         resultCode: "SIGNATURE_COMMITTED",
@@ -306,6 +308,7 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
       operation, signature,
       expectedReceipt: {
         ...intentExpected,
+        ...resultTransition,
         operationType: "SIGNATURE_RESULT",
         resultDigest,
         resultCode: "SIGNATURE_COMMITTED",

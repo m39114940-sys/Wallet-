@@ -149,3 +149,10 @@ The repository now includes `node/witness-authority-postgres-sequence.js`. It ch
 Unit tests cover primary enforcement, standby rejection, ambiguous query failure, malformed/unsafe sequence values, and fixed authority identity. The live PostgreSQL integration test now exercises concurrent allocation through this adapter rather than calling the SQL function directly.
 
 This still does not provide a deployed endpoint, database credentials, role provisioning, or independent authority operation. The adapter's primary check is a point-in-time guard on the same connection, not a proof against malicious database administrators or backup rollback. The database function and table must be installed separately in each authority's independently controlled database; production grants must give the runtime role EXECUTE on the allocator only.
+
+
+## 14. mTLS state endpoint implementation boundary
+
+PR #218 now includes a separately authorizable authority-state service in `node/witness-authority-state-service.js` and an optional `POST /v1/authority/state` route in the TLS 1.3 mutual-authentication transport. The service binds each verified TLS client fingerprint to explicit chain/validator/signer identity keys, then delegates to the authority-local Ed25519 issuer. The HTTPS regression test verifies a returned statement cryptographically and rejects a trusted-but-not-authorized client certificate.
+
+This is an implemented transport and service boundary, not a deployed authority. The route is available only when an `authorityState` handler is explicitly supplied; the existing signer-Witness service does not automatically expose it. A deployment must compose the issuer with the PostgreSQL sequence allocator and a real authoritative-primary state reader, provision per-authority TLS and signing keys, and run four independent instances. No endpoint is currently deployed or wired into validator signing.

@@ -57,8 +57,7 @@ class FakePool {
     };
   }
   async connect() { return this.client; }
-  async query(sql, params = []) { return this.query(sql, params); }
-  async query(sql, params) {
+  async query(sql, params = []) {
     const normalized = sql.replace(/\s+/g, " ").trim();
     this.statements.push(normalized);
     if (normalized.startsWith("BEGIN") || normalized === "ROLLBACK") return { rows: [] };

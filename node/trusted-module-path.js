@@ -31,7 +31,10 @@ export function assertTrustedModulePath(path, label = "trusted module") {
     if (final ? !info.isFile() : !info.isDirectory()) {
       fail(label, final ? "must be a regular file" : "parent components must be directories");
     }
-    if ((info.mode & 0o022) !== 0) fail(label, "path components must not be group/world writable");
+    const stickyRootDirectory = !final && info.uid === 0 && (info.mode & 0o1000) !== 0;
+    if ((info.mode & 0o022) !== 0 && !stickyRootDirectory) {
+      fail(label, "path components must not be group/world writable");
+    }
     if (info.uid !== 0 && info.uid !== euid) fail(label, "path components must be owned by root or the signer UID");
   }
 

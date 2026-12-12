@@ -140,6 +140,7 @@ func openWALFiles(path string) (dataFile, lockFile *os.File, err error) {
   _ = dataFile.Close()
   return fail(errors.New("WAL must be a private regular file"))
  }
+ if err := requireWALFileOwner(dataInfo, "WAL"); err != nil { _ = dataFile.Close(); return fail(err) }
  if err := dir.Sync(); err != nil { _ = dataFile.Close(); return fail(err) }
  return dataFile, lockFile, nil
 }

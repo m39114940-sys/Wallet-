@@ -376,7 +376,7 @@ test("durable intent checkpoint retains signed receipt evidence for restart veri
     authoritySet, authorities: clients(), persistCheckpoint: async (value) => stored.set(value.operationId, value),
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await assert.rejects(resumed.commitIntent({ operation, expectedReceipt: intentBinding }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
+  await assert.rejects(resumed.commitIntent({ operation, expectedReceipt: intentBinding }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
 });
 
 test("durable result checkpoint retains both intent and result receipt evidence", async () => {
@@ -447,7 +447,7 @@ test("restart rejects tampered persisted result receipt evidence", async () => {
   });
   await assert.rejects(resumed.commitResult({
     operation, signature, expectedReceipt: expectedResult,
-  }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
+  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
 });
 
 test("coordinator snapshots operation identity before awaiting authority network calls", async () => {

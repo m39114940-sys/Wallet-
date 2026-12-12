@@ -190,7 +190,7 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
   server.maxConnections = WALLET_API_MAX_CONNECTIONS;
   server.maxHeadersCount = WALLET_API_MAX_HEADERS_COUNT;
   server.on("clientError", (_err, socket) => {
-    if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+    if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });
   return server;
 }

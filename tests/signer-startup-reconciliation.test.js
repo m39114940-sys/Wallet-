@@ -81,6 +81,17 @@ function fixture(overrides = {}) {
         quorumCertificate: { signatures: ["test-only"] },
       };
     },
+    async readSignerAntiRollbackWitness() {
+      return {
+        chainId,
+        validatorPublicKey: validator,
+        signerInstanceId: "signer-instance-test",
+        status: "enrolled",
+        generation: 0,
+        journalDigest: "e".repeat(64),
+        lastCommittedSequence: 1,
+      };
+    },
     async verifyWitnessProof(proof, expected, trustedWitnessSet) {
       return trustedWitnessSet?.source === "out-of-band-pinned" &&
         trustedWitnessSet?.chainId === expected.chainId &&
@@ -420,4 +431,74 @@ test("startup gate passes the independently pinned validator-set metadata to the
     validFromHeight: 1,
     validatorSetHash: "1".repeat(64),
   });
+});
+
+
+test("startup gate requires an independently enrolled anti-rollback witness", async () => {
+  const missing = fixture();
+  delete missing.provider.readSignerAntiRollbackWitness;
+  await assert.rejects(
+    reconcileSignerStartup({ ...missing, genesis, chainId, validator }),
+    { code: "STARTUP_RECONCILIATION_PROVIDER_INVALID" },
+  );
+  const revoked = fixture({
+    provider: {
+      async readSignerAntiRollbackWitness() {
+        return {
+          chainId, validatorPublicKey: validator,
+          signerInstanceId: "signer-instance-test",
+          status: "revoked", generation: 0,
+          journalDigest: "e".repeat(64), lastCommittedSequence: 1,
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...revoked, genesis, chainId, validator }),
+    { code: "STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_MISMATCH" },
+  );
+});
+
+test("startup gate rejects an older external generation or journal digest", async () => {
+  for (const state of [
+    { generation: 1, journalDigest: "e".repeat(64), lastCommittedSequence: 2 },
+    { generation: 0, journalDigest: "9".repeat(64), lastCommittedSequence: 1 },
+  ]) {
+    const input = fixture({
+      provider: {
+        async readSignerAntiRollbackWitness() {
+          return {
+            chainId, validatorPublicKey: validator,
+            signerInstanceId: "signer-instance-test",
+            status: "enrolled", ...state,
+          };
+        },
+      },
+    });
+    await assert.rejects(
+      reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+      { code: "STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_MISMATCH" },
+    );
+  }
+});
+
+test("startup gate rejects anti-rollback witness changes during reconciliation", async () => {
+  const input = fixture();
+  let reads = 0;
+  input.provider.readSignerAntiRollbackWitness = async () => {
+    reads += 1;
+    return {
+      chainId, validatorPublicKey: validator,
+      signerInstanceId: "signer-instance-test",
+      status: "enrolled",
+      generation: 0,
+      journalDigest: "e".repeat(64),
+      lastCommittedSequence: reads === 1 ? 1 : 2,
+    };
+  };
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_CHANGED" },
+  );
+  assert.equal(reads, 2);
 });

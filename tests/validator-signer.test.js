@@ -1394,3 +1394,55 @@ test("durable signer rejects a UTF-8 BOM instead of silently normalizing the jou
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("validator signer journal enforces absolute byte and retained-record ceilings", async () => {
+  const { mkdtempSync, rmSync, writeFileSync, truncateSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const chainId = "signer-journal-resource-limits";
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const maxBytes = 16 * 1024 * 1024;
+
+  const oversizedDir = mkdtempSync(join(tmpdir(), "snn-signer-journal-oversized-"));
+  try {
+    const path = join(oversizedDir, "validator-signer-journal.json");
+    writeFileSync(path, "{}");
+    truncateSync(path, maxBytes + 1);
+    assert.throws(
+      () => new ValidatorSignerJournal({ dataDir: oversizedDir, chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" },
+      "oversized persisted history must fail closed before parsing",
+    );
+  } finally {
+    rmSync(oversizedDir, { recursive: true, force: true });
+  }
+
+  const boundedDir = mkdtempSync(join(tmpdir(), "snn-signer-journal-write-limit-"));
+  let signer;
+  try {
+    signer = new ValidatorSignerJournal({ dataDir: boundedDir, chainId, publicKey, privateKeyDer });
+    assert.throws(
+      () => signer.persist({
+        version: 1, chainId, publicKey,
+        records: { oversized: "x".repeat(maxBytes) },
+      }),
+      { message: "SIGNER_JOURNAL_SIZE_LIMIT" },
+      "new journal state must be bounded before creating a temporary file",
+    );
+    assert.throws(
+      () => signer.persist({
+        version: 1, chainId, publicKey,
+        records: Object.fromEntries(Array.from({ length: 10_001 }, (_, index) => [String(index), null])),
+      }),
+      { message: "SIGNER_JOURNAL_STORAGE_FAULT" },
+      "a failed journal must remain fail-closed for subsequent writes",
+    );
+  } finally {
+    if (signer) await signer.closeAsync();
+    rmSync(boundedDir, { recursive: true, force: true });
+  }
+});

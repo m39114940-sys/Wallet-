@@ -139,9 +139,13 @@ This onboarding contract is ready for implementation only when:
 - Gateway-reported data is not mislabeled as cryptographically verified finality.
 - No changes to Genesis, consensus thresholds, validator roster, economics, or production Witness activation are included in this work.
 
-## 10. Current repository gap
+## 10. Current repository status (2026-12-12)
 
-The repository currently has a server peer protocol, Relay mode, and node read/RPC routes. The README explicitly states that the browser wallet is local and does not automatically connect to a node. The existing peer path requires mutual TLS and operator trust admission. Therefore this document defines the required separation; it does **not** claim that mobile onboarding or a production public gateway has already been implemented.
+The repository has a server peer protocol, Relay mode, and node read/RPC routes. The README states that the browser wallet is local and does not automatically connect to a node. The existing peer path requires mutual TLS and operator trust admission.
+
+A first isolated API factory now exists in `node/client-api.js`, with focused tests in `tests/client-api.test.js`. It exposes only capabilities, gateway-reported status, SNN balance reads, and submission of an already-signed SNN transaction. It requires a separate HTTPS key/certificate, has bounded request bodies, exact-origin CORS allowlisting, and bounded per-IP read/submit rate buckets. It does not expose peer, validator, Witness, block, or arbitrary RPC routes.
+
+**Important limitation:** this factory is not wired into `node/cli.js`, has not been run through CI at this revision, and is not listening on any port by default. It is an isolated implementation/test seam, not a deployable public gateway or completed mobile integration. A reviewed CLI/reverse-proxy integration, certificate lifecycle, production rate-limit strategy, and end-to-end tests remain required.
 
 ## 11. Security boundary
 

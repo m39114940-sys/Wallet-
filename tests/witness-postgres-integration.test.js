@@ -57,6 +57,18 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         pool.query("SELECT witness_allocate_authority_statement_sequence($1)", ["invalid authority id"]),
         /WITNESS_AUTHORITY_ID_INVALID/,
       );
+      await assert.rejects(
+        pool.query("UPDATE witness_authority_statement_sequence SET statement_sequence = 1 WHERE authority_id = $1", ["authority-sequence-test"]),
+        /WITNESS_AUTHORITY_SEQUENCE_MUST_INCREMENT_BY_ONE/,
+      );
+      await assert.rejects(
+        pool.query("DELETE FROM witness_authority_statement_sequence WHERE authority_id = $1", ["authority-sequence-test"]),
+        /WITNESS_AUTHORITY_SEQUENCE_TOMBSTONE_REQUIRED/,
+      );
+      await assert.rejects(
+        pool.query("TRUNCATE witness_authority_statement_sequence"),
+        /WITNESS_AUTHORITY_SEQUENCE_TRUNCATE_FORBIDDEN/,
+      );
 
       const validatorKeys = generateKeyPairSync("ed25519");
       const validatorPublicKey = validatorKeys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");

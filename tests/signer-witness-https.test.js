@@ -111,7 +111,7 @@ test("witness HTTPS transport authenticates mTLS and serves read, enrollment, an
       destroyed: false,
       end(value) { parserErrorResponse = value; },
     });
-    assert.equal(parserErrorResponse, "HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+    assert.equal(parserErrorResponse, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     let destroyedSocketWrites = 0;
     server.emit("clientError", new Error("malformed request"), {
       destroyed: true,

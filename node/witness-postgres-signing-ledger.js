@@ -1,6 +1,7 @@
 // PostgreSQL transaction adapter for per-consensus-signature Witness operations.
 // Requires a pg-compatible Pool connected to the authoritative writable primary.
 // This module does not provision PostgreSQL or enable signer authorization by itself.
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -99,6 +100,7 @@ function operationView(row) {
 export function createPostgresWitnessSigningLedger({
   pool,
   verifyReceiptQuorum,
+  verifySignature,
   authoritativePrimary = false,
 }) {
   if (!pool || typeof pool.connect !== "function" || typeof pool.query !== "function") {
@@ -106,6 +108,9 @@ export function createPostgresWitnessSigningLedger({
   }
   if (typeof verifyReceiptQuorum !== "function") {
     throw new TypeError("a mandatory signed-receipt quorum verifier is required");
+  }
+  if (typeof verifySignature !== "function") {
+    throw new TypeError("a mandatory validator signature verifier is required");
   }
   if (authoritativePrimary !== true) {
     throw new TypeError("status lookup requires an explicitly configured authoritative primary");
@@ -286,11 +291,22 @@ export function createPostgresWitnessSigningLedger({
       });
     },
 
-    async commitResult({ operation, signature, receiptBundle, expectedReceipt }) {
+    async commitResult({ operation, message, signature, receiptBundle, expectedReceipt }) {
       validateOperation(operation);
-      if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
+      if (typeof message !== "string" ||
+          createHash("sha256").update(message, "utf8").digest("hex") !== operation.messageDigest ||
+          typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
         fail("WITNESS_SIGNATURE_INVALID");
       }
+      let signatureValid = false;
+      try {
+        signatureValid = await verifySignature({
+          validatorPublicKey: operation.validatorPublicKey,
+          message,
+          signature,
+        });
+      } catch {}
+      if (signatureValid !== true) fail("WITNESS_SIGNATURE_INVALID");
       if (!plainObject(receiptBundle)) fail("WITNESS_RECEIPT_BUNDLE_INVALID");
       return withTransaction(async (client) => {
         await lockValidator(client, operation);

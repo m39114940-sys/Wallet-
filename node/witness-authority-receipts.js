@@ -4,7 +4,7 @@
 // and operation state in rollback-protected storage.
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 
-const DOMAIN = Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8");
+const DOMAIN = Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8");
 const PROTOCOL = "SNN-WITNESS-RECEIPT-v1";
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;

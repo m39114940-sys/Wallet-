@@ -128,3 +128,40 @@ test("inbound mTLS pin check rejects expired and not-yet-valid certificates", ()
   // that missing/invalid peer-certificate bytes fail closed at the inbound pin boundary.
   assert.equal(isPinnedSocket({ getPeerCertificate: () => ({ raw: null }) }, new Set([valid.fingerprint])), false);
 });
+
+
+test("peer response parser rejects duplicate JSON keys, including escaped-equivalent names", async () => {
+  const identity = createTlsIdentity("snn-test-duplicate-peer-json");
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"result":{"height":4,"\\\\u0068eight":5}}');
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(
+      peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }),
+      { code: "DUPLICATE_JSON_KEY" },
+    );
+  } finally {
+    server.close();
+  }
+});
+
+test("peer response parser rejects invalid UTF-8 instead of replacing bytes", async () => {
+  const identity = createTlsIdentity("snn-test-invalid-peer-utf8");
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(Buffer.from([0x7b, 0x22, 0x76, 0x22, 0x3a, 0xff, 0x7d]));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(
+      peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }),
+      { code: "INVALID_UTF8" },
+    );
+  } finally {
+    server.close();
+  }
+});

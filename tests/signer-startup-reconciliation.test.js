@@ -62,6 +62,15 @@ function fixture(overrides = {}) {
   const provider = {
     async readChainReplay() { return structuredClone(chain); },
     async readNodeSafety() { return structuredClone(nodeSafety); },
+    async readTrustedWitnessValidatorSet() {
+      return {
+        version: 1,
+        chainId,
+        source: "out-of-band-pinned",
+        validFromHeight: 1,
+        validatorSetHash: "1".repeat(64),
+      };
+    },
     async readWitnessProof(expected) {
       return {
         ...expected,
@@ -300,5 +309,67 @@ test("startup gate rejects a committed marker ahead of the node safety height", 
   await assert.rejects(
     reconcileSignerStartup({ ...input, genesis, chainId, validator }),
     { code: "STARTUP_CHAIN_NODE_TIP_CONFLICT" },
+  );
+});
+
+test("startup gate requires an independently pinned Witness validator set", async () => {
+  const missing = fixture();
+  delete missing.provider.readTrustedWitnessValidatorSet;
+  await assert.rejects(
+    reconcileSignerStartup({ ...missing, genesis, chainId, validator }),
+    { code: "STARTUP_WITNESS_TRUST_ROOT_UNAVAILABLE" },
+  );
+
+  const untrusted = fixture({
+    provider: {
+      async readTrustedWitnessValidatorSet() {
+        return {
+          version: 1, chainId, source: "proof-supplied",
+          validFromHeight: 1, validatorSetHash: "1".repeat(64),
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...untrusted, genesis, chainId, validator }),
+    { code: "STARTUP_WITNESS_TRUST_ROOT_INVALID" },
+  );
+});
+
+test("startup gate rejects a quorum proof for a different pinned Witness validator set", async () => {
+  const input = fixture({
+    provider: {
+      async readWitnessProof(expected) {
+        return {
+          ...expected,
+          signerGeneration: 0,
+          witnessHeight: 1,
+          witnessAppHash: "f".repeat(64),
+          witnessValidatorSetHash: "2".repeat(64),
+          quorumCertificate: { signatures: ["test-only"] },
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_WITNESS_PROOF_INVALID" },
+  );
+});
+
+test("startup gate rejects a proof older than the pinned Witness set activation height", async () => {
+  const input = fixture({
+    provider: {
+      async readTrustedWitnessValidatorSet() {
+        return {
+          version: 1, chainId, source: "out-of-band-pinned",
+          validFromHeight: 2, validatorSetHash: "1".repeat(64),
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_WITNESS_PROOF_INVALID" },
   );
 });

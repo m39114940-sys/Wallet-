@@ -119,7 +119,7 @@ CREATE TABLE witness_audit (
 CREATE FUNCTION witness_guard_validator_state()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
   IF ROW(NEW.chain_id, NEW.validator_public_key, NEW.signer_instance_id)
      IS DISTINCT FROM
@@ -147,16 +147,16 @@ BEGIN
 
   RETURN NEW;
 END;
-$;
+$$;
 
 CREATE FUNCTION witness_reject_validator_state_delete()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
   RAISE EXCEPTION 'WITNESS_VALIDATOR_STATE_TOMBSTONE_REQUIRED';
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS witness_validator_state_guard ON witness_validator_state;
 CREATE TRIGGER witness_validator_state_guard

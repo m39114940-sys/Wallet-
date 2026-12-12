@@ -7,6 +7,7 @@ import {
   verifyWitnessReceiptQuorum,
 } from "../node/witness-authority-receipts.js";
 import { createPostgresWitnessSigningLedger, computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
+import { createPostgresWitnessAuthoritySequenceAllocator } from "../node/witness-authority-postgres-sequence.js";
 
 const databaseUrl = process.env.WITNESS_POSTGRES_URL;
 
@@ -38,21 +39,17 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
 
       // The authority-local sequence allocator must be atomic under concurrent
       // requests, independent across authority IDs, and never reuse a value.
-      const allocated = await Promise.all(Array.from({ length: 12 }, () =>
-        pool.query("SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence", ["authority-sequence-test"]),
-      ));
-      const sequenceValues = allocated.map((entry) => Number(entry.rows[0].sequence)).sort((a, b) => a - b);
+      const allocateAuthoritySequence = createPostgresWitnessAuthoritySequenceAllocator({
+        pool, authorityId: "authority-sequence-test",
+      });
+      const allocated = await Promise.all(Array.from({ length: 12 }, () => allocateAuthoritySequence()));
+      const sequenceValues = allocated.sort((a, b) => a - b);
       assert.deepEqual(sequenceValues, Array.from({ length: 12 }, (_, index) => index + 1));
-      const nextSequence = await pool.query(
-        "SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence",
-        ["authority-sequence-test"],
-      );
-      assert.equal(Number(nextSequence.rows[0].sequence), 13);
-      const independentSequence = await pool.query(
-        "SELECT witness_allocate_authority_statement_sequence($1)::text AS sequence",
-        ["authority-sequence-other"],
-      );
-      assert.equal(Number(independentSequence.rows[0].sequence), 1);
+      assert.equal(await allocateAuthoritySequence(), 13);
+      const allocateIndependentSequence = createPostgresWitnessAuthoritySequenceAllocator({
+        pool, authorityId: "authority-sequence-other",
+      });
+      assert.equal(await allocateIndependentSequence(), 1);
       await assert.rejects(
         pool.query("SELECT witness_allocate_authority_statement_sequence($1)", ["invalid authority id"]),
         /WITNESS_AUTHORITY_ID_INVALID/,

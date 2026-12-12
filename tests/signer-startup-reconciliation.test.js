@@ -373,3 +373,23 @@ test("startup gate rejects a proof older than the pinned Witness set activation 
     { code: "STARTUP_WITNESS_PROOF_INVALID" },
   );
 });
+
+test("startup gate rejects Witness trust-pin rotation during reconciliation", async () => {
+  const input = fixture();
+  let reads = 0;
+  input.provider.readTrustedWitnessValidatorSet = async () => {
+    reads += 1;
+    return {
+      version: 1,
+      chainId,
+      source: "out-of-band-pinned",
+      validFromHeight: 1,
+      validatorSetHash: reads === 1 ? "1".repeat(64) : "2".repeat(64),
+    };
+  };
+  await assert.rejects(
+    reconcileSignerStartup({ ...input, genesis, chainId, validator }),
+    { code: "STARTUP_WITNESS_TRUST_ROOT_CHANGED" },
+  );
+  assert.equal(reads, 2, "the trust pin must be checked again before startup is authorized");
+});

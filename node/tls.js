@@ -79,7 +79,13 @@ export function isPinnedSocket(socket, pins) {
 // and in that case no request bytes leave the process.
 // identity: { key, cert } of this validator, presented as the client certificate (mutual TLS).
 export function peerRequest({ url, method = "GET", path, body, headers = {}, pins, identity = null, timeoutMs = 3000 }) {
-  if (!(pins instanceof Set) || [...pins].some((pin) => typeof pin !== "string" || !/^[0-9a-f]{64}$/.test(pin))) {
+  if (!(pins instanceof Set)) {
+    return Promise.reject(new ChainError("TLS_PINS_INVALID", "قائمة بصمات شهادات النظير غير صالحة."));
+  }
+  // Snapshot caller-owned trust input before the asynchronous TLS handshake.
+  // Later mutation of the original Set must not change the decision for this request.
+  const trustedPins = new Set(pins);
+  if ([...trustedPins].some((pin) => typeof pin !== "string" || !/^[0-9a-f]{64}$/.test(pin))) {
     return Promise.reject(new ChainError("TLS_PINS_INVALID", "قائمة بصمات شهادات النظير غير صالحة."));
   }
   const target = new URL(path, url);
@@ -167,7 +173,7 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
           return;
         }
         const fingerprint = fingerprintOfCertificate(certificate);
-        if (!pins || !pins.has(fingerprint)) {
+        if (!trustedPins.has(fingerprint)) {
           req.destroy(new ChainError("TLS_PIN_MISMATCH", "شهادة النظير غير معتمدة."));
           return;
         }

@@ -79,10 +79,17 @@ test("remote state client rejects malformed signed response and transport failur
 
   const unavailable = createRemoteWitnessAuthorityStateClient({
     endpoint: "https://witness.example", clientIdentity, serverFingerprint,
-    request: async () => { throw new Error("socket timeout"); },
+    request: async () => { const error = new Error("socket timeout"); error.code = "TIMEOUT"; throw error; },
   });
   await assert.rejects(unavailable.state(requestBody),
     (error) => error.code === "WITNESS_UNAVAILABLE");
+
+  const pinFailure = createRemoteWitnessAuthorityStateClient({
+    endpoint: "https://witness.example", clientIdentity, serverFingerprint,
+    request: async () => { const error = new Error("pin mismatch"); error.code = "TLS_PIN_MISMATCH"; throw error; },
+  });
+  await assert.rejects(pinFailure.state(requestBody),
+    (error) => error.code === "WITNESS_AUTHORITY_TLS_PIN_MISMATCH");
 });
 
 test("remote state client requires HTTPS, client credentials, and pinned server identity", () => {

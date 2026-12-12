@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
+
+const input = {
+  chainId: "snn-testnet",
+  validatorPublicKey: "a".repeat(64),
+  signerInstanceId: "signer-01",
+  operationId: "b".repeat(64),
+  operationType: "prevote",
+  consensusHeight: 12,
+  consensusRound: 0,
+  requestDigest: "c".repeat(64),
+  messageDigest: "d".repeat(64),
+  fenceEpoch: 3,
+};
+
+function rowFromInput(value, phase = "INTENT_PENDING") {
+  return {
+    chain_id: value.chainId,
+    validator_public_key: value.validatorPublicKey,
+    signer_instance_id: value.signerInstanceId,
+    operation_id: value.operationId,
+    operation_type: value.operationType,
+    consensus_height: value.consensusHeight,
+    consensus_round: value.consensusRound,
+    request_digest: Buffer.from(value.requestDigest, "hex"),
+    message_digest: Buffer.from(value.messageDigest, "hex"),
+    phase,
+    fence_epoch: value.fenceEpoch,
+    intent_receipt: null,
+    signature: null,
+    result_receipt: null,
+    rejection_code: null,
+    created_at: new Date(0),
+    updated_at: new Date(0),
+    completed_at: null,
+  };
+}
+
+class FakePool {
+  constructor() {
+    this.state = {
+      chain_id: input.chainId,
+      validator_public_key: input.validatorPublicKey,
+      signer_instance_id: input.signerInstanceId,
+      enrollment_status: "ENROLLED",
+      fence_epoch: input.fenceEpoch,
+    };
+    this.operations = new Map();
+    this.audit = [];
+    this.statements = [];
+    this.failCommit = false;
+    this.client = {
+      query: async (sql, params = []) => this.query(sql, params),
+      release: () => {},
+    };
+  }
+  async connect() { return this.client; }
+  async query(sql, params = []) { return this.query(sql, params); }
+  async query(sql, params) {
+    const normalized = sql.replace(/\s+/g, " ").trim();
+    this.statements.push(normalized);
+    if (normalized.startsWith("BEGIN") || normalized === "ROLLBACK") return { rows: [] };
+    if (normalized === "COMMIT") {
+      if (this.failCommit) {
+        this.failCommit = false;
+        throw new Error("simulated lost COMMIT acknowledgement");
+      }
+      return { rows: [] };
+    }
+    if (normalized.includes("FROM witness_validator_state")) return { rows: [this.state] };
+    if (normalized.startsWith("SELECT * FROM witness_signing_operations")) {
+      const found = this.operations.get(params[2]);
+      return { rows: found ? [{ ...found }] : [] };
+    }
+    if (normalized.startsWith("SELECT operation_id FROM witness_signing_operations")) {
+      return { rows: [] };
+    }
+    if (normalized.startsWith("INSERT INTO witness_signing_operations")) {
+      const value = {
+        chainId: params[0], validatorPublicKey: params[1], signerInstanceId: params[2],
+        operationId: params[3], operationType: params[4], consensusHeight: params[5],
+        consensusRound: params[6], requestDigest: Buffer.from(params[7]).toString("hex"),
+        messageDigest: Buffer.from(params[8]).toString("hex"), fenceEpoch: params[9],
+      };
+      const row = rowFromInput(value);
+      this.operations.set(value.operationId, row);
+      return { rows: [{ ...row }] };
+    }
+    if (normalized.startsWith("UPDATE witness_signing_operations")) {
+      const row = this.operations.get(params[2]);
+      if (normalized.includes("INTENT_COMMITTED")) {
+        row.phase = "INTENT_COMMITTED";
+        row.intent_receipt = JSON.parse(params[3]);
+      } else {
+        row.phase = "COMMITTED";
+        row.signature = Buffer.from(params[3]);
+        row.result_receipt = JSON.parse(params[4]);
+        row.completed_at = new Date(1);
+      }
+      row.updated_at = new Date(1);
+      return { rows: [{ ...row }] };
+    }
+    if (normalized.startsWith("INSERT INTO witness_signing_audit")) {
+      this.audit.push({ event: normalized.includes("'RESERVED'") ? "RESERVED" :
+        normalized.includes("'INTENT_COMMITTED'") ? "INTENT_COMMITTED" : "RESULT_COMMITTED" });
+      return { rows: [] };
+    }
+    throw new Error("unexpected SQL in fake pool: " + normalized);
+  }
+}
+
+const expectedReceipt = {
+  authoritySetVersion: 1,
+  previousGeneration: 4,
+  resultingGeneration: 5,
+  previousJournalDigest: "e".repeat(64),
+  resultingJournalDigest: "f".repeat(64),
+  terminalStatus: "COMMITTED",
+  resultCode: "ACCEPTED",
+};
+const authoritySet = { version: 1, authorities: [] };
+const receiptBundle = (operationType) => ({
+  authoritySet,
+  receipts: [{ payload: { operationType } }, { payload: {} }, { payload: {} }],
+});
+const verifier = async ({ receipts, authoritySet: set, expected: binding }) => {
+  assert.equal(receipts.length, 3);
+  assert.equal(set.version, 1);
+  assert.equal(binding.operationId, input.operationId);
+  assert.equal(binding.chainId, input.chainId);
+  assert.equal(binding.validatorPublicKey, input.validatorPublicKey);
+  assert.equal(binding.signerInstanceId, input.signerInstanceId);
+  assert.equal(binding.requestDigest, input.requestDigest);
+  assert.equal(binding.fenceEpoch, input.fenceEpoch);
+  return { threshold: 3, matchingReceipts: 3, authorityIds: ["a", "b", "c"] };
+};
+
+test("reserve locks validator state before operation and records RESERVED atomically", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+  });
+  const result = await ledger.reserve(input);
+  assert.equal(result.phase, "INTENT_PENDING");
+  assert.deepEqual(pool.audit, [{ event: "RESERVED" }]);
+  const stateLock = pool.statements.findIndex((sql) => sql.includes("FROM witness_validator_state"));
+  const operationLock = pool.statements.findIndex((sql) => sql.includes("FROM witness_signing_operations"));
+  assert.ok(stateLock >= 0 && operationLock > stateLock);
+  assert.equal(pool.statements.at(-1), "COMMIT");
+});
+
+test("reserve retry with the same operation identity is idempotent", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  const result = await ledger.reserve(input);
+  assert.equal(result.operationId, input.operationId);
+  assert.equal(pool.audit.length, 1);
+});
+
+test("intent and result require a verified quorum and preserve the exact signature", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  const intent = await ledger.commitIntent({
+    operation: input, receiptBundle: receiptBundle("INTENT"), expectedReceipt,
+  });
+  assert.equal(intent.phase, "INTENT_COMMITTED");
+  const signature = "9".repeat(128);
+  const committed = await ledger.commitResult({
+    operation: input, signature, receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
+  });
+  assert.equal(committed.phase, "COMMITTED");
+  assert.equal(committed.signature, signature);
+  assert.deepEqual(pool.audit.map((event) => event.event),
+    ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+});
+
+test("lost COMMIT acknowledgement returns unknown outcome, never a false success", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+  });
+  pool.failCommit = true;
+  await assert.rejects(ledger.reserve(input), (error) =>
+    error.code === "WITNESS_COMMIT_OUTCOME_UNKNOWN");
+  const status = await ledger.status(input);
+  assert.equal(status.status, "FOUND");
+  assert.equal(status.operation.phase, "INTENT_PENDING");
+});
+
+test("status lookup cannot be configured without an authoritative primary", () => {
+  assert.throws(() => createPostgresWitnessSigningLedger({
+    pool: new FakePool(), verifyReceiptQuorum: verifier,
+  }), /authoritative primary/);
+});
+
+test("fence mismatch prevents reservation before operation insert", async () => {
+  const pool = new FakePool();
+  pool.state.fence_epoch += 1;
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+  });
+  await assert.rejects(ledger.reserve(input), (error) =>
+    error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID");
+  assert.equal(pool.operations.size, 0);
+});

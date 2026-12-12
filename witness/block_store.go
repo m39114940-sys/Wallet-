@@ -171,16 +171,13 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	if path == "" { return nil, errors.New("witness block WAL path is required") }
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
-	lockFile, err := acquireWALLock(path + ".lock")
-	if err != nil { return nil, fmt.Errorf("witness block WAL lock unavailable: %w", err) }
-	file, err := openWALDataFile(path)
-	if err != nil { _ = lockFile.Close(); return nil, err }
+	file, lockFile, err := openWALFiles(path)
+	if err != nil { return nil, fmt.Errorf("witness block WAL lock/data open unavailable: %w", err) }
 	fail := func(e error) (*BlockStore, error) { _ = file.Close(); _ = lockFile.Close(); return nil, e }
 	info, err := file.Stat()
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness block WAL must be a private regular file")) }
 	if info.Size() > MaxWALBytes { return fail(errors.New("witness block WAL exceeds configured size limit")) }
-	if err := syncWALParentDir(path); err != nil { return fail(err) }
 
 	store := &BlockStore{file:file, lockFile:lockFile, chainID:chainID, machine:machine}
 	var offset int64

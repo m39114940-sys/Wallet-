@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -53,7 +52,6 @@ type BlockStore struct {
 	mu sync.Mutex
 	file *os.File
 	lockFile *os.File
-	lockPath string
 	chainID string
 	machine *StateMachine
 	height uint64
@@ -173,18 +171,11 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	if path == "" { return nil, errors.New("witness block WAL path is required") }
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
-	lockPath := path + ".lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil { return nil, fmt.Errorf("witness block WAL is locked or unavailable: %w", err) }
-	cleanupLock := func() { _ = lockFile.Close(); _ = os.Remove(lockPath) }
-	if _, err := fmt.Fprintf(lockFile, "pid=%d\n", os.Getpid()); err != nil { cleanupLock(); return nil, err }
-	if err := lockFile.Sync(); err != nil { cleanupLock(); return nil, err }
-	if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		cleanupLock(); return nil, errors.New("witness block WAL must not be a symbolic link")
-	} else if statErr != nil && !os.IsNotExist(statErr) { cleanupLock(); return nil, statErr }
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil { cleanupLock(); return nil, err }
-	fail := func(e error) (*BlockStore, error) { _ = file.Close(); cleanupLock(); return nil, e }
+	lockFile, err := acquireWALLock(path + ".lock")
+	if err != nil { return nil, fmt.Errorf("witness block WAL lock unavailable: %w", err) }
+	file, err := openWALDataFile(path)
+	if err != nil { _ = lockFile.Close(); return nil, err }
+	fail := func(e error) (*BlockStore, error) { _ = file.Close(); _ = lockFile.Close(); return nil, e }
 	info, err := file.Stat()
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness block WAL must be a private regular file")) }
@@ -194,7 +185,7 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	dirSyncErr, dirCloseErr := dir.Sync(), dir.Close()
 	if dirSyncErr != nil { return fail(dirSyncErr) }; if dirCloseErr != nil { return fail(dirCloseErr) }
 
-	store := &BlockStore{file:file, lockFile:lockFile, lockPath:lockPath, chainID:chainID, machine:machine}
+	store := &BlockStore{file:file, lockFile:lockFile, chainID:chainID, machine:machine}
 	var offset int64
 	for {
 		var header [4]byte
@@ -344,14 +335,9 @@ func (s *BlockStore) Close() error {
 	s.mu.Lock(); defer s.mu.Unlock()
 	var result error
 	if s.file != nil { result = s.file.Close(); s.file = nil }
-	if s.lockFile != nil { if err := s.lockFile.Close(); result == nil { result = err }; s.lockFile = nil }
-	if s.lockPath != "" {
-		if err := os.Remove(s.lockPath); result == nil { result = err }
-		if dir, err := os.Open(filepath.Dir(s.lockPath)); err != nil { if result == nil { result = err } } else {
-			if err := dir.Sync(); err != nil && result == nil { result = err }
-			if err := dir.Close(); err != nil && result == nil { result = err }
-		}
-		s.lockPath = ""
+	if s.lockFile != nil {
+		if err := s.lockFile.Close(); result == nil { result = err }
+		s.lockFile = nil
 	}
 	return result
 }

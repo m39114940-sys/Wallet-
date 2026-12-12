@@ -115,3 +115,21 @@ test("payload canonicalization rejects unsafe numeric values", () => {
   assert.throws(() => canonicalizeWitnessReceiptPayload({ value: Number.MAX_SAFE_INTEGER + 1 }),
     /WITNESS_RECEIPT_NUMBER_INVALID/);
 });
+
+test("receipt canonicalization rejects unpaired Unicode surrogates", () => {
+  assert.throws(() => canonicalizeWitnessReceiptPayload({ checkpoint: "\\ud800" }),
+    /WITNESS_RECEIPT_UNICODE_INVALID/);
+});
+
+test("pinned authority entries reject unknown fields", () => {
+  const malformed = {
+    ...authoritySet,
+    authorities: authoritySet.authorities.map((authority, index) =>
+      index === 0 ? { ...authority, endpointAlias: "shadow-authority" } : authority),
+  };
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2)],
+    authoritySet: malformed,
+    expected,
+  }), /WITNESS_AUTHORITY_SET_INVALID/);
+});

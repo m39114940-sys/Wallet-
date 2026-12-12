@@ -65,6 +65,8 @@ test("authority-local journal has append-only audit and no-delete/no-truncate gu
     "WITNESS_LOCAL_RESERVED_AUDIT_MISSING",
     "WITNESS_LOCAL_INTENT_AUDIT_MISSING",
     "WITNESS_LOCAL_RESULT_AUDIT_MISSING",
+    "witness_local_head_audit_complete",
+    "WITNESS_LOCAL_HEAD_AUDIT_MISSING",
   ]) assert.ok(migration.includes(required), `missing anti-rollback guard: ${required}`);
 });
 

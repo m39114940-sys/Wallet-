@@ -1,10 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { canonicalJson, verifyText } from "../chain/crypto.js";
-import {
-  assertWitnessProofMatchesHeader,
-  verifyWitnessRecordProof,
-} from "./signer-witness-record-proof.js";
+import { verifyWitnessCommitProof } from "./signer-witness-record-proof.js";
 
 const HASH = /^[a-f0-9]{64}$/;
 const SIGNATURE = /^[a-f0-9]{128}$/;
@@ -305,16 +302,17 @@ function sameToken(left, right) {
  * AppHash binding are verified locally; a local hash, HTTPS response, or unconditional
  * provider "true" is not a production proof.
  */
-export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId }) {
+export async function reconcileSignerStartup({ provider, journal, genesis, chainId, validator, signerInstanceId, trustContext }) {
   if (!provider || typeof provider.readChainReplay !== "function" ||
       typeof provider.readNodeSafety !== "function" ||
       typeof provider.commitReconciliation !== "function" ||
       typeof provider.readWitnessProof !== "function" ||
-      typeof provider.verifyWitnessProof !== "function" ||
       typeof provider.readCurrent !== "function" ||
       !journal || typeof journal.historySnapshot !== "function" ||
       !genesis || genesis.chainId !== chainId || !HASH.test(validator ?? "") ||
-      typeof signerInstanceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(signerInstanceId)) {
+      typeof signerInstanceId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(signerInstanceId) ||
+      !trustContext || trustContext.version !== 1 || trustContext.chainId !== chainId ||
+      !trustContext.trustedLightBlock || !trustContext.options) {
     fail("STARTUP_RECONCILIATION_PROVIDER_INVALID");
   }
 
@@ -429,46 +427,34 @@ export async function reconcileSignerStartup({ provider, journal, genesis, chain
       !proof.untrustedLightBlock || typeof proof.untrustedLightBlock !== "object" || Array.isArray(proof.untrustedLightBlock)) {
     fail("STARTUP_WITNESS_PROOF_INVALID");
   }
-  let recordProofResult;
-  let headerProofResult;
+  let lightClientResult;
   try {
-    const record = proof.recordProof.record;
-    if (!record || typeof record.ownership_epoch !== "string") {
-      fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
-    }
-    recordProofResult = verifyWitnessRecordProof(proof.recordProof, {
-      chainId,
-      validatorPublicKey: validator,
-      signerInstanceId,
-      ownershipEpoch: record.ownership_epoch,
-      journalGeneration: signerHistory.generation,
-      journalDigest: signerHistory.digest,
-      startupChallenge: challenge,
-      reconciliationDigest,
+    // Trust material is loaded by the signer process from a protected local file.
+    // The proof provider cannot supply, replace, or bypass this trust context.
+    lightClientResult = verifyWitnessCommitProof({
+      recordProof: proof.recordProof,
+      trustedLightBlock: trustContext.trustedLightBlock,
+      untrustedLightBlock: proof.untrustedLightBlock,
+      options: trustContext.options,
+      now: new Date().toISOString(),
+      expected: {
+        chainId,
+        validatorPublicKey: validator,
+        signerInstanceId,
+        ownershipEpoch: proof.recordProof.record.ownership_epoch,
+        journalGeneration: signerHistory.generation,
+        journalDigest: signerHistory.digest,
+        startupChallenge: challenge,
+        reconciliationDigest,
+      },
     });
-    headerProofResult = assertWitnessProofMatchesHeader(
-      proof.recordProof,
-      proof.untrustedLightBlock.signed_header?.header,
-      chainId,
-    );
   } catch {
-    fail("STARTUP_WITNESS_RECORD_PROOF_INVALID");
+    fail("STARTUP_WITNESS_QUORUM_INVALID");
   }
-  if (recordProofResult.appHash !== proof.witnessAppHash ||
-      headerProofResult.headerHeight !== String(proof.witnessHeight)) {
+  if (lightClientResult.appHash !== proof.witnessAppHash ||
+      lightClientResult.headerHeight !== String(proof.witnessHeight)) {
     fail("STARTUP_WITNESS_COMMITMENT_MISMATCH");
   }
-
-  let verified = false;
-  try {
-    // This adapter callback verifies the CometBFT LightBlock update against an
-    // independently pinned trust anchor. Record inclusion and header binding
-    // have already been checked locally above.
-    verified = await provider.verifyWitnessProof(proof, expected);
-  } catch {
-    verified = false;
-  }
-  if (verified !== true) fail("STARTUP_WITNESS_QUORUM_INVALID");
 
   let current;
   try {

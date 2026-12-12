@@ -24,6 +24,21 @@ function validateOperation(operation) {
       !Number.isSafeInteger(operation.fenceEpoch) || operation.fenceEpoch < 1) {
     fail("WITNESS_TRANSITION_OPERATION_INVALID");
   }
+  const expectedRequestDigest = createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1",
+    operation.chainId,
+    operation.validatorPublicKey,
+    operation.signerInstanceId,
+    operation.operationId,
+    operation.operationType,
+    operation.consensusHeight,
+    operation.consensusRound,
+    operation.messageDigest,
+    operation.fenceEpoch,
+  ]), "utf8").digest("hex");
+  if (operation.requestDigest !== expectedRequestDigest) {
+    fail("WITNESS_TRANSITION_REQUEST_DIGEST_INVALID");
+  }
 }
 
 function validatePreflight(operation, preflight) {
@@ -33,6 +48,7 @@ function validatePreflight(operation, preflight) {
       preflight.matchingStatements < 3 || preflight.matchingStatements > 4 ||
       !Array.isArray(preflight.authorityIds) || preflight.authorityIds.length !== preflight.matchingStatements ||
       new Set(preflight.authorityIds).size !== preflight.authorityIds.length ||
+      preflight.authorityIds.some((id) => !ID.test(id ?? "")) ||
       !HASH.test(preflight.journalDigest ?? "") ||
       !Number.isSafeInteger(preflight.generation) || preflight.generation < 0 ||
       preflight.fenceEpoch !== operation.fenceEpoch ||
@@ -40,6 +56,7 @@ function validatePreflight(operation, preflight) {
       !Array.isArray(preflight.statements) || preflight.statements.length !== preflight.matchingStatements) {
     fail("WITNESS_TRANSITION_PREFLIGHT_INVALID");
   }
+  const statementIds = new Set();
   for (const statement of preflight.statements) {
     const p = statement?.payload;
     if (!p || p.authoritySetVersion !== preflight.authoritySetVersion ||
@@ -58,6 +75,12 @@ function validatePreflight(operation, preflight) {
         p.resultDigest !== null || !preflight.authorityIds.includes(p.authorityId)) {
       fail("WITNESS_TRANSITION_PREFLIGHT_BINDING_INVALID");
     }
+    if (statementIds.has(p.authorityId)) fail("WITNESS_TRANSITION_PREFLIGHT_BINDING_INVALID");
+    statementIds.add(p.authorityId);
+  }
+  if (statementIds.size !== preflight.authorityIds.length ||
+      [...statementIds].some((id) => !preflight.authorityIds.includes(id))) {
+    fail("WITNESS_TRANSITION_PREFLIGHT_BINDING_INVALID");
   }
 }
 

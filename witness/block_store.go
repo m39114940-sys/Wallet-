@@ -180,10 +180,7 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness block WAL must be a private regular file")) }
 	if info.Size() > MaxWALBytes { return fail(errors.New("witness block WAL exceeds configured size limit")) }
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil { return fail(err) }
-	dirSyncErr, dirCloseErr := dir.Sync(), dir.Close()
-	if dirSyncErr != nil { return fail(dirSyncErr) }; if dirCloseErr != nil { return fail(dirCloseErr) }
+	if err := syncWALParentDir(path); err != nil { return fail(err) }
 
 	store := &BlockStore{file:file, lockFile:lockFile, chainID:chainID, machine:machine}
 	var offset int64

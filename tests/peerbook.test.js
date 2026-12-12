@@ -108,3 +108,32 @@ test("one active URL cannot be rebound to a different trusted identity", () => {
   );
   assert.deepEqual(book.activeUrls(), ["https://peer.example:8443"]);
 });
+
+
+test("re-rejecting an address refreshes its bounded rejection-cache recency", () => {
+  let now = 1_000;
+  const book = new PeerBook({ trusted: TRUSTED, now: () => now });
+  const urls = Array.from({ length: 1024 }, (_, i) => `https://reject-${i}.example`);
+  for (const url of urls) book.reject(url);
+
+  // Refresh the oldest entry, then force one cache eviction with a new rejection.
+  now += 1_000;
+  book.reject(urls[0]);
+  book.reject("https://new-rejection.example");
+
+  // The refreshed entry must remain blocked; the next-oldest entry is the eviction victim.
+  assert.equal(book.learn([urls[0]]), 0);
+  assert.equal(book.learn([urls[1]]), 1);
+});
+
+test("peer book rejects invalid resource bounds and clocks", () => {
+  for (const options of [
+    { maxCandidates: 0 },
+    { maxCandidates: -1 },
+    { maxActive: 0 },
+    { maxActive: Number.MAX_SAFE_INTEGER + 1 },
+    { now: 1 },
+  ]) {
+    assert.throws(() => new PeerBook(options), TypeError);
+  }
+});

@@ -19,6 +19,44 @@ import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
 import { RecordLog } from "../js/record-log.js";
 
+test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
+  const node = Object.create(ChainNode.prototype);
+  let releaseSigner;
+  let signerClosed = false;
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => {
+      await new Promise((resolve) => { releaseSigner = resolve; });
+      signerClosed = true;
+    },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      assert.equal(signerClosed, true, "signer must finish closing before node storage is unlocked");
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  const closing = node.close();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storageReleased, false, "node storage remains locked while signer shutdown is pending");
+  releaseSigner();
+  await closing;
+  assert.equal(signerClosed, true);
+  assert.equal(storageReleased, true);
+  assert.equal(node.closed, true);
+});
+
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
   node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));
@@ -455,8 +493,24 @@ before(async () => {
   clientId = { key: validators[0].tls.key, cert: validators[0].tls.cert };
 });
 
-after(() => {
-  for (const child of procs.values()) child.kill("SIGTERM");
+after(async () => {
+  // Do not remove the shared fixture directory while validator child processes are
+  // still closing their journals and storage files. SIGTERM is asynchronous.
+  const children = [...procs.values()];
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const onExit = () => resolve();
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      child.off("exit", onExit);
+      resolve();
+      return;
+    }
+    child.kill("SIGTERM");
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -850,3 +904,35 @@ test("sync crash recovery uses real ChainNode startup replay (append-only log st
   await verifySyncCrashRecovery("log");
 });
 
+test("node shutdown releases its storage lock and reports signer shutdown failure", async () => {
+  const node = Object.create(ChainNode.prototype);
+  const signerFailure = new Error("injected signer shutdown failure");
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => { throw signerFailure; },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  await assert.rejects(node.close(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.ok(error.errors.includes(signerFailure));
+    return true;
+  });
+  assert.equal(storageReleased, true, "node storage lock must be released even when signer shutdown fails");
+  assert.equal(node.closed, true);
+  assert.equal(node.initialized, false);
+});

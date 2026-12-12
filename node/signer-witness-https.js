@@ -15,6 +15,7 @@ const ROUTES = new Map([
   ["/v1/witness/read", "read"],
   ["/v1/witness/enroll", "enroll"],
   ["/v1/witness/advance", "advance"],
+  ["/v1/authority/state", "authorityState"],
 ]);
 
 function sendJson(res, statusCode, value) {
@@ -36,10 +37,12 @@ function sendJson(res, statusCode, value) {
 
 function errorStatus(error) {
   switch (error?.code) {
-    case "WITNESS_UNAUTHORIZED": return 403;
+    case "WITNESS_UNAUTHORIZED":
+    case "WITNESS_AUTHORITY_UNAUTHORIZED": return 403;
     case "WITNESS_IDENTITY_INVALID":
     case "WITNESS_ENROLLMENT_INVALID":
-    case "WITNESS_ADVANCE_INVALID": return 400;
+    case "WITNESS_ADVANCE_INVALID":
+    case "WITNESS_AUTHORITY_STATE_REQUEST_INVALID": return 400;
     case "WITNESS_OWNER_MISMATCH":
     case "WITNESS_ALREADY_ENROLLED":
     case "WITNESS_CAS_CONFLICT":
@@ -90,7 +93,7 @@ export function createSignerWitnessHttpsServer({
       return;
     }
     const method = ROUTES.get(req.url);
-    if (req.method !== "POST" || !method) {
+    if (req.method !== "POST" || !method || typeof service[method] !== "function") {
       req.resume();
       sendJson(res, 404, { error: "NOT_FOUND" });
       return;

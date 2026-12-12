@@ -1,0 +1,86 @@
+# PR #185 — proof-consumer and release-gate audit (2026-12-12)
+
+**Reviewed PR head:** `15246e76fd892dccd6ddea4f50cf4a5c5ded8656`  
+**Branch:** `work/reconcile-pqc-remote-signer-2026-12-10`  
+**Decision:** keep Draft; no production signing, Mainnet, Genesis, or consensus activation.
+
+## Scope inspected
+
+- `node/cometbft-light-client.js`
+- `node/test/cometbft-light-client.test.js`
+- `node/test/cometbft-light-client-generated.test.js`
+- `node/signer-startup-reconciliation.js`
+- `node/signer-cli.js`
+- `witness/commit_proof.go`
+- `witness/commit_proof_envelope.go`
+- `witness/block_store.go`
+- `witness/durable_store.go`
+- `witness/abci_experimental.go`
+- `witness/abci_disabled.go`
+- PR #194 reference-only reconciliation gate changes.
+
+## Verified progress
+
+1. The Node CometBFT light-client wrapper calls the upstream WASM verifier with explicit trusted and untrusted LightBlocks, explicit trust threshold/trusting period/clock drift, and explicit current time. Missing WASM and unexpected verifier response shapes fail closed.
+2. Tests include an upstream CometBFT 0.40.1 vector, a Go-generated four-node LightBlock fixture, signature tampering, wrong chain ID, trusting-period expiry, and invalid policy/time inputs.
+3. The Go static commit-proof helper validates the header and commit, checks chain ID/height/block hash, requires the validator hash and next-validator hash to match an out-of-band static validator set, and checks CometBFT voting-power quorum.
+4. The proof envelope is size-bounded, canonical JSON, versioned, and verified against the caller's supplied validator set.
+5. The signer startup orchestrator binds its challenge to source/signer digests, requires a separately pinned validator-set hash, verifies that pin again at the end, and re-reads source state before allowing startup.
+6. Local WAL implementations replay checksummed records, fsync complete batches before publishing in-memory state, and fail closed on complete-frame corruption or storage exhaustion.
+
+## Remaining release blockers
+
+### A. The actual signer provider does not yet prove the proof-consumer chain
+
+The startup orchestrator calls the injected `provider.verifyWitnessProof(proof, expected)`. The Node light-client wrapper is a separate primitive. The current `tests/signer-startup-reconciliation.test.js` fixture implements the verifier as a stub that checks only a few binding fields; the accepted fixture includes a placeholder test certificate. Therefore:
+
+- the light-client wrapper's own cryptographic vector tests are useful evidence for that wrapper;
+- the startup orchestration tests are useful evidence for the gate's control flow;
+- neither proves that the exact provider loaded by the signer uses the real WASM verifier, a persisted trusted LightBlock, an independently provisioned root, a freshness policy, and a verified validator-set transition path.
+
+**Acceptance:** add an integration test through the exact provider module loaded by `signer-cli.js`. It must use actual signed LightBlocks and the actual WASM verifier, bootstrap from an independently provisioned trusted LightBlock, persist and revalidate trust state, and reject wrong chain/genesis, altered header/commit/app hash, insufficient overlap, expired trust, future timestamps, skipped transitions, stale height, and rollback.
+
+### B. Static validator set is deliberately not a committee rotation protocol
+
+`VerifyCommitProof` rejects a changed `NextValidatorsHash`. Keep this restriction. Do not relax it to make rotation pass. A production committee needs a versioned, authenticated transition chain from the previous trusted set, with monotonic epochs and activation heights, verified by the light client.
+
+### C. WAL durability is local only
+
+`DurableStore` and `BlockStore` explicitly provide single-process local WAL semantics. They are not a replicated linearizable backend or an external anti-rollback anchor. A 256 MiB limit fails closed; checkpoint, safe compaction, authenticated snapshots, and restore freshness are not implemented. Do not prune operation history or describe local WAL as protection against restoring an old disk image.
+
+### D. Old-owner key use is outside local journal fencing
+
+A former host that retains an exportable private key may sign offline even if a new owner epoch is committed elsewhere. Production handoff requires non-exportable key custody or a cryptographically enforced remote signing authorization boundary. Test the old host after handoff, during partition, after backup restore, and with a cloned disk.
+
+### E. TLS trust lifecycle remains incomplete
+
+Static SPKI pins and mutual TLS do not by themselves provide signed pin-set epochs, rollback-resistant rotation, revocation, or a compromised-key recovery ceremony. Keep the trust configuration immutable until a separately reviewed rotation protocol exists.
+
+### F. ABCI remains a prototype
+
+The safe disabled application rejects state-changing transactions. The experimental application remains opt-in, with Query and snapshot restore unavailable. Do not connect it to real validator keys or production funds.
+
+### G. Deployment independence is unproven
+
+The four-node integration test uses disposable identities and local processes. It is not evidence of four independent operators, hosts, administrative domains, or recovery domains. Production acceptance requires a multi-host test with separately controlled credentials and deliberate network partitions.
+
+### H. PR scope and CI
+
+PR #185 mixes consensus/core, EVM, treasury, UI, onboarding, remote signer, and Witness changes. Split unrelated feature/economic/UI work from security-critical signer/Witness changes before review or merge.
+
+At the time of this audit, exact-head workflow run `48994332752` had Witness codec, OSV, CodeQL, Semgrep, and Witness light-client jobs successful. The complete Test suite job was still running at step `Run complete test suite`; benchmark was skipped. This is not a completed green full-suite result. Recheck the exact head after the run completes.
+
+## Required order of work
+
+1. Complete exact-head CI and fix any failures.
+2. Implement and test the real provider-to-WASM proof path and persistent trust-store continuity.
+3. Define and test authenticated validator-set transitions.
+4. Implement external durable anti-rollback and multi-host fencing; retain fail-closed local WAL limits.
+5. Prove old-owner key rejection at the private-key boundary.
+6. Complete TLS pin rotation/revocation and recovery tests.
+7. Run multi-host, multi-operator fault and restore drills.
+8. Split the PR into focused reviewable slices and obtain independent security review.
+
+## Explicit no-go
+
+Do not merge this branch wholesale, enable the experimental ABCI app, enable production signing, alter Genesis/consensus/Mainnet settings, or handle real funds based on these prototypes or their unit tests.

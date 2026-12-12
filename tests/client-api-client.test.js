@@ -53,10 +53,16 @@ test("balance parsing accepts only exact address, integer units and safe nonce",
   const balance = await client.getBalance(address);
   assert.equal(balance.units, "123000000");
   assert.equal(balance.nonce, 4);
+  assert.equal(balance.pendingUnits, "123000000");
+  assert.equal(balance.pendingNonce, 4);
 
   const malformed = new ClientApiClient("https://relay.example", async () =>
     response({ address, units: "1.2", nonce: 4 }));
   await assert.rejects(() => malformed.getBalance(address), (err) => err.code === "BAD_BALANCE");
+
+  const invalidPendingNonce = new ClientApiClient("https://relay.example", async () =>
+    response({ address, units: "100", nonce: 4, pendingUnits: "90", pendingNonce: 3 }));
+  await assert.rejects(() => invalidPendingNonce.getBalance(address), (err) => err.code === "BAD_BALANCE");
 });
 
 test("submit sends only the signed transaction envelope and requires pending acknowledgement", async () => {

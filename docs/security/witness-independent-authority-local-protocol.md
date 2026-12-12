@@ -1,0 +1,217 @@
+# Independent Witness authority-local operation protocol
+
+Date: 2026-12-12  
+Status: **protocol proposal for review; not implemented or approved**  
+Related: PR #218; `witness-independent-quorum-profile.md`; `witness-quorum-deployment-topology-review.md`; `witness-per-signature-ledger-contract.md`.
+
+## 1. Purpose and boundary
+
+This document defines the missing authority-local state machine needed to make four independently operated Witness authorities compatible with a signer-side 3-of-4 quorum.
+
+It deliberately does not reuse the current PostgreSQL adapter's shared-database quorum transaction as an authority implementation. Each authority owns one independent ledger and one authority signing key. Each authority signs only statements about its own durable state. The signer aggregates the signed statements.
+
+This is a protocol proposal, not production-ready code. It does not authorize signing, alter consensus, or approve a deployment.
+
+## 2. Deployment invariant
+
+For authorities W1-W4:
+
+- Each authority has a distinct operator, cloud/root account, deployment credentials, database administrator, runtime identity, signing key, backup policy, and audit destination.
+- An authority's signing key is unavailable to its database and is not stored in the database.
+- No shared writable database, common application signing process, common cloud administrator, or shared secret may control multiple authority votes.
+- Each authority endpoint returns only that authority's signed receipt.
+- The signer owns the quorum coordinator and verifies receipts against a pinned, versioned authority set.
+- A fourth endpoint backed by the same authority state or administrative control plane is not an additional vote.
+
+## 3. Request identity
+
+Every operation request contains the exact fields below. All four authorities receive byte-equivalent canonical request content.
+
+- protocol version;
+- authority-set version expected by the signer;
+- chain ID;
+- validator public key;
+- signer instance ID;
+- operation ID: 32 cryptographically random bytes encoded as 64 lowercase hex characters;
+- operation type: `INTENT` or `SIGNATURE_RESULT`;
+- consensus operation: proposal, prevote, or precommit;
+- consensus height and round;
+- request digest;
+- message digest;
+- current fencing epoch;
+- expected previous authority generation and journal digest.
+
+The operation ID is created once and durably persisted by the signer before any network request. A retry must reuse the exact ID and exact request. Reuse with any different field is a permanent conflict.
+
+The request digest must be computed over a fully specified canonical encoding with a domain separator. The current receipt serializer is a constrained JSON subset; it is not yet independently certified as a complete RFC 8785 implementation. Cross-language test vectors and independent review are required before production use.
+
+## 4. Authority-local durable state machine
+
+Each authority maintains its own per-validator ordered journal and operation table. A minimal operation lifecycle is:
+
+`ABSENT -> RESERVED -> INTENT_COMMITTED -> RESULT_COMMITTED`
+
+A terminal rejection may occur only before `INTENT_COMMITTED`:
+
+`RESERVED -> REJECTED`
+
+No transition may leave `INTENT_COMMITTED`, `RESULT_COMMITTED`, or `REJECTED`. A committed intent whose key-provider outcome is unknown remains unresolved; it must never be silently converted to rejection or a new operation.
+
+### 4.1 RESERVE
+
+On a new request, the authority:
+
+1. authenticates the signer identity and verifies the pinned authority-set version is acceptable;
+2. validates the complete operation identity, consensus tuple, digest, and fence;
+3. checks the authority's own current validator generation and journal digest;
+4. rejects a conflicting operation for the same consensus tuple;
+5. atomically writes the operation as `RESERVED`, including an append-only audit event;
+6. durably commits the transaction before acknowledging.
+
+An exact retry returns the existing state. Same ID with a different digest or identity is rejected. A different ID for the same consensus tuple is rejected.
+
+A `RESERVED` record is sticky. It must not expire automatically or be deleted after a timeout: an old delayed request could otherwise become valid after the reservation was forgotten. Recovery requires the same operation ID or an explicit audited administrative quarantine/recovery procedure that does not erase the old tombstone.
+
+### 4.2 COMMIT_INTENT
+
+After verifying that the reservation still matches the current local fence and predecessor state, the authority atomically:
+
+1. appends the intent transition to its own durable journal;
+2. advances its own generation exactly once;
+3. records the resulting journal digest and audit checkpoint;
+4. marks the operation `INTENT_COMMITTED`;
+5. commits durably;
+6. only after successful durable commit, creates and returns its own Ed25519-signed receipt.
+
+The receipt states only: this authority durably committed this exact intent transition. It does not claim that a 3-of-4 quorum exists.
+
+The authority must never sign before durable commit. If the database commit acknowledgement is lost, the authority resolves the same operation ID from its authoritative primary and either returns the already committed receipt or reports an unknown outcome. It must not create a second operation or issue a receipt for an uncommitted state.
+
+### 4.3 COMMIT_RESULT
+
+After the signer has obtained and verified at least three matching committed intent receipts and has invoked its key provider under the local recovery rules, it submits the exact signature bytes (or a cryptographically bound signature digest plus the required independently verifiable evidence) to the same authorities using the same operation ID.
+
+Each authority verifies:
+
+- the operation is already `INTENT_COMMITTED`;
+- the request, validator, chain, consensus tuple, signer instance, and fence match;
+- the signature is valid for the pinned validator public key and exact message;
+- the result is not in conflict with any previously recorded result.
+
+It then durably appends the result, advances its generation once, marks `RESULT_COMMITTED`, commits, and signs its own result receipt. A retry returns the same durable result receipt.
+
+An authority must never return a result receipt for a different signature, message, or operation ID.
+
+## 5. Quorum formation is signer-side
+
+The authorities do not wait for a quorum bundle to commit their own local transitions. That would create a circular dependency: an authority would need receipts from the quorum before it could commit the state that its own receipt describes.
+
+Instead:
+
+- Each authority independently commits its local transition and signs its own receipt.
+- The signer verifies all responses against the exact expected operation.
+- The signer counts distinct, non-revoked authority IDs only.
+- Three matching receipts form the signer authorization quorum.
+- Fewer than three matching receipts means fail closed.
+- A fourth response that conflicts with the three matching responses is a security alarm and must be recorded. The signer may not silently discard conflicting evidence and proceed until the conflict policy is independently reviewed. The initial conservative policy is to halt on any valid signed conflict.
+
+A quorum certificate is a signer-side verification result, not a fourth database transaction and not a claim signed by a shared Witness server.
+
+## 6. Generation and predecessor alignment
+
+The authorities must agree on the predecessor state for an operation. Every request therefore binds the expected previous generation and journal digest.
+
+An authority that is behind, ahead, fenced, restored from stale backup, or otherwise unable to prove the exact predecessor must refuse to sign that transition. It must not independently "catch up" by accepting a later generation without a verified recovery procedure.
+
+If one authority misses an operation, it may not count toward the next operation's quorum until it has reconciled its full ordered history against independently signed checkpoints and can prove it has not forgotten an acknowledged operation. A simple generation number copied from another authority is insufficient.
+
+This makes the safety/availability trade-off explicit: a divergence may reduce the active quorum below three and halt signing until the lagging authority is safely repaired or formally replaced through authority-set rotation.
+
+## 7. Partial progress and recovery
+
+| Observed state | Required signer behavior |
+|---|---|
+| 0-2 authorities committed intent | Do not invoke key. Retry/resolve same operation ID only. |
+| 3 matching intent receipts | Intent quorum may authorize the next guarded step, subject to durable local signer recovery state. |
+| Unknown result from one or more authorities | Do not infer failure. Resolve same operation ID; halt if 3 matching committed receipts cannot be proven. |
+| 3 matching result receipts | Result quorum may authorize returning the verified signature. |
+| Fewer than 3 result receipts | Do not return signature as completed. Keep operation unresolved and resolve same ID. |
+| Valid signed conflicting receipt | Halt signing and raise a security incident. |
+| Authority unavailable after durable commit | Exact retry/status must return its existing receipt once authoritative state is recovered. |
+| Stale backup or uncertain authority history | Quarantine authority; it contributes no vote. |
+
+A timeout is never proof that an operation did not commit. A `NOT_FOUND` response is useful only when read from the authority's authoritative, fenced primary after it has waited out any in-flight operation for that validator. Even then, it permits only an exact retry using the same operation ID.
+
+## 8. Critical local signer recovery requirement
+
+The local signer journal must distinguish at least:
+
+- operation prepared and ID persisted;
+- intent quorum verified;
+- key invocation durably marked as started;
+- key invocation outcome known or unknown;
+- signature locally verified and durably stored;
+- result quorum verified;
+- signature released to caller.
+
+The current `ValidatorSignerJournal.signOne()` stores a local `intent` before calling `signMessage()`, but on restart an existing `intent` can flow through to another `signMessage()` call. That behavior is not sufficient for an external quorum protocol where the process may have crashed after the key provider performed the operation but before the result was persisted.
+
+Before external guard integration, the journal needs an explicit fail-closed recovery rule: if the key invocation may have occurred and its outcome is not durably known, do not invoke the provider again automatically. Resolve through an idempotent provider operation ID if the provider supports it; otherwise require a documented operator recovery path. Never generate a replacement Witness operation ID.
+
+This recovery state must be persisted and validated atomically with the local journal. A process-local boolean or in-memory promise is not adequate.
+
+## 9. Receipt requirements
+
+An authority receipt must bind:
+
+- protocol/domain and canonical encoding version;
+- authority-set version, authority ID, and authority key ID;
+- chain, validator, signer instance;
+- operation ID and exact request digest;
+- operation and consensus tuple;
+- previous and resulting generation/journal digest;
+- fence epoch;
+- authority-local durable commit identifier/checkpoint;
+- exact phase and terminal status;
+- for result receipts, exact signature bytes or a cryptographic digest of them.
+
+The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The current verifier's omission of `auditCheckpoint` from its quorum-critical projection must be reviewed: checkpoint references may differ per authority, but each receipt's own checkpoint must still be validated against that authority's signed durable history. They should not be treated as identical cross-authority fields unless the protocol defines a common checkpoint.
+
+## 10. Required independent test topology
+
+The protocol test harness must instantiate four independent authority stores and four independent Ed25519 keys. It must not use a single shared database with four keys as a substitute.
+
+Required cases:
+
+1. each authority commits its own reservation before issuing any receipt;
+2. each authority commits intent locally without waiting for other receipts;
+3. three matching intent receipts authorize the signer gate;
+4. two intent receipts never authorize key use;
+5. a valid conflicting fourth receipt halts signing;
+6. a delayed duplicate reservation returns the same operation state;
+7. same ID with changed digest is rejected by each authority;
+8. different ID for same consensus tuple is rejected by each authority;
+9. one authority's DB rollback quarantines that authority;
+10. one authority's key compromise cannot forge three distinct receipts;
+11. partition after one/two/three local commits is recovered using same operation ID;
+12. crash after authority DB commit but before receipt response returns the same receipt on exact retry;
+13. signer crash after intent quorum but before key invocation resumes only from durable state;
+14. signer crash after key invocation begins never causes an unsafe blind second invocation;
+15. result quorum is required before signature return;
+16. authority rotation/revocation does not retroactively authorize stale receipts;
+17. all authorities enforce the same predecessor generation/digest and fencing epoch;
+18. status reads from stale replicas never authorize signing or replacement operation IDs.
+
+Each signer negative-path test must assert both private-key provider invocation count and signature-return count.
+
+## 11. Implementation gates
+
+1. Independent protocol review and state-machine model checking.
+2. Implement one authority-local storage adapter and receipt issuer; prove it has no dependency on external quorum receipts.
+3. Implement a signer-side coordinator that gathers four independent authority responses and verifies a 3-of-4 quorum.
+4. Extend local signer journal with stable operation IDs and explicit key-invocation recovery states.
+5. Make the guard mandatory in every production signing entry point.
+6. Add four-store integration and crash/partition/failover tests.
+7. Deploy separate operators/accounts/keys only after operational and independent security review.
+
+Until these gates pass, keep PR #218 Draft, Issue #206 open, and production validator signing disabled.

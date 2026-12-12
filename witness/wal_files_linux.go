@@ -83,6 +83,15 @@ func syncWALParentDir(path string) error {
 func openWALFiles(path string) (dataFile, lockFile *os.File, err error) {
  dir, base, err := openWALParentDir(path)
  if err != nil { return nil, nil, err }
+ dirInfo, err := dir.Stat()
+ if err != nil { return nil, nil, err }
+ if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0022 != 0 {
+  return nil, nil, errors.New("WAL parent directory must not be group- or world-writable")
+ }
+ owner, ok := dirInfo.Sys().(*syscall.Stat_t)
+ if !ok || owner.Uid != uint32(os.Geteuid()) {
+  return nil, nil, errors.New("WAL parent directory must be owned by the effective user")
+ }
  defer func() {
   closeErr := dir.Close()
   if err == nil && closeErr != nil {

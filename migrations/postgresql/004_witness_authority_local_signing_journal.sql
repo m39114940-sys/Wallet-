@@ -269,7 +269,7 @@ END;
 $$;
 
 CREATE FUNCTION witness_local_check_head_audit_complete()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   a witness_local_signing_audit%ROWTYPE;
 BEGIN
@@ -295,7 +295,7 @@ BEGIN
   END IF;
   RETURN NULL;
 END;
-$;
+$$;
 
 CREATE CONSTRAINT TRIGGER witness_local_head_audit_complete
   AFTER UPDATE ON witness_local_journal_head

@@ -257,6 +257,44 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       );
       assert.equal(raceRows.rows[0].count, 1);
 
+      // A cryptographically valid but explicitly REJECTED receipt must
+      // never be accepted as proof that a signing intent was committed.
+      const rejectedOperation = {
+        ...operation,
+        operationId: randomBytes(32).toString("hex"),
+        operationType: "proposal",
+        consensusHeight: 10,
+        requestDigest: createHash("sha256").update("rejected-intent-request").digest("hex"),
+        messageDigest: createHash("sha256").update("rejected-intent-message").digest("hex"),
+      };
+      await ledger.reserve(rejectedOperation);
+      const rejectedReceipt = {
+        ...expectedReceipt,
+        terminalStatus: "REJECTED",
+        resultCode: "DENIED",
+      };
+      const rejectedIntentExpected = {
+        ...rejectedReceipt,
+        protocol: "SNN-WITNESS-RECEIPT-v1",
+        chainId,
+        validatorPublicKey,
+        signerInstanceId,
+        operationType: "INTENT",
+        operationId: rejectedOperation.operationId,
+        requestDigest: rejectedOperation.requestDigest,
+        fenceEpoch,
+      };
+      await assert.rejects(
+        ledger.commitIntent({
+          operation: rejectedOperation,
+          receiptBundle: receiptBundle(rejectedIntentExpected),
+          expectedReceipt: rejectedReceipt,
+        }),
+        (error) => error.code === "WITNESS_RECEIPT_EXPECTATION_INVALID",
+      );
+      const rejectedStatus = await ledger.status(rejectedOperation);
+      assert.equal(rejectedStatus.operation.phase, "INTENT_PENDING");
+
       await pool.query(
         `UPDATE witness_validator_state SET fence_epoch = 2
           WHERE chain_id = $1 AND validator_public_key = $2`,

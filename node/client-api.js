@@ -3,7 +3,7 @@
 // This server never authenticates clients as peers and exposes no consensus/administrative routes.
 
 import https from "node:https";
-import { ChainError, txId } from "../chain/core.js";
+import { ChainError } from "../chain/core.js";
 import { LedgerError, isValidAddress } from "../js/ledger.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -115,7 +115,8 @@ export function createClientApiServer(node, {
   maxBuckets = MAX_BUCKETS,
 } = {}) {
   if (!node || typeof node.status !== "function" || typeof node.balance !== "function" ||
-      typeof node.submitTx !== "function" || typeof node.run !== "function") {
+      typeof node.submitTx !== "function" || typeof node.run !== "function" ||
+      typeof node.findSnnTransaction !== "function") {
     throw new TypeError("client API requires an initialized ChainNode-compatible instance");
   }
   if (!tlsOptions || typeof tlsOptions.key !== "string" || typeof tlsOptions.cert !== "string") {
@@ -214,12 +215,10 @@ export function createClientApiServer(node, {
         const requestedId = transactionStatusMatch[1];
         const pending = node.mempool instanceof Map ? node.mempool.get(requestedId) : undefined;
         if (pending) return json(res, 200, { txId: requestedId, status: "pending", observation: "gateway-reported" }, cors);
-        for (let height = 0; height < (Array.isArray(node.blocks) ? node.blocks.length : 0); height++) {
-          const block = node.blocks[height];
-          const transaction = Array.isArray(block?.txs) ? block.txs.find((entry) => {
-            try { return txId(entry) === requestedId; } catch { return false; }
-          }) : undefined;
-          if (transaction) return json(res, 200, { txId: requestedId, status: "confirmed", height: block.height, blockHash: block.hash, from: transaction.from, to: transaction.to, amount: String(transaction.amount), observation: "gateway-reported; confirmation depth is not finality" }, cors);
+        const committed = node.findSnnTransaction(requestedId);
+        if (committed) {
+          const transaction = committed.transaction;
+          return json(res, 200, { txId: requestedId, status: "confirmed", height: committed.height, blockHash: committed.blockHash, from: transaction.from, to: transaction.to, amount: String(transaction.amount), observation: "gateway-reported; confirmation depth is not finality" }, cors);
         }
         return json(res, 200, { txId: requestedId, status: "unknown", observation: "gateway-reported" }, cors);
       }

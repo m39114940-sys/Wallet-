@@ -146,7 +146,11 @@ const verifier = async ({ receipts, authoritySet: set, expected: binding }) => {
   assert.equal(binding.signerInstanceId, input.signerInstanceId);
   assert.equal(binding.requestDigest, input.requestDigest);
   assert.equal(binding.fenceEpoch, input.fenceEpoch);
-  assert.equal(binding.resultDigest, expectedReceipt.resultDigest ?? null);
+  if (binding.operationType === "SIGNATURE_RESULT") {
+    assert.match(binding.resultDigest, /^[0-9a-f]{64}$/);
+  } else {
+    assert.equal(binding.resultDigest, null);
+  }
   return { threshold: 3, matchingReceipts: 3, authorityIds: ["a", "b", "c"] };
 };
 

@@ -257,3 +257,63 @@ test("client API enforces the strict JSON nesting boundary", async () => {
     assert.equal(calls.length, 0);
   });
 });
+
+
+test("client API enforces the byte cap across multiple chunked request-body chunks", async () => {
+  await withServer(async (server, calls) => {
+    const payload = Buffer.from(JSON.stringify({ transaction: { data: "x".repeat(70_000) } }));
+    const result = await new Promise((resolve, reject) => {
+      const req = https.request({
+        hostname: "127.0.0.1",
+        port: server.address().port,
+        path: "/client/v1/transactions",
+        method: "POST",
+        rejectUnauthorized: false,
+        headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({
+          status: res.statusCode,
+          body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+        }));
+      });
+      req.on("error", reject);
+      req.write(payload.subarray(0, 1024));
+      req.write(payload.subarray(1024, 32_768));
+      req.end(payload.subarray(32_768));
+    });
+    assert.equal(result.status, 413);
+    assert.equal(result.body.code, "BODY_TOO_LARGE");
+    assert.equal(calls.length, 0, "oversized chunked requests must never reach transaction submission");
+  });
+});
+
+test("client API request timeout closes a stalled upload before transaction submission", async () => {
+  await withServer(async (server, calls) => {
+    server.requestTimeout = 100;
+    server.headersTimeout = 1_000;
+    const result = await new Promise((resolve, reject) => {
+      const req = https.request({
+        hostname: "127.0.0.1",
+        port: server.address().port,
+        path: "/client/v1/transactions",
+        method: "POST",
+        rejectUnauthorized: false,
+        headers: { "content-type": "application/json" },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      req.on("error", (error) => {
+        if (["ECONNRESET", "EPIPE"].includes(error.code)) resolve({ status: 0, error: error.code });
+        else reject(error);
+      });
+      req.write('{"transaction":');
+      // Intentionally leave the request body incomplete past the configured request timeout.
+    });
+    assert.ok(result.status === 408 || result.status === 0, JSON.stringify(result));
+    assert.equal(calls.length, 0, "a stalled request must never reach transaction submission");
+  });
+});

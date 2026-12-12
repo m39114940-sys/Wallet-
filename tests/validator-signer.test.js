@@ -1335,3 +1335,62 @@ test("durable signer journal rejects ambiguous or mixed software/external key co
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("durable signer rejects malformed UTF-8 journal bytes and preserves the corrupt file", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "strict-journal-utf8-test";
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-utf8-"));
+  const journalPath = join(dataDir, "validator-signer-journal.json");
+  const envelope = {
+    version: 1, chainId, validator: publicKey,
+    height: 1, round: 0, operation: "prevote", targetHash: "a".repeat(64),
+  };
+  try {
+    const signer = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    await signer.sign(envelope);
+    signer.close();
+    const corrupt = Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
+    fs.writeFileSync(journalPath, corrupt);
+    assert.throws(
+      () => new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" },
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), corrupt,
+      "startup must preserve corrupt signer evidence for operator recovery");
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable signer rejects a UTF-8 BOM instead of silently normalizing the journal", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "strict-journal-bom-test";
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-signer-bom-"));
+  const journalPath = join(dataDir, "validator-signer-journal.json");
+  try {
+    const signer = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    signer.close();
+    const bom = Buffer.from([0xef, 0xbb, 0xbf, 0x7b, 0x7d]);
+    fs.writeFileSync(journalPath, bom);
+    assert.throws(
+      () => new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer }),
+      { message: "SIGNER_JOURNAL_CORRUPT" },
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), bom);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

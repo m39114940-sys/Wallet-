@@ -14,14 +14,14 @@ const PAYLOAD_KEYS = [
   "protocol", "authoritySetVersion", "authorityId", "authorityKeyId",
   "chainId", "validatorPublicKey", "signerInstanceId", "operationType",
   "operationId", "requestDigest", "previousGeneration", "resultingGeneration",
-  "previousJournalDigest", "resultingJournalDigest", "fenceEpoch",
+  "previousJournalDigest", "resultingJournalDigest", "resultDigest", "fenceEpoch",
   "terminalStatus", "resultCode", "auditCheckpoint",
 ].sort();
 const CRITICAL_KEYS = [
   "protocol", "authoritySetVersion", "chainId", "validatorPublicKey",
   "signerInstanceId", "operationType", "operationId", "requestDigest",
   "previousGeneration", "resultingGeneration", "previousJournalDigest",
-  "resultingJournalDigest", "fenceEpoch", "terminalStatus", "resultCode",
+  "resultingJournalDigest", "resultDigest", "fenceEpoch", "terminalStatus", "resultCode",
 ].sort();
 
 // The receipt schema intentionally permits only strings, null, and safe integers.
@@ -80,6 +80,9 @@ function validatePayload(payload, authoritySet) {
       !Number.isSafeInteger(payload.resultingGeneration) || payload.resultingGeneration < 0 ||
       !(payload.previousJournalDigest === null || HASH.test(payload.previousJournalDigest)) ||
       !HASH.test(payload.resultingJournalDigest ?? "") ||
+      !(payload.resultDigest === null || HASH.test(payload.resultDigest)) ||
+      (payload.operationType === "SIGNATURE_RESULT" && !HASH.test(payload.resultDigest ?? "")) ||
+      (payload.operationType !== "SIGNATURE_RESULT" && payload.resultDigest !== null) ||
       !Number.isSafeInteger(payload.fenceEpoch) || payload.fenceEpoch < 1 ||
       !["COMMITTED", "REJECTED"].includes(payload.terminalStatus) ||
       typeof payload.resultCode !== "string" || payload.resultCode.length < 1 ||

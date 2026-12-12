@@ -111,7 +111,7 @@ Each authority verifies:
 - the signature is valid for the pinned validator public key and exact message;
 - the result is not in conflict with any previously recorded result.
 
-It then durably appends the result, advances its generation once, marks `RESULT_COMMITTED`, commits, and signs its own result receipt. A retry returns the same durable result receipt.
+It then durably appends the result, advances its generation once, marks `RESULT_COMMITTED`, commits, and signs its own result receipt. A retry returns the same durable result receipt. The result receipt must bind `resultDigest` to SHA-256 of the exact signature bytes stored by that authority; a receipt that only says “committed” without this binding is insufficient.
 
 An authority must never return a result receipt for a different signature, message, or operation ID.
 
@@ -186,7 +186,7 @@ An authority receipt must bind:
 - fence epoch;
 - authority-local durable commit identifier/checkpoint;
 - exact phase and terminal status;
-- for result receipts, exact signature bytes or a cryptographic digest of them.
+- `resultDigest`: null for enrollment/intent; for result receipts, SHA-256 over the exact 64-byte Ed25519 validator signature. The signer derives this digest from the signature bytes and must not accept a caller-supplied substitute.
 
 The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The current verifier's omission of `auditCheckpoint` from its quorum-critical projection must be reviewed: checkpoint references may differ per authority, but each receipt's own checkpoint must still be validated against that authority's signed durable history. They should not be treated as identical cross-authority fields unless the protocol defines a common checkpoint.
 

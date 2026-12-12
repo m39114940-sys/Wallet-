@@ -200,7 +200,7 @@ export function createIndependentWitnessQuorumCoordinator({
       ((prior.phase === "RESULT_SUBMITTING" || prior.phase === "RESULT_QUORUM_COMMITTED") &&
         prior.resultDigest === resultDigest)
     );
-    if (!allowedPrior || !Array.isArray(prior.authorityIds) && prior.phase !== "INTENT_QUORUM_COMMITTED") {
+    if (!allowedPrior || !Array.isArray(prior.authorityIds) || prior.authorityIds.length < 3) {
       fail("WITNESS_INTENT_QUORUM_REQUIRED");
     }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {

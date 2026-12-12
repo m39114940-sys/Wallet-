@@ -1203,13 +1203,15 @@ function requirePeerUrl(body) {
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
 // The hard cap prevents an attacker using many source addresses from growing this map without bound.
 // When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
-export function makeLimiter({ maxBuckets = 10_000 } = {}) {
-  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+export function makeLimiter({ maxBuckets = 10_000, now: clock = () => Date.now() } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 || typeof clock !== "function") {
+    throw new TypeError("invalid peer rate-limiter configuration");
+  }
   const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
   let lastNow = 0;
   return (key) => {
     // Clamp clock rollback so LRU order and expiry timestamps remain consistent.
-    const now = Math.max(Date.now(), lastNow);
+    const now = Math.max(clock(), lastNow);
     lastNow = now;
     let b = buckets.get(key);
     if (!b) {

@@ -33,7 +33,7 @@ The signer journal currently identifies a tuple by chain, validator, height, rou
 - A committed result requires an exact 64-byte signature and object-shaped intent/result receipts.
 - An intent/result/rejection audit event must match the operation's phase, request digest, and fence.
 - Deferred constraint trigger requires the matching audit row to exist before the transaction commits.
-- Audit rows are append-only; operation rows cannot be deleted.
+- Reservation, intent, result, and rejection audit events are required to match each durable phase at transaction commit. Audit rows are append-only; operation rows cannot be deleted.
 
 The migration is intentionally independent of Migration 001's generic enrollment/advance operation table. Do not overload that table to represent signature lifecycle.
 
@@ -53,7 +53,7 @@ The adapter must use serializable transactions (or an independently reviewed equ
 
 - Validate strict envelope and caller-supplied operation ID.
 - Compute canonical request digest and exact signing-message digest.
-- Insert `INTENT_PENDING`; duplicate exact request returns the existing operation, while same ID/different digest or same consensus tuple/different digest is rejected.
+- Insert `INTENT_PENDING` and append a matching `RESERVED` audit event in the same transaction; duplicate exact request returns the existing operation, while same ID/different digest or same consensus tuple/different digest is rejected.
 - Commit `INTENT_COMMITTED`, signed intent receipt, and `INTENT_COMMITTED` audit event atomically.
 - Signer verifies matching 3-of-4 authority signatures against its pinned authority set before key use.
 

@@ -27,7 +27,17 @@ const CRITICAL_KEYS = [
 // The receipt schema intentionally permits only strings, null, and safe integers.
 // That restricted domain makes this JCS-compatible serializer auditable and avoids
 // implementation-dependent floating-point formatting for security-critical fields.
+function assertUnicodeScalarString(value) {
+  for (const character of value) {
+    const point = character.codePointAt(0);
+    if (point >= 0xd800 && point <= 0xdfff) {
+      throw new Error("WITNESS_RECEIPT_UNICODE_INVALID");
+    }
+  }
+}
+
 function canonicalValue(value) {
+  if (typeof value === "string") assertUnicodeScalarString(value);
   if (value === null || typeof value === "string" || typeof value === "boolean") {
     return JSON.stringify(value);
   }
@@ -123,7 +133,8 @@ function validateAuthoritySet(authoritySet) {
   const publicKeys = new Set();
   const byId = new Map();
   for (const authority of authoritySet.authorities) {
-    if (!authority || !ID.test(authority.authorityId ?? "") ||
+    if (!exactKeys(authority, ["authorityId", "keyId", "publicKey", "revoked"]) ||
+        !ID.test(authority.authorityId ?? "") ||
         !ID.test(authority.keyId ?? "") || !HEX_KEY.test(authority.publicKey ?? "") ||
         authority.revoked !== false || ids.has(authority.authorityId) ||
         keyIds.has(authority.keyId) || publicKeys.has(authority.publicKey)) {

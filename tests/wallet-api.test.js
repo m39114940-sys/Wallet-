@@ -35,11 +35,19 @@ async function setup(t, { limiter } = {}) {
     node.stop();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { chainId, node, alice, bob, base, fetchFn };
+  return { chainId, node, alice, bob, base, fetchFn, server };
 }
 
 test("wallet API reports status, account and pending nonce through the browser client", async (t) => {
-  const { chainId, node, alice, bob, fetchFn } = await setup(t);
+  const { chainId, node, alice, bob, fetchFn, server } = await setup(t);
+
+  assert.equal(server.headersTimeout, 10_000);
+  assert.equal(server.requestTimeout, 15_000);
+  assert.equal(server.keepAliveTimeout, 5_000);
+  assert.equal(server.maxHeaderSize, 16 * 1024);
+  assert.equal(server.maxHeadersCount, 32);
+  assert.equal(server.maxConnections, 128);
+  assert.equal(server.maxRequestsPerSocket, 100);
 
   const status = await fetchNodeStatus(fetchFn);
   assert.equal(status.chainId, chainId);

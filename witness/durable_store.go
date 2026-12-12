@@ -67,18 +67,14 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	if path == "" { return nil, errors.New("witness WAL path is required") }
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
-	lockFile, err := acquireWALLock(path + ".lock")
-	if err != nil { return nil, fmt.Errorf("witness WAL lock unavailable: %w", err) }
-	file, err := openWALDataFile(path)
-	if err != nil { _ = lockFile.Close(); return nil, err }
+	file, lockFile, err := openWALFiles(path)
+	if err != nil { return nil, fmt.Errorf("witness WAL lock/data open unavailable: %w", err) }
 	fail := func(e error) (*DurableStore, error) { _ = file.Close(); _ = lockFile.Close(); return nil, e }
 	info, err := file.Stat()
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() { return fail(errors.New("witness WAL must be a regular file")) }
 	if info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness WAL permissions must not grant group or other access")) }
 	if info.Size() > MaxWALBytes { return fail(errors.New("witness WAL exceeds configured size limit; checkpoint/retention is required")) }
-	// Persist directory entries for the newly-created WAL and lock before accepting writes.
-		if err := syncWALParentDir(path); err != nil { return fail(err) }
 
 	var offset int64
 	for {

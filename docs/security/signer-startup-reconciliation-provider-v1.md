@@ -1,12 +1,12 @@
 # Remote signer startup reconciliation provider v1
 
-**Status:** executable fail-closed gate with Witness record-schema v3 commitment support; no production Witness adapter is supplied.
+**Status:** executable fail-closed gate with Witness record-schema v3 commitment support and signer-local CometBFT verification; no production Witness adapter is supplied.
 **Scope:** prevent the standalone signer HTTPS listener from opening until local signer history, replay-verified chain state, node safety state, a v3 Witness record inclusion proof, and a CometBFT light-client update have been checked.
 **Safety:** this does not approve production signing, automatic failover, Mainnet, or merge of PR #193.
 
 ## Runtime behavior
 
-`node/signer-cli.js` requires `--startup-reconciliation-module`. It loads the local signer journal, creates the adapter, requires the adapter's explicit `signerInstanceId`, and runs `reconcileSignerStartup()`. The HTTPS listener opens only if the gate returns `status: "reconciled"` and `signingAllowed: true`. Any missing, incomplete, stale, conflicting, or unverifiable input stops startup. There is no bypass flag.
+`node/signer-cli.js` requires `--startup-reconciliation-module` and `--witness-trust-anchor`. It loads the local signer journal, creates the adapter, requires the adapter's explicit `signerInstanceId`, and runs `reconcileSignerStartup()`. The HTTPS listener opens only if the gate returns `status: "reconciled"` and `signingAllowed: true`. Any missing, incomplete, stale, conflicting, or unverifiable input stops startup. There is no bypass flag.
 
 ## Adapter contract
 
@@ -22,7 +22,6 @@ export async function createStartupReconciliationProvider({
     async readNodeSafety({ challenge, chainId, validator }) {},
     async commitReconciliation(expected) {},
     async readWitnessProof(expected) {},
-    async verifyWitnessProof(proof, expected) {},
     async readCurrent({ challenge, expected }) {},
     async close() {},
   };
@@ -91,7 +90,7 @@ All integers are unsigned big-endian. `field(x)` is u32 byte length followed by 
 - `witnessAppHash`: lowercase hexadecimal AppHash matching the record proof;
 - `witnessValidatorSetHash`: metadata for the independently verified Witness validator-set version.
 
-The adapter's `commitReconciliation` method must submit a canonical tag-7 command using the configured owner authorization mechanism and wait until the command is committed. It must not return success merely because a transaction was broadcast or accepted to a mempool. The gate itself verifies the v3 record proof, active owner identity, and that the record's `journal_generation` equals `signerGeneration` while `journal_digest` equals the locally read signer-history digest. It also checks the fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. `verifyWitnessProof` must then verify the CometBFT LightBlock update against an independently configured, out-of-band trusted LightBlock and trust policy. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
+The adapter's `commitReconciliation` method must submit a canonical tag-7 command using the configured owner authorization mechanism and wait until the command is committed. It must not return success merely because a transaction was broadcast or accepted to a mempool. The gate itself verifies the v3 record proof, active owner identity, and that the record's `journal_generation` equals `signerGeneration` while `journal_digest` equals the locally read signer-history digest. It also checks the fresh challenge, reconciliation digest, Merkle path, complete AppHash, and header-height/AppHash binding. The local trust anchor must be provisioned out-of-band; it must never be learned from the same untrusted peer that supplies the proof. The trusted LightBlock must never be learned from the same untrusted peer that supplies the proof. The callback must not simply return true.
 
 Do not invent a separate 3-of-4 certificate on top of CometBFT. The authenticated commit/light-client proof is the consensus evidence. Validator-set bootstrap, updates, trust period, clock drift, and rollback policy must be independently configured and verified.
 
@@ -105,4 +104,11 @@ A v1/v2 record remains readable for audit and recovery but can never authorize t
 
 The startup-gate tests use deterministic test-only providers and locally generated proof fixtures. The CLI integration fixture is not a production Witness verifier and must never be used with real keys.
 
-No production adapter currently supplies authenticated chain/node snapshot extraction plus an independently anchored CometBFT light-client update. A real adapter, trusted validator-set bootstrap/rotation, durable replicated Witness network, anti-rollback anchor, signer key isolation, crash/power-loss testing, and independent security review remain release blockers.
+No production adapter currently supplies authenticated chain/node snapshot extraction or durable Witness command submission. The signer now owns the final LightBlock verification using a protected local trust-anchor file, but anchor provisioning, rotation, and anti-rollback persistence still require implementation and review. A real adapter, trusted validator-set bootstrap/rotation, durable replicated Witness network, anti-rollback anchor, signer key isolation, crash/power-loss testing, and independent security review remain release blockers.
+
+
+## Signer-local trust anchor (implementation follow-up)
+
+The signer CLI requires `--witness-trust-anchor`. The JSON file has exact top-level fields `version`, `chainId`, `trustedLightBlock`, and `options`. It is opened without following symlinks, bounded to 8 MiB, parsed with duplicate-key rejection, and accepted only when owned by the signer OS user with no group/other permission bits; its immediate parent directory must be owned by that user and not group/world writable. The configured chain ID must match both the file and trusted header. The untrusted provider response cannot set or modify the trust context.
+
+The gate performs local record proof verification, source/journal rechecks, and then calls `verifyWitnessCommitProof()` directly with a local RFC3339 wall-clock timestamp. A provider callback returning `true` is no longer part of the authorization path. This does not yet provide durable anti-rollback high-water storage, safe validator-set anchor rotation, or a production data adapter.

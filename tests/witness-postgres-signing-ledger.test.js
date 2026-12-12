@@ -363,3 +363,28 @@ test("request digest is recomputed from every security-critical operation field"
   }), (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
   assert.equal(pool.operations.size, 0, "invalid digest bindings must be rejected before database mutation");
 });
+
+test("request digest rejects stale bindings for every remaining operation identity field", async (t) => {
+  const mutations = [
+    ["chainId", "snn-other-testnet"],
+    ["validatorPublicKey", "c".repeat(64)],
+    ["operationId", "d".repeat(64)],
+    ["operationType", "precommit"],
+    ["consensusRound", input.consensusRound + 1],
+    ["messageDigest", "8".repeat(64)],
+  ];
+  for (const [field, value] of mutations) {
+    await t.test(field, async () => {
+      const pool = new FakePool();
+      const ledger = createPostgresWitnessSigningLedger({
+        pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+      });
+      await assert.rejects(ledger.reserve({
+        ...input,
+        [field]: value,
+      }), (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
+      assert.equal(pool.operations.size, 0, `${field} tampering must be rejected before mutation`);
+      assert.equal(pool.audit.length, 0);
+    });
+  }
+});

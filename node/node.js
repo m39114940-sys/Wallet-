@@ -23,6 +23,7 @@ import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 import { LedgerError } from "../js/ledger.js";
@@ -134,6 +135,7 @@ export class ChainNode {
     this.peers = new Set();
     this.allowed = new Set(); // peers named by the operator; nothing learned from the network adds to this
     this.blocks = [];
+    this.snnTransactionIndex = new Map(); // txId -> committed public lookup record; rebuilt on startup/reorg.
     this.state = null;
     this.mempool = new Map();
     // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
@@ -308,6 +310,7 @@ export class ChainNode {
         const blocks = this.blockLog.readAll();
         this.state = await replayChain(blocks, this.genesis);
         this.blocks = blocks;
+        this.rebuildSnnTransactionIndex();
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
         await this.initializeConsensusSafety();
@@ -316,6 +319,7 @@ export class ChainNode {
       }
       if (!existsSync(chainPath)) {
         this.blocks = [genesisBlock(this.genesis)];
+        this.rebuildSnnTransactionIndex();
         this.state = genesisState(this.genesis);
         this.persist();
         await this.initializeConsensusSafety({ allowInitialize: true });
@@ -326,6 +330,7 @@ export class ChainNode {
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
       this.blocks = stored.blocks;
+      this.rebuildSnnTransactionIndex();
       await this.initializeConsensusSafety();
       this.initialized = true;
     } catch (error) {
@@ -383,9 +388,24 @@ export class ChainNode {
     this.stop();
     await Promise.allSettled([...this.activeSyncs]);
     await this.queue.catch(() => {});
-    if (this.storageLock.token !== null) this.storageLock.release();
+
+    const shutdownErrors = [];
+    // A durable signer may own a separate process lock and queued signing work.
+    // Drain and close it before releasing the node's storage lock; plain key objects
+    // keep the existing lifecycle because they do not expose closeAsync().
+    if (typeof this.validator?.closeAsync === "function") {
+      try { await this.validator.closeAsync(); } catch (error) { shutdownErrors.push(error); }
+    }
+    try {
+      if (this.storageLock.token !== null) this.storageLock.release();
+    } catch (error) {
+      shutdownErrors.push(error);
+    }
     this.initialized = false;
     this.closed = true;
+    if (shutdownErrors.length > 0) {
+      throw new AggregateError(shutdownErrors, "تعذر إغلاق جميع موارد العقدة بأمان.");
+    }
   }
 
   persist(blocks = this.blocks) {
@@ -583,6 +603,20 @@ export class ChainNode {
     };
   }
 
+  rebuildSnnTransactionIndex(blocks = this.blocks) {
+    const index = new Map();
+    for (const block of blocks) {
+      for (const transaction of block.txs ?? []) {
+        index.set(txId(transaction), { height: block.height, blockHash: block.hash, transaction });
+      }
+    }
+    this.snnTransactionIndex = index;
+  }
+
+  findSnnTransaction(id) {
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) return null;
+    return this.snnTransactionIndex.get(id) ?? null;
+  }
   // ---------- Peers and gossip ----------
 
   // Peers come only from the operator's configuration (--peer). Nothing received over the network adds one.
@@ -836,7 +870,10 @@ export class ChainNode {
       }
       this.blocks = candidateBlocks;
       this.state = state;
-      for (const tx of block.txs) this.mempool.delete(txId(tx));
+      for (const transaction of block.txs ?? []) {
+        this.snnTransactionIndex.set(txId(transaction), { height: block.height, blockHash: block.hash, transaction });
+        this.mempool.delete(txId(transaction));
+      }
       for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
       for (const ev of block.evidence) {
         this.evidence.delete(evidenceKey(ev));
@@ -1097,6 +1134,7 @@ export class ChainNode {
       }
       this.blocks = candidateBlocks;
       this.state = state;
+      this.rebuildSnnTransactionIndex();
       for (const [key, ev] of this.evidence) {
         if (state.jailed.has(ev.validator)) {
           this.evidence.delete(key);
@@ -1137,9 +1175,20 @@ async function readJson(req) {
     if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
     chunks.push(chunk);
   }
+
+  let source;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
   } catch {
+    throw new ChainError("INVALID_UTF8", "الطلب يجب أن يحتوي على UTF-8 صالح.");
+  }
+
+  try {
+    return source.length === 0 ? null : parseJsonWithoutDuplicateKeys(source);
+  } catch (cause) {
+    if (cause?.code === "JSON_DUPLICATE_OBJECT_KEY") {
+      throw new ChainError("DUPLICATE_JSON_KEY", "الطلب لا يجوز أن يحتوي على مفاتيح JSON مكررة.");
+    }
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً.");
   }
 }
@@ -1154,13 +1203,15 @@ function requirePeerUrl(body) {
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
 // The hard cap prevents an attacker using many source addresses from growing this map without bound.
 // When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
-export function makeLimiter({ maxBuckets = 10_000 } = {}) {
-  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+export function makeLimiter({ maxBuckets = 10_000, now: clock = () => Date.now() } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 || typeof clock !== "function") {
+    throw new TypeError("invalid peer rate-limiter configuration");
+  }
   const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
   let lastNow = 0;
   return (key) => {
     // Clamp clock rollback so LRU order and expiry timestamps remain consistent.
-    const now = Math.max(Date.now(), lastNow);
+    const now = Math.max(clock(), lastNow);
     lastNow = now;
     let b = buckets.get(key);
     if (!b) {

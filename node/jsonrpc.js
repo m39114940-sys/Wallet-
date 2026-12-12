@@ -67,8 +67,11 @@ function addressOf(raw) {
 const addressParam = (params) => addressOf(params?.[0]);
 
 const HEX_QUANTITY = /^0x[0-9a-fA-F]+$/;
+const MAX_UINT256_HEX_DIGITS = 64;
 const quantityOf = (raw) => {
-  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw)) throw new RpcParamError("value must be a 0x-prefixed hex quantity");
+  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw) || raw.length > MAX_UINT256_HEX_DIGITS + 2) {
+    throw new RpcParamError("value must be a uint256 0x-prefixed hex quantity");
+  }
   return BigInt(raw);
 };
 
@@ -97,11 +100,12 @@ const estimateTransferGas = (node, params) => {
 };
 
 const RAW_HEX = /^0x([0-9a-fA-F]{2})+$/;
+const MAX_RAW_TX_BYTES = 1024;
 
 // Decodes one signed legacy transfer using this node's configured EVM chain ID.
 function entryFromRawTx(raw, chainId) {
-  if (typeof raw !== "string" || !RAW_HEX.test(raw)) {
-    throw new RpcParamError("raw transaction must be a 0x-prefixed hex string");
+  if (typeof raw !== "string" || raw.length > 2 + MAX_RAW_TX_BYTES * 2 || !RAW_HEX.test(raw)) {
+    throw new RpcParamError("raw transaction must be a bounded 0x-prefixed hex string");
   }
   const bytes = Uint8Array.from(Buffer.from(raw.slice(2), "hex"));
   if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported");

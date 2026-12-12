@@ -412,3 +412,8 @@ button:focus-visible { outline: 3px solid rgba(45, 212, 191, 0.5); outline-offse
 
 /* Transfer summary lines are separated by newlines; keep them readable on narrow screens. */
 #send-confirm-text { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Explicit node connection status */
+.network-card { margin-bottom: 20px; }
+.network-state { margin: 14px 0 0; color: var(--accent); font-size: 0.92rem; overflow-wrap: anywhere; }
+.network-card .note { margin-top: 12px; }

@@ -12,12 +12,66 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage, withWork } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
 import { RecordLog } from "../js/record-log.js";
+
+test("committed SNN transaction index rebuilds deterministically and drops replaced-chain entries", () => {
+  const transaction = { from: "snn1" + "a".repeat(40), to: "snn1" + "b".repeat(40), amount: "1", nonce: 0, publicKey: "pub", signature: "sig" };
+  const block = { height: 7, hash: "c".repeat(64), txs: [transaction] };
+  const node = Object.create(ChainNode.prototype);
+  node.blocks = [block];
+  node.snnTransactionIndex = new Map();
+  node.rebuildSnnTransactionIndex();
+  const found = node.findSnnTransaction(txId(transaction));
+  assert.equal(found.height, 7);
+  assert.equal(found.blockHash, block.hash);
+  assert.equal(found.transaction, transaction);
+  assert.equal(node.findSnnTransaction("invalid"), null);
+  node.rebuildSnnTransactionIndex([{ height: 8, hash: "d".repeat(64), txs: [] }]);
+  assert.equal(node.findSnnTransaction(txId(transaction)), null);
+});
+
+test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
+  const node = Object.create(ChainNode.prototype);
+  let releaseSigner;
+  let signerClosed = false;
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => {
+      await new Promise((resolve) => { releaseSigner = resolve; });
+      signerClosed = true;
+    },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      assert.equal(signerClosed, true, "signer must finish closing before node storage is unlocked");
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  const closing = node.close();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storageReleased, false, "node storage remains locked while signer shutdown is pending");
+  releaseSigner();
+  await closing;
+  assert.equal(signerClosed, true);
+  assert.equal(storageReleased, true);
+  assert.equal(node.closed, true);
+});
 
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
@@ -455,8 +509,24 @@ before(async () => {
   clientId = { key: validators[0].tls.key, cert: validators[0].tls.cert };
 });
 
-after(() => {
-  for (const child of procs.values()) child.kill("SIGTERM");
+after(async () => {
+  // Do not remove the shared fixture directory while validator child processes are
+  // still closing their journals and storage files. SIGTERM is asynchronous.
+  const children = [...procs.values()];
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const onExit = () => resolve();
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      child.off("exit", onExit);
+      resolve();
+      return;
+    }
+    child.kill("SIGTERM");
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -469,6 +539,34 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   );
   const [v1, v2, v3, v4] = nodes;
   for (const n of nodes) await waitFor(() => get(n, "/status"), `${n.name} up`);
+
+  // A peer must not commit an EVM payload on this non-EVM Genesis, even when the
+  // enclosing block has a genuine three-of-four precommit certificate.
+  const testGenesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(testGenesis);
+  const invalidEvmBlock = await withWork(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+    evmTxs: [{}],
+  }), testGenesis, genesisBlock_);
+  const certifiedInvalidEvmBlock = await certifiedBlock(invalidEvmBlock, 0, [1, 2, 3]);
+  const rejectedEvmBlock = await post(v1, "/block", certifiedInvalidEvmBlock);
+  assert.equal(rejectedEvmBlock.status, 400);
+  assert.equal(rejectedEvmBlock.body.code, "BAD_EVM_TX");
+  for (const n of nodes) {
+    assert.equal(await height(n), 0, "rejected EVM block must not advance any peer");
+    assert.deepEqual((await get(n, "/blocks?from=1")).body, [], "rejected EVM block must not appear in any peer canonical block list");
+  }
+
+  // Restart the receiving validator from the same data directory: the rejected
+  // candidate must not have reached durable block storage.
+  await killNode("v1");
+  nodes[0] = startNode("v1", ports[0], 1, urls.filter((_, i) => i !== 0));
+  await waitFor(() => get(v1, "/status"), "v1 restarted after rejected EVM block");
+  assert.equal(await height(v1), 0, "rejected EVM block must not survive a node restart");
+
 
   // 1. A transfer through validator 1 is gossiped, certified by a quorum, and seen by everyone.
   const pay = await signedTransfer(alice, bob.address, "3", 0);
@@ -850,3 +948,60 @@ test("sync crash recovery uses real ChainNode startup replay (append-only log st
   await verifySyncCrashRecovery("log");
 });
 
+test("node shutdown releases its storage lock and reports signer shutdown failure", async () => {
+  const node = Object.create(ChainNode.prototype);
+  const signerFailure = new Error("injected signer shutdown failure");
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => { throw signerFailure; },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  await assert.rejects(node.close(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.ok(error.errors.includes(signerFailure));
+    return true;
+  });
+  assert.equal(storageReleased, true, "node storage lock must be released even when signer shutdown fails");
+  assert.equal(node.closed, true);
+  assert.equal(node.initialized, false);
+});
+
+
+test("peer rate limiter bounds source buckets, reclaims only expired LRU entries, and survives clock rollback", () => {
+  let now = 100_000;
+  const allow = makeLimiter({ maxBuckets: 2, now: () => now });
+
+  assert.equal(allow("source-a"), true);
+  assert.equal(allow("source-b"), true);
+  assert.equal(allow("source-c"), false, "a full live bucket map fails closed for new sources");
+
+  // At exactly the expiry boundary, the oldest bucket is still retained.
+  now += 60_000;
+  assert.equal(allow("source-c"), false);
+
+  // A backwards wall-clock adjustment is clamped and must not expire live buckets.
+  now -= 120_000;
+  assert.equal(allow("source-c"), false);
+
+  // Once the monotonic effective time passes the expiry boundary, only the oldest
+  // entry is reclaimed; the table remains bounded and the new source is admitted.
+  now = 160_001;
+  assert.equal(allow("source-c"), true);
+  assert.equal(allow("source-b"), true, "the non-evicted bucket remains available");
+  assert.equal(allow("source-a"), false, "the evicted source must allocate a fresh bucket only if capacity permits");
+});

@@ -2,6 +2,8 @@ import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, i
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
 import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
+import { ClientApiClient } from "./client-api-client.js";
+import { persistLedgerMutation } from "./ledger-persistence.js";
 import {
   deriveLedgerKey,
   sealLedgerSnapshot,
@@ -27,6 +29,9 @@ const views = {
 let ledger = new Ledger(TESTNET_CHAIN_ID);
 let session = null; // { address, signingKey (non-extractable CryptoKey), publicKey (hex) }
 let pendingSend = null; // { to, amount } waiting for user confirmation
+let networkClient = null;
+let networkBalance = null;
+let networkStatus = null;
 
 // ---------- Storage helpers (storage can be disabled in private mode) ----------
 
@@ -84,10 +89,25 @@ async function loadLedger(ledgerKey, address) {
 
 // Seals the ledger with a fresh IV and stores it. Returns false if the browser refuses storage.
 async function saveLedger(ledgerKey, address) {
+  const previousLedgerRaw = readStorage(LEDGER_KEY);
+  const previousSealedFlag = readStorage(LEDGER_SEALED_FLAG);
   const envelope = await sealLedgerSnapshot(ledgerKey, JSON.stringify(ledger), { chainId: TESTNET_CHAIN_ID, address });
   if (!writeStorage(LEDGER_KEY, JSON.stringify(envelope))) return false;
-  writeStorage(LEDGER_SEALED_FLAG, "1");
-  return true;
+  if (writeStorage(LEDGER_SEALED_FLAG, "1")) return true;
+
+  // The sealed marker prevents legacy plaintext downgrade. If it cannot be persisted,
+  // best-effort restore both prior values and never report this snapshot as committed.
+  if (previousLedgerRaw === null) removeStorage(LEDGER_KEY);
+  else writeStorage(LEDGER_KEY, previousLedgerRaw);
+  if (previousSealedFlag === null) removeStorage(LEDGER_SEALED_FLAG);
+  else writeStorage(LEDGER_SEALED_FLAG, previousSealedFlag);
+
+  const ledgerRestored = readStorage(LEDGER_KEY) === previousLedgerRaw;
+  const flagRestored = readStorage(LEDGER_SEALED_FLAG) === previousSealedFlag;
+  if (!ledgerRestored || !flagRestored) {
+    throw new LedgerError("STORAGE_ROLLBACK_FAILED", "تعذّر حفظ السجل أو استعادة النسخة السابقة بأمان. أوقف استخدام المحفظة وافحص التخزين قبل المتابعة.");
+  }
+  return false;
 }
 
 // ---------- UI helpers ----------
@@ -161,19 +181,31 @@ function historyItem(tx, address) {
 function renderDashboard() {
   if (!session) return;
   const { address } = session;
-  const txs = ledger.transactionsFor(address);
+  const txs = networkClient ? [] : ledger.transactionsFor(address);
 
-  $("#balance").textContent = formatAmount(ledger.balanceOf(address));
+  $("#balance").textContent = networkClient
+    ? (networkBalance ? formatAmount(BigInt(networkBalance.units)) : "—")
+    : formatAmount(ledger.balanceOf(address));
   $("#address").textContent = address;
   $("#receive-address").textContent = address;
-  $("#height").textContent = `ارتفاع السلسلة: ${ledger.height}`;
+  $("#height").textContent = networkClient
+    ? `ارتفاع الشبكة: ${networkStatus?.height ?? "—"} · بيانات من العقدة`
+    : `ارتفاع السلسلة المحلية: ${ledger.height}`;
   $("#history").replaceChildren(...txs.map((tx) => historyItem(tx, address)));
   $("#history-empty").hidden = txs.length > 0;
+  $("#history-empty").textContent = networkClient
+    ? "سجل الشبكة التفصيلي غير متاح عبر واجهة API الحالية."
+    : "لا توجد معاملات بعد.";
 }
 
 function showDashboard() {
   showView("dashboard");
   renderDashboard();
+  if (networkClient && session) {
+    refreshNetworkAccount().catch((err) => {
+      $("#network-state").textContent = err.message || "تعذّر تحديث بيانات العقدة.";
+    });
+  }
 }
 
 // Removes the displayed backup text, so it does not stay on screen after the wallet is locked.
@@ -200,6 +232,74 @@ function resetWallet() {
   toast("تم حذف المحفظة من هذا المتصفح", "ok");
 }
 
+async function refreshNetworkAccount() {
+  if (!networkClient || !session) return;
+  const [balance, status] = await Promise.all([
+    networkClient.getBalance(session.address),
+    networkClient.request("/client/v1/status"),
+  ]);
+  if (status.chainId !== TESTNET_CHAIN_ID || !Number.isSafeInteger(status.height) || status.height < 0) {
+    throw new Error("بيانات الشبكة غير متطابقة.");
+  }
+  networkBalance = balance;
+  networkStatus = status;
+  renderDashboard();
+}
+
+$("#network-connect-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = $("#network-connect");
+  button.disabled = true;
+  $("#network-state").textContent = "جارٍ التحقق من العقدة…";
+  const previousEndpoint = networkClient?.endpoint ?? null;
+  networkClient = null;
+  networkBalance = null;
+  networkStatus = null;
+  try {
+    const candidate = new ClientApiClient(form.endpoint.value);
+  
+    const connected = await candidate.connect(TESTNET_CHAIN_ID);
+    networkClient = candidate;
+    networkStatus = connected.status;
+    await refreshNetworkAccount();
+    $("#network-state").textContent = "متصل — الرصيد وارتفاع الشبكة من العقدة. قبول المعاملة لا يعني تأكيدها في كتلة.";
+    toast("تم الاتصال بشبكة الاختبار", "ok");
+  } catch (err) {
+    networkClient = null;
+    networkBalance = null;
+    networkStatus = null;
+    renderDashboard();
+    $("#network-state").textContent = err.message || "تعذّر الاتصال بالعقدة.";
+    toast("فشل الاتصال بالشبكة", "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#network-disconnect").addEventListener("click", () => {
+  networkClient = null;
+  networkBalance = null;
+  networkStatus = null;
+  $("#network-state").textContent = "غير متصل — تعرض المحفظة السجل المحلي التجريبي.";
+  renderDashboard();
+});
+
+$("#network-refresh").addEventListener("click", async () => {
+  if (!networkClient || !session) return;
+  const button = $("#network-refresh");
+  button.disabled = true;
+  try {
+    await refreshNetworkAccount();
+    $("#network-state").textContent = "تم تحديث بيانات العقدة. الرصيد المعروض مُبلّغ من العقدة.";
+  } catch (err) {
+    $("#network-state").textContent = err.message || "تعذّر تحديث بيانات العقدة.";
+    toast("فشل تحديث الرصيد", "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
 // ---------- Send confirmation ----------
 
 function cancelPendingSend() {
@@ -223,12 +323,24 @@ async function reviewSend(form) {
     return setMessage(form, err.message);
   }
 
-  try {
-    ledger = await loadLedger(session.ledgerKey, session.address);
-  } catch (err) {
-    return setMessage(form, err.message);
+  let availableBalance;
+  if (networkClient) {
+    try {
+      networkBalance = await networkClient.getBalance(session.address);
+      availableBalance = BigInt(networkBalance.pendingUnits);
+      renderDashboard();
+    } catch (err) {
+      return setMessage(form, err.message || "تعذّر قراءة الرصيد من العقدة.");
+    }
+  } else {
+    try {
+      ledger = await loadLedger(session.ledgerKey, session.address);
+      availableBalance = ledger.balanceOf(session.address);
+    } catch (err) {
+      return setMessage(form, err.message);
+    }
   }
-  if (ledger.balanceOf(session.address) < units) {
+  if (availableBalance < units) {
     return setMessage(form, "الرصيد غير كافٍ لإتمام التحويل.");
   }
 
@@ -238,8 +350,8 @@ async function reviewSend(form) {
     from: session.address,
     to,
     units,
-    balance: ledger.balanceOf(session.address),
-    networkName: `Testnet (${TESTNET_CHAIN_ID})`,
+    balance: availableBalance,
+    networkName: networkClient ? `SmartNode Testnet (${TESTNET_CHAIN_ID}) — رصيد مُبلّغ من العقدة` : `Testnet محلية (${TESTNET_CHAIN_ID})`,
   });
   $("#send-confirm-text").textContent = `${summary.text}\n\nلا يمكن التراجع عن التحويل بعد تأكيده.`;
   $("#send-confirm").hidden = false;
@@ -254,39 +366,83 @@ async function executeSend(form) {
   confirmButton.disabled = true;
 
   try {
-    ledger = await loadLedger(session.ledgerKey, session.address);
     const units = parseAmount(amount);
-    const nonce = ledger.nextNonce(session.address);
-    const signature = await signTransfer(session.signingKey, {
-      chainId: TESTNET_CHAIN_ID,
-      from: session.address,
-      to,
-      units: units.toString(),
-      nonce,
-    });
-    const tx = await ledger.transfer({
-      chainId: TESTNET_CHAIN_ID,
-      from: session.address,
-      to,
-      amount: units,
-      nonce,
-      publicKey: session.publicKey,
-      signature,
-    });
-    const saved = await saveLedger(session.ledgerKey, session.address);
-    cancelPendingSend();
-    form.reset();
-    setMessage(form);
-    renderDashboard();
-    toast(
-      saved
-        ? `تم إرسال ${formatAmount(tx.amount)} SNN (المعاملة #${tx.height})`
-        : "تم التحويل في هذه الجلسة، لكن تعذّر حفظه في المتصفح",
-      saved ? "ok" : "error",
-    );
+    if (networkClient) {
+      // Use the latest confirmed account nonce from the node, then sign locally.
+      const account = await networkClient.getBalance(session.address);
+      if (BigInt(account.pendingUnits) < units) throw new Error("الرصيد المتاح في الشبكة غير كافٍ.");
+      const nonce = account.pendingNonce;
+      const signature = await signTransfer(session.signingKey, {
+        chainId: TESTNET_CHAIN_ID,
+        from: session.address,
+        to,
+        units: units.toString(),
+        nonce,
+      });
+      const result = await networkClient.submitTransaction({
+        chainId: TESTNET_CHAIN_ID,
+        from: session.address,
+        to,
+        amount: formatAmount(units),
+        nonce,
+        publicKey: session.publicKey,
+        signature,
+      });
+      cancelPendingSend();
+      form.reset();
+      setMessage(form);
+      await refreshNetworkAccount().catch(() => {});
+      let statusText = `المعاملة ${result.status === "known" ? "معروفة" : "قُبلت للإدراج"} في قائمة الانتظار.`;
+      try {
+        const observed = await networkClient.getTransactionStatus(result.txId);
+        if (observed.status === "confirmed") statusText = `المعاملة مؤكدة في الكتلة ${observed.height} (تأكيد العقدة، وليس دليلاً مستقلاً على النهائية).`;
+        else if (observed.status === "pending") statusText = "المعاملة معلّقة في قائمة انتظار العقدة.";
+        else statusText = "قبلت العقدة الإرسال، لكن المعاملة غير ظاهرة حالياً؛ أعد التحقق قبل إعادة الإرسال.";
+      } catch { statusText += " تعذّر التحقق من حالتها الآن؛ احتفظ بمعرّفها ولا تنشئ معاملة جديدة."; }
+      $("#network-state").textContent = statusText;
+      toast("قُبل إرسال المعاملة إلى العقدة — بانتظار التأكيد", "ok");
+    } else {
+      ledger = await loadLedger(session.ledgerKey, session.address);
+      const nonce = ledger.nextNonce(session.address);
+      const signature = await signTransfer(session.signingKey, {
+        chainId: TESTNET_CHAIN_ID,
+        from: session.address,
+        to,
+        units: units.toString(),
+        nonce,
+      });
+      let tx;
+      try {
+        tx = await persistLedgerMutation(
+          ledger,
+          (current) => current.transfer({
+            chainId: TESTNET_CHAIN_ID,
+            from: session.address,
+            to,
+            amount: units,
+            nonce,
+            publicKey: session.publicKey,
+            signature,
+          }),
+          () => saveLedger(session.ledgerKey, session.address),
+          (snapshot) => Ledger.fromSnapshot(snapshot, TESTNET_CHAIN_ID),
+        );
+      } catch (error) {
+        if (error.restoredLedger) ledger = error.restoredLedger;
+        if (error.code === "STORAGE_FAULT") {
+          throw new LedgerError("STORAGE_FAULT", "تعذّر حفظ التحويل؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
+        }
+        throw error;
+      }
+      cancelPendingSend();
+      form.reset();
+      setMessage(form);
+      renderDashboard();
+      toast(`تم إرسال ${formatAmount(tx.amount)} SNN (المعاملة #${tx.height})`, "ok");
+    }
   } catch (err) {
     cancelPendingSend();
-    if (err instanceof LedgerError) {
+    if (err instanceof LedgerError || typeof err?.message === "string") {
       setMessage(form, err.message);
     } else {
       console.error(err);
@@ -319,20 +475,28 @@ $("#create-form").addEventListener("submit", async (event) => {
   }
 
   setBusy(form, true);
+  let writtenKeystoreRaw = null;
   try {
     await assertEd25519Support();
     const { keystore, privateKeyDer } = await createKeystore(passphrase);
-    const signingKey = await importSigningKey(privateKeyDer);
-    privateKeyDer.fill(0);
+    let signingKey;
+    try {
+      signingKey = await importSigningKey(privateKeyDer);
+    } finally {
+      privateKeyDer.fill(0);
+    }
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
-    if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
+    writtenKeystoreRaw = JSON.stringify(keystore);
+    if (!writeStorage(KEYSTORE_KEY, writtenKeystoreRaw)) {
       throw new Error("storage");
     }
     // An existing ledger that cannot be opened is reported, never overwritten.
     ledger = await loadLedger(ledgerKey, keystore.address);
     ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
-    await saveLedger(ledgerKey, keystore.address);
+    if (!await saveLedger(ledgerKey, keystore.address)) {
+      throw new Error("storage");
+    }
 
     session = { address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey };
     form.reset();
@@ -340,6 +504,9 @@ $("#create-form").addEventListener("submit", async (event) => {
     showDashboard();
     toast("تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
   } catch (err) {
+    if (writtenKeystoreRaw !== null && readStorage(KEYSTORE_KEY) === writtenKeystoreRaw) {
+      removeStorage(KEYSTORE_KEY);
+    }
     console.error(err);
     setMessage(
       form,

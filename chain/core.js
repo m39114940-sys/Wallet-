@@ -52,7 +52,7 @@ function normalizeWithdrawal(tx) {
   if (!Number.isSafeInteger(tx.id) || tx.id <= 0) throw new ChainError("BAD_TX", "رقم السحب غير صالح.");
   if (typeof tx.to !== "string") throw new ChainError("BAD_TX", "مستلم السحب مطلوب.");
   if (typeof tx.units !== "string" || !/^[1-9][0-9]*$/.test(tx.units)) throw new ChainError("BAD_TX", "مبلغ السحب غير صالح.");
-  if (!Number.isSafeInteger(tx.proposedAt) || !Number.isSafeInteger(tx.executeAfter)) throw new ChainError("BAD_TX", "ارتفاعات السحب غير صالحة.");
+  if (!Number.isSafeInteger(tx.proposedAt) || tx.proposedAt < 0 || !Number.isSafeInteger(tx.executeAfter) || tx.executeAfter < 0) throw new ChainError("BAD_TX", "ارتفاعات السحب يجب أن تكون أعداداً صحيحة آمنة وغير سالبة.");
   if (!Array.isArray(tx.approvals)) throw new ChainError("BAD_TX", "قائمة موافقات السحب مطلوبة.");
   return {
     type: WITHDRAWAL_TYPE,

@@ -6,7 +6,7 @@
   <meta name="description" content="محفظة SNN التجريبية لشبكة SmartNode: إنشاء محفظة، عرض الرصيد، إرسال واستقبال النقاط.">
   <meta name="theme-color" content="#070b16">
   <!-- CSP: no inline scripts or styles; only same-origin code plus the Google Fonts stylesheet. frame-ancestors and HSTS must be set as HTTP headers by the server. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>SNN Wallet · محفظة SmartNode</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -59,7 +59,7 @@
             <button class="primary" type="submit">إنشاء المحفظة</button>
             <p class="form-msg" role="alert"></p>
           </form>
-          <p class="note">عند الإنشاء ستحصل على 100 SNN تجريبية من صنبور الاختبار. لا قيمة مالية لها.</p>
+          <p class="note">عند الإنشاء ستحصل على 100 SNN تجريبية محلية في هذا المتصفح فقط. لا تُرسل إلى الشبكة ولا قيمة مالية لها.</p>
 
           <details class="restore">
             <summary>لدي ملف محفظة مشفّر، أريد استعادتها</summary>
@@ -118,6 +118,24 @@
               <button id="copy-backup" class="ghost" type="button">نسخ النص</button>
             </div>
           </div>
+
+          <section class="card network-card" aria-labelledby="network-title">
+            <h2 id="network-title">الاتصال بشبكة SmartNode</h2>
+            <p class="muted">أدخل عنوان HTTPS لعقدة Relay. المفتاح الخاص يبقى داخل هاتفك، ولا ترسل المحفظة إلا المعاملة الموقّعة.</p>
+            <form id="network-connect-form" class="stack" novalidate>
+              <label>
+                عنوان العقدة (HTTPS)
+                <input name="endpoint" type="url" inputmode="url" dir="ltr" autocomplete="url" spellcheck="false" placeholder="https://relay.example:9443" required>
+              </label>
+              <div class="actions">
+                <button id="network-connect" class="primary" type="submit">اتصال</button>
+                <button id="network-refresh" class="ghost" type="button">تحديث الرصيد</button>
+                <button id="network-disconnect" class="ghost" type="button">فصل الاتصال</button>
+              </div>
+            </form>
+            <p id="network-state" class="network-state" role="status" aria-live="polite">غير متصل — تعرض المحفظة السجل المحلي التجريبي.</p>
+            <p class="note">تنبيه: بيانات الرصيد وحالة العقدة مُبلّغ بها من Relay، وليست إثبات نهائية مستقلاً. قبول المعاملة يعني دخولها قائمة الانتظار فقط.</p>
+          </section>
 
           <div class="grid-2">
             <form id="send-form" class="card stack" novalidate>

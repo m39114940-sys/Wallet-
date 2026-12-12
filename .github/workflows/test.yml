@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "security/**"
+      - "work/reconcile-pqc-remote-signer-2026-12-10"
   pull_request:
   workflow_dispatch:
 

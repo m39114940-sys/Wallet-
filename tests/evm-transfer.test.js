@@ -61,6 +61,20 @@ test("a gas limit below the intrinsic gas is refused", () => {
   expectEvmError(() => applyTransferEntry(accounts, entry, EVM_CHAIN_IDS.testnet), "GAS_TOO_LOW");
 });
 
+test("oversized decimal integer fields are rejected before BigInt parsing", () => {
+  const accounts = EvmAccounts.fromAllocations({ [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() });
+  const valid = toEntry(signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN }));
+  const before = accounts.root();
+  for (const field of ["nonce", "gasLimit", "value", "v", "r", "s"]) {
+    const oversized = { ...valid, [field]: "9".repeat(79) };
+    expectEvmError(() => applyTransferEntry(accounts, oversized, EVM_CHAIN_IDS.testnet), "BAD_ENTRY");
+    assert.equal(accounts.root(), before, `oversized ${field} must not mutate account state`);
+    const outOfRange = { ...valid, [field]: "1" + "0".repeat(77) };
+    expectEvmError(() => applyTransferEntry(accounts, outOfRange, EVM_CHAIN_IDS.testnet), "BAD_ENTRY");
+    assert.equal(accounts.root(), before, `out-of-range ${field} must not mutate account state`);
+  }
+});
+
 test("an entry signed for another chain does not verify on this chain", () => {
   const accounts = EvmAccounts.fromAllocations({ [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() });
   const entry = toEntry(

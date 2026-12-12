@@ -89,3 +89,43 @@ test("audit trail is hash-chained and verifies", async () => {
   assert.equal(trail[1].prevHash, trail[0].hash);
   assert.equal(await treasury.verifyAudit(), true);
 });
+
+
+test("concurrent proposals receive unique IDs and preserve every proposal", async () => {
+  const { set, treasury } = await setup(5);
+  const signersToUse = set.slice(0, 3);
+  const signatures = await Promise.all(signersToUse.map((signer, index) =>
+    sign(signer, index + 1, 15 + index),
+  ));
+  const proposals = await Promise.all(signersToUse.map((signer, index) =>
+    treasury.propose({
+      height: 10 + index, proposer: signer.pub, signature: signatures[index],
+      to: TO, units: UNITS,
+    }),
+  ));
+  assert.deepEqual([...proposals].sort((a, b) => a - b), [1, 2, 3]);
+  assert.deepEqual([1, 2, 3].map((id) => treasury.proposal(id)?.id), [1, 2, 3]);
+  assert.equal(treasury.audit.filter((event) => event.event === "propose").length, 3);
+  assert.equal(await treasury.verifyAudit(), true);
+});
+
+test("concurrent duplicate approvals count once and concurrent execution is exactly once", async () => {
+  const { set, treasury } = await setup(5);
+  const id = await proposeFirst(treasury, set[0], 10);
+  const signature = await sign(set[1], id, 15);
+  const results = await Promise.allSettled([
+    treasury.approve({ id, height: 11, signer: set[1].pub, signature }),
+    treasury.approve({ id, height: 11, signer: set[1].pub, signature }),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected" && result.reason?.code === "DUPLICATE_APPROVAL").length, 1);
+  await treasury.approve({ id, height: 12, signer: set[2].pub, signature: await sign(set[2], id, 15) });
+  const executions = await Promise.allSettled([
+    treasury.execute({ id, height: 15 }),
+    treasury.execute({ id, height: 15 }),
+  ]);
+  assert.equal(executions.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(executions.filter((result) => result.status === "rejected" && result.reason?.code === "ALREADY_EXECUTED").length, 1);
+  assert.equal(treasury.audit.filter((event) => event.event === "execute").length, 1);
+  assert.equal(await treasury.verifyAudit(), true);
+});

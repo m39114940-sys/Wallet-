@@ -43,23 +43,28 @@ async function deriveWrappingKey(passphrase, salt, iterations) {
 
 export async function createKeystore(passphrase, iterations = DEFAULT_ITERATIONS) {
   const account = await createAccount();
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveWrappingKey(passphrase, salt, iterations);
-  const cipher = new Uint8Array(
-    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
-  );
-  return {
-    keystore: {
-      format: "snn-keystore",
-      version: 2,
-      address: account.address,
-      publicKey: toHex(account.publicKey),
-      kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
-      cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
-    },
-    privateKeyDer: account.privateKeyDer,
-  };
+  try {
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveWrappingKey(passphrase, salt, iterations);
+    const cipher = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
+    );
+    return {
+      keystore: {
+        format: "snn-keystore",
+        version: 2,
+        address: account.address,
+        publicKey: toHex(account.publicKey),
+        kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+        cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
+      },
+      privateKeyDer: account.privateKeyDer,
+    };
+  } catch (error) {
+    account.privateKeyDer.fill(0);
+    throw error;
+  }
 }
 
 // Strict validation of an uploaded file: exact key sets, exact hex lengths, bounded iterations, bounded size.
@@ -126,19 +131,24 @@ export async function unlockKeystore(keystore, passphrase) {
   } catch {
     throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
   }
-  if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
-    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
-  }
+  try {
+    if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
 
-  const publicKey = fromHex(parsed.publicKey);
-  if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
-  if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
-    throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
-  }
+    const publicKey = fromHex(parsed.publicKey);
+    if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
+      throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
+    }
 
-  const signingKey = await importSigningKey(privateKeyDer);
-  if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
-    throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
+      throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    }
+    return { signingKey, publicKey, address: parsed.address };
+  } finally {
+    // The decrypted PKCS#8 bytes are needed only while importing the non-extractable CryptoKey.
+    privateKeyDer.fill(0);
   }
-  return { signingKey, publicKey, address: parsed.address };
 }

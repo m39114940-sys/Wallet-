@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainError } from "../chain/core.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_RESPONSE_BYTES = 8_000_000;
 
@@ -24,6 +25,16 @@ export function fingerprintOfCertificate(certificate) {
 }
 
 export const fingerprintOfPem = (pem) => fingerprintOfCertificate(new X509Certificate(pem));
+
+// SPKI pinning identifies the expected key, but it does not enforce X.509 validity dates.
+// Check the certificate's validity interval explicitly because peerRequest intentionally
+// replaces CA-chain validation with a pinned self-managed validator identity.
+export function isCertificateCurrentlyValid(certificate, now = Date.now()) {
+  const validFrom = Date.parse(certificate?.validFrom);
+  const validTo = Date.parse(certificate?.validTo);
+  return Number.isFinite(validFrom) && Number.isFinite(validTo) &&
+    Number.isFinite(now) && validFrom <= now && now <= validTo;
+}
 
 // Creates a self-signed Ed25519 certificate with OpenSSL. This runs at setup time, not while the node runs.
 export function createTlsIdentity(commonName) {
@@ -53,8 +64,14 @@ export function peerFingerprintOf(socket) {
 // True only if the connected client presented a certificate whose fingerprint is pinned.
 export function isPinnedSocket(socket, pins) {
   const raw = socket.getPeerCertificate?.().raw;
-  if (!raw) return false;
-  return pins.has(fingerprintOfCertificate(new X509Certificate(raw)));
+  if (!raw || !(pins instanceof Set)) return false;
+  try {
+    const certificate = new X509Certificate(raw);
+    return isCertificateCurrentlyValid(certificate) &&
+      pins.has(fingerprintOfCertificate(certificate));
+  } catch {
+    return false;
+  }
 }
 
 // Sends one JSON request to a peer over HTTPS, pinned to `pins` (a Set of fingerprints).
@@ -62,6 +79,15 @@ export function isPinnedSocket(socket, pins) {
 // and in that case no request bytes leave the process.
 // identity: { key, cert } of this validator, presented as the client certificate (mutual TLS).
 export function peerRequest({ url, method = "GET", path, body, headers = {}, pins, identity = null, timeoutMs = 3000 }) {
+  if (!(pins instanceof Set)) {
+    return Promise.reject(new ChainError("TLS_PINS_INVALID", "قائمة بصمات شهادات النظير غير صالحة."));
+  }
+  // Snapshot caller-owned trust input before the asynchronous TLS handshake.
+  // Later mutation of the original Set must not change the decision for this request.
+  const trustedPins = new Set(pins);
+  if ([...trustedPins].some((pin) => typeof pin !== "string" || !/^[0-9a-f]{64}$/.test(pin))) {
+    return Promise.reject(new ChainError("TLS_PINS_INVALID", "قائمة بصمات شهادات النظير غير صالحة."));
+  }
   const target = new URL(path, url);
   if (target.protocol !== "https:") {
     return Promise.reject(new ChainError("INSECURE_PEER", "النظير يجب أن يُخدم عبر https."));
@@ -91,23 +117,41 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         timeout: timeoutMs,
       },
       (res) => {
-        let data = "";
+        const chunks = [];
         let dataBytes = 0;
-        res.setEncoding("utf8");
         res.on("data", (chunk) => {
-          dataBytes += Buffer.byteLength(chunk, "utf8");
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          dataBytes += bytes.length;
           if (dataBytes > MAX_RESPONSE_BYTES) {
             req.destroy(new ChainError("TOO_LARGE", "استجابة النظير أكبر من الحد."));
             return;
           }
-          data += chunk;
+          chunks.push(bytes);
         });
         res.on("end", () => {
+          let source;
           try {
-            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null, peerFingerprint: peerFingerprintOf(res.socket) });
+            source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, dataBytes));
           } catch {
-            reject(new ChainError("BAD_JSON", "استجابة النظير ليست JSON صالحاً."));
+            reject(new ChainError("INVALID_UTF8", "استجابة النظير ليست UTF-8 صالحاً."));
+            return;
           }
+          try {
+            const parsed = source ? parseJsonWithoutDuplicateKeys(source) : null;
+            resolve({ status: res.statusCode, body: parsed, peerFingerprint: peerFingerprintOf(res.socket) });
+          } catch (error) {
+            const duplicate = error?.code === "JSON_DUPLICATE_OBJECT_KEY";
+            reject(new ChainError(
+              duplicate ? "DUPLICATE_JSON_KEY" : "BAD_JSON",
+              duplicate ? "استجابة النظير تحتوي مفاتيح JSON مكررة." : "استجابة النظير ليست JSON صالحاً.",
+            ));
+          }
+        });
+        // A peer that closes a response mid-frame must fail immediately; otherwise callers
+        // can wait until the socket timeout while holding sync/handshake work open.
+        res.on("aborted", () => reject(new ChainError("RESPONSE_ABORTED", "انقطع رد النظير قبل اكتماله.")));
+        res.on("close", () => {
+          if (!res.complete) reject(new ChainError("RESPONSE_ABORTED", "أغلق النظير الاتصال قبل اكتمال الرد."));
         });
         res.on("error", reject);
       },
@@ -115,12 +159,25 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
 
     req.on("socket", (socket) => {
       socket.on("secureConnect", () => {
-        const fingerprint = fingerprintOfCertificate(new X509Certificate(socket.getPeerCertificate().raw));
-        if (!pins || !pins.has(fingerprint)) {
+        let certificate;
+        try {
+          const raw = socket.getPeerCertificate()?.raw;
+          if (!raw) throw new Error("peer certificate missing");
+          certificate = new X509Certificate(raw);
+        } catch {
+          req.destroy(new ChainError("TLS_CERT_INVALID", "شهادة النظير غير صالحة."));
+          return;
+        }
+        if (!isCertificateCurrentlyValid(certificate)) {
+          req.destroy(new ChainError("TLS_CERT_EXPIRED", "شهادة النظير خارج فترة الصلاحية."));
+          return;
+        }
+        const fingerprint = fingerprintOfCertificate(certificate);
+        if (!trustedPins.has(fingerprint)) {
           req.destroy(new ChainError("TLS_PIN_MISMATCH", "شهادة النظير غير معتمدة."));
           return;
         }
-        req.end(payload ?? undefined); // the body is sent only after the pin matches
+        req.end(payload ?? undefined); // body is sent only after validity and pin checks
       });
     });
     req.on("timeout", () => req.destroy(new ChainError("TIMEOUT", "انتهت مهلة النظير.")));

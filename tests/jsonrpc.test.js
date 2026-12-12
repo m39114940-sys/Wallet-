@@ -27,6 +27,19 @@ test("eth_gasPrice returns the Testnet gas price in hex", () => {
   assert.equal(res.result, "0x" + TESTNET_GAS_POLICY.gasPriceBase.toString(16));
 });
 
+test("eth_estimateGas rejects RPC values wider than uint256 before BigInt parsing", () => {
+  const tooWide = handleRpc(evmNode(), {
+    jsonrpc: "2.0", id: 40, method: "eth_estimateGas",
+    params: [{ to: "0x1111111111111111111111111111111111111111", value: "0x" + "f".repeat(65) }],
+  });
+  assert.equal(tooWide.error.code, RPC_ERRORS.INVALID_PARAMS);
+  const maxUint256 = handleRpc(evmNode(), {
+    jsonrpc: "2.0", id: 41, method: "eth_estimateGas",
+    params: [{ to: "0x1111111111111111111111111111111111111111", value: "0x" + "f".repeat(64) }],
+  });
+  assert.equal(maxUint256.result, "0x5208");
+});
+
 test("EVM methods are refused on a chain without stateRootV1, and the current Testnet is otherwise unchanged", () => {
   const res = handleRpc(plainNode(), { jsonrpc: "2.0", id: 5, method: "eth_chainId" });
   assert.equal(res.error.code, RPC_ERRORS.EVM_DISABLED);
@@ -45,6 +58,14 @@ test("unknown methods return method-not-found", () => {
 
 test("eth_sendRawTransaction without a raw transaction is invalid params", () => {
   const res = handleRpc(evmNode(), { jsonrpc: "2.0", id: 7, method: "eth_sendRawTransaction" });
+  assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
+});
+
+test("eth_sendRawTransaction rejects oversized raw payloads before decoding", () => {
+  const res = handleRpc(evmNode(), {
+    jsonrpc: "2.0", id: 70, method: "eth_sendRawTransaction",
+    params: ["0x" + "00".repeat(1025)],
+  });
   assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
 });
 

@@ -1,6 +1,7 @@
 // Operator trust list: non-validator nodes that may join the peer set.
 // Each entry binds a node identity to its TLS certificate fingerprint. Nothing from the network edits this list.
-import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { TextDecoder } from "node:util";
 import { nodeIdOf } from "./identity.js";
 import { normalizeUrl } from "./peerbook.js";
 
@@ -15,6 +16,24 @@ export class TrustListError extends Error {
     this.name = "TrustListError";
     this.code = code;
   }
+}
+
+// Read at most maxBytes + 1 from the already-open descriptor. A prior fstat size
+// check alone is insufficient: another process could grow the file after fstat.
+function readBoundedDescriptor(fd, maxBytes) {
+  const chunks = [];
+  const chunk = Buffer.allocUnsafe(Math.min(8192, maxBytes + 1));
+  let total = 0;
+  for (;;) {
+    const remaining = maxBytes + 1 - total;
+    if (remaining <= 0) throw new Error("trust list exceeds size limit");
+    const count = readSync(fd, chunk, 0, Math.min(chunk.length, remaining), null);
+    if (count === 0) break;
+    chunks.push(Buffer.from(chunk.subarray(0, count)));
+    total += count;
+    if (total > maxBytes) throw new Error("trust list exceeds size limit");
+  }
+  return Buffer.concat(chunks, total);
 }
 
 // Returns Map nodeId -> { publicKey, tlsFingerprint }. Throws TrustListError on any malformed entry.
@@ -47,7 +66,14 @@ export function loadTrustList(path) {
         opened.dev !== before.dev || opened.ino !== before.ino) {
       throw new Error("trust list is invalid, replaced, or too large");
     }
-    return parseTrustList(JSON.parse(readFileSync(fd, "utf8")));
+    const bytes = readBoundedDescriptor(fd, MAX_TRUST_FILE_BYTES);
+    const after = fstatSync(fd);
+    if (after.dev !== opened.dev || after.ino !== opened.ino ||
+        after.size !== opened.size || bytes.length !== after.size) {
+      throw new Error("trust list changed while being read");
+    }
+    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return parseTrustList(JSON.parse(json));
   } catch (err) {
     if (err instanceof TrustListError) throw err;
     throw new TrustListError("BAD_FILE", "تعذر قراءة قائمة الثقة بأمان أو أنها ليست JSON صالحاً.");

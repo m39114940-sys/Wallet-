@@ -76,3 +76,17 @@ test("loading a valid trust list reads and validates its entries", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("loading a trust list rejects invalid UTF-8 and a UTF-8 BOM", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
+  try {
+    const path = join(dir, "trust.json");
+    writeFileSync(path, Buffer.from([0x5b, 0xff, 0x5d]));
+    assert.throws(() => loadTrustList(path), { code: "BAD_FILE" });
+    writeFileSync(path, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("[]")]));
+    assert.throws(() => loadTrustList(path), { code: "BAD_FILE" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

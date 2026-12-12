@@ -62,4 +62,4 @@ jobs:
       - name: Install isolated PostgreSQL test driver
         run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund pg@8.16.3
       - name: Apply Witness migrations and exercise real PostgreSQL invariants
-        run: node --test tests/witness-postgres-integration.test.js
+        run: node --test tests/witness-postgres-integration.test.js tests/witness-authority-postgres-issuer.test.js

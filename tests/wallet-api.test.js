@@ -121,6 +121,21 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   assert.equal(res.headers.get("cache-control"), "no-store");
 });
 
+test("wallet API rejects malformed UTF-8 request bodies before JSON parsing", async (t) => {
+  const { base } = await setup(t);
+  const malformed = new Uint8Array([
+    0x7b, 0x22, 0x63, 0x68, 0x61, 0x69, 0x6e, 0x49, 0x64, 0x22, 0x3a, 0x22,
+    0x73, 0x6e, 0x6e, 0x2d, 0xff, 0x22, 0x7d,
+  ]);
+  const response = await fetch(`${base}/wallet-api/v1/tx`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: malformed,
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "BAD_JSON");
+});
+
 test("wallet API caps total request rate", async (t) => {
   let allowed = 2;
   const { base } = await setup(t, { limiter: (key) => { assert.equal(key, "wallet-api"); return allowed-- > 0; } });

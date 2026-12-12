@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, openSync, writeSync, closeSync, fsyncSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConsensusSafetyStore } from "../node/consensus-safety.js";
+import { ConsensusSafetyStore, MAX_CONSENSUS_SAFETY_JOURNAL_BYTES } from "../node/consensus-safety.js";
 import { proposalMessage } from "../chain/core.js";
 
 async function withDir(fn) {
@@ -248,6 +248,36 @@ test("consensus safety journal rejects duplicate JSON keys and non-canonical enc
     assert.throws(() => nonCanonical.load({ chainHeight: 0, blocks: [], allowInitialize: true }), {
       code: "CONSENSUS_SAFETY_JOURNAL_CORRUPT",
     });
+  });
+});
+
+test("consensus safety journal rejects oversized reads before parsing and oversized writes before replacement", async () => {
+  await withDir(async (dir) => {
+    const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-size-bound", validator: "validator-key" });
+    store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
+    const journal = join(dir, "consensus-safety.json");
+    const original = readFileSync(journal, "utf8");
+
+    writeFileSync(journal, " ".repeat(MAX_CONSENSUS_SAFETY_JOURNAL_BYTES + 1));
+    const oversized = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-size-bound", validator: "validator-key" });
+    assert.throws(() => oversized.load({ chainHeight: 0, blocks: [], allowInitialize: true }), {
+      code: "CONSENSUS_SAFETY_JOURNAL_SIZE_LIMIT",
+    });
+    assert.equal(oversized.state, null, "oversized input must not publish partially trusted state");
+
+    writeFileSync(journal, original);
+    const before = readFileSync(journal, "utf8");
+    assert.throws(() => store.persist({
+      ...store.state,
+      lock: {
+        round: 0,
+        hash: "a".repeat(64),
+        block: { payload: "x".repeat(MAX_CONSENSUS_SAFETY_JOURNAL_BYTES) },
+        polka: [],
+      },
+    }), { code: "CONSENSUS_SAFETY_JOURNAL_SIZE_LIMIT" });
+    assert.equal(readFileSync(journal, "utf8"), before, "oversized state must not replace the durable journal");
+    assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
   });
 });
 

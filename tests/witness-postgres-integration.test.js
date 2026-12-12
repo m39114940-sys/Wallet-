@@ -77,6 +77,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             resultingGeneration: expected.resultingGeneration,
             previousJournalDigest: expected.previousJournalDigest,
             resultingJournalDigest: expected.resultingJournalDigest,
+            resultDigest: expected.resultDigest ?? null,
             fenceEpoch: expected.fenceEpoch,
             terminalStatus: expected.terminalStatus,
             resultCode: expected.resultCode,
@@ -156,7 +157,11 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       assert.equal(intent.phase, "INTENT_COMMITTED");
 
       const validatorSignature = sign(null, Buffer.from(message, "utf8"), validatorKeys.privateKey).toString("hex");
-      const resultExpected = { ...intentExpected, operationType: "SIGNATURE_RESULT" };
+      const resultExpected = {
+        ...intentExpected,
+        operationType: "SIGNATURE_RESULT",
+        resultDigest: createHash("sha256").update(Buffer.from(validatorSignature, "hex")).digest("hex"),
+      };
       const committed = await ledger.commitResult({
         operation,
         message,

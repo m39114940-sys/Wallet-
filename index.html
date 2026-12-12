@@ -119,6 +119,24 @@
             </div>
           </div>
 
+          <section class="card network-card" aria-labelledby="network-title">
+            <h2 id="network-title">الاتصال بشبكة SmartNode</h2>
+            <p class="muted">أدخل عنوان HTTPS لعقدة Relay. المفتاح الخاص يبقى داخل هاتفك، ولا ترسل المحفظة إلا المعاملة الموقّعة.</p>
+            <form id="network-connect-form" class="stack" novalidate>
+              <label>
+                عنوان العقدة (HTTPS)
+                <input name="endpoint" type="url" inputmode="url" dir="ltr" autocomplete="url" spellcheck="false" placeholder="https://relay.example:9443" required>
+              </label>
+              <div class="actions">
+                <button id="network-connect" class="primary" type="submit">اتصال</button>
+                <button id="network-refresh" class="ghost" type="button">تحديث الرصيد</button>
+                <button id="network-disconnect" class="ghost" type="button">فصل الاتصال</button>
+              </div>
+            </form>
+            <p id="network-state" class="network-state" role="status" aria-live="polite">غير متصل — تعرض المحفظة السجل المحلي التجريبي.</p>
+            <p class="note">تنبيه: بيانات الرصيد وحالة العقدة مُبلّغ بها من Relay، وليست إثبات نهائية مستقلاً. قبول المعاملة يعني دخولها قائمة الانتظار فقط.</p>
+          </section>
+
           <div class="grid-2">
             <form id="send-form" class="card stack" novalidate>
               <h2>إرسال SNN</h2>

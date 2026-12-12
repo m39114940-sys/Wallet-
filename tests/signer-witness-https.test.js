@@ -106,6 +106,18 @@ test("witness HTTPS transport authenticates mTLS and serves read, enrollment, an
     assert.equal(server.headersTimeout, 3000);
     assert.equal(server.requestTimeout, 3000);
     assert.equal(server.keepAliveTimeout, 1000);
+    let parserErrorResponse = null;
+    server.emit("clientError", new Error("malformed request"), {
+      destroyed: false,
+      end(value) { parserErrorResponse = value; },
+    });
+    assert.equal(parserErrorResponse, "HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+    let destroyedSocketWrites = 0;
+    server.emit("clientError", new Error("malformed request"), {
+      destroyed: true,
+      end() { destroyedSocketWrites += 1; },
+    });
+    assert.equal(destroyedSocketWrites, 0);
     const port = server.address().port;
     const read = () => post({
       port, client: clientIdentity, server: serverIdentity,

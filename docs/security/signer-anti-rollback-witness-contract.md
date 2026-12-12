@@ -117,3 +117,10 @@ Do not duplicate existing envelope, signature, TLS, or local anti-equivocation t
 Before implementing an adapter, explicitly choose and document: witness backend and independent trust root; linearizability/consistency and authenticated read semantics; signer-instance identity provisioning/revocation; operator approval and dual-control enrollment; ambiguous compare-and-set behavior; and availability, backup, restore, and incident runbooks.
 
 The current local signer journal and remote signer CLI do not implement this contract. This document is not evidence of anti-rollback protection or production readiness.
+
+
+## 10. Receipt authentication boundary clarification
+
+The current provider-neutral client computes `receiptId` as a deterministic SHA-256 commitment over the receipt fields. This detects malformed or mismatched fields and provides a stable audit identifier, but it is **not a digital signature, MAC, or independently verifiable server attestation**. Never describe `receiptId` alone as cryptographic proof that the witness committed an operation.
+
+In the current client transport, response authenticity is supplied by the authenticated HTTPS channel: the signer presents its dedicated mTLS client identity, and the client pins the witness server SPKI fingerprint. The selected service must additionally guarantee linearizable state transitions and fresh authenticated reads; the client cannot establish backend consistency or prevent a malicious/compromised pinned service from lying. If receipts must be independently retained and verified outside the live TLS session, the chosen backend must add a signed receipt format with a pinned/rotatable signing key, explicit algorithm and key ID, canonical signed payload, expiry/sequence rules, and revocation/rotation policy. Do not silently treat the current hash receipt as that mechanism.

@@ -7,6 +7,10 @@ import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 3000;
+const MAX_CONNECTIONS = 64;
+const MAX_HEADER_SIZE = 8 * 1024;
+const MAX_HEADERS_COUNT = 24;
+const MAX_REQUESTS_PER_SOCKET = 20;
 const ROUTES = new Map([
   ["/v1/witness/read", "read"],
   ["/v1/witness/enroll", "enroll"],
@@ -14,6 +18,7 @@ const ROUTES = new Map([
 ]);
 
 function sendJson(res, statusCode, value) {
+  if (res.destroyed || res.writableEnded) return;
   const body = Buffer.from(JSON.stringify(value));
   if (body.length > MAX_RESPONSE_BYTES) {
     res.writeHead(500, { "content-type": "application/json", "content-length": "2", connection: "close" });
@@ -77,6 +82,7 @@ export function createSignerWitnessHttpsServer({
     rejectUnauthorized: true,
     minVersion: "TLSv1.3",
     maxVersion: "TLSv1.3",
+    maxHeaderSize: MAX_HEADER_SIZE,
   }, (req, res) => {
     if (!req.socket?.encrypted || req.socket.getProtocol?.() !== "TLSv1.3" || req.socket.authorized !== true) {
       req.resume();
@@ -154,6 +160,11 @@ export function createSignerWitnessHttpsServer({
   server.headersTimeout = timeoutMs;
   server.requestTimeout = timeoutMs;
   server.keepAliveTimeout = 1000;
-  server.maxHeadersCount = 32;
+  server.maxConnections = MAX_CONNECTIONS;
+  server.maxHeadersCount = MAX_HEADERS_COUNT;
+  server.maxRequestsPerSocket = MAX_REQUESTS_PER_SOCKET;
+  server.on("clientError", (_error, socket) => {
+    if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+  });
   return server;
 }

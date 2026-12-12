@@ -60,8 +60,8 @@ export function createSignerWitnessHttpsServer({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxRequestBytes = MAX_REQUEST_BYTES,
 }) {
-  if (!service || !["read", "enroll", "advance"].every((name) => typeof service[name] === "function")) {
-    throw new TypeError("signer witness service with read, enroll, and advance methods is required");
+  if (!service || !["read", "enroll", "advance", "authorityState"].some((name) => typeof service[name] === "function")) {
+    throw new TypeError("at least one supported signer or authority witness service method is required");
   }
   if (typeof key !== "string" || !key || typeof cert !== "string" || !cert ||
       !(typeof clientCa === "string" && clientCa.length > 0) &&

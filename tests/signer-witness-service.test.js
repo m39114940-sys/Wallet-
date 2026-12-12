@@ -187,6 +187,23 @@ test("CAS has one winner and exact retry is idempotent after a lost response", a
   assert.equal(state.state.lastCommittedSequence, 2);
 });
 
+test("witness rejects a generation advance that does not change the journal digest", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await assert.rejects(service.advance({
+    clientFingerprint: fingerprint,
+    request: {
+      identity, expectedGeneration: 0, expectedDigest: digest0,
+      nextGeneration: 1, nextDigest: digest0,
+    },
+  }), (error) => error.code === "WITNESS_ADVANCE_INVALID");
+  const state = await service.read({
+    clientFingerprint: fingerprint, request: { identity },
+  });
+  assert.equal(state.state.generation, 0);
+  assert.equal(state.state.journalDigest, digest0);
+});
+
 test("concurrent advances with one expected generation have exactly one winner", async () => {
   const { service } = setup();
   await enroll(service);

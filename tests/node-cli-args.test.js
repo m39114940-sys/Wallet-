@@ -20,3 +20,12 @@ test("node CLI rejects port zero because the advertised peer URL must be reachab
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--port must be an integer between 1 and 65535/);
 });
+
+test("node CLI validates the wallet API listener options", () => {
+  let result = runCli(["--port", "8000", "--wallet-api-port", "8000", "--data", "./unused", "--genesis", "./missing-genesis.json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--wallet-api-port must be an integer between 1 and 65535 and differ from --port/);
+  result = runCli(["--port", "8000", "--wallet-api-host", "127.0.0.1", "--data", "./unused", "--genesis", "./missing-genesis.json"]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--wallet-api-host requires --wallet-api-port/);
+});

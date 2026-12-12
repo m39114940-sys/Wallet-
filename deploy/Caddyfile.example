@@ -2,8 +2,22 @@
 # Caddy obtains and renews the HTTPS certificate automatically.
 wallet.example.com {
 	root * /srv/snn-wallet
-	file_server
 	encode zstd gzip
+
+	# Optional: connect the wallet to a node. Start the node with --wallet-api-port 8545 (it binds to
+	# 127.0.0.1) and keep this block; the wallet detects the API on its own origin. Without it the
+	# wallet runs its local demo ledger. Only /wallet-api/v1/* is forwarded; peer routes never are.
+	@walletapi path /wallet-api/v1/*
+	handle @walletapi {
+		request_body {
+			max_size 8KB
+		}
+		reverse_proxy 127.0.0.1:8545
+	}
+
+	handle {
+		file_server
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"

@@ -1,0 +1,171 @@
+// Public wallet API: the small, read-mostly surface a browser wallet needs from a node.
+//
+// The peer interface (node.js createHttpServer) requires mutual TLS with validator pins, so a
+// browser can never reach it. This server is separate and deliberately narrow:
+//   GET  /wallet-api/v1/status                 chain id, height, tip and the per-transaction fee of the next block
+//   GET  /wallet-api/v1/account?address=snn1…  confirmed balance and nonce, plus the next pending nonce
+//   GET  /wallet-api/v1/history?address=snn1…  recent confirmed and pending native transfers of one address
+//   POST /wallet-api/v1/tx                     submit one signed native transfer (same checks as /tx)
+//
+// It speaks plain HTTP and binds to loopback by default. Expose it only through a TLS reverse proxy
+// on the same origin as the wallet page (see deploy/Caddyfile.example), so the wallet's
+// Content-Security-Policy can stay at connect-src 'self' and no CORS headers are needed.
+// It never accepts blocks, votes, evidence, peers or treasury withdrawals.
+import http from "node:http";
+import { ADDRESS_PATTERN, LedgerError, formatAmount, parseAmount } from "../js/ledger.js";
+import { ChainError, isWithdrawal, txId } from "../chain/core.js";
+import { makeLimiter } from "./node.js";
+
+export const WALLET_API_PREFIX = "/wallet-api/v1";
+export const WALLET_API_MAX_BODY_BYTES = 8 * 1024;
+export const WALLET_API_HISTORY_SCAN_BLOCKS = 500;
+export const WALLET_API_HISTORY_MAX = 50;
+const TX_FIELDS = ["chainId", "from", "to", "amount", "nonce", "publicKey", "signature"];
+
+class WalletApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function send(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(text),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(text);
+}
+
+function addressParam(url) {
+  const address = url.searchParams.get("address");
+  if (typeof address !== "string" || !ADDRESS_PATTERN.test(address)) {
+    throw new WalletApiError(400, "BAD_ADDRESS", "عنوان المحفظة غير صالح.");
+  }
+  return address;
+}
+
+async function readTxBody(req) {
+  // Browsers can send text/plain cross-site without a preflight; requiring JSON keeps this endpoint
+  // reachable only by same-origin pages and non-browser clients.
+  const type = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new WalletApiError(415, "BAD_CONTENT_TYPE", "يجب إرسال المعاملة بصيغة JSON.");
+  const declared = Number(req.headers["content-length"] ?? 0);
+  if (declared > WALLET_API_MAX_BODY_BYTES) throw new WalletApiError(413, "TOO_LARGE", "الطلب أكبر من الحد المسموح.");
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > WALLET_API_MAX_BODY_BYTES) throw new WalletApiError(413, "TOO_LARGE", "الطلب أكبر من الحد المسموح.");
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new WalletApiError(400, "BAD_JSON", "الطلب ليس JSON صالحاً.");
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new WalletApiError(400, "BAD_TX", "المعاملة غير صالحة.");
+  }
+  // Exactly the fields of a native transfer: no withdrawal type, no extra keys.
+  const keys = Object.keys(body).sort();
+  if (keys.join("|") !== [...TX_FIELDS].sort().join("|")) {
+    throw new WalletApiError(400, "BAD_TX", "حقول المعاملة غير صحيحة.");
+  }
+  return body;
+}
+
+function historyEntry(tx, height, status) {
+  return {
+    txId: txId(tx),
+    from: tx.from,
+    to: tx.to,
+    amount: formatAmount(parseAmount(tx.amount)),
+    nonce: tx.nonce,
+    height,
+    status,
+  };
+}
+
+export function walletStatus(node) {
+  const status = node.status();
+  return {
+    chainId: status.chainId,
+    height: status.height,
+    tipHash: status.tipHash,
+    // Integer micro-SNN charged per transaction by the next block (zero without economics).
+    feeUnits: node.nextFee().toString(),
+  };
+}
+
+export function walletAccount(node, address) {
+  const confirmed = node.balance(address);
+  const pendingNonce = node.mempoolState ? node.mempoolState.ledger.nextNonce(address) : confirmed.nonce;
+  return { address, units: confirmed.units, nonce: confirmed.nonce, pendingNonce: Math.max(pendingNonce, confirmed.nonce) };
+}
+
+// Newest first. Scans a bounded window of recent blocks so one request has a fixed upper cost.
+export function walletHistory(node, address, limit = WALLET_API_HISTORY_MAX) {
+  node.assertStorageHealthy();
+  const max = Math.max(1, Math.min(Number.isInteger(limit) ? limit : WALLET_API_HISTORY_MAX, WALLET_API_HISTORY_MAX));
+  const out = [];
+  for (const tx of node.mempool.values()) {
+    if (out.length >= max) break;
+    if (!isWithdrawal(tx) && (tx.from === address || tx.to === address)) out.push(historyEntry(tx, null, "pending"));
+  }
+  const lowest = Math.max(0, node.blocks.length - WALLET_API_HISTORY_SCAN_BLOCKS);
+  for (let i = node.blocks.length - 1; i >= lowest && out.length < max; i--) {
+    const block = node.blocks[i];
+    const txs = Array.isArray(block?.txs) ? block.txs : [];
+    for (let j = txs.length - 1; j >= 0 && out.length < max; j--) {
+      const tx = txs[j];
+      if (!isWithdrawal(tx) && (tx.from === address || tx.to === address)) out.push(historyEntry(tx, block.height, "confirmed"));
+    }
+  }
+  return { address, scannedFrom: lowest, transactions: out };
+}
+
+export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets: 1 }) } = {}) {
+  return http.createServer(async (req, res) => {
+    try {
+      // Behind a reverse proxy every request has the proxy's address, so the bucket is global:
+      // it caps the total work this listener can cause. Per-client limits belong in the proxy.
+      if (!limiter("wallet-api")) throw new WalletApiError(429, "RATE_LIMITED", "طلبات كثيرة، حاول بعد قليل.");
+      const url = new URL(req.url, "http://localhost");
+      const path = url.pathname;
+      if (!path.startsWith(`${WALLET_API_PREFIX}/`)) throw new WalletApiError(404, "NOT_FOUND", "غير موجود.");
+      const route = path.slice(WALLET_API_PREFIX.length);
+
+      if (route === "/status") {
+        if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
+        return send(res, 200, walletStatus(node));
+      }
+      if (route === "/account") {
+        if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
+        return send(res, 200, walletAccount(node, addressParam(url)));
+      }
+      if (route === "/history") {
+        if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
+        const address = addressParam(url);
+        const limit = Number(url.searchParams.get("limit") ?? WALLET_API_HISTORY_MAX);
+        return send(res, 200, walletHistory(node, address, limit));
+      }
+      if (route === "/tx") {
+        if (req.method !== "POST") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
+        const tx = await readTxBody(req);
+        return send(res, 200, await node.run(() => node.submitTx(tx)));
+      }
+      throw new WalletApiError(404, "NOT_FOUND", "غير موجود.");
+    } catch (err) {
+      if (err instanceof WalletApiError) return send(res, err.status, { error: err.message, code: err.code });
+      if (err?.code === "STORAGE_FAULT") return send(res, 503, { error: "العقدة غير متاحة مؤقتاً.", code: "UNAVAILABLE" });
+      if (err instanceof LedgerError || err instanceof ChainError) return send(res, 400, { error: err.message, code: err.code });
+      return send(res, 500, { error: "internal error", code: "INTERNAL" });
+    }
+  });
+}

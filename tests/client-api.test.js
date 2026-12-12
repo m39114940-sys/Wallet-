@@ -41,6 +41,7 @@ async function withServer(run, options = {}) {
     genesis: { chainId: "snn-testnet-client-api" },
     status: () => ({ chainId: "snn-testnet-client-api", height: 12, tipHash: "a".repeat(64), peers: ["private-peer"] }),
     balance: (address) => ({ address, units: "42", nonce: 3 }),
+    mempoolState: { ledger: { balanceOf: () => 31n, nextNonce: () => 4 } },
     run: (fn) => fn(),
     submitTx: async (transaction) => {
       calls.push(transaction);
@@ -72,6 +73,9 @@ test("client API exposes bounded capabilities, status and balance without peer m
     const balance = await request(server, { path: "/client/v1/balance?address=SNN1example" });
     assert.equal(balance.status, 200);
     assert.equal(balance.body.units, "42");
+    assert.equal(balance.body.nonce, 3);
+    assert.equal(balance.body.pendingUnits, "31");
+    assert.equal(balance.body.pendingNonce, 4);
     assert.equal(balance.body.observation, "gateway-reported");
   });
 });

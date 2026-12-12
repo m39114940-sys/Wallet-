@@ -255,3 +255,20 @@ test("result receipts cannot be collected before a durable intent quorum", async
   );
   assert.equal(checkpoints.length, 0);
 });
+
+
+test("coordinator snapshots pinned authority keys against caller mutation", async () => {
+  const mutableAuthoritySet = structuredClone(authoritySet);
+  const stored = new Map();
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet: mutableAuthoritySet,
+    authorities: clients(),
+    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  mutableAuthoritySet.authorities[0].publicKey = "9".repeat(64);
+  const result = await coordinator.commitIntent({
+    operation, expectedReceipt: intentBinding,
+  });
+  assert.equal(result.matchingReceipts, 4);
+});

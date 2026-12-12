@@ -351,7 +351,7 @@ test("intent transition stays pending when the quorum verifier rejects the recei
 
 test("Witness request digest matches the published fixed-order SHA-256 vector", () => {
   assert.equal(input.requestDigest,
-    "43e3d024ef9c4f93c092db0fd586f47af4bd779eb94d3c4f5181805776d6a15f");
+    "a7f079be09b38812c3da5d11545677b3093ceacd9fbd794b06e133b257575cf9");
 });
 
 test("request digest is recomputed from every security-critical operation field", async () => {

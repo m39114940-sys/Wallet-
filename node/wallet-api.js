@@ -12,6 +12,7 @@
 // Content-Security-Policy can stay at connect-src 'self' and no CORS headers are needed.
 // It never accepts blocks, votes, evidence, peers or treasury withdrawals.
 import http from "node:http";
+import { TextDecoder } from "node:util";
 import { ADDRESS_PATTERN, LedgerError, formatAmount, parseAmount } from "../js/ledger.js";
 import { ChainError, isWithdrawal, txId } from "../chain/core.js";
 import { makeLimiter } from "./node.js";
@@ -75,7 +76,11 @@ async function readTxBody(req) {
   }
   let body;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // Buffer.toString("utf8") silently replaces malformed byte sequences with U+FFFD.
+    // Reject invalid UTF-8 before JSON parsing so distinct wire encodings cannot be
+    // silently normalized into an accepted transaction payload.
+    const jsonText = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    body = JSON.parse(jsonText);
   } catch {
     throw new WalletApiError(400, "BAD_JSON", "الطلب ليس JSON صالحاً.");
   }

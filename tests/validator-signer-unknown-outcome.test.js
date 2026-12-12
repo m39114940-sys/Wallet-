@@ -115,3 +115,53 @@ test("successful key invocation followed by journal persistence failure stays un
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer journal persists a stable random Witness operation ID and upgrades legacy records once", async () => {
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-operation-id-"));
+  const config = { dataDir, chainId: "operation-id-test", publicKey, privateKeyDer };
+  const envelope = {
+    version: 1, chainId: config.chainId, validator: publicKey,
+    height: 3, round: 0, operation: "prevote", targetHash: "f".repeat(64),
+  };
+  let signer;
+  let restarted;
+  try {
+    signer = new ValidatorSignerJournal(config);
+    await signer.sign(envelope);
+    const key = [config.chainId, publicKey, envelope.height, envelope.round, envelope.operation].join("|");
+    const firstId = signer.state.records[key].operationId;
+    assert.match(firstId, /^[0-9a-f]{64}$/);
+    await signer.closeAsync();
+    signer = null;
+
+    // Simulate a pre-operation-ID journal format and require a one-time,
+    // durable migration before the signer can use the recovered state.
+    const journalPath = join(dataDir, "validator-signer-journal.json");
+    const legacy = JSON.parse(readFileSync(journalPath, "utf8"));
+    delete legacy.records[key].operationId;
+    writeFileSync(journalPath, JSON.stringify(legacy));
+
+    restarted = new ValidatorSignerJournal(config);
+    const migratedId = restarted.state.records[key].operationId;
+    assert.match(migratedId, /^[0-9a-f]{64}$/);
+    assert.notEqual(migratedId, firstId, "legacy migration allocates a fresh random identity");
+    const persisted = JSON.parse(readFileSync(journalPath, "utf8"));
+    assert.equal(persisted.records[key].operationId, migratedId, "migration must be durable");
+    await restarted.closeAsync();
+    restarted = null;
+
+    const finalRestart = new ValidatorSignerJournal(config);
+    assert.equal(finalRestart.state.records[key].operationId, migratedId,
+      "repeated restarts must preserve the exact operation identity");
+    await finalRestart.closeAsync();
+  } finally {
+    await restarted?.closeAsync();
+    await signer?.closeAsync();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

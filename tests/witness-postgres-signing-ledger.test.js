@@ -231,3 +231,54 @@ test("result rejects a signature when the supplied message digest does not match
   }), (error) => error.code === "WITNESS_SIGNATURE_INVALID");
   assert.equal(pool.operations.get(input.operationId).phase, "INTENT_COMMITTED");
 });
+
+test("same operation ID cannot be reused with a different request digest", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  await assert.rejects(ledger.reserve({
+    ...input, requestDigest: "7".repeat(64),
+  }), (error) => error.code === "WITNESS_OPERATION_ID_REUSE_CONFLICT");
+  assert.equal(pool.audit.length, 1);
+});
+
+test("exact intent and result retries return the stored terminal operation", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  const intentArgs = {
+    operation: input, receiptBundle: receiptBundle("INTENT"), expectedReceipt,
+  };
+  const firstIntent = await ledger.commitIntent(intentArgs);
+  const retryIntent = await ledger.commitIntent(intentArgs);
+  assert.equal(retryIntent.phase, firstIntent.phase);
+  const resultArgs = {
+    operation: input, message: signingMessage, signature: "9".repeat(128),
+    receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
+  };
+  const firstResult = await ledger.commitResult(resultArgs);
+  const retryResult = await ledger.commitResult(resultArgs);
+  assert.equal(retryResult.signature, firstResult.signature);
+  assert.deepEqual(pool.audit.map((event) => event.event),
+    ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+});
+
+test("result refuses a signature rejected by the independent verifier", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => false, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  await ledger.commitIntent({
+    operation: input, receiptBundle: receiptBundle("INTENT"), expectedReceipt,
+  });
+  await assert.rejects(ledger.commitResult({
+    operation: input, message: signingMessage, signature: "9".repeat(128),
+    receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
+  }), (error) => error.code === "WITNESS_SIGNATURE_INVALID");
+  assert.equal(pool.operations.get(input.operationId).phase, "INTENT_COMMITTED");
+});

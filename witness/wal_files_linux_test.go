@@ -119,3 +119,30 @@ func TestWALParentDescriptorRemainsAnchoredAcrossDirectoryRename(t *testing.T) {
   t.Fatalf("file followed replaced pathname into attacker-controlled directory: err=%v", err)
  }
 }
+
+
+// The lock and data entries must be opened relative to one pinned parent
+// descriptor; renaming/replacing the pathname afterwards must not split them.
+func TestWALLockAndDataStayInSameOpenedParentAfterRename(t *testing.T) {
+ root := t.TempDir()
+ original := filepath.Join(root, "wal")
+ moved := filepath.Join(root, "wal-moved")
+ if err := os.Mkdir(original, 0700); err != nil { t.Fatal(err) }
+
+ data, lock, err := openWALFiles(filepath.Join(original, "state.wal"))
+ if err != nil { t.Fatal(err) }
+ defer data.Close()
+ defer lock.Close()
+
+ if err := os.Rename(original, moved); err != nil { t.Fatal(err) }
+ if err := os.Mkdir(original, 0700); err != nil { t.Fatal(err) }
+
+ for _, name := range []string{"state.wal", "state.wal.lock"} {
+  if _, err := os.Stat(filepath.Join(moved, name)); err != nil {
+   t.Fatalf("%s missing from originally opened directory: %v", name, err)
+  }
+  if _, err := os.Stat(filepath.Join(original, name)); !os.IsNotExist(err) {
+   t.Fatalf("%s unexpectedly followed replaced pathname: err=%v", name, err)
+  }
+ }
+}

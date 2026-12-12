@@ -90,6 +90,21 @@ export class ClientApiClient {
     return { ...result, pendingUnits, pendingNonce };
   }
 
+  async getTransactionStatus(id) {
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) {
+      throw new ClientApiError("معرّف المعاملة غير صالح.", "BAD_TRANSACTION_ID");
+    }
+    const result = await this.request(`/client/v1/transactions/${id}`);
+    if (result.txId !== id || !["pending", "confirmed", "unknown"].includes(result.status)) {
+      throw new ClientApiError("حالة المعاملة التي أعادتها العقدة غير صالحة.", "BAD_TRANSACTION_STATUS");
+    }
+    if (result.status === "confirmed" && (!Number.isSafeInteger(result.height) || result.height < 0 ||
+        typeof result.blockHash !== "string" || !/^[0-9a-f]{64}$/.test(result.blockHash))) {
+      throw new ClientApiError("إثبات الكتلة المعروض من العقدة غير صالح.", "BAD_TRANSACTION_STATUS");
+    }
+    return result;
+  }
+
   async submitTransaction(transaction) {
     if (!transaction || typeof transaction !== "object" || Array.isArray(transaction)) {
       throw new ClientApiError("المعاملة الموقّعة غير صالحة.", "BAD_TRANSACTION");

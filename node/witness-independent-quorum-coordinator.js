@@ -153,8 +153,19 @@ export function createIndependentWitnessQuorumCoordinator({
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const intentAlreadyCommitted = prior &&
       ["INTENT_QUORUM_COMMITTED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior.phase);
-    if (intentAlreadyCommitted && !hasPinnedQuorumIds(prior.authorityIds)) {
-      fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+    if (intentAlreadyCommitted) {
+      if (!hasPinnedQuorumIds(prior.authorityIds)) {
+        fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+      }
+      const storedIntentReceipts = prior.intentReceipts ?? prior.receipts;
+      const verifiedStoredIntent = verifyWitnessReceiptQuorum({
+        receipts: storedIntentReceipts,
+        authoritySet: pinnedAuthoritySet,
+        expected: expectedReceipt,
+      });
+      if (verifiedStoredIntent.authorityIds.join("|") !== prior.authorityIds.slice().sort().join("|")) {
+        fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+      }
     }
     if (!intentAlreadyCommitted) {
       await persistCheckpoint(Object.freeze({
@@ -175,6 +186,7 @@ export function createIndependentWitnessQuorumCoordinator({
         requestDigest: operation.requestDigest,
         authoritySetVersion: pinnedAuthoritySet.version,
         authorityIds: certificate.authorityIds,
+        intentReceipts: certificate.receipts,
       }));
     }
     return certificate;
@@ -208,6 +220,42 @@ export function createIndependentWitnessQuorumCoordinator({
     );
     if (!allowedPrior) fail("WITNESS_INTENT_QUORUM_REQUIRED");
     if (!hasPinnedQuorumIds(prior.authorityIds)) fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+    const storedIntentReceipts = prior.intentReceipts ?? prior.receipts;
+    const verifiedIntent = verifyWitnessReceiptQuorum({
+      receipts: storedIntentReceipts,
+      authoritySet: pinnedAuthoritySet,
+      expected: {
+        protocol: "SNN-WITNESS-RECEIPT-v1",
+        authoritySetVersion: pinnedAuthoritySet.version,
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationType: "INTENT",
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        previousGeneration: expectedReceipt.previousGeneration,
+        resultingGeneration: expectedReceipt.previousGeneration + 1,
+        previousJournalDigest: expectedReceipt.previousJournalDigest,
+        resultingJournalDigest: expectedReceipt.resultingJournalDigest,
+        resultDigest: null,
+        fenceEpoch: operation.fenceEpoch,
+        terminalStatus: "COMMITTED",
+        resultCode: "INTENT_COMMITTED",
+      },
+    });
+    if (verifiedIntent.authorityIds.join("|") !== prior.authorityIds.slice().sort().join("|")) {
+      fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+    }
+    if (prior.phase === "RESULT_QUORUM_COMMITTED") {
+      const verifiedResult = verifyWitnessReceiptQuorum({
+        receipts: prior.resultReceipts,
+        authoritySet: pinnedAuthoritySet,
+        expected: expectedReceipt,
+      });
+      if (verifiedResult.authorityIds.join("|") !== prior.resultAuthorityIds?.slice().sort().join("|")) {
+        fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+      }
+    }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
       await persistCheckpoint(Object.freeze({
         phase: "RESULT_SUBMITTING",
@@ -216,6 +264,7 @@ export function createIndependentWitnessQuorumCoordinator({
         resultDigest,
         authoritySetVersion: pinnedAuthoritySet.version,
         authorityIds: prior.authorityIds,
+        intentReceipts: storedIntentReceipts,
       }));
     }
     const certificate = await collect(
@@ -229,7 +278,10 @@ export function createIndependentWitnessQuorumCoordinator({
         requestDigest: operation.requestDigest,
         resultDigest,
         authoritySetVersion: pinnedAuthoritySet.version,
-        authorityIds: certificate.authorityIds,
+        authorityIds: prior.authorityIds,
+        resultAuthorityIds: certificate.authorityIds,
+        intentReceipts: storedIntentReceipts,
+        resultReceipts: certificate.receipts,
       }));
     }
     return certificate;

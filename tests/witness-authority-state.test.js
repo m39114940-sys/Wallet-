@@ -129,6 +129,9 @@ test("rejects a validly signed conflicting fourth authority state", () => {
   ];
   assert.throws(() => verifyWitnessAuthorityStateQuorum({
     statements, authoritySet, expected,
+    highestAcceptedSequences: {
+      "authority-1": 0, "authority-2": 0, "authority-3": 0, "authority-4": 0,
+    },
   }), (error) => error.code === "WITNESS_AUTHORITY_STATE_CONFLICT");
 });
 
@@ -142,6 +145,7 @@ test("rejects duplicate authority state statements", () => {
   assert.throws(() => verifyWitnessAuthorityStateQuorum({
     statements: [makeStatement(0), makeStatement(0), makeStatement(1)],
     authoritySet, expected,
+    highestAcceptedSequences: { "authority-1": 0, "authority-2": 0 },
   }), (error) => error.code === "WITNESS_DUPLICATE_AUTHORITY");
 });
 
@@ -150,5 +154,22 @@ test("does not trust inherited sequence high-water marks", () => {
   assert.throws(() => verifyWitnessAuthorityStateQuorum({
     statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
     authoritySet, expected, highestAcceptedSequences: inherited,
+  }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+});
+
+
+test("requires a durable sequence high-water mark for every responding authority", () => {
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
+    authoritySet, expected,
+    highestAcceptedSequences: { "authority-1": 0, "authority-2": 0 },
+  }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
+});
+
+test("rejects invalid durable sequence high-water marks", () => {
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
+    authoritySet, expected,
+    highestAcceptedSequences: { "authority-1": -1, "authority-2": 0, "authority-3": 0 },
   }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
 });

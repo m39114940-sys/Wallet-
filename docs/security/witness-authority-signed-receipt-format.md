@@ -1,7 +1,7 @@
 # Witness authority-signed receipt format (protocol proposal)
 
 Date: 2026-12-12  
-Status: **protocol proposal; not implemented, not activated, and not a consensus change**  
+Status: **partial verifier implementation on the security branch; not integrated into the signer/client/service, not activated, and not a consensus change**  
 Related: Issue #206; PR #218; independent quorum profile.
 
 ## 1. Security requirement
@@ -110,6 +110,31 @@ Authority-specific fields such as authority ID, key ID, and audit checkpoint nat
 - Authority-set rollback, same-version equivocation, and revoked-key replay.
 - Three receipts where one differs on an operation-critical field.
 
-## 8. Release gate
+## 8. Current implementation boundary
+
+The branch now contains `node/witness-authority-receipts.js` and
+`tests/witness-authority-receipts.test.js`. The verifier:
+
+- accepts exactly four pinned authority entries and requires three distinct valid signatures;
+- verifies Ed25519 signatures over the domain-separated payload;
+- rejects unknown/revoked/duplicate authority identities and reused keys in the pinned set;
+- binds every operation-critical field to caller-supplied expected values;
+- rejects inconsistent generations, malformed payload fields, and unsafe numeric values.
+
+The payload serializer is deliberately restricted to the receipt schema's JSON types
+(strings, null, booleans, and safe integers). It sorts object keys and uses ECMAScript
+JSON string/number serialization. It is intended to match the schema's RFC 8785 JCS
+subset; it has **not** yet been cross-checked against an independent JCS implementation
+or published interoperability vectors.
+
+This is a verification primitive, not an end-to-end authorization path. The current
+remote Witness client still accepts the legacy unkeyed `receiptId`; the HTTPS service
+does not issue signed authority envelopes; the CLI does not load/pin this authority set;
+and `ValidatorSignerJournal.signOne()` does not call this verifier. Therefore this
+code does not currently protect any production signing operation. The verifier tests
+must pass in CI, receive independent crypto review, and be integrated with the durable
+operation ledger before any activation.
+
+## 9. Release gate
 
 This format is not implemented by the current client/service. No production key custody, authority-set governance, or signature-verification path is established. Do not enable the proposed quorum or production signing until the format is reviewed, implemented, tested with independent vectors, and integrated into every signer entry point.

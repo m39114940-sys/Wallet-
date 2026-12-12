@@ -101,10 +101,12 @@ export function createIndependentWitnessQuorumCoordinator({
   authorities,
   verifyQuorum = verifyWitnessReceiptQuorum,
   persistCheckpoint,
+  loadCheckpoint,
 }) {
   validateAuthoritySet(authoritySet, authorities);
-  if (typeof verifyQuorum !== "function" || typeof persistCheckpoint !== "function") {
-    throw new TypeError("receipt verifier and durable signer checkpoint callback are required");
+  if (typeof verifyQuorum !== "function" || typeof persistCheckpoint !== "function" ||
+      typeof loadCheckpoint !== "function") {
+    throw new TypeError("receipt verifier and durable signer checkpoint read/write callbacks are required");
   }
   const clients = Object.freeze(authorities.slice());
 
@@ -144,6 +146,14 @@ export function createIndependentWitnessQuorumCoordinator({
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");
+    }
+    const prior = await loadCheckpoint(operation.operationId);
+    if (!prior || prior.phase !== "INTENT_QUORUM_COMMITTED" ||
+        prior.operationId !== operation.operationId ||
+        prior.requestDigest !== operation.requestDigest ||
+        prior.authoritySetVersion !== authoritySet.version ||
+        !Array.isArray(prior.authorityIds) || prior.authorityIds.length < 3) {
+      fail("WITNESS_INTENT_QUORUM_REQUIRED");
     }
     const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
     if (!expectedReceipt || expectedReceipt.operationType !== "SIGNATURE_RESULT" ||

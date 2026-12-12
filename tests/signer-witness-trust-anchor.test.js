@@ -104,7 +104,9 @@ test("rejects a trust anchor without a complete pinned LightBlock", () => {
   withTrustFile(({ path }) => {
     const value = structuredClone(valid);
     delete value.trustedLightBlock.signed_header.commit;
-    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    chmodSync(path, 0o600);
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o600 });
+    chmodSync(path, 0o400);
     assert.throws(
       () => loadSignerWitnessTrustAnchor(path, chainId),
       { code: "SIGNER_TRUST_ANCHOR_LIGHT_BLOCK_INVALID" },

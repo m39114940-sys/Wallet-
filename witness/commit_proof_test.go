@@ -108,7 +108,7 @@ func TestVerifyCommitProofRejectsInvalidTrustAndCommitInputs(t *testing.T) {
 		{name: "wrong commit height", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { c.Height++; return proofTestChainID, v }},
 		{name: "wrong block ID", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { c.BlockID.Hash[0] ^= 0xff; return proofTestChainID, v }},
 		{name: "bad signature", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { c.Signatures[0].Signature[0] ^= 0xff; return proofTestChainID, v }},
-		{name: "insufficient voting power", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { _, nh, nc := makeCommitProofFixture(t, 4, 2); *h = *nh; *c = *nc; return proofTestChainID, v }},
+		{name: "insufficient voting power", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { other, nh, nc := makeCommitProofFixture(t, 4, 2); *h = *nh; *c = *nc; return proofTestChainID, other }},
 		{name: "untrusted validator set", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { other, _, _ := makeCommitProofFixture(t, 4, 4); return proofTestChainID, other }},
 		{name: "unsupported validator rotation", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { h.NextValidatorsHash = bytes.Repeat([]byte{0x44}, 32); return proofTestChainID, v }},
 		{name: "wrong app hash length", mutate: func(v *types.ValidatorSet, h *types.Header, c *types.Commit) (string, *types.ValidatorSet) { h.AppHash = h.AppHash[:31]; return proofTestChainID, v }},

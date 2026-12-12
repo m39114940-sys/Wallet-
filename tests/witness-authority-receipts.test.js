@@ -90,7 +90,7 @@ test("a changed payload with an old signature is rejected", () => {
   }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
 });
 
-test("three valid signatures that disagree on operation-critical fields conflict", () => {
+test("a signed receipt for a different operation-critical field is rejected", () => {
   assert.throws(() => verifyWitnessReceiptQuorum({
     receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, { resultingGeneration: 6 })],
     authoritySet,

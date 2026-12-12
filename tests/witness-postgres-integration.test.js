@@ -272,8 +272,8 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         ledger.reserve(sameOperation),
         ledger.reserve(sameOperation),
       ]);
-      assert.ok(sameIdRace.some((entry) => entry.status === "fulfilled") ||
-        sameIdRace.some((entry) => entry.status === "rejected"));
+      assert.ok(sameIdRace.some((entry) => entry.status === "fulfilled"),
+        "at least one exact operation reservation must commit");
       const sameIdRetry = await ledger.reserve(sameOperation);
       assert.equal(sameIdRetry.operationId, sameOperation.operationId);
       const sameIdRows = await pool.query(

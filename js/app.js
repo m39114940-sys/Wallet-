@@ -460,7 +460,7 @@ $("#create-form").addEventListener("submit", async (event) => {
   }
 
   setBusy(form, true);
-  let keystoreWritten = false;
+  let writtenKeystoreRaw = null;
   try {
     await assertEd25519Support();
     const { keystore, privateKeyDer } = await createKeystore(passphrase);
@@ -472,10 +472,10 @@ $("#create-form").addEventListener("submit", async (event) => {
     }
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
-    if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
+    writtenKeystoreRaw = JSON.stringify(keystore);
+    if (!writeStorage(KEYSTORE_KEY, writtenKeystoreRaw)) {
       throw new Error("storage");
     }
-    keystoreWritten = true;
     // An existing ledger that cannot be opened is reported, never overwritten.
     ledger = await loadLedger(ledgerKey, keystore.address);
     ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
@@ -489,7 +489,9 @@ $("#create-form").addEventListener("submit", async (event) => {
     showDashboard();
     toast("تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
   } catch (err) {
-    if (keystoreWritten) removeStorage(KEYSTORE_KEY);
+    if (writtenKeystoreRaw !== null && readStorage(KEYSTORE_KEY) === writtenKeystoreRaw) {
+      removeStorage(KEYSTORE_KEY);
+    }
     console.error(err);
     setMessage(
       form,

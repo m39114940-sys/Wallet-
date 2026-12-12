@@ -66,6 +66,14 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         pool.query("TRUNCATE witness_authority_statement_sequence"),
         /WITNESS_AUTHORITY_SEQUENCE_TRUNCATE_FORBIDDEN/,
       );
+      await pool.query(
+        "INSERT INTO witness_authority_statement_sequence (authority_id, statement_sequence) VALUES ($1, $2)",
+        ["authority-sequence-exhausted", 9007199254740991],
+      );
+      const exhaustedAllocator = createPostgresWitnessAuthoritySequenceAllocator({
+        pool, authorityId: "authority-sequence-exhausted",
+      });
+      await assert.rejects(exhaustedAllocator(), /WITNESS_AUTHORITY_SEQUENCE_EXHAUSTED/);
 
       const validatorKeys = generateKeyPairSync("ed25519");
       const validatorPublicKey = validatorKeys.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");

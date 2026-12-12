@@ -7,6 +7,7 @@ import {
 import { validateGenesis } from "../chain/core.js";
 import { signText, verifyText } from "../chain/crypto.js";
 import { resolve } from "node:path";
+import { assertTrustedModulePath } from "./trusted-module-path.js";
 import { pathToFileURL } from "node:url";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
@@ -159,11 +160,7 @@ async function main() {
       publicKey,
     };
     if (args["provider-module"]) {
-      const providerPath = resolve(args["provider-module"]);
-      const providerStat = lstatSync(providerPath);
-      if (!providerStat.isFile() || providerStat.isSymbolicLink()) {
-        throw new Error("provider module must be a regular, non-symlink file");
-      }
+      const providerPath = assertTrustedModulePath(args["provider-module"], "provider module");
       const providerModule = await import(pathToFileURL(providerPath).href);
       if (typeof providerModule.createSignerProvider !== "function") {
         throw new Error("provider module must export createSignerProvider()");
@@ -186,11 +183,7 @@ async function main() {
       journalConfig.privateKeyDer = validator.privateKeyDer;
     }
     journal = new ValidatorSignerJournal(journalConfig);
-    const reconciliationPath = resolve(args["startup-reconciliation-module"]);
-    const reconciliationStat = lstatSync(reconciliationPath);
-    if (!reconciliationStat.isFile() || reconciliationStat.isSymbolicLink()) {
-      throw new Error("startup reconciliation module must be a regular, non-symlink file");
-    }
+    const reconciliationPath = assertTrustedModulePath(args["startup-reconciliation-module"], "startup reconciliation module");
     const reconciliationModule = await import(pathToFileURL(reconciliationPath).href);
     if (typeof reconciliationModule.createStartupReconciliationProvider !== "function") {
       throw new Error("startup reconciliation module must export createStartupReconciliationProvider()");

@@ -44,7 +44,7 @@ function makeReceipt(index, changes = {}) {
     ...changes,
   };
   const message = Buffer.concat([
-    Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+    Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
     canonicalizeWitnessReceiptPayload(payload),
   ]);
   return {

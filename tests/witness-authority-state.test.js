@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
-import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
+import { verifyWitnessAuthorityStateStatement, verifyWitnessAuthorityStateQuorum } from "../node/witness-authority-state.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
@@ -107,4 +107,40 @@ test("rejects invalid operation phase and result digest combinations", () => {
   assert.throws(() => verifyWitnessAuthorityStateStatement({
     statement, authoritySet, expected, highestAcceptedSequence: 0,
   }), (error) => error.code === "WITNESS_AUTHORITY_STATE_PAYLOAD_INVALID");
+});
+
+test("accepts three matching independently signed authority state statements", () => {
+  const result = verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
+    authoritySet, expected,
+    highestAcceptedSequences: {
+      "authority-1": 7, "authority-2": 7, "authority-3": 7,
+    },
+  });
+  assert.equal(result.matchingStatements, 3);
+  assert.deepEqual(result.authorityIds, ["authority-1", "authority-2", "authority-3"]);
+  assert.equal(result.generation, 11);
+});
+
+test("rejects a validly signed conflicting fourth authority state", () => {
+  const statements = [
+    makeStatement(0), makeStatement(1), makeStatement(2),
+    makeStatement(3, { generation: 12, journalDigest: "9".repeat(64) }),
+  ];
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements, authoritySet, expected,
+  }), (error) => error.code === "WITNESS_AUTHORITY_STATE_CONFLICT");
+});
+
+test("rejects state quorum when fewer than three statements are available", () => {
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1)], authoritySet, expected,
+  }), (error) => error.code === "WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
+});
+
+test("rejects duplicate authority state statements", () => {
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(0), makeStatement(1)],
+    authoritySet, expected,
+  }), (error) => error.code === "WITNESS_DUPLICATE_AUTHORITY");
 });

@@ -62,7 +62,7 @@ CREATE TABLE witness_signing_audit (
   validator_public_key      char(64)    NOT NULL,
   operation_id              text        NOT NULL,
   event_type                text        NOT NULL
-    CHECK (event_type IN ('INTENT_COMMITTED', 'RESULT_COMMITTED', 'REJECTED')),
+    CHECK (event_type IN ('RESERVED', 'INTENT_COMMITTED', 'RESULT_COMMITTED', 'REJECTED')),
   request_digest            bytea       NOT NULL CHECK (octet_length(request_digest) = 32),
   fence_epoch               bigint      NOT NULL CHECK (fence_epoch >= 1),
   recorded_at               timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -150,7 +150,14 @@ RETURNS trigger
 LANGUAGE plpgsql
 AS $
 BEGIN
-  IF NEW.phase = 'INTENT_COMMITTED' AND NOT EXISTS (
+  IF NEW.phase = 'INTENT_PENDING' AND NOT EXISTS (
+    SELECT 1 FROM witness_signing_audit
+    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+      AND operation_id = NEW.operation_id AND event_type = 'RESERVED'
+      AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+  ) THEN
+    RAISE EXCEPTION 'WITNESS_SIGNING_RESERVATION_AUDIT_MISSING';
+  ELSIF NEW.phase = 'INTENT_COMMITTED' AND NOT EXISTS (
     SELECT 1 FROM witness_signing_audit
     WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
       AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
@@ -200,6 +207,7 @@ BEGIN
       AND operation_id = NEW.operation_id
     FOR UPDATE;
   IF NOT FOUND OR op_digest <> NEW.request_digest OR op_fence <> NEW.fence_epoch OR
+     (NEW.event_type = 'RESERVED' AND op_phase <> 'INTENT_PENDING') OR
      (NEW.event_type = 'INTENT_COMMITTED' AND op_phase <> 'INTENT_COMMITTED') OR
      (NEW.event_type = 'RESULT_COMMITTED' AND op_phase <> 'COMMITTED') OR
      (NEW.event_type = 'REJECTED' AND op_phase <> 'REJECTED') THEN
@@ -232,7 +240,7 @@ CREATE TRIGGER witness_signing_operation_guard
   FOR EACH ROW EXECUTE FUNCTION witness_guard_signing_operation();
 
 CREATE CONSTRAINT TRIGGER witness_signing_audit_complete
-  AFTER UPDATE ON witness_signing_operations
+  AFTER INSERT OR UPDATE ON witness_signing_operations
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION witness_check_signing_audit_complete();
 
@@ -252,7 +260,8 @@ COMMIT;
 
 -- REQUIRED ADAPTER TRANSACTION ORDER (not implemented by this DDL):
 -- A. Lock witness_validator_state first (the universal lock order), then
---    INSERT INTENT_PENDING using a caller-generated 256-bit operation ID.
+--    INSERT INTENT_PENDING and append a matching RESERVED audit event in the
+--    same transaction using a caller-generated 256-bit operation ID.
 -- B. In a serializable transaction, lock validator state before the operation row,
 --    move to INTENT_COMMITTED and append its
 --    audit event plus authority-signed intent receipt. Commit before key use.

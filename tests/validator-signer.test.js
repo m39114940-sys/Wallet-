@@ -1438,8 +1438,8 @@ test("validator signer journal enforces absolute byte and retained-record ceilin
         version: 1, chainId, publicKey,
         records: Object.fromEntries(Array.from({ length: 10_001 }, (_, index) => [String(index), null])),
       }),
-      { message: "SIGNER_JOURNAL_STORAGE_FAULT" },
-      "a failed journal must remain fail-closed for subsequent writes",
+      { message: "SIGNER_JOURNAL_RECORD_LIMIT" },
+      "the retained record ceiling must be enforced before serialization",
     );
   } finally {
     if (signer) await signer.closeAsync();

@@ -395,6 +395,7 @@ async function executeSend(form) {
         units: units.toString(),
         nonce,
       });
+      const previousSnapshot = ledger.toJSON();
       const tx = await ledger.transfer({
         chainId: TESTNET_CHAIN_ID,
         from: session.address,
@@ -404,17 +405,22 @@ async function executeSend(form) {
         publicKey: session.publicKey,
         signature,
       });
-      const saved = await saveLedger(session.ledgerKey, session.address);
+      let saved = false;
+      try {
+        saved = await saveLedger(session.ledgerKey, session.address);
+      } catch {
+        ledger = await Ledger.fromSnapshot(previousSnapshot, TESTNET_CHAIN_ID);
+        throw new LedgerError("STORAGE_FAULT", "تعذّر حفظ التحويل؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
+      }
+      if (!saved) {
+        ledger = await Ledger.fromSnapshot(previousSnapshot, TESTNET_CHAIN_ID);
+        throw new LedgerError("STORAGE_FAULT", "مساحة التخزين غير متاحة؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
+      }
       cancelPendingSend();
       form.reset();
       setMessage(form);
       renderDashboard();
-      toast(
-        saved
-          ? `تم إرسال ${formatAmount(tx.amount)} SNN (المعاملة #${tx.height})`
-          : "تم التحويل في هذه الجلسة، لكن تعذّر حفظه في المتصفح",
-        saved ? "ok" : "error",
-      );
+      toast(`تم إرسال ${formatAmount(tx.amount)} SNN (المعاملة #${tx.height})`, "ok");
     }
   } catch (err) {
     cancelPendingSend();
@@ -451,6 +457,7 @@ $("#create-form").addEventListener("submit", async (event) => {
   }
 
   setBusy(form, true);
+  let keystoreWritten = false;
   try {
     await assertEd25519Support();
     const { keystore, privateKeyDer } = await createKeystore(passphrase);
@@ -461,10 +468,13 @@ $("#create-form").addEventListener("submit", async (event) => {
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
+    keystoreWritten = true;
     // An existing ledger that cannot be opened is reported, never overwritten.
     ledger = await loadLedger(ledgerKey, keystore.address);
     ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
-    await saveLedger(ledgerKey, keystore.address);
+    if (!await saveLedger(ledgerKey, keystore.address)) {
+      throw new Error("storage");
+    }
 
     session = { address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey };
     form.reset();
@@ -472,6 +482,7 @@ $("#create-form").addEventListener("submit", async (event) => {
     showDashboard();
     toast("تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
   } catch (err) {
+    if (keystoreWritten) removeStorage(KEYSTORE_KEY);
     console.error(err);
     setMessage(
       form,

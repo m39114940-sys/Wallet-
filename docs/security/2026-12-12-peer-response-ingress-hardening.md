@@ -16,7 +16,7 @@ That left two parser-differential cases at a trust boundary:
 ## Implemented change
 
 - Count response bytes directly from Buffer chunks and enforce the existing 8,000,000-byte ceiling before decoding.
-- Decode the complete bounded response with fatal UTF-8 handling. Invalid byte sequences fail with `INVALID_UTF8`.
+- Decode the complete bounded response with fatal UTF-8 handling while preserving a leading BOM so the JSON parser rejects it. Invalid byte sequences fail with `INVALID_UTF8`.
 - Parse with the repository's duplicate-key-aware strict JSON parser.
 - Reject duplicate keys, including distinct escape spellings that decode to the same key, with `DUPLICATE_JSON_KEY`.
 - Preserve a separate `BAD_JSON` failure for malformed JSON.
@@ -26,6 +26,7 @@ That left two parser-differential cases at a trust boundary:
 
 - Nested duplicate key with an escaped-equivalent spelling is rejected.
 - Invalid UTF-8 response bytes are rejected instead of replaced.
+- A UTF-8 BOM prefix is rejected rather than silently stripped.
 - Existing response-size, TLS pin, mTLS, and TLS-version tests remain in the same suite.
 
 ## Validation status

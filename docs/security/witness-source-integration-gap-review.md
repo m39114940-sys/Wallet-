@@ -178,3 +178,55 @@ This is a meaningful source-code foundation, but it does **not** close the produ
 ### Next required gate
 
 Add a dedicated PostgreSQL integration CI job using a pinned PostgreSQL service image, apply migrations 001 and 002 from an empty database, and run adapter tests against the real server. Include two-connection races for duplicate operation IDs and consensus tuples, concurrent fencing changes, trigger rejection, rollback on audit failure, serialization retry with the same ID, and primary-loss/unknown-COMMIT recovery. Keep production signing disabled until this job and the signer integration tests pass.
+
+
+## 2026-12-12 follow-up: first live PostgreSQL integration gate
+
+Added `tests/witness-postgres-integration.test.js` and
+`.github/workflows/witness-postgresql.yml`. The dedicated GitHub Actions job
+starts a disposable PostgreSQL 16.6 service, applies migrations 001 and 002
+against a fresh database, and exercises the pg-backed adapter against the real
+server. The test uses ephemeral Ed25519 keys and the actual
+`verifyWitnessReceiptQuorum()` implementation; no production keys or external
+database credentials are used.
+
+Verified on commit
+`4b634d84291ed4d84c26d8c4376ebfa6227f7649` by workflow run
+`49030554003` (job `postgres-integration`): **success**.
+
+The integration test exercised:
+- both migrations execute successfully on PostgreSQL 16.6;
+- reservation, exact retry, intent commit, and signature-result commit;
+- real Ed25519 verification for three distinct Witness authority receipts;
+- real validator-signature verification and authoritative status lookup;
+- same consensus tuple with a different operation ID is rejected;
+- two concurrent independent connections racing on the same consensus tuple
+  produce exactly one durable reservation;
+- a deferred audit-completeness failure rolls back the inserted operation;
+- append-only audit and non-deletable operation tombstone triggers reject
+  deletion;
+- a stale fencing epoch is rejected after the validator fence advances.
+
+This closes the first live-database migration and adapter-integration gate. It
+does **not** prove RDS Multi-AZ failover durability, crash recovery after an
+ambiguous COMMIT, stale-replica exclusion, backup/restore safety, production
+database-role isolation, or performance under sustained load. The test uses a
+single ephemeral PostgreSQL instance and a test-only in-process authority
+quorum key set.
+
+The production integration blockers remain unchanged:
+- no deployed PostgreSQL endpoint, TLS configuration, dedicated runtime role,
+  migration runner, or managed database;
+- the current Witness HTTPS service still exposes only read/enroll/advance;
+- no operation reserve/intent/result/status HTTP routes or corresponding
+  remote-client API are wired;
+- `ValidatorSignerJournal.signOne()` still invokes its configured key provider
+  after only its local intent and has no mandatory Witness operation guard;
+- no end-to-end test proves that missing quorum, stale authority set, unknown
+  status, network partition, or commit ambiguity prevents private-key use;
+- independent authority key custody, rotation/revocation, and quorum operation
+  remain deployment and protocol gates.
+
+Keep PR #218 in Draft. Do not deploy the migrations to a live database, merge
+as production-ready, or enable production validator signing based solely on
+this integration job.

@@ -118,7 +118,9 @@ test("rejects malformed or unknown trust policy fields", () => {
   withTrustFile(({ path }) => {
     const value = structuredClone(valid);
     value.options.trust_threshold = [2, 2];
-    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    chmodSync(path, 0o600);
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o600 });
+    chmodSync(path, 0o400);
     assert.throws(
       () => loadSignerWitnessTrustAnchor(path, chainId),
       { code: "SIGNER_TRUST_ANCHOR_OPTIONS_INVALID" },
@@ -127,7 +129,9 @@ test("rejects malformed or unknown trust policy fields", () => {
   withTrustFile(({ path }) => {
     const value = structuredClone(valid);
     value.options.skip_verification = true;
-    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o400 });
+    chmodSync(path, 0o600);
+    writeFileSync(path, JSON.stringify(value), { flag: "w", mode: 0o600 });
+    chmodSync(path, 0o400);
     assert.throws(
       () => loadSignerWitnessTrustAnchor(path, chainId),
       { code: "SIGNER_TRUST_ANCHOR_OPTIONS_INVALID" },

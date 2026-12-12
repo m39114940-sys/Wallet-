@@ -84,3 +84,29 @@ At the time of this audit, exact-head workflow run `48994332752` had Witness cod
 ## Explicit no-go
 
 Do not merge this branch wholesale, enable the experimental ABCI app, enable production signing, alter Genesis/consensus/Mainnet settings, or handle real funds based on these prototypes or their unit tests.
+
+## Addendum — verifier input hardening and two remaining trust gaps (2026-12-12)
+
+### Implemented interface correction
+
+The signer startup orchestrator now passes the exact out-of-band trust-pin object into the verifier as the third argument:
+
+`verifyWitnessProof(proof, expected, trustedWitnessSet)`
+
+The orchestration fixture checks the trust-pin source, chain ID, and validator-set hash, and a regression test asserts that the exact pin metadata reaches the verifier. The provider contract was updated accordingly.
+
+This corrects an API data-flow omission. It does not prove that the provider uses the real CometBFT WASM verifier or that its returned result is cryptographically trustworthy.
+
+### Additional findings from source inspection
+
+1. **Provider module integrity is not content-pinned.** `assertTrustedModulePath()` rejects symlinks and group/world-writable path components, and checks the opened file identity. Its own source comment explicitly excludes a malicious process running under the signer UID, root, or a compromised deployment pipeline. Because `signer-cli.js` dynamically imports the configured provider and reconciliation modules, production deployment still needs a root-controlled, immutable deployment manifest binding module digests/signatures to an approved release. A path check alone is not module authenticity.
+2. **Witness signerGeneration is not independently anchored by the orchestrator.** The startup proof schema accepts any non-negative `signerGeneration` and returns it in the receipt. The local history snapshot exposes a record count and digest but no monotonic generation/freshness proof; `readCompleteSignerHistory()` sets its generation to null. Therefore the field is currently proof data, not an independently compared monotonic high-water mark. A production Witness backend must return an authenticated generation bound to the validator identity, and the signer must compare it with a separately persisted anti-rollback anchor before startup authorization.
+
+### Current validation state
+
+The three code/document commits are:
+- `4d36735525f9ce83f60a06303521d3031443dc53` — pass pinned trust metadata into verifier.
+- `0a6ae0ae3092e442c96dec2f68459acd390bb824` — regression coverage for trust-pin propagation.
+- `6dccbde90ecefbc8555e3357b1ea340b240aafcf` — provider contract update.
+
+No GitHub Actions workflow run or commit status was returned for the current exact head `6dccbde90ecefbc8555e3357b1ea340b240aafcf`. The changes have not been executed in CI in this session. PR #185 remains Draft and unmerged.

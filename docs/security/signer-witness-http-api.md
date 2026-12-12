@@ -125,3 +125,19 @@ The protocol client does not make an ordinary database strongly consistent. The 
 ## 5. Implementation boundary
 
 The provider-neutral HTTPS client and `node/signer-witness-https.js` transport are present, with local mTLS integration tests. The transport is only an adapter over the provider-neutral service; it does not supply a production backend or independently authenticated freshness. Operator enrollment ceremony, signer journal write-order integration, startup reconciliation, and production runbooks remain outstanding. Until those pieces are complete and independently reviewed, the client must not be treated as proof of anti-rollback protection and the remote signer must not be used with production validator keys or real funds.
+
+
+## Strict request and HTTP error contract
+
+The server rejects unknown fields in every request object:
+- read: exactly `identity`;
+- enroll: exactly `identity`, `expectedAbsent`, `initialJournalDigest`, and `approval`;
+- advance: exactly `identity`, `expectedGeneration`, `expectedDigest`, `nextGeneration`, and `nextDigest`.
+
+Known service errors are returned with their defined HTTP status and a one-field JSON body:
+- 400: malformed identity/enrollment/advance request;
+- 403: unauthorized mTLS identity or enrollment;
+- 404: unenrolled validator;
+- 409: already enrolled, owner mismatch, CAS conflict, or revoked validator.
+
+The HTTPS client verifies both the status/code pairing and exact error-envelope shape before surfacing the typed error. A mismatched status, unknown code, extra response field, or malformed body is rejected as a generic request failure.

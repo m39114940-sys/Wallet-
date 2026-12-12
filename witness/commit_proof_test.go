@@ -160,6 +160,18 @@ func TestCommitProofEnvelopeRoundTripAndRejectsNonCanonicalInputs(t *testing.T) 
 	if _, err := DecodeCommitProofEnvelope(encoded, nil); err == nil {
 		t.Fatal("accepted missing out-of-band validator set")
 	}
+	wrongChain := bytes.Replace(encoded, []byte(`"chain_id":"snn-witness-proof-test"`), []byte(`"chain_id":"other-chain"`), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongChain, vals); err == nil {
+		t.Fatal("accepted envelope chain ID that differs from the header")
+	}
+	wrongHeight := bytes.Replace(encoded, []byte(`"height":"1"`), []byte(`"height":"2"`), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongHeight, vals); err == nil {
+		t.Fatal("accepted envelope height that differs from the header and commit")
+	}
+	wrongSetHash := bytes.Replace(encoded, []byte(`"validator_set_hash":"`), []byte(`"validator_set_hash":"`+"0000000000000000000000000000000000000000000000000000000000000000"), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongSetHash, vals); err == nil {
+		t.Fatal("accepted envelope with a different validator-set hash")
+	}
 	other, _, _ := makeCommitProofFixture(t, 4, 4)
 	if _, err := DecodeCommitProofEnvelope(encoded, other); err == nil {
 		t.Fatal("accepted proof against a different trusted validator set")

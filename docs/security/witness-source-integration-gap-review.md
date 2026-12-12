@@ -63,3 +63,26 @@ Do not select an embedded or in-memory store merely because it is easy to deploy
 - Keep the Witness implementation PR in draft until source code, backend integration, and tests exist.
 - Do not merge this documentation-only workstream into `main` as if it completed anti-rollback.
 - Do not enable production signing, real validator keys, Genesis changes, or Mainnet operations based on these documents or passing unrelated CI checks.
+
+
+## 2026-12-12 follow-up: additional source-level blocker
+
+A follow-up inspection of the current remote client and service confirms an additional blocker for the proposed independent quorum:
+
+9. The current Witness receipt is **not a digital signature**. The service computes `receiptId` as an unkeyed SHA-256 digest of receipt fields. The client recomputes that digest and checks field equality, but it does not verify a signature under a pinned Witness authority public key. TLS/mTLS authenticates the transport peer; it does not make a compromised Witness application truthful. A compromised service can fabricate a self-consistent hash receipt.
+10. Consequently, the proposed 3-of-4 profile cannot be implemented by simply sending the current receipt to four endpoints. Each authority needs a distinct signing key held outside its database and general-purpose application host, a versioned pinned authority set at the signer, and a signed receipt format with domain separation and canonical encoding.
+11. The current signer journal persists a local intent before calling its key provider, which is a useful local safeguard, but the call path has no required remote operation reservation/commit. It can therefore sign while the remote Witness is unavailable or compromised because it is not consulted by `signOne()`.
+12. The current Witness client has no caller-supplied operation ID, no per-operation status query, and no signed terminal operation receipt. The existing state receipt is only the latest generation transition and cannot resolve arbitrary accepted requests after crashes or delayed responses.
+
+### Required implementation order (updated)
+
+1. Specify a canonical, domain-separated, authority-signed receipt format and pinned authority-set lifecycle (activation, rotation, revocation, rollback prevention).
+2. Implement independent authority key custody and signer-side signature verification. Never keep authority signing keys in the PostgreSQL database or the same general-purpose process whose compromise the quorum is intended to contain.
+3. Implement per-operation IDs, canonical request digests, PENDING/COMMITTED/REJECTED terminal outcomes, authoritative status resolution, and immutable tombstones in the PostgreSQL transaction layer.
+4. Implement the HTTPS API and client for reserve, resolve, and commit operations; authenticate status queries and disable caching.
+5. Integrate the guard into every signer entry point so that no private-key provider is called before a matching 3-of-4 committed intent is verified, and no signature is returned before the matching result reaches the required quorum.
+6. Add crash, partition, split-brain, key-rotation, restore, compromised-authority, and quorum-intersection tests; independently review the protocol and implementation.
+
+### Explicit release gate
+
+Do not claim that a single Witness compromise is contained until signed receipts, independent authority key custody, and signer-side 3-of-4 verification are implemented and tested. The current receipt hash is an integrity checksum, not an authenticity proof. Keep the signer faulted on any missing, stale, conflicting, or unverifiable authority response.

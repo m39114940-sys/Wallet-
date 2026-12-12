@@ -240,7 +240,7 @@ export function createSignerWitnessService({
     const { expectedGeneration, expectedDigest, nextGeneration, nextDigest } = request;
     if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 ||
         !Number.isSafeInteger(nextGeneration) || nextGeneration !== expectedGeneration + 1 ||
-        !HASH.test(expectedDigest ?? "") || !HASH.test(nextDigest ?? "")) {
+        !HASH.test(expectedDigest ?? "") || !HASH.test(nextDigest ?? "") || nextDigest === expectedDigest) {
       fail("WITNESS_ADVANCE_INVALID");
     }
 

@@ -181,7 +181,7 @@ test("receipt signed by a key not in the pinned authority set is rejected", () =
     auditCheckpoint: "unknown-checkpoint",
   };
   const message = Buffer.concat([
-    Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+    Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
     canonicalizeWitnessReceiptPayload(unknownPayload),
   ]);
   const unknownReceipt = {

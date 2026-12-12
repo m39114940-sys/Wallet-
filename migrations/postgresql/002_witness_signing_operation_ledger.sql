@@ -109,12 +109,15 @@ BEGIN
     RAISE EXCEPTION 'WITNESS_SIGNING_OPERATION_IDENTITY_IMMUTABLE';
   END IF;
 
+  -- UPDATE has already locked the operation row before this BEFORE trigger.
+  -- Do not acquire the validator row lock here: doing so would invert the
+  -- adapter's validator->operation lock order and can deadlock with revocation.
+  -- The adapter MUST use SERIALIZABLE transactions and retry only the same ID.
   SELECT fence_epoch, enrollment_status, signer_instance_id
     INTO current_fence, current_status, current_instance
     FROM witness_validator_state
     WHERE chain_id = OLD.chain_id
-      AND validator_public_key = OLD.validator_public_key
-    FOR UPDATE;
+      AND validator_public_key = OLD.validator_public_key;
   IF NOT FOUND OR current_status <> 'ENROLLED' OR current_fence <> OLD.fence_epoch OR
      current_instance <> OLD.signer_instance_id THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID';
@@ -157,15 +160,27 @@ BEGIN
       AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
   ) THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_RESERVATION_AUDIT_MISSING';
-  ELSIF NEW.phase = 'INTENT_COMMITTED' AND NOT EXISTS (
-    SELECT 1 FROM witness_signing_audit
-    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
-      AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
-      AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+  ELSIF NEW.phase = 'INTENT_COMMITTED' AND (
+    NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'RESERVED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    ) OR NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    )
   ) THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_INTENT_AUDIT_MISSING';
   ELSIF NEW.phase = 'COMMITTED' AND (
     NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'RESERVED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    ) OR NOT EXISTS (
       SELECT 1 FROM witness_signing_audit
       WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
         AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
@@ -178,11 +193,18 @@ BEGIN
     )
   ) THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_RESULT_AUDIT_MISSING';
-  ELSIF NEW.phase = 'REJECTED' AND NOT EXISTS (
-    SELECT 1 FROM witness_signing_audit
-    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
-      AND operation_id = NEW.operation_id AND event_type = 'REJECTED'
-      AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+  ELSIF NEW.phase = 'REJECTED' AND (
+    NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'RESERVED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    ) OR NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'REJECTED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    )
   ) THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_REJECTION_AUDIT_MISSING';
   END IF;

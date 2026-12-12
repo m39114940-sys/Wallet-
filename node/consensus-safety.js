@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import { proposalMessage } from "../chain/core.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 
+// One proposal intent and one durable lock may each retain a wire-bounded block+polka.
+// Peer request bodies are capped at 1 MB; 4 MB leaves room for both snapshots and journal metadata.
+export const MAX_CONSENSUS_SAFETY_JOURNAL_BYTES = 4_000_000;
+
 function highestDurableRound(state) {
   let highWaterRound = state.lock?.round ?? -1;
   for (const voteKey of Object.keys(state.votes ?? {})) {
@@ -57,7 +61,14 @@ export class ConsensusSafetyStore {
     try {
       const opened = fstatSync(fd);
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
-      raw = readBoundedFileDescriptor(fd, opened.size, "CONSENSUS_SAFETY_JOURNAL", opened.size);
+      if (opened.size < 1 || opened.size > MAX_CONSENSUS_SAFETY_JOURNAL_BYTES) {
+        const error = new Error("سجل أمان الإجماع يتجاوز الحد الأقصى الآمن للحجم.");
+        error.code = "CONSENSUS_SAFETY_JOURNAL_SIZE_LIMIT";
+        throw error;
+      }
+      raw = readBoundedFileDescriptor(
+        fd, MAX_CONSENSUS_SAFETY_JOURNAL_BYTES, "CONSENSUS_SAFETY_JOURNAL", opened.size,
+      );
     } finally { closeSync(fd); }
 
     const parsed = JSON.parse(raw);
@@ -339,6 +350,11 @@ export class ConsensusSafetyStore {
       const fd = this.io.openSync(tmp, "wx", 0o600);
       try {
         const bytes = Buffer.from(JSON.stringify(state), "utf8");
+        if (bytes.length < 1 || bytes.length > MAX_CONSENSUS_SAFETY_JOURNAL_BYTES) {
+          const error = new Error("سجل أمان الإجماع يتجاوز الحد الأقصى الآمن للحجم.");
+          error.code = "CONSENSUS_SAFETY_JOURNAL_SIZE_LIMIT";
+          throw error;
+        }
         let offset = 0;
         while (offset < bytes.length) {
           const count = this.io.writeSync(fd, bytes, offset, bytes.length - offset);

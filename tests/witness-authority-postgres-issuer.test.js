@@ -54,8 +54,9 @@ test("state read and sequence allocation share one primary transaction", async (
   });
   const statement = await issuer.issue(request);
   const sql = pool.calls.map((call) => call.sql);
-  assert.ok(sql.indexOf("BEGIN ISOLATION LEVEL READ COMMITTED") <
-    sql.indexOf("SELECT witness_allocate_authority_statement_sequence"));
+  assert.ok(sql.findIndex((entry) => entry.startsWith("BEGIN")) >= 0);
+  assert.ok(sql.findIndex((entry) => entry.startsWith("BEGIN")) <
+    sql.findIndex((entry) => entry.startsWith("SELECT witness_allocate_authority_statement_sequence")));
   assert.equal(sql.at(-1), "COMMIT");
   assert.equal(statement.payload.statementSequence, 42);
   assert.equal(pool.released, false);

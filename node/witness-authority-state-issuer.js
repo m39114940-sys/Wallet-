@@ -1,0 +1,102 @@
+// Authority-local signer for challenge-bound Witness state statements.
+// The caller must provide an authoritative-primary state reader and a durable,
+// monotonic sequence allocator owned by this authority. This module is not storage.
+import { sign as signEd25519 } from "node:crypto";
+import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n", "utf8");
+
+function fail(code) { const error = new Error(code); error.code = code; throw error; }
+
+function validateRequest(request, authoritySetVersion) {
+  const required = ["challenge", "chainId", "validatorPublicKey", "signerInstanceId", "consensusHeight", "consensusRound", "consensusOperationType", "operationId", "requestDigest"];
+  if (!request || typeof request !== "object" || Array.isArray(request) ||
+      Object.keys(request).sort().join("|") !== required.slice().sort().join("|") ||
+      !HASH.test(request.challenge ?? "") || !ID.test(request.chainId ?? "") ||
+      !HASH.test(request.validatorPublicKey ?? "") || !ID.test(request.signerInstanceId ?? "") ||
+      !Number.isSafeInteger(request.consensusHeight) || request.consensusHeight < 1 ||
+      !Number.isSafeInteger(request.consensusRound) || request.consensusRound < 0 ||
+      !["proposal", "prevote", "precommit"].includes(request.consensusOperationType) ||
+      !HASH.test(request.operationId ?? "") || !HASH.test(request.requestDigest ?? "") ||
+      !Number.isSafeInteger(authoritySetVersion) || authoritySetVersion < 1) {
+    fail("WITNESS_AUTHORITY_STATE_REQUEST_INVALID");
+  }
+}
+
+export function createWitnessAuthorityStateIssuer({
+  authorityId, keyId, authoritySetVersion, privateKey, readAuthoritativeState, allocateStatementSequence,
+}) {
+  if (!ID.test(authorityId ?? "") || !ID.test(keyId ?? "") ||
+      !Number.isSafeInteger(authoritySetVersion) || authoritySetVersion < 1 ||
+      !privateKey || typeof readAuthoritativeState !== "function" ||
+      typeof allocateStatementSequence !== "function") {
+    throw new TypeError("authority identity, signing key, authoritative state reader and durable sequence allocator are required");
+  }
+
+  return Object.freeze({
+    async issue(request) {
+      validateRequest(request, authoritySetVersion);
+      // Read the authoritative primary only. The callback must fail closed when primary
+      // freshness/availability cannot be established; a replica is never a fallback.
+      const state = await readAuthoritativeState(Object.freeze({
+        chainId: request.chainId,
+        validatorPublicKey: request.validatorPublicKey,
+        signerInstanceId: request.signerInstanceId,
+        operationId: request.operationId,
+        requestDigest: request.requestDigest,
+        consensusHeight: request.consensusHeight,
+        consensusRound: request.consensusRound,
+        consensusOperationType: request.consensusOperationType,
+      }));
+      if (!state || typeof state !== "object" || Array.isArray(state) ||
+          !Number.isSafeInteger(state.generation) || state.generation < 0 ||
+          !HASH.test(state.journalDigest ?? "") ||
+          !Number.isSafeInteger(state.fenceEpoch) || state.fenceEpoch < 1 ||
+          !["ACTIVE", "FENCED", "QUARANTINED"].includes(state.signerStatus) ||
+          !["ABSENT", "RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED", "REJECTED"].includes(state.operationPhase) ||
+          !(state.resultDigest === null || HASH.test(state.resultDigest)) ||
+          (state.operationPhase === "RESULT_COMMITTED" && !HASH.test(state.resultDigest ?? "")) ||
+          (state.operationPhase !== "RESULT_COMMITTED" && state.resultDigest !== null) ||
+          typeof state.auditCheckpoint !== "string" || state.auditCheckpoint.length < 1 || state.auditCheckpoint.length > 256 ||
+          typeof state.resultCode !== "string" || !/^[A-Z0-9_:-]{1,128}$/.test(state.resultCode)) {
+        fail("WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
+      }
+      // Allocation must be a durable atomic increment in this authority's own store.
+      // A failed response consumes the sequence; it must never be reused.
+      const statementSequence = await allocateStatementSequence();
+      if (!Number.isSafeInteger(statementSequence) || statementSequence < 1) {
+        fail("WITNESS_AUTHORITY_SEQUENCE_ALLOCATION_INVALID");
+      }
+      const payload = Object.freeze({
+        protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+        authoritySetVersion,
+        authorityId,
+        authorityKeyId: keyId,
+        challenge: request.challenge,
+        chainId: request.chainId,
+        validatorPublicKey: request.validatorPublicKey,
+        signerInstanceId: request.signerInstanceId,
+        consensusHeight: request.consensusHeight,
+        consensusRound: request.consensusRound,
+        consensusOperationType: request.consensusOperationType,
+        operationId: request.operationId,
+        requestDigest: request.requestDigest,
+        generation: state.generation,
+        journalDigest: state.journalDigest,
+        fenceEpoch: state.fenceEpoch,
+        signerStatus: state.signerStatus,
+        operationPhase: state.operationPhase,
+        resultDigest: state.resultDigest,
+        statementSequence,
+        auditCheckpoint: state.auditCheckpoint,
+        resultCode: state.resultCode,
+      });
+      const signature = signEd25519(null, Buffer.concat([
+        DOMAIN, canonicalizeWitnessReceiptPayload(payload),
+      ]), privateKey).toString("hex");
+      return Object.freeze({ payload, signature });
+    },
+  });
+}

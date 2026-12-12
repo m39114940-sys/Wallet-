@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -24,7 +23,6 @@ type DurableStore struct {
 	mu sync.Mutex
 	file *os.File
 	lockFile *os.File
-	lockPath string
 	machine *StateMachine
 	failed error
 }
@@ -69,21 +67,11 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	if path == "" { return nil, errors.New("witness WAL path is required") }
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
-	lockPath := path + ".lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil { return nil, fmt.Errorf("witness WAL is already locked or lock cannot be created: %w", err) }
-	if _, err := fmt.Fprintf(lockFile, "pid=%d\n", os.Getpid()); err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
-	if err := lockFile.Sync(); err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
-	if existing, statErr := os.Lstat(path); statErr == nil && existing.Mode()&os.ModeSymlink != 0 {
-		_ = lockFile.Close(); _ = os.Remove(lockPath)
-		return nil, errors.New("witness WAL path must not be a symbolic link")
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		_ = lockFile.Close(); _ = os.Remove(lockPath)
-		return nil, statErr
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil { _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, err }
-	fail := func(e error) (*DurableStore, error) { _ = file.Close(); _ = lockFile.Close(); _ = os.Remove(lockPath); return nil, e }
+	lockFile, err := acquireWALLock(path + ".lock")
+	if err != nil { return nil, fmt.Errorf("witness WAL lock unavailable: %w", err) }
+	file, err := openWALDataFile(path)
+	if err != nil { _ = lockFile.Close(); return nil, err }
+	fail := func(e error) (*DurableStore, error) { _ = file.Close(); _ = lockFile.Close(); return nil, e }
 	info, err := file.Stat()
 	if err != nil { return fail(err) }
 	if !info.Mode().IsRegular() { return fail(errors.New("witness WAL must be a regular file")) }
@@ -132,7 +120,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 		offset += int64(4 + len(payload))
 	}
 	if _, err := file.Seek(0, io.SeekEnd); err != nil { return fail(err) }
-	return &DurableStore{file: file, lockFile: lockFile, lockPath: lockPath, machine: machine}, nil
+	return &DurableStore{file: file, lockFile: lockFile, machine: machine}, nil
 }
 
 func (s *DurableStore) Apply(envelope []byte) (ApplyResult, error) {
@@ -185,15 +173,9 @@ func (s *DurableStore) Close() error {
 	if s.file == nil { return nil }
 	err := s.file.Close()
 	s.file = nil
-	if s.lockFile != nil { if closeErr := s.lockFile.Close(); err == nil { err = closeErr }; s.lockFile = nil }
-	if s.lockPath != "" {
-		lockPath := s.lockPath
-		if removeErr := os.Remove(lockPath); err == nil { err = removeErr }
-		if dir, openErr := os.Open(filepath.Dir(lockPath)); openErr != nil { if err == nil { err = openErr } } else {
-			if syncErr := dir.Sync(); syncErr != nil && err == nil { err = syncErr }
-			if closeErr := dir.Close(); closeErr != nil && err == nil { err = closeErr }
-		}
-		s.lockPath = ""
+	if s.lockFile != nil {
+		if closeErr := s.lockFile.Close(); err == nil { err = closeErr }
+		s.lockFile = nil
 	}
 	return err
 }

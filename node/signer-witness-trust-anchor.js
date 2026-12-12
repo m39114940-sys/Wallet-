@@ -14,6 +14,39 @@ function fail(code) {
   throw error;
 }
 
+function validatePinnedLightBlock(block, chainId) {
+  const header = block?.signed_header?.header;
+  const commit = block?.signed_header?.commit;
+  if (!header || typeof header !== "object" || Array.isArray(header) ||
+      header.chain_id !== chainId ||
+      typeof header.height !== "string" || !/^[1-9][0-9]*$/.test(header.height) ||
+      !commit || typeof commit !== "object" || Array.isArray(commit) ||
+      String(commit.height) !== header.height || !Array.isArray(commit.signatures) ||
+      !block.validator_set || !Array.isArray(block.validator_set.validators) ||
+      block.validator_set.validators.length === 0 ||
+      !block.next_validator_set || !Array.isArray(block.next_validator_set.validators) ||
+      block.next_validator_set.validators.length === 0 ||
+      typeof block.provider !== "string" || block.provider.length === 0) {
+    fail("SIGNER_TRUST_ANCHOR_LIGHT_BLOCK_INVALID");
+  }
+}
+
+function validateTrustOptions(options) {
+  const allowed = ["clock_drift", "trust_threshold", "trusting_period"].sort().join("|");
+  if (!options || typeof options !== "object" || Array.isArray(options) ||
+      Object.keys(options).sort().join("|") !== allowed) {
+    fail("SIGNER_TRUST_ANCHOR_OPTIONS_INVALID");
+  }
+  const threshold = options.trust_threshold;
+  if (!Array.isArray(threshold) || threshold.length !== 2 ||
+      !Number.isSafeInteger(threshold[0]) || !Number.isSafeInteger(threshold[1]) ||
+      threshold[0] < 1 || threshold[1] < 2 || threshold[0] >= threshold[1] ||
+      !Number.isSafeInteger(options.trusting_period) || options.trusting_period <= 0 ||
+      !Number.isSafeInteger(options.clock_drift) || options.clock_drift < 0) {
+    fail("SIGNER_TRUST_ANCHOR_OPTIONS_INVALID");
+  }
+}
+
 /**
  * Load the signer trust anchor only from a locally provisioned file.
  * The file and its parent directory must be owned by the signer OS user;
@@ -61,11 +94,8 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
       fail("SIGNER_TRUST_ANCHOR_SCHEMA_INVALID");
     }
     if (value.chainId !== expectedChainId) fail("SIGNER_TRUST_ANCHOR_IDENTITY_INVALID");
-    const header = value.trustedLightBlock.signed_header?.header;
-    if (!header || header.chain_id !== expectedChainId ||
-        typeof header.height !== "string" || !/^[1-9][0-9]*$/.test(header.height)) {
-      fail("SIGNER_TRUST_ANCHOR_IDENTITY_INVALID");
-    }
+    validatePinnedLightBlock(value.trustedLightBlock, expectedChainId);
+    validateTrustOptions(value.options);
     return Object.freeze({
       version: 1,
       chainId: value.chainId,

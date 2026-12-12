@@ -130,6 +130,7 @@ const expectedReceipt = {
   resultingJournalDigest: "f".repeat(64),
   terminalStatus: "COMMITTED",
   resultCode: "ACCEPTED",
+  resultDigest: null,
 };
 const authoritySet = { version: 1, authorities: [] };
 const receiptBundle = (operationType) => ({
@@ -145,6 +146,7 @@ const verifier = async ({ receipts, authoritySet: set, expected: binding }) => {
   assert.equal(binding.signerInstanceId, input.signerInstanceId);
   assert.equal(binding.requestDigest, input.requestDigest);
   assert.equal(binding.fenceEpoch, input.fenceEpoch);
+  assert.equal(binding.resultDigest, expectedReceipt.resultDigest ?? null);
   return { threshold: 3, matchingReceipts: 3, authorityIds: ["a", "b", "c"] };
 };
 

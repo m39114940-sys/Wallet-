@@ -14,7 +14,8 @@ function fail(label, reason) {
  * root, or a compromised deployment pipeline.
  */
 export function assertTrustedModulePath(path, label = "trusted module") {
-  if (typeof path !== "string" || path.length === 0 || typeof process.getuid !== "function") {
+  if (typeof path !== "string" || path.length === 0 || typeof process.getuid !== "function" ||
+      constants.O_NOFOLLOW === undefined) {
     fail(label, "requires a POSIX path and effective UID support");
   }
   const absolute = resolve(path);
@@ -41,7 +42,7 @@ export function assertTrustedModulePath(path, label = "trusted module") {
   let fd;
   try {
     const before = lstatSync(absolute);
-    fd = openSync(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW);
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino ||
         opened.uid !== before.uid || (opened.mode & 0o022) !== 0) {

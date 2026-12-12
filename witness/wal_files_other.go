@@ -18,3 +18,9 @@ func openWALDataFile(string) (*os.File, error) { return nil, errWALUnsupportedPl
 // Keep the package buildable on unsupported targets while preserving fail-closed
 // behavior if a caller reaches the directory durability helper.
 func syncWALParentDir(string) error { return errWALUnsupportedPlatform }
+
+// The combined open operation is unavailable off Linux; do not split the lock
+// and data opens across weaker pathname-based fallbacks.
+func openWALFiles(string) (*os.File, *os.File, error) {
+ return nil, nil, errWALUnsupportedPlatform
+}

@@ -116,6 +116,58 @@ CREATE TABLE witness_audit (
   )
 );
 
+CREATE FUNCTION witness_guard_validator_state()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  IF ROW(NEW.chain_id, NEW.validator_public_key, NEW.signer_instance_id)
+     IS DISTINCT FROM
+     ROW(OLD.chain_id, OLD.validator_public_key, OLD.signer_instance_id) THEN
+    RAISE EXCEPTION 'WITNESS_VALIDATOR_IDENTITY_IMMUTABLE';
+  END IF;
+
+  IF NEW.generation < OLD.generation OR
+     NEW.last_committed_sequence < OLD.last_committed_sequence OR
+     NEW.fence_epoch < OLD.fence_epoch THEN
+    RAISE EXCEPTION 'WITNESS_VALIDATOR_STATE_ROLLBACK';
+  END IF;
+
+  IF NEW.generation = OLD.generation AND
+     (NEW.journal_digest IS DISTINCT FROM OLD.journal_digest OR
+      NEW.last_committed_sequence <> OLD.last_committed_sequence) THEN
+    RAISE EXCEPTION 'WITNESS_VALIDATOR_DIGEST_WITHOUT_ADVANCE';
+  END IF;
+
+  IF NEW.generation > OLD.generation + 1 OR
+     (NEW.generation = OLD.generation + 1 AND
+      NEW.last_committed_sequence <> OLD.last_committed_sequence + 1) THEN
+    RAISE EXCEPTION 'WITNESS_VALIDATOR_SEQUENCE_INVALID';
+  END IF;
+
+  RETURN NEW;
+END;
+$;
+
+CREATE FUNCTION witness_reject_validator_state_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  RAISE EXCEPTION 'WITNESS_VALIDATOR_STATE_TOMBSTONE_REQUIRED';
+END;
+$;
+
+DROP TRIGGER IF EXISTS witness_validator_state_guard ON witness_validator_state;
+CREATE TRIGGER witness_validator_state_guard
+  BEFORE UPDATE ON witness_validator_state
+  FOR EACH ROW EXECUTE FUNCTION witness_guard_validator_state();
+
+DROP TRIGGER IF EXISTS witness_validator_state_no_delete ON witness_validator_state;
+CREATE TRIGGER witness_validator_state_no_delete
+  BEFORE DELETE ON witness_validator_state
+  FOR EACH ROW EXECUTE FUNCTION witness_reject_validator_state_delete();
+
 CREATE FUNCTION witness_reject_audit_mutation()
 RETURNS trigger
 LANGUAGE plpgsql

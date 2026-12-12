@@ -184,6 +184,25 @@ export function createSignerWitnessService({
         request.approval.length > 4096) {
       fail("WITNESS_ENROLLMENT_INVALID");
     }
+    // Resolve an exact retry before invoking the operator approval ceremony.
+    // Approval callbacks may be one-shot or externally audited; an already committed,
+    // identical enrollment must remain idempotent without consuming approval twice.
+    const existing = await backend.read(identityKey(identity));
+    if (existing !== null) {
+      if (existing.chainId !== identity.chainId ||
+          existing.validatorPublicKey !== identity.validatorPublicKey) {
+        fail("WITNESS_BACKEND_STATE_INVALID");
+      }
+      if (existing.signerInstanceId !== identity.signerInstanceId) fail("WITNESS_OWNER_MISMATCH");
+      if (!validRecord(existing, identity)) fail("WITNESS_BACKEND_STATE_INVALID");
+      if (existing.status === "enrolled" && existing.generation === 0 &&
+          existing.journalDigest === request.initialJournalDigest &&
+          existing.lastReceipt?.operation === "enroll") {
+        return { receipt: existing.lastReceipt };
+      }
+      fail("WITNESS_ALREADY_ENROLLED");
+    }
+
     const approved = await authorizeEnrollment({
       clientFingerprint, identity, approval: request.approval,
     });

@@ -81,7 +81,7 @@ function buildV3RecordProof(expected) {
     appHash: appHash.toString("hex"),
     untrustedLightBlock: {
       signed_header: { header: {
-        chain_id: expected.chainId, height: "10", app_hash: appHash.toString("base64"),
+        chain_id: expected.chainId, height: "10", app_hash: appHash.toString("hex").toUpperCase(),
       } },
     },
   };

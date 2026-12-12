@@ -17,6 +17,7 @@ const required = [
   "--identity", "./signer-server-identity.json",
   "--client-ca", "./client-ca.pem",
   "--startup-reconciliation-module", "./startup-reconciliation.mjs",
+  "--witness-trust-anchor", "./witness-trust-anchor.json",
 ];
 
 test("signer CLI requires a startup reconciliation module before it can open a signer", () => {

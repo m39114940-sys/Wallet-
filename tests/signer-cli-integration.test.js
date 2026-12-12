@@ -156,7 +156,7 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
           conflicts_root: conflicts.toString("base64"), app_hash: app.toString("base64"),
         },
         untrustedLightBlock: { signed_header: { header: {
-          chain_id: expected.chainId, height: "10", app_hash: app.toString("base64"),
+          chain_id: expected.chainId, height: "10", app_hash: app.toString("hex").toUpperCase(),
         } } },
       };
     }

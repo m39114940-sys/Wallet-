@@ -104,12 +104,15 @@ test("Node.js verifier binds state proof to the previous-height CometBFT AppHash
   const header = {
     chain_id: "snn-proof-vector",
     height: "10",
-    app_hash: proof.app_hash,
+    app_hash: Buffer.from(proof.app_hash, "base64").toString("hex").toUpperCase(),
   };
   const result = assertWitnessProofMatchesHeader(proof, header, expected.chainId);
   assert.deepEqual(result, { headerHeight: "10", stateHeight: "9" });
 
   assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, height: "11" }, expected.chainId));
   assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, chain_id: "wrong-chain" }, expected.chainId));
-  assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, app_hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }, expected.chainId));
+  assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, app_hash: "00".repeat(32) }, expected.chainId));
+  // Only the canonical CometBFT JSON encoding (upper-case hex) is accepted for the header.
+  assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, app_hash: header.app_hash.toLowerCase() }, expected.chainId));
+  assert.throws(() => assertWitnessProofMatchesHeader(proof, { ...header, app_hash: proof.app_hash }, expected.chainId));
 });

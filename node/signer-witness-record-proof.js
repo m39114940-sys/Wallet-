@@ -27,6 +27,15 @@ function decodeBase64(value, name, length = 32) {
   return decoded;
 }
 
+// CometBFT serialises Header.AppHash (libs/bytes.HexBytes) as upper-case hex in
+// JSON, while ABCI proof payloads carry base64. Accept only the canonical form.
+const COMETBFT_HASH_HEX = /^[0-9A-F]{64}$/;
+
+function decodeCometBFTHexBytes(value, name) {
+  if (typeof value !== "string" || !COMETBFT_HASH_HEX.test(value)) fail(`WITNESS_PROOF_${name.toUpperCase()}_INVALID`);
+  return Buffer.from(value, "hex");
+}
+
 function decodeHex(value, name, length = 32) {
   if (typeof value !== "string" || !HASH_HEX.test(value)) fail(`WITNESS_PROOF_${name.toUpperCase()}_INVALID`);
   const decoded = Buffer.from(value, "hex");
@@ -258,7 +267,7 @@ export function assertWitnessProofMatchesHeader(recordProof, header, expectedCha
   if (headerHeight === 0n || headerHeight - 1n !== stateHeight) {
     fail("WITNESS_PROOF_HEADER_HEIGHT_MISMATCH");
   }
-  const headerAppHash = decodeBase64(header.app_hash, "header_app_hash");
+  const headerAppHash = decodeCometBFTHexBytes(header.app_hash, "header_app_hash");
   const proofAppHash = decodeBase64(recordProof.app_hash, "app_hash");
   if (!headerAppHash.equals(proofAppHash)) fail("WITNESS_PROOF_HEADER_APP_HASH_MISMATCH");
   return Object.freeze({ headerHeight: headerHeight.toString(), stateHeight: stateHeight.toString() });

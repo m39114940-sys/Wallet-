@@ -32,12 +32,16 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration003 = await readFile(
         new URL("../migrations/postgresql/003_witness_authority_statement_sequence.sql", import.meta.url), "utf8",
       );
+      const migration004 = await readFile(
+        new URL("../migrations/postgresql/004_witness_authority_local_signing_journal.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
       await pool.query(migration001);
       await pool.query(migration002);
       await pool.query(migration003);
+      await pool.query(migration004);
 
       // The authority-local sequence allocator must be atomic under concurrent
       // requests, independent across authority IDs, and never reuse a value.
@@ -143,6 +147,142 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           generation, journal_digest, last_committed_sequence, fence_epoch
         ) VALUES ($1,$2,$3,'ENROLLED',0,$4,1,$5)`,
         [chainId, validatorPublicKey, signerInstanceId, Buffer.alloc(32, 0x11), fenceEpoch],
+      );
+
+      // Exercise one authority's own durable journal independently of the
+      // signer-side quorum ledger: local transitions commit with matching
+      // append-only audit entries and advance the local journal head.
+      await pool.query(
+        `INSERT INTO witness_local_authority_identity
+          (authority_id, authority_key_id, authority_set_version)
+         VALUES ('local-authority-ci', 'local-authority-key-ci', 1)`,
+      );
+      await pool.query(
+        `INSERT INTO witness_local_journal_head (
+          chain_id, validator_public_key, signer_instance_id, generation,
+          journal_digest, fence_epoch, enrollment_status, audit_sequence
+        ) VALUES ($1,$2,$3,0,$4,$5,'ENROLLED',0)`,
+        [chainId, validatorPublicKey, signerInstanceId, Buffer.alloc(32, 0x11), fenceEpoch],
+      );
+      const localOperationId = randomBytes(32).toString("hex");
+      const localRequestDigest = randomBytes(32);
+      const localMessageDigest = randomBytes(32);
+      const localIntentDigest = Buffer.alloc(32, 0x22);
+      const localResultJournalDigest = Buffer.alloc(32, 0x33);
+      const localResultDigest = Buffer.alloc(32, 0x44);
+      const localClient = await pool.connect();
+      try {
+        await localClient.query("BEGIN");
+        await localClient.query(
+          `INSERT INTO witness_local_signing_operations (
+            chain_id, validator_public_key, operation_id, signer_instance_id,
+            operation_type, consensus_height, consensus_round, request_digest,
+            message_digest, fence_epoch, phase
+          ) VALUES ($1,$2,$3,$4,'prevote',900,0,$5,$6,$7,'RESERVED')`,
+          [chainId, validatorPublicKey, localOperationId, signerInstanceId,
+            localRequestDigest, localMessageDigest, fenceEpoch],
+        );
+        await localClient.query(
+          `INSERT INTO witness_local_signing_audit (
+            audit_sequence, chain_id, validator_public_key, operation_id,
+            event_type, request_digest, fence_epoch
+          ) VALUES (1,$1,$2,$3,'RESERVED',$4,$5)`,
+          [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch],
+        );
+        await localClient.query(
+          `UPDATE witness_local_journal_head SET audit_sequence=1
+            WHERE chain_id=$1 AND validator_public_key=$2`,
+          [chainId, validatorPublicKey],
+        );
+        await localClient.query("COMMIT");
+
+        await localClient.query("BEGIN");
+        await localClient.query(
+          `UPDATE witness_local_signing_operations SET
+            phase='INTENT_COMMITTED', previous_generation=0, resulting_generation=1,
+            previous_journal_digest=$4, resulting_journal_digest=$5,
+            intent_receipt_payload=$6::jsonb
+           WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
+          [chainId, validatorPublicKey, localOperationId, Buffer.alloc(32, 0x11),
+            localIntentDigest, JSON.stringify({ receipt: "intent-local" })],
+        );
+        await localClient.query(
+          `INSERT INTO witness_local_signing_audit (
+            audit_sequence, chain_id, validator_public_key, operation_id,
+            event_type, request_digest, fence_epoch, previous_generation,
+            resulting_generation, previous_journal_digest, resulting_journal_digest
+          ) VALUES (2,$1,$2,$3,'INTENT_COMMITTED',$4,$5,0,1,$6,$7)`,
+          [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
+            Buffer.alloc(32, 0x11), localIntentDigest],
+        );
+        await localClient.query(
+          `UPDATE witness_local_journal_head SET generation=1,
+            journal_digest=$3, audit_sequence=2
+            WHERE chain_id=$1 AND validator_public_key=$2`,
+          [chainId, validatorPublicKey, localIntentDigest],
+        );
+        await localClient.query("COMMIT");
+
+        await localClient.query("BEGIN");
+        await localClient.query(
+          `UPDATE witness_local_signing_operations SET
+            phase='RESULT_COMMITTED', previous_generation=1, resulting_generation=2,
+            previous_journal_digest=$4, resulting_journal_digest=$5,
+            result_digest=$6, result_receipt_payload=$7::jsonb,
+            completed_at=clock_timestamp()
+           WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
+          [chainId, validatorPublicKey, localOperationId, localIntentDigest,
+            localResultJournalDigest, localResultDigest, JSON.stringify({ receipt: "result-local" })],
+        );
+        await localClient.query(
+          `INSERT INTO witness_local_signing_audit (
+            audit_sequence, chain_id, validator_public_key, operation_id,
+            event_type, request_digest, fence_epoch, previous_generation,
+            resulting_generation, previous_journal_digest, resulting_journal_digest
+          ) VALUES (3,$1,$2,$3,'RESULT_COMMITTED',$4,$5,1,2,$6,$7)`,
+          [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
+            localIntentDigest, localResultJournalDigest],
+        );
+        await localClient.query(
+          `UPDATE witness_local_journal_head SET generation=2,
+            journal_digest=$3, audit_sequence=3
+            WHERE chain_id=$1 AND validator_public_key=$2`,
+          [chainId, validatorPublicKey, localResultJournalDigest],
+        );
+        await localClient.query("COMMIT");
+      } catch (error) {
+        await localClient.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        localClient.release();
+      }
+      const localHead = await pool.query(
+        `SELECT generation, journal_digest, audit_sequence
+          FROM witness_local_journal_head WHERE chain_id=$1 AND validator_public_key=$2`,
+        [chainId, validatorPublicKey],
+      );
+      assert.equal(Number(localHead.rows[0].generation), 2);
+      assert.equal(localHead.rows[0].journal_digest.toString("hex"), localResultJournalDigest.toString("hex"));
+      assert.equal(Number(localHead.rows[0].audit_sequence), 3);
+      const localAudit = await pool.query(
+        `SELECT event_type FROM witness_local_signing_audit
+          WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+          ORDER BY audit_sequence`,
+        [chainId, validatorPublicKey, localOperationId],
+      );
+      assert.deepEqual(localAudit.rows.map((row) => row.event_type),
+        ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+      await assert.rejects(
+        pool.query(
+          `UPDATE witness_local_signing_operations SET phase='RESERVED'
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
+          [chainId, validatorPublicKey, localOperationId],
+        ),
+        /WITNESS_LOCAL_PHASE_TRANSITION_INVALID/,
+      );
+      await assert.rejects(
+        pool.query("TRUNCATE witness_local_signing_audit"),
+        /WITNESS_LOCAL_TRUNCATE_FORBIDDEN/,
       );
 
       const authorities = Array.from({ length: 4 }, (_, index) => {

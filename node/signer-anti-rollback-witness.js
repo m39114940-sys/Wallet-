@@ -211,7 +211,7 @@ export function createRemoteSignerWitnessClient({
       assertGeneration(nextGeneration, "nextGeneration");
       assertDigest(expectedDigest, "expectedDigest");
       assertDigest(nextDigest, "nextDigest");
-      if (nextGeneration !== expectedGeneration + 1) {
+      if (nextGeneration !== expectedGeneration + 1 || nextDigest === expectedDigest) {
         throw new TypeError("witness generation must advance by exactly one");
       }
       const body = await call("/v1/witness/advance", {

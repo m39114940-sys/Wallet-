@@ -51,6 +51,14 @@ export function createWitnessAuthorityStateIssuer({
         consensusOperationType: request.consensusOperationType,
       }));
       if (!state || typeof state !== "object" || Array.isArray(state) ||
+          state.chainId !== request.chainId ||
+          state.validatorPublicKey !== request.validatorPublicKey ||
+          state.signerInstanceId !== request.signerInstanceId ||
+          state.operationId !== request.operationId ||
+          state.requestDigest !== request.requestDigest ||
+          state.consensusHeight !== request.consensusHeight ||
+          state.consensusRound !== request.consensusRound ||
+          state.consensusOperationType !== request.consensusOperationType ||
           !Number.isSafeInteger(state.generation) || state.generation < 0 ||
           !HASH.test(state.journalDigest ?? "") ||
           !Number.isSafeInteger(state.fenceEpoch) || state.fenceEpoch < 1 ||

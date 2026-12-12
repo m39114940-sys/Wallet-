@@ -201,6 +201,7 @@ test("lost COMMIT acknowledgement returns unknown outcome, never a false success
 test("status lookup cannot be configured without an authoritative primary", () => {
   assert.throws(() => createPostgresWitnessSigningLedger({
     pool: new FakePool(), verifyReceiptQuorum: verifier,
+    verifySignature: async () => true,
   }), /authoritative primary/);
 });
 
@@ -213,4 +214,20 @@ test("fence mismatch prevents reservation before operation insert", async () => 
   await assert.rejects(ledger.reserve(input), (error) =>
     error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID");
   assert.equal(pool.operations.size, 0);
+});
+
+test("result rejects a signature when the supplied message digest does not match", async () => {
+  const pool = new FakePool();
+  const ledger = createPostgresWitnessSigningLedger({
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
+  });
+  await ledger.reserve(input);
+  await ledger.commitIntent({
+    operation: input, receiptBundle: receiptBundle("INTENT"), expectedReceipt,
+  });
+  await assert.rejects(ledger.commitResult({
+    operation: input, message: signingMessage + "changed", signature: "9".repeat(128),
+    receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
+  }), (error) => error.code === "WITNESS_SIGNATURE_INVALID");
+  assert.equal(pool.operations.get(input.operationId).phase, "INTENT_COMMITTED");
 });

@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
+
+const signingMessage = "SNN-VOTE-v1|snn-testnet|prevote|12|0|"+ "e".repeat(64);
+const messageDigest = createHash("sha256").update(signingMessage, "utf8").digest("hex");
 
 const input = {
   chainId: "snn-testnet",
@@ -11,7 +15,7 @@ const input = {
   consensusHeight: 12,
   consensusRound: 0,
   requestDigest: "c".repeat(64),
-  messageDigest: "d".repeat(64),
+  messageDigest,
   fenceEpoch: 3,
 };
 
@@ -139,7 +143,7 @@ const verifier = async ({ receipts, authoritySet: set, expected: binding }) => {
 test("reserve locks validator state before operation and records RESERVED atomically", async () => {
   const pool = new FakePool();
   const ledger = createPostgresWitnessSigningLedger({
-    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   const result = await ledger.reserve(input);
   assert.equal(result.phase, "INTENT_PENDING");
@@ -153,7 +157,7 @@ test("reserve locks validator state before operation and records RESERVED atomic
 test("reserve retry with the same operation identity is idempotent", async () => {
   const pool = new FakePool();
   const ledger = createPostgresWitnessSigningLedger({
-    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   await ledger.reserve(input);
   const result = await ledger.reserve(input);
@@ -164,7 +168,7 @@ test("reserve retry with the same operation identity is idempotent", async () =>
 test("intent and result require a verified quorum and preserve the exact signature", async () => {
   const pool = new FakePool();
   const ledger = createPostgresWitnessSigningLedger({
-    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   await ledger.reserve(input);
   const intent = await ledger.commitIntent({
@@ -173,7 +177,7 @@ test("intent and result require a verified quorum and preserve the exact signatu
   assert.equal(intent.phase, "INTENT_COMMITTED");
   const signature = "9".repeat(128);
   const committed = await ledger.commitResult({
-    operation: input, signature, receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
+    operation: input, message: signingMessage, signature, receiptBundle: receiptBundle("SIGNATURE_RESULT"), expectedReceipt,
   });
   assert.equal(committed.phase, "COMMITTED");
   assert.equal(committed.signature, signature);
@@ -184,7 +188,7 @@ test("intent and result require a verified quorum and preserve the exact signatu
 test("lost COMMIT acknowledgement returns unknown outcome, never a false success", async () => {
   const pool = new FakePool();
   const ledger = createPostgresWitnessSigningLedger({
-    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   pool.failCommit = true;
   await assert.rejects(ledger.reserve(input), (error) =>
@@ -204,7 +208,7 @@ test("fence mismatch prevents reservation before operation insert", async () => 
   const pool = new FakePool();
   pool.state.fence_epoch += 1;
   const ledger = createPostgresWitnessSigningLedger({
-    pool, verifyReceiptQuorum: verifier, authoritativePrimary: true,
+    pool, verifyReceiptQuorum: verifier, verifySignature: async () => true, authoritativePrimary: true,
   });
   await assert.rejects(ledger.reserve(input), (error) =>
     error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID");

@@ -66,7 +66,7 @@ function post({ port, client, server, path, body, contentType = "application/jso
       maxVersion: "TLSv1.3",
       headers: {
         "content-type": contentType,
-        "content-length": Buffer.byteLength(payload),
+        "content-length": Buffer.isBuffer(payload) ? payload.length : Buffer.byteLength(payload),
       },
     }, (res) => {
       const chunks = [];

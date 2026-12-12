@@ -55,9 +55,10 @@ class FakePool {
     this.audit = [];
     this.statements = [];
     this.failCommit = false;
+    this.releaseArg = undefined;
     this.client = {
       query: async (sql, params = []) => this.query(sql, params),
-      release: () => {},
+      release: (destroy) => { this.releaseArg = destroy; },
     };
   }
   async connect() { return this.client; }
@@ -193,6 +194,7 @@ test("lost COMMIT acknowledgement returns unknown outcome, never a false success
   pool.failCommit = true;
   await assert.rejects(ledger.reserve(input), (error) =>
     error.code === "WITNESS_COMMIT_OUTCOME_UNKNOWN");
+  assert.equal(pool.releaseArg, true, "a connection with an ambiguous COMMIT must be discarded");
   const status = await ledger.status(input);
   assert.equal(status.status, "FOUND");
   assert.equal(status.operation.phase, "INTENT_PENDING");

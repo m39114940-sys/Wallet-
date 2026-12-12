@@ -56,6 +56,8 @@ The PostgreSQL adapter recomputes `requestDigest`; it does not trust a caller-su
 The array positions are, in order: domain/version, chain ID, validator public key, signer instance ID, stable 256-bit operation ID, consensus operation type, consensus height, consensus round, SHA-256 digest of the exact signing preimage, and current fence epoch. All strings are exact UTF-8 strings; height, round, and fence are non-negative safe integers (height and fence positive). The digest is lowercase hexadecimal SHA-256 of the serialized array. Any change to one field changes the digest and must be rejected before database mutation. The operation ID remains constant across every retry.
 
 This compact array encoding is intentionally narrower than general JSON canonicalization: it has fixed field order, fixed primitive types, and no attacker-controlled object key ordering. Independent implementations must use published byte-for-byte test vectors before interoperating. This request digest is distinct from authority receipt payload canonicalization.
+
+Reference vector: chain `snn-testnet`, validator `a` repeated 64 times, signer `signer-01`, operation ID `b` repeated 64 times, operation `prevote`, height `12`, round `0`, message digest `e` repeated 64 times, fence `3` produces `43e3d024ef9c4f93c092db0fd586f47af4bd779eb94d3c4f5181805776d6a15f`.
 ## 4. Authority-local durable state machine
 
 Each authority maintains its own per-validator ordered journal and operation table. A minimal operation lifecycle is:

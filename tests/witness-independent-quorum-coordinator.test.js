@@ -147,7 +147,10 @@ test("authority endpoint cannot return another authority's receipt", async () =>
   const authorities = clients();
   authorities[0].commitIntent = async () => ({ receipt: makeReceipt(1, intentExpected) });
   const coordinator = createIndependentWitnessQuorumCoordinator({
-    authoritySet, authorities, persistCheckpoint: async () => {},
+    authoritySet,
+    authorities,
+    persistCheckpoint: async () => {},
+    loadCheckpoint: async () => null,
   });
   await assert.rejects(
     coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),

@@ -36,6 +36,8 @@ test("committed phases require append-only matching audit events", () => {
   assert.ok(migration.includes("WITNESS_SIGNING_RESULT_AUDIT_MISSING"));
   assert.ok(migration.includes("BEFORE UPDATE OR DELETE ON witness_signing_audit"));
   assert.ok(migration.includes("WITNESS_SIGNING_TOMBSTONE_REQUIRED"));
+  assert.ok(migration.includes("CREATE TRIGGER witness_signing_operation_no_delete"));
+  assert.ok(migration.includes("CREATE TRIGGER witness_signing_audit_insert_guard"));
 });
 
 test("unknown intent outcomes must not be retried or silently rejected", () => {

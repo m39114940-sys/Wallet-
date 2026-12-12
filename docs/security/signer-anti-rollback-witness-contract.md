@@ -58,6 +58,8 @@ Enrollment must not be inferred merely because the local journal file is absent.
 
 The signer must never treat a timeout as proof that advance failed. It must re-read and compare exact values before continuing.
 
+**Digest definition for the startup gate:** the witness `journalDigest` must be the SHA-256 of the canonical signer-history projection returned by `ValidatorSignerJournal.historySnapshot().stateDigest` (version, chain ID, validator public key, and all journal records in deterministic tuple order). It is not the hash of an arbitrary transport response or a caller-supplied digest. The adapter must derive it from the durable journal state using the same canonical encoding as the signer, and the signer must compare it to the independently read witness state.
+
 ## 5. Safe local write and witness ordering
 
 1. Validate the exact signing envelope and current state.
@@ -117,3 +119,19 @@ Do not duplicate existing envelope, signature, TLS, or local anti-equivocation t
 Before implementing an adapter, explicitly choose and document: witness backend and independent trust root; linearizability/consistency and authenticated read semantics; signer-instance identity provisioning/revocation; operator approval and dual-control enrollment; ambiguous compare-and-set behavior; and availability, backup, restore, and incident runbooks.
 
 The current local signer journal and remote signer CLI do not implement this contract. This document is not evidence of anti-rollback protection or production readiness.
+
+
+## Startup integration gate (implemented as a fail-closed provider contract)
+
+`reconcileSignerStartup()` now requires the provider method
+`readSignerAntiRollbackWitness({ chainId, validator, signerDigest })`.
+For an existing signer, the returned state must be enrolled and match the
+validator identity, the proof's `signerGeneration`, and the complete local
+history's canonical `signerDigest`. The gate re-reads this independent state
+before authorizing startup and rejects any concurrent change.
+
+This is orchestration enforcement only. The client in
+`node/signer-anti-rollback-witness.js` is provider-neutral; the repository still
+does not ship the independent witness server/backend or connect journal writes
+to witness compare-and-set. Do not claim full anti-rollback protection until the
+provider and signing lifecycle are integrated and fault-tested.

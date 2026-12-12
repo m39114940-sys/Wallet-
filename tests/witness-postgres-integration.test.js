@@ -6,9 +6,13 @@ import {
   canonicalizeWitnessReceiptPayload,
   verifyWitnessReceiptQuorum,
 } from "../node/witness-authority-receipts.js";
-import { createPostgresWitnessSigningLedger } from "../node/witness-postgres-signing-ledger.js";
+import { createPostgresWitnessSigningLedger, computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
 
 const databaseUrl = process.env.WITNESS_POSTGRES_URL;
+
+function withRequestDigest(operation) {
+  return { ...operation, requestDigest: computeWitnessOperationRequestDigest(operation) };
+}
 
 test("PostgreSQL migrations and signing ledger enforce real database invariants",
   { skip: !databaseUrl && "WITNESS_POSTGRES_URL is not configured (dedicated disposable database required)" },
@@ -84,7 +88,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       });
       const message = "SNN-VOTE-v1|snn-witness-integration|prevote|7|0|" + "e".repeat(64);
       const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
-      const operation = {
+      const operation = withRequestDigest({
         chainId,
         validatorPublicKey,
         signerInstanceId,
@@ -92,10 +96,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         operationType: "prevote",
         consensusHeight: 7,
         consensusRound: 0,
-        requestDigest: createHash("sha256").update("integration-request-v1").digest("hex"),
         messageDigest,
         fenceEpoch,
-      };
+      });
       const expectedReceipt = {
         authoritySetVersion: 1,
         previousGeneration: 4,
@@ -234,18 +237,16 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         consensusHeight: 9,
         consensusRound: 0,
       };
-      const raceA = {
+      const raceA = withRequestDigest({
         ...raceBase,
         operationId: randomBytes(32).toString("hex"),
-        requestDigest: createHash("sha256").update("race-a").digest("hex"),
         messageDigest: createHash("sha256").update("race-message-a").digest("hex"),
-      };
-      const raceB = {
+      });
+      const raceB = withRequestDigest({
         ...raceBase,
         operationId: randomBytes(32).toString("hex"),
-        requestDigest: createHash("sha256").update("race-b").digest("hex"),
         messageDigest: createHash("sha256").update("race-message-b").digest("hex"),
-      };
+      });
       const raced = await Promise.allSettled([ledger.reserve(raceA), ledger.reserve(raceB)]);
       assert.equal(raced.filter((entry) => entry.status === "fulfilled").length, 1);
       assert.equal(raced.filter((entry) => entry.status === "rejected").length, 1);
@@ -260,14 +261,13 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       // Concurrent exact retries of one stable operation ID may receive a
       // serialization-retry response, but they must converge on one row when
       // the caller retries the SAME ID after resolving the first outcome.
-      const sameOperation = {
+      const sameOperation = withRequestDigest({
         ...operation,
         operationId: randomBytes(32).toString("hex"),
         operationType: "proposal",
         consensusHeight: 12,
-        requestDigest: createHash("sha256").update("same-operation-request").digest("hex"),
         messageDigest: createHash("sha256").update("same-operation-message").digest("hex"),
-      };
+      });
       const sameIdRace = await Promise.allSettled([
         ledger.reserve(sameOperation),
         ledger.reserve(sameOperation),
@@ -285,14 +285,13 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
 
       // A cryptographically valid but explicitly REJECTED receipt must
       // never be accepted as proof that a signing intent was committed.
-      const rejectedOperation = {
+      const rejectedOperation = withRequestDigest({
         ...operation,
         operationId: randomBytes(32).toString("hex"),
         operationType: "proposal",
         consensusHeight: 10,
-        requestDigest: createHash("sha256").update("rejected-intent-request").digest("hex"),
         messageDigest: createHash("sha256").update("rejected-intent-message").digest("hex"),
-      };
+      });
       await ledger.reserve(rejectedOperation);
       const rejectedReceipt = {
         ...expectedReceipt,
@@ -327,9 +326,8 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         [chainId, validatorPublicKey],
       );
       await assert.rejects(
-        ledger.reserve({ ...operation, operationId: randomBytes(32).toString("hex"),
-          consensusHeight: 8, messageDigest: createHash("sha256").update("next-message").digest("hex"),
-          requestDigest: createHash("sha256").update("next-request").digest("hex") }),
+        ledger.reserve(withRequestDigest({ ...operation, operationId: randomBytes(32).toString("hex"),
+          consensusHeight: 8, messageDigest: createHash("sha256").update("next-message").digest("hex") })),
         (error) => error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID",
       );
     } finally {

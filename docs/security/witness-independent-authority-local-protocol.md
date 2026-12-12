@@ -45,6 +45,17 @@ The operation ID is created once and durably persisted by the signer before any 
 
 The request digest must be computed over a fully specified canonical encoding with a domain separator. The current receipt serializer is a constrained JSON subset; it is not yet independently certified as a complete RFC 8785 implementation. Cross-language test vectors and independent review are required before production use.
 
+### 3.1 Canonical request digest (implementation binding)
+
+The PostgreSQL adapter recomputes `requestDigest`; it does not trust a caller-supplied 64-hex value. Version 1 hashes UTF-8 bytes of the compact JSON array below with SHA-256:
+
+```json
+["SNN-WITNESS-OPERATION-v1","chainId","validatorPublicKey","signerInstanceId","operationId","operationType",12,0,"messageDigest",3]
+```
+
+The array positions are, in order: domain/version, chain ID, validator public key, signer instance ID, stable 256-bit operation ID, consensus operation type, consensus height, consensus round, SHA-256 digest of the exact signing preimage, and current fence epoch. All strings are exact UTF-8 strings; height, round, and fence are non-negative safe integers (height and fence positive). The digest is lowercase hexadecimal SHA-256 of the serialized array. Any change to one field changes the digest and must be rejected before database mutation. The operation ID remains constant across every retry.
+
+This compact array encoding is intentionally narrower than general JSON canonicalization: it has fixed field order, fixed primitive types, and no attacker-controlled object key ordering. Independent implementations must use published byte-for-byte test vectors before interoperating. This request digest is distinct from authority receipt payload canonicalization.
 ## 4. Authority-local durable state machine
 
 Each authority maintains its own per-validator ordered journal and operation table. A minimal operation lifecycle is:

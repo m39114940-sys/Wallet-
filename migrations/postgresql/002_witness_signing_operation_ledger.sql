@@ -43,7 +43,7 @@ CREATE TABLE witness_signing_operations (
       result_receipt IS NULL AND rejection_code IS NULL AND completed_at IS NULL)
     OR
     (phase = 'COMMITTED' AND intent_receipt IS NOT NULL AND
-      octet_length(signature) = 64 AND result_receipt IS NOT NULL AND
+      signature IS NOT NULL AND octet_length(signature) = 64 AND result_receipt IS NOT NULL AND
       rejection_code IS NULL AND completed_at IS NOT NULL)
     OR
     (phase = 'REJECTED' AND intent_receipt IS NULL AND signature IS NULL AND
@@ -53,9 +53,6 @@ CREATE TABLE witness_signing_operations (
 
 -- A retry cannot change operation identity, digest, tuple, owner, or fence.
 -- The consensus tuple uniqueness prevents equivocation through a fresh operation ID.
-CREATE UNIQUE INDEX witness_signing_operation_id_unique
-  ON witness_signing_operations (chain_id, validator_public_key, operation_id);
-
 CREATE INDEX witness_signing_operation_status_lookup
   ON witness_signing_operations (chain_id, validator_public_key, operation_id, phase);
 
@@ -82,15 +79,17 @@ AS $$
 DECLARE
   current_fence bigint;
   current_status text;
+  current_instance text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    SELECT fence_epoch, enrollment_status
-      INTO current_fence, current_status
+    SELECT fence_epoch, enrollment_status, signer_instance_id
+      INTO current_fence, current_status, current_instance
       FROM witness_validator_state
       WHERE chain_id = NEW.chain_id
         AND validator_public_key = NEW.validator_public_key
       FOR UPDATE;
-    IF NOT FOUND OR current_status <> 'ENROLLED' OR current_fence <> NEW.fence_epoch THEN
+    IF NOT FOUND OR current_status <> 'ENROLLED' OR current_fence <> NEW.fence_epoch OR
+       current_instance <> NEW.signer_instance_id THEN
       RAISE EXCEPTION 'WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID';
     END IF;
     RETURN NEW;
@@ -110,13 +109,14 @@ BEGIN
     RAISE EXCEPTION 'WITNESS_SIGNING_OPERATION_IDENTITY_IMMUTABLE';
   END IF;
 
-  SELECT fence_epoch, enrollment_status
-    INTO current_fence, current_status
+  SELECT fence_epoch, enrollment_status, signer_instance_id
+    INTO current_fence, current_status, current_instance
     FROM witness_validator_state
     WHERE chain_id = OLD.chain_id
       AND validator_public_key = OLD.validator_public_key
     FOR UPDATE;
-  IF NOT FOUND OR current_status <> 'ENROLLED' OR current_fence <> OLD.fence_epoch THEN
+  IF NOT FOUND OR current_status <> 'ENROLLED' OR current_fence <> OLD.fence_epoch OR
+     current_instance <> OLD.signer_instance_id THEN
     RAISE EXCEPTION 'WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID';
   END IF;
 
@@ -132,7 +132,7 @@ BEGIN
     END IF;
   ELSIF OLD.phase = 'INTENT_COMMITTED' AND NEW.phase = 'COMMITTED' THEN
     IF NEW.intent_receipt IS DISTINCT FROM OLD.intent_receipt OR
-       octet_length(NEW.signature) <> 64 OR NEW.result_receipt IS NULL OR
+       NEW.signature IS NULL OR octet_length(NEW.signature) <> 64 OR NEW.result_receipt IS NULL OR
        NEW.rejection_code IS NOT NULL OR NEW.completed_at IS NULL THEN
       RAISE EXCEPTION 'WITNESS_SIGNING_RESULT_INVALID';
     END IF;
@@ -143,6 +143,70 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+CREATE FUNCTION witness_check_signing_audit_complete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+BEGIN
+  IF NEW.phase = 'INTENT_COMMITTED' AND NOT EXISTS (
+    SELECT 1 FROM witness_signing_audit
+    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+      AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
+      AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+  ) THEN
+    RAISE EXCEPTION 'WITNESS_SIGNING_INTENT_AUDIT_MISSING';
+  ELSIF NEW.phase = 'COMMITTED' AND (
+    NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'INTENT_COMMITTED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    ) OR NOT EXISTS (
+      SELECT 1 FROM witness_signing_audit
+      WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+        AND operation_id = NEW.operation_id AND event_type = 'RESULT_COMMITTED'
+        AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+    )
+  ) THEN
+    RAISE EXCEPTION 'WITNESS_SIGNING_RESULT_AUDIT_MISSING';
+  ELSIF NEW.phase = 'REJECTED' AND NOT EXISTS (
+    SELECT 1 FROM witness_signing_audit
+    WHERE chain_id = NEW.chain_id AND validator_public_key = NEW.validator_public_key
+      AND operation_id = NEW.operation_id AND event_type = 'REJECTED'
+      AND request_digest = NEW.request_digest AND fence_epoch = NEW.fence_epoch
+  ) THEN
+    RAISE EXCEPTION 'WITNESS_SIGNING_REJECTION_AUDIT_MISSING';
+  END IF;
+  RETURN NULL;
+END;
+$;
+
+CREATE FUNCTION witness_guard_signing_audit_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $
+DECLARE
+  op_phase text;
+  op_digest bytea;
+  op_fence bigint;
+BEGIN
+  SELECT phase, request_digest, fence_epoch
+    INTO op_phase, op_digest, op_fence
+    FROM witness_signing_operations
+    WHERE chain_id = NEW.chain_id
+      AND validator_public_key = NEW.validator_public_key
+      AND operation_id = NEW.operation_id
+    FOR UPDATE;
+  IF NOT FOUND OR op_digest <> NEW.request_digest OR op_fence <> NEW.fence_epoch OR
+     (NEW.event_type = 'INTENT_COMMITTED' AND op_phase <> 'INTENT_COMMITTED') OR
+     (NEW.event_type = 'RESULT_COMMITTED' AND op_phase <> 'COMMITTED') OR
+     (NEW.event_type = 'REJECTED' AND op_phase <> 'REJECTED') THEN
+    RAISE EXCEPTION 'WITNESS_SIGNING_AUDIT_EVENT_INVALID';
+  END IF;
+  RETURN NEW;
+END;
+$;
 
 CREATE FUNCTION witness_reject_signing_mutation()
 RETURNS trigger
@@ -165,6 +229,15 @@ $$;
 CREATE TRIGGER witness_signing_operation_guard
   BEFORE INSERT OR UPDATE ON witness_signing_operations
   FOR EACH ROW EXECUTE FUNCTION witness_guard_signing_operation();
+
+CREATE CONSTRAINT TRIGGER witness_signing_audit_complete
+  AFTER UPDATE ON witness_signing_operations
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION witness_check_signing_audit_complete();
+
+CREATE TRIGGER witness_signing_audit_insert_guard
+  BEFORE INSERT ON witness_signing_audit
+  FOR EACH ROW EXECUTE FUNCTION witness_guard_signing_audit_insert();
 
 CREATE TRIGGER witness_signing_operation_no_delete
   BEFORE DELETE ON witness_signing_operations

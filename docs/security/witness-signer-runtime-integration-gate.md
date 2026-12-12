@@ -50,3 +50,19 @@ For every proposal, prevote, and precommit, the final runtime path must enforce 
 ## Explicit non-goals
 
 This gate does not provision cloud resources, create production authority keys, change consensus rules, change Genesis, change token economics, or enable production signing. Those require separate approvals and real deployment evidence.
+
+## Additional preflight requirement discovered during integration review
+
+The current coordinator accepts an `expectedReceipt` projection from its caller. That projection includes predecessor/resulting generations and journal digests, but the coordinator's client contract currently has only `commitIntent` and `commitResult`; it has no authenticated per-authority preflight/read operation.
+
+Before this coordinator can be wired to a live signer, the protocol must add a read/prepare stage:
+
+- Query each authority's own durable state for the exact validator + signer instance + operation scope.
+- Authenticate the response and bind it to that authority's pinned identity and authority-set version.
+- Require the four authorities to agree on predecessor generation, predecessor journal digest, current fence epoch, and any unresolved operation status. Do not silently discard a stale or conflicting authority.
+- Quarantine a lagging authority; do not let the coordinator choose an arbitrary majority predecessor if the protocol has not explicitly authorized safe reconciliation.
+- Derive the expected INTENT receipt projection from this authenticated common predecessor, then request local durable intent commits.
+- After the signature is known, derive the SIGNATURE_RESULT expectation from the same operation identity and exact signature digest.
+- Treat a timeout during preflight as unknown state, not as permission to enroll, reset, or allocate a new operation ID.
+
+Until that authenticated preflight API and its independent-store tests exist, passing a caller-constructed expected receipt is suitable only for protocol tests, not a production signer path.

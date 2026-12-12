@@ -151,7 +151,7 @@ $$;
 CREATE FUNCTION witness_check_signing_audit_complete()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 BEGIN
   IF NEW.phase = 'INTENT_PENDING' AND NOT EXISTS (
     SELECT 1 FROM witness_signing_audit
@@ -210,12 +210,12 @@ BEGIN
   END IF;
   RETURN NULL;
 END;
-$;
+$$;
 
 CREATE FUNCTION witness_guard_signing_audit_insert()
 RETURNS trigger
 LANGUAGE plpgsql
-AS $
+AS $$
 DECLARE
   op_phase text;
   op_digest bytea;
@@ -237,7 +237,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 
 CREATE FUNCTION witness_reject_signing_mutation()
 RETURNS trigger

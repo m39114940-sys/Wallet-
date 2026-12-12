@@ -46,7 +46,7 @@ Enrolled response:
     "status": "enrolled",
     "generation": 0,
     "journalDigest": "<64 lowercase hex>",
-    "lastCommittedSequence": 0
+    "lastCommittedSequence": 1
   }
 }
 ```
@@ -107,7 +107,7 @@ The service may return explicit error codes:
 - `WITNESS_STALE`
 - `WITNESS_UNAUTHORIZED`
 
-Network errors, non-200 responses, malformed JSON, invalid state, wrong identity, malformed receipts, or unrecognized errors fail closed. A timeout is an ambiguous outcome, not proof that an operation failed; callers must perform a fresh authenticated read and compare the exact state before retrying.
+Network errors, non-200 responses, malformed JSON, invalid state, wrong identity, malformed receipts, or unrecognized errors fail closed. A timeout is an ambiguous outcome, not proof that an operation failed. Under this current protocol, a fresh state read cannot prove that a timed-out handler will never commit later; the signer MUST remain halted and MUST NOT retry under a new operation identity. Safe automatic resolution requires the operation-ledger extension in section 6.
 
 ## 4. Required service guarantees
 

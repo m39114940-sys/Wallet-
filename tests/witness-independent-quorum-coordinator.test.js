@@ -78,6 +78,7 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
       if (unavailable.includes(index)) throw new Error("authority unavailable");
       const expected = {
         ...intentExpected,
+        ...resultTransition,
         operationType: "SIGNATURE_RESULT",
         resultDigest,
         resultCode: "SIGNATURE_COMMITTED",
@@ -107,6 +108,12 @@ const expectedIntent = {
 const intentBinding = {
   ...intentExpected,
   // The verifier consumes the critical receipt projection only.
+};
+const resultTransition = {
+  previousGeneration: intentExpected.resultingGeneration,
+  resultingGeneration: intentExpected.resultingGeneration + 1,
+  previousJournalDigest: intentExpected.resultingJournalDigest,
+  resultingJournalDigest: "1".repeat(64),
 };
 
 test("four independent authority receipts form signer-side intent quorum", async () => {
@@ -165,6 +172,7 @@ test("result quorum binds exact signature digest and persists before and after c
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
     ...intentExpected,
+    ...resultTransition,
     operationType: "SIGNATURE_RESULT",
     resultDigest,
     resultCode: "SIGNATURE_COMMITTED",
@@ -188,6 +196,7 @@ test("result quorum rejects a caller-supplied digest that differs from signature
       signature: "ab".repeat(64),
       expectedReceipt: {
         ...intentExpected,
+        ...resultTransition,
         operationType: "SIGNATURE_RESULT",
         resultDigest: "9".repeat(64),
         resultCode: "SIGNATURE_COMMITTED",
@@ -346,7 +355,7 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
   await assert.rejects(coordinator.commitResult({
     operation, signature,
     expectedReceipt: {
-      ...intentExpected, operationType: "SIGNATURE_RESULT", resultDigest,
+      ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT", resultDigest,
       resultCode: "SIGNATURE_COMMITTED",
     },
   }), /result checkpoint durability uncertain/);
@@ -372,7 +381,7 @@ test("durable result checkpoint retains both intent and result receipt evidence"
   const signature = "cd".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
-    ...intentExpected, operationType: "SIGNATURE_RESULT", resultDigest,
+    ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT", resultDigest,
     resultCode: "SIGNATURE_COMMITTED",
   };
   await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });

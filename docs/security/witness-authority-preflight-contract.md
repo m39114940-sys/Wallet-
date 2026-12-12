@@ -124,3 +124,10 @@ This is deliberately only the verification layer. It does not implement the HTTP
 ## 10. Mandatory sequence checkpoint input
 
 The state verifier now fails closed unless the caller supplies a non-negative, safe-integer durable high-water mark for every authority statement being verified. The quorum verifier rejects an incomplete map and invalid values; it no longer silently treats a missing authority checkpoint as sequence zero. This prevents an integration caller from accidentally bypassing replay protection by omitting persisted sequence state. The verifier still does not implement or guarantee the durability/rollback resistance of that store; production integration must commit accepted sequence updates atomically to protected signer-side storage before relying on the preflight result.
+
+
+## 11. Authority-local state statement issuer
+
+The repository now includes `node/witness-authority-state-issuer.js`, a narrow Ed25519 statement issuer. It accepts a challenge-bound request, reads authority-local state through an injected authoritative-state callback, allocates a monotonically increasing statement sequence through an injected durable allocator, and signs the canonical payload using the authority-local private key. The verifier remains in `node/witness-authority-state.js`.
+
+This is a cryptographic building block, not a deployed endpoint or a production integration. The callback contracts are security-critical: the state reader must bind every returned field to the requested validator and operation, read only the authoritative primary, and fail closed on uncertainty; the sequence allocator must be atomic, durable, and rollback-resistant, and must never reuse a consumed value after a lost response. Private keys must remain distinct and independently controlled per authority. The issuer does not create four authorities, persist sequence state itself, authenticate network transport, or connect to the signer runtime.

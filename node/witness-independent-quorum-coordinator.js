@@ -133,6 +133,9 @@ export function createIndependentWitnessQuorumCoordinator({
   }
   const clients = Object.freeze(authorities.map((authority) =>
     Object.freeze({ ...authority })));
+  const pinnedAuthorityIds = new Set(pinnedAuthoritySet.authorities.map((entry) => entry.authorityId));
+  const hasPinnedQuorumIds = (ids) => Array.isArray(ids) && ids.length >= 3 && ids.length <= 4 &&
+    new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
 
   async function commitIntent({ operation, expectedReceipt }) {
     validateOperation(operation);
@@ -150,6 +153,9 @@ export function createIndependentWitnessQuorumCoordinator({
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const intentAlreadyCommitted = prior &&
       ["INTENT_QUORUM_COMMITTED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior.phase);
+    if (intentAlreadyCommitted && !hasPinnedQuorumIds(prior.authorityIds)) {
+      fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+    }
     if (!intentAlreadyCommitted) {
       await persistCheckpoint(Object.freeze({
         phase: "INTENT_SUBMITTING",
@@ -200,9 +206,8 @@ export function createIndependentWitnessQuorumCoordinator({
       ((prior.phase === "RESULT_SUBMITTING" || prior.phase === "RESULT_QUORUM_COMMITTED") &&
         prior.resultDigest === resultDigest)
     );
-    if (!allowedPrior || !Array.isArray(prior.authorityIds) || prior.authorityIds.length < 3) {
-      fail("WITNESS_INTENT_QUORUM_REQUIRED");
-    }
+    if (!allowedPrior) fail("WITNESS_INTENT_QUORUM_REQUIRED");
+    if (!hasPinnedQuorumIds(prior.authorityIds)) fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
       await persistCheckpoint(Object.freeze({
         phase: "RESULT_SUBMITTING",

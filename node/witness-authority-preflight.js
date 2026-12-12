@@ -22,9 +22,10 @@ function fail(code) {
   throw error;
 }
 
-function deepFreeze(value) {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) deepFreeze(child);
+function deepFreeze(value, seen = new WeakSet()) {
+  if (value && typeof value === "object" && !seen.has(value)) {
+    seen.add(value);
+    for (const child of Object.values(value)) deepFreeze(child, seen);
     Object.freeze(value);
   }
   return value;
@@ -51,7 +52,9 @@ function validateRequest(operation) {
 }
 
 function validateHighWater(value, authorityIds) {
+  const prototype = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
   if (!exactKeys(value, authorityIds) ||
+      (prototype !== Object.prototype && prototype !== null) ||
       authorityIds.some((id) => !Number.isSafeInteger(value[id]) || value[id] < 0)) {
     fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
   }
@@ -67,6 +70,7 @@ export function createWitnessAuthorityPreflight({
   if (!authoritySet || !Array.isArray(authoritySet.authorities) ||
       authoritySet.authorities.length !== 4 ||
       !clients || typeof clients !== "object" || Array.isArray(clients) ||
+      (Object.getPrototypeOf(clients) !== Object.prototype && Object.getPrototypeOf(clients) !== null) ||
       typeof loadHighestAcceptedSequences !== "function" ||
       typeof persistHighestAcceptedSequences !== "function") {
     throw new TypeError("four pinned authorities, four state clients, and durable sequence checkpoint callbacks are required");

@@ -32,6 +32,8 @@ test("intent must commit before a signature result can commit", () => {
 test("committed phases require append-only matching audit events", () => {
   assert.ok(migration.includes("CREATE CONSTRAINT TRIGGER witness_signing_audit_complete"));
   assert.ok(migration.includes("DEFERRABLE INITIALLY DEFERRED"));
+  assert.ok(migration.includes("event_type IN ('RESERVED', 'INTENT_COMMITTED', 'RESULT_COMMITTED', 'REJECTED')"));
+  assert.ok(migration.includes("WITNESS_SIGNING_RESERVATION_AUDIT_MISSING"));
   assert.ok(migration.includes("WITNESS_SIGNING_INTENT_AUDIT_MISSING"));
   assert.ok(migration.includes("WITNESS_SIGNING_RESULT_AUDIT_MISSING"));
   assert.ok(migration.includes("BEFORE UPDATE OR DELETE ON witness_signing_audit"));

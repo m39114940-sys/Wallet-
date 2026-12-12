@@ -52,7 +52,7 @@ function validateReceiptBundle(bundle) {
 function validateExpectedReceipt(expected, operation, receiptOperationType) {
   if (!plainObject(expected)) fail("WITNESS_RECEIPT_EXPECTATION_INVALID");
   const required = [
-    "previousGeneration", "resultingGeneration",
+    "authoritySetVersion", "previousGeneration", "resultingGeneration",
     "previousJournalDigest", "resultingJournalDigest",
     "resultCode", "terminalStatus",
   ];
@@ -255,16 +255,16 @@ export function createPostgresWitnessSigningLedger({
         const row = await lockOperation(client, operation);
         if (!row) fail("WITNESS_OPERATION_NOT_FOUND");
         assertSameRequest(row, operation);
+        const verified = await verifyBundle({
+          ...receiptBundle, operation: row,
+        }, expectedReceipt, "INTENT");
         if (row.phase === "INTENT_COMMITTED" || row.phase === "COMMITTED") {
-          if (!isDeepStrictEqual(row.intent_receipt, receiptBundle)) {
+          if (!isDeepStrictEqual(row.intent_receipt, verified)) {
             fail("WITNESS_INTENT_RETRY_CONFLICT");
           }
           return operationView(row);
         }
         if (row.phase !== "INTENT_PENDING") fail("WITNESS_OPERATION_TERMINAL");
-        const verified = await verifyBundle({
-          ...receiptBundle, operation: row,
-        }, expectedReceipt, "INTENT");
         const updated = await client.query(
           `UPDATE witness_signing_operations
               SET phase = 'INTENT_COMMITTED', intent_receipt = $4::jsonb,
@@ -297,9 +297,12 @@ export function createPostgresWitnessSigningLedger({
         const row = await lockOperation(client, operation);
         if (!row) fail("WITNESS_OPERATION_NOT_FOUND");
         assertSameRequest(row, operation);
+        const verified = await verifyBundle({
+          ...receiptBundle, operation: row,
+        }, expectedReceipt, "SIGNATURE_RESULT");
         if (row.phase === "COMMITTED") {
           if (Buffer.from(row.signature).toString("hex") !== signature ||
-              !isDeepStrictEqual(row.result_receipt, receiptBundle)) {
+              !isDeepStrictEqual(row.result_receipt, verified)) {
             fail("WITNESS_RESULT_RETRY_CONFLICT");
           }
           return operationView(row);
@@ -307,9 +310,6 @@ export function createPostgresWitnessSigningLedger({
         if (row.phase !== "INTENT_COMMITTED") {
           fail("WITNESS_INTENT_NOT_COMMITTED");
         }
-        const verified = await verifyBundle({
-          ...receiptBundle, operation: row,
-        }, expectedReceipt, "SIGNATURE_RESULT");
         const updated = await client.query(
           `UPDATE witness_signing_operations
               SET phase = 'COMMITTED', signature = $4,

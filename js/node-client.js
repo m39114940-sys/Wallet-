@@ -9,6 +9,36 @@ const HASH_HEX = /^[0-9a-f]{64}$/;
 const UNITS = /^(0|[1-9][0-9]*)$/;
 const CHAIN_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 8000;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+
+async function readJsonResponse(res) {
+  const reader = res.body?.getReader();
+  if (!reader) throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة غير صالح.");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة أكبر من الحد المسموح.");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  } catch (error) {
+    if (error instanceof NodeApiError) throw error;
+    throw error;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة غير صالح.", res.status);
+  }
+}
 
 export class NodeApiError extends Error {
   constructor(code, message, status = 0) {
@@ -25,6 +55,7 @@ async function request(fetchFn, path, { method = "GET", body, timeoutMs = DEFAUL
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res;
+  let data;
   try {
     res = await fetchFn(`${WALLET_API_BASE}${path}`, {
       method,
@@ -35,16 +66,15 @@ async function request(fetchFn, path, { method = "GET", body, timeoutMs = DEFAUL
       redirect: "error",
       signal: controller?.signal,
     });
-  } catch {
+    // Keep the deadline active while consuming the response body. Fetch resolves when headers
+    // arrive, not when the body is complete; clearing the timer earlier permits a stalled peer
+    // to hold this request open indefinitely.
+    data = await readJsonResponse(res);
+  } catch (error) {
+    if (error instanceof NodeApiError) throw error;
     throw new NodeApiError("NODE_UNREACHABLE", "تعذّر الاتصال بالعقدة.");
   } finally {
     if (timer) clearTimeout(timer);
-  }
-  let data;
-  try {
-    data = await res.json();
-  } catch {
-    throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة غير صالح.", res.status);
   }
   if (!res.ok) {
     const code = typeof data?.code === "string" ? data.code : "NODE_ERROR";

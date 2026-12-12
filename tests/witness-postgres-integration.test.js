@@ -106,7 +106,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         keyId: "preflight-key-1",
         authoritySetVersion: preflightAuthoritySet.version,
         privateKey: preflightPairs[0].privateKey,
-        readAuthoritativeState: async (identity) => ({
+        readAuthoritativeState: async (_client, identity) => ({
           ...identity,
           generation: 4,
           journalDigest: "e".repeat(64),

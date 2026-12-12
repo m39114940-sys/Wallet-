@@ -62,6 +62,27 @@ test("outbound peer requests reject malformed pin configuration before dialing",
   );
 });
 
+test("outbound peer trust pins are snapshotted before the asynchronous TLS handshake", async () => {
+  const identity = createTlsIdentity("snn-test-pin-snapshot");
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.end('{"ok":true}');
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const pins = new Set([identity.fingerprint]);
+  try {
+    const pending = peerRequest({
+      url: `https://127.0.0.1:${server.address().port}`,
+      path: "/",
+      pins,
+    });
+    pins.clear();
+    const response = await pending;
+    assert.deepEqual(response.body, { ok: true });
+  } finally {
+    server.close();
+  }
+});
+
 test("the fingerprint of a fresh identity is a 64-character hex digest", () => {
   const identity = createTlsIdentity("snn-test-format");
   assert.match(identity.fingerprint, /^[0-9a-f]{64}$/);

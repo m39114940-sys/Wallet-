@@ -63,6 +63,27 @@ function validateOperation(operation) {
   if (calculated !== operation.requestDigest) fail("WITNESS_OPERATION_REQUEST_DIGEST_INVALID");
 }
 
+function snapshotObject(value, code) {
+  try {
+    const copy = structuredClone(value);
+    if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
+        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
+    return copy;
+  } catch {
+    fail(code);
+  }
+}
+
+function freezeReceipt(receipt) {
+  const copy = snapshotObject(receipt, "WITNESS_AUTHORITY_RESPONSE_INVALID");
+  if (!copy.payload || typeof copy.payload !== "object" || Array.isArray(copy.payload) ||
+      Object.getPrototypeOf(copy.payload) !== Object.prototype) {
+    fail("WITNESS_AUTHORITY_RESPONSE_INVALID");
+  }
+  Object.freeze(copy.payload);
+  return Object.freeze(copy);
+}
+
 function assertAuthorityResponse(authority, response, operationType) {
   const receipt = response?.receipt;
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) ||
@@ -70,7 +91,7 @@ function assertAuthorityResponse(authority, response, operationType) {
       receipt.payload?.operationType !== operationType) {
     fail("WITNESS_AUTHORITY_RESPONSE_IDENTITY_MISMATCH");
   }
-  return receipt;
+  return freezeReceipt(receipt);
 }
 
 async function collect(authorities, method, request, operationType, authoritySet, expected) {
@@ -137,7 +158,9 @@ export function createIndependentWitnessQuorumCoordinator({
   const hasPinnedQuorumIds = (ids) => Array.isArray(ids) && ids.length >= 3 && ids.length <= 4 &&
     new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
 
-  async function commitIntent({ operation, expectedReceipt }) {
+  async function commitIntent(input) {
+    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
+    const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_INTENT_EXPECTATION_INVALID");
     validateOperation(operation);
     if (!expectedReceipt || expectedReceipt.operationType !== "INTENT" ||
         expectedReceipt.operationId !== operation.operationId ||
@@ -192,7 +215,10 @@ export function createIndependentWitnessQuorumCoordinator({
     return certificate;
   }
 
-  async function commitResult({ operation, signature, expectedReceipt }) {
+  async function commitResult(input) {
+    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
+    const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_RESULT_EXPECTATION_INVALID");
+    const signature = input?.signature;
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");

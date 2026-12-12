@@ -187,11 +187,12 @@ BEGIN
       RAISE EXCEPTION 'WITNESS_LOCAL_INTENT_TRANSITION_INVALID';
     END IF;
   ELSIF OLD.phase = 'RESERVED' AND NEW.phase = 'REJECTED' THEN
-    IF NEW.result_receipt_payload IS NULL OR NEW.rejection_code IS NULL OR NEW.completed_at IS NULL THEN
+    IF NEW.rejection_receipt_payload IS NULL OR NEW.rejection_code IS NULL OR NEW.completed_at IS NULL THEN
       RAISE EXCEPTION 'WITNESS_LOCAL_REJECTION_INVALID';
     END IF;
   ELSIF OLD.phase = 'INTENT_COMMITTED' AND NEW.phase = 'RESULT_COMMITTED' THEN
-    IF NEW.result_digest IS NULL OR NEW.receipt_payload IS NULL OR
+    IF NEW.result_digest IS NULL OR NEW.result_receipt_payload IS NULL OR
+       NEW.intent_receipt_payload IS DISTINCT FROM OLD.intent_receipt_payload OR
        NEW.previous_generation <> OLD.resulting_generation OR
        NEW.previous_journal_digest IS DISTINCT FROM OLD.resulting_journal_digest OR
        NEW.resulting_generation <> NEW.previous_generation + 1 OR

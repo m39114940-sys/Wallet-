@@ -139,6 +139,8 @@ Authority-specific values (`authorityId`, authority key ID, local database trans
 
 Published intent vector: chain `snn-testnet`, validator key `a` repeated 64 times, signer `signer-01`, operation ID `b` repeated 64 times, request digest `c` repeated 64 times, `prevote`, height 12, round 0, fence 3, predecessor generation 7, predecessor digest `e` repeated 64 times, null result digest. Expected resulting generation: `8`; expected digest: `6e01b60f43c4c82e19fb331f9fac49c881bd3639192983bb6100b300bcb5f854`.
 
+The separate derived-expectation test uses message digest `d` repeated 64 times and recomputes the operation request digest from the full operation tuple. Its request digest is `a5b53de170d5f7f1563043938de21f00f2ca177d3204fa774d79322e515dc15e`; with the same predecessor fields, the resulting transition digest is `2866f1caf3ce5935cd0475b727d02b57c4d1d57cbe950d6fc6d198bd71657703`. This is a second vector and does not replace the explicit `c`-repeated transition primitive vector above.
+
 This is a deterministic encoding contract and reference implementation, not yet an independently reviewed cross-language standard. Before production use, a second implementation must reproduce the vector byte-for-byte, and four-store tests must prove each authority persists the same digest while retaining independent local audit evidence.
 
 

@@ -5,6 +5,7 @@
 import https from "node:https";
 import { ChainError } from "../chain/core.js";
 import { LedgerError, isValidAddress } from "../js/ledger.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_ADDRESS_LENGTH = 128;
@@ -70,19 +71,33 @@ async function readJson(req) {
     }
     chunks.push(chunk);
   }
+
+  let source;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
   } catch {
-    const error = new Error("request body must be valid JSON");
+    const error = new Error("request body must contain valid UTF-8");
     error.status = 400;
-    error.code = "BAD_JSON";
+    error.code = "INVALID_UTF8";
+    throw error;
+  }
+
+  try {
+    return parseJsonWithoutDuplicateKeys(source);
+  } catch (cause) {
+    const duplicate = cause?.code === "JSON_DUPLICATE_OBJECT_KEY";
+    const error = new Error(duplicate
+      ? "request body must not contain duplicate JSON object keys"
+      : "request body must be valid JSON");
+    error.status = 400;
+    error.code = duplicate ? "DUPLICATE_JSON_KEY" : "BAD_JSON";
     throw error;
   }
 }
 
 function clientError(res, error, corsHeaders) {
   const typed = error instanceof ChainError || error instanceof LedgerError;
-  const parserError = error?.code === "BODY_TOO_LARGE" || error?.code === "BAD_JSON";
+  const parserError = ["BODY_TOO_LARGE", "BAD_JSON", "INVALID_UTF8", "DUPLICATE_JSON_KEY"].includes(error?.code);
   const storageFault = error?.code === "STORAGE_FAULT";
   const status = storageFault ? 503 : parserError ? (error.status === 413 ? 413 : 400) : typed ? 400 : 500;
   json(res, status, {

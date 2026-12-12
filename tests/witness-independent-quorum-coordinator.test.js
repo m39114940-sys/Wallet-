@@ -272,3 +272,33 @@ test("coordinator snapshots pinned authority keys against caller mutation", asyn
   });
   assert.equal(result.matchingReceipts, 4);
 });
+
+
+test("result phase rejects a durable checkpoint naming unpinned authorities", async () => {
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async () => {},
+    loadCheckpoint: async () => ({
+      phase: "INTENT_QUORUM_COMMITTED",
+      operationId: operation.operationId,
+      requestDigest: operation.requestDigest,
+      authoritySetVersion: authoritySet.version,
+      authorityIds: ["rogue-a", "rogue-b", "rogue-c"],
+    }),
+  });
+  const signature = "ab".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  await assert.rejects(
+    coordinator.commitResult({
+      operation, signature,
+      expectedReceipt: {
+        ...intentExpected,
+        operationType: "SIGNATURE_RESULT",
+        resultDigest,
+        resultCode: "SIGNATURE_COMMITTED",
+      },
+    }),
+    (error) => error.code === "WITNESS_CHECKPOINT_QUORUM_INVALID",
+  );
+});

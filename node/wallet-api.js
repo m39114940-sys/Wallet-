@@ -149,7 +149,6 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
     requestTimeout: WALLET_API_REQUEST_TIMEOUT_MS,
     keepAliveTimeout: WALLET_API_KEEP_ALIVE_TIMEOUT_MS,
     maxHeaderSize: WALLET_API_MAX_HEADER_SIZE,
-    maxRequestsPerSocket: WALLET_API_MAX_REQUESTS_PER_SOCKET,
   }, async (req, res) => {
     try {
       // Behind a reverse proxy every request has the proxy's address, so the bucket is global:
@@ -189,6 +188,8 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
   });
   server.maxConnections = WALLET_API_MAX_CONNECTIONS;
   server.maxHeadersCount = WALLET_API_MAX_HEADERS_COUNT;
+  // This is a Server property (not a createServer() constructor option).
+  server.maxRequestsPerSocket = WALLET_API_MAX_REQUESTS_PER_SOCKET;
   server.on("clientError", (_err, socket) => {
     if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });

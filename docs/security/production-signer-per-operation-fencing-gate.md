@@ -54,3 +54,12 @@ The API must define how authorization remains valid across the atomic key operat
 Do not expose production signing until the real key provider implements the above atomic fence, the independent Witness backend and trust bootstrap are deployed and reviewed, all crash/partition tests pass on exact source, and an independent security review accepts the result.
 
 The current startup reconciliation gate, local journal, mTLS transport, and in-memory/WAL Witness prototypes are useful controls but do not satisfy this contract. Keep PR #185 Draft and do not deploy this path to Testnet/Mainnet validators or real funds.
+
+
+## Existing Witness enrollment API: scope and limitation
+
+The repository already contains a provider-neutral Witness service and HTTPS routes for `read`, `enroll`, and `advance`. The enrollment service requires an authorization callback and a backend transaction; an exact retry for the same validator identity, signer instance, generation-zero state, and initial journal digest returns the original enrollment receipt. The anti-rollback client validates the response schema and receipt.
+
+This is useful protocol groundwork, but it is not a production enrollment ceremony. The repository does not thereby supply an independently operated linearizable/durable backend, an independently provisioned approval authority, a production CLI enrollment-and-recovery workflow, or a fenced key provider. The approval string is only meaningful if the deployment's `authorizeEnrollment` implementation validates it against a separately administered authority. The service's enrollment idempotency is state-based; it is not a substitute for a complete cross-system operation log and crash-recovery protocol.
+
+Do not describe the enrollment endpoint as proof that first enrollment, recovery, or ownership transfer is production-ready.

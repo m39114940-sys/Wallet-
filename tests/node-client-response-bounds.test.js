@@ -38,6 +38,16 @@ test("node client rejects a response body above its byte limit", async () => {
   );
 });
 
+test("node client rejects malformed UTF-8 response bodies", async () => {
+  const fetchFn = async () => new Response(new Uint8Array([0xff, 0xfe]), {
+    headers: { "content-type": "application/json" },
+  });
+  await assert.rejects(
+    fetchNodeStatus(fetchFn),
+    (error) => error instanceof NodeApiError && error.code === "NODE_BAD_RESPONSE",
+  );
+});
+
 test("node client accepts a bounded complete JSON response", async () => {
   const fetchFn = async () => new Response(validStatus, {
     headers: { "content-type": "application/json" },

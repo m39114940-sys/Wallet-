@@ -30,7 +30,7 @@ function request(server, { method = "GET", path, body, origin, contentType = "ap
       }));
     });
     req.on("error", reject);
-    if (body !== undefined) req.write(typeof body === "string" ? body : JSON.stringify(body));
+    if (body !== undefined) req.write(Buffer.isBuffer(body) ? body : typeof body === "string" ? body : JSON.stringify(body));
     req.end();
   });
 }
@@ -194,4 +194,29 @@ test("client API requires a separate TLS server identity and valid origin config
   assert.throws(() => createClientApiServer(node), /separate HTTPS/);
   const tls = createTlsIdentity("snn-client-api-config-test");
   assert.throws(() => createClientApiServer(node, { tlsOptions: { key: tls.key, cert: tls.cert }, allowedOrigins: ["*"] }), /exact HTTP/);
+});
+
+
+test("client API rejects duplicate JSON keys at every nesting level", async () => {
+  await withServer(async (server, calls) => {
+    for (const body of [
+      '{"transaction":{"from":"a","from":"b"}}',
+      '{"transaction":{},"transaction":{}}',
+    ]) {
+      const result = await request(server, { method: "POST", path: "/client/v1/transactions", body });
+      assert.equal(result.status, 400);
+      assert.equal(result.body.code, "DUPLICATE_JSON_KEY");
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("client API rejects malformed UTF-8 instead of silently replacing invalid bytes", async () => {
+  await withServer(async (server, calls) => {
+    const body = Buffer.from([0x7b, 0x22, 0x74, 0x72, 0x61, 0x6e, 0x73, 0x61, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x22, 0x3a, 0x7b, 0x22, 0x78, 0x22, 0x3a, 0xff, 0x7d, 0x7d]);
+    const result = await request(server, { method: "POST", path: "/client/v1/transactions", body });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, "INVALID_UTF8");
+    assert.equal(calls.length, 0);
+  });
 });

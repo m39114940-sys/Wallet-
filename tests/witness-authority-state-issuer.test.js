@@ -80,12 +80,11 @@ test("authority issuer requires an atomic authoritative snapshot and monotonic s
   await assert.rejects(wrongOperation.issue(request), (error) => error.code === "WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
   const noSequence = issuer(0, 0);
   await assert.rejects(noSequence.issue(request), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_ALLOCATION_INVALID");
-  const missingSnapshot = createWitnessAuthorityStateIssuer({
+  assert.throws(() => createWitnessAuthorityStateIssuer({
     authorityId: "authority-1", keyId: "key-1", authoritySetVersion: 4,
     privateKey: pairs[0].privateKey, readAuthoritativeState: async () => backendState,
     allocateStatementSequence: async () => 9,
-  });
-  assert.throws(() => missingSnapshot, /atomic authoritative snapshot\/sequence allocator/);
+  }), /atomic authoritative snapshot\/sequence allocator/);
 });
 
 test("authority issuer rejects malformed and unbound challenge requests", async () => {

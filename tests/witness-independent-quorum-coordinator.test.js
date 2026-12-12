@@ -447,3 +447,29 @@ test("restart rejects tampered persisted result receipt evidence", async () => {
     operation, signature, expectedReceipt: expectedResult,
   }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
 });
+
+test("coordinator snapshots operation identity before awaiting authority network calls", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let observedHeight = null;
+  const authorityClients = clients();
+  for (let index = 0; index < authorityClients.length; index += 1) {
+    authorityClients[index].commitIntent = async ({ operation: received }) => {
+      await gate;
+      observedHeight = received.consensusHeight;
+      return { receipt: makeReceipt(index, intentExpected) };
+    };
+  }
+  const stored = new Map();
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet, authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  const mutableOperation = { ...operation };
+  const pending = coordinator.commitIntent({ operation: mutableOperation, expectedReceipt: intentBinding });
+  mutableOperation.consensusHeight += 1;
+  release();
+  await pending;
+  assert.equal(observedHeight, operation.consensusHeight);
+});

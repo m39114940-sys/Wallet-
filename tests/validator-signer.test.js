@@ -1498,3 +1498,36 @@ test("validator signer journal enforces absolute byte and retained-record ceilin
     rmSync(boundedDir, { recursive: true, force: true });
   }
 });
+
+
+test("signer journal exposes missing-at-startup evidence without treating it as enrollment", async () => {
+  const { mkdtempSync, rmSync, unlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "signer-first-use-signal-test";
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-first-use-signal-"));
+  const journalPath = join(dataDir, "validator-signer-journal.json");
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    assert.equal(first.journalWasMissingAtStartup, true,
+      "first-use signal must be explicit for the external startup reconciler");
+    first.close();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    assert.equal(restarted.journalWasMissingAtStartup, false,
+      "a present journal must not be mistaken for first use");
+    restarted.close();
+
+    unlinkSync(journalPath);
+    const missingAgain = new ValidatorSignerJournal({ dataDir, chainId, publicKey, privateKeyDer });
+    assert.equal(missingAgain.journalWasMissingAtStartup, true,
+      "journal loss is surfaced as missing evidence, not silently classified as safe enrollment");
+    missingAgain.close();
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

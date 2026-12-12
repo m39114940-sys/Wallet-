@@ -47,3 +47,19 @@ test("unknown intent outcomes must not be retried or silently rejected", () => {
   assert.ok(migration.includes("Never transition it to REJECTED or retry the key blindly"));
   assert.ok(migration.includes("SAME operation ID"));
 });
+
+test("migration has balanced PL/pgSQL bodies and avoids inverted update-row locking", () => {
+  const opens = migration.match(/AS \$\$/g) ?? [];
+  const closes = migration.match(/^\$\$;$/gm) ?? [];
+  assert.equal(opens.length, 5);
+  assert.equal(closes.length, 5);
+  assert.doesNotMatch(migration, /AS \$\s*\n/);
+  assert.ok(migration.includes("UPDATE has already locked the operation row before this BEFORE trigger"));
+  assert.ok(migration.includes("The adapter MUST use SERIALIZABLE transactions"));
+});
+
+test("all terminal signing phases retain their reservation audit evidence", () => {
+  assert.ok(migration.includes("WITNESS_SIGNING_RESERVATION_AUDIT_MISSING"));
+  assert.ok(migration.includes("event_type = 'RESERVED'"));
+  assert.ok(migration.includes("WITNESS_SIGNING_RESULT_AUDIT_MISSING"));
+});

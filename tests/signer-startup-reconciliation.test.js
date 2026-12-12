@@ -92,10 +92,13 @@ function fixture(overrides = {}) {
         lastCommittedSequence: 1,
       };
     },
-    async verifyWitnessProof(proof, expected, trustedWitnessSet) {
+    async verifyWitnessProof(proof, expected, trustedWitnessSet, antiRollbackState) {
       return trustedWitnessSet?.source === "out-of-band-pinned" &&
         trustedWitnessSet?.chainId === expected.chainId &&
         trustedWitnessSet?.validatorSetHash === proof.witnessValidatorSetHash &&
+        antiRollbackState?.status === "enrolled" &&
+        antiRollbackState?.generation === proof.signerGeneration &&
+        antiRollbackState?.journalDigest === proof.signerDigest &&
         proof.challenge === expected.challenge &&
         proof.signerDigest === expected.signerDigest &&
         proof.chainDigest === expected.chainDigest &&
@@ -501,4 +504,38 @@ test("startup gate rejects anti-rollback witness changes during reconciliation",
     { code: "STARTUP_SIGNER_ANTI_ROLLBACK_WITNESS_CHANGED" },
   );
   assert.equal(reads, 2);
+});
+
+
+test("startup gate passes the independently read anti-rollback anchor to the quorum verifier", async () => {
+  let verifierAnchor = null;
+  let witnessReads = 0;
+  const input = fixture({
+    provider: {
+      async readSignerAntiRollbackWitness() {
+        witnessReads += 1;
+        return {
+          chainId, validatorPublicKey: validator,
+          signerInstanceId: "signer-instance-test",
+          status: "enrolled", generation: 0,
+          journalDigest: "e".repeat(64), lastCommittedSequence: 1,
+        };
+      },
+      async verifyWitnessProof(proof, expected, trustedWitnessSet, antiRollbackState) {
+        verifierAnchor = antiRollbackState;
+        return trustedWitnessSet?.source === "out-of-band-pinned" &&
+          antiRollbackState?.generation === proof.signerGeneration &&
+          antiRollbackState?.journalDigest === expected.signerDigest;
+      },
+    },
+  });
+  const result = await reconcileSignerStartup({ ...input, genesis, chainId, validator });
+  assert.equal(result.signingAllowed, true);
+  assert.equal(witnessReads, 2, "anti-rollback state must be re-read before authorization");
+  assert.deepEqual(verifierAnchor, {
+    chainId, validatorPublicKey: validator,
+    signerInstanceId: "signer-instance-test",
+    status: "enrolled", generation: 0,
+    journalDigest: "e".repeat(64), lastCommittedSequence: 1,
+  });
 });

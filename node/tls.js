@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainError } from "../chain/core.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_RESPONSE_BYTES = 8_000_000;
 
@@ -107,22 +108,34 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         timeout: timeoutMs,
       },
       (res) => {
-        let data = "";
+        const chunks = [];
         let dataBytes = 0;
-        res.setEncoding("utf8");
         res.on("data", (chunk) => {
-          dataBytes += Buffer.byteLength(chunk, "utf8");
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          dataBytes += bytes.length;
           if (dataBytes > MAX_RESPONSE_BYTES) {
             req.destroy(new ChainError("TOO_LARGE", "استجابة النظير أكبر من الحد."));
             return;
           }
-          data += chunk;
+          chunks.push(bytes);
         });
         res.on("end", () => {
+          let source;
           try {
-            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null, peerFingerprint: peerFingerprintOf(res.socket) });
+            source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, dataBytes));
           } catch {
-            reject(new ChainError("BAD_JSON", "استجابة النظير ليست JSON صالحاً."));
+            reject(new ChainError("INVALID_UTF8", "استجابة النظير ليست UTF-8 صالحاً."));
+            return;
+          }
+          try {
+            const parsed = source ? parseJsonWithoutDuplicateKeys(source) : null;
+            resolve({ status: res.statusCode, body: parsed, peerFingerprint: peerFingerprintOf(res.socket) });
+          } catch (error) {
+            const duplicate = error?.code === "JSON_DUPLICATE_OBJECT_KEY";
+            reject(new ChainError(
+              duplicate ? "DUPLICATE_JSON_KEY" : "BAD_JSON",
+              duplicate ? "استجابة النظير تحتوي مفاتيح JSON مكررة." : "استجابة النظير ليست JSON صالحاً.",
+            ));
           }
         });
         res.on("error", reject);

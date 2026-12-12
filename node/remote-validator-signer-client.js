@@ -272,8 +272,8 @@ export function createRemoteValidatorSignerClient({
       let previousTuple = null;
       for (const record of records) {
         const expectedRecordKeys = record?.status === "signed"
-          ? "envelope|message|requestId|signature|status"
-          : "envelope|message|requestId|status";
+          ? "envelope|message|operationId|requestId|signature|status"
+          : "envelope|message|operationId|requestId|status";
         const envelope = record?.envelope;
         const expectedEnvelopeKeys = envelope?.operation === "proposal"
           ? "chainId|height|operation|polkaRound|round|targetHash|validator|version"
@@ -282,7 +282,8 @@ export function createRemoteValidatorSignerClient({
             Object.keys(record).sort().join("|") !== expectedRecordKeys ||
             !envelope || Object.keys(envelope).sort().join("|") !== expectedEnvelopeKeys ||
             envelope.chainId !== chainId || envelope.validator !== validator ||
-            typeof record.message !== "string" || typeof record.requestId !== "string" ||
+            typeof record.message !== "string" || typeof record.operationId !== "string" ||
+            !HASH.test(record.operationId) || typeof record.requestId !== "string" ||
             !HASH.test(record.requestId) || !["intent", "signed"].includes(record.status) ||
             (record.status === "signed" &&
               (typeof record.signature !== "string" || !/^[0-9a-f]{128}$/.test(record.signature)))) {

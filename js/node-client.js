@@ -23,12 +23,20 @@ async function readJsonResponse(res) {
       if (done) break;
       bytes += value.byteLength;
       if (bytes > MAX_RESPONSE_BYTES) {
-        await reader.cancel().catch(() => {});
+        void reader.cancel().catch(() => {});
         throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة أكبر من الحد المسموح.");
       }
-      text += decoder.decode(value, { stream: true });
+      try {
+        text += decoder.decode(value, { stream: true });
+      } catch {
+        throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة غير صالح.", res.status);
+      }
     }
-    text += decoder.decode();
+    try {
+      text += decoder.decode();
+    } catch {
+      throw new NodeApiError("NODE_BAD_RESPONSE", "ردّ العقدة غير صالح.", res.status);
+    }
   } catch (error) {
     if (error instanceof NodeApiError) throw error;
     throw error;

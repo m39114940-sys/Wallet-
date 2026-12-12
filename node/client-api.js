@@ -74,7 +74,7 @@ async function readJson(req) {
 
   let source;
   try {
-    source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
   } catch {
     const error = new Error("request body must contain valid UTF-8");
     error.status = 400;

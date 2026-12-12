@@ -30,6 +30,9 @@ test("unresolved durable intent never re-invokes an external key provider after 
     signer = new ValidatorSignerJournal({ ...config, signMessage: failingProvider });
     await assert.rejects(signer.sign(envelope), /provider response lost after invocation/);
     assert.equal(providerCalls, 1);
+    const recordKey = [config.chainId, publicKey, envelope.height, envelope.round, envelope.operation].join("|");
+    const operationIdBeforeRestart = signer.state.records[recordKey].operationId;
+    assert.match(operationIdBeforeRestart, /^[0-9a-f]{64}$/);
 
     await assert.rejects(
       signer.sign(envelope),
@@ -45,6 +48,8 @@ test("unresolved durable intent never re-invokes an external key provider after 
       return signText(privateKeyDer, message);
     };
     restarted = new ValidatorSignerJournal({ ...config, signMessage: recoveryProvider });
+    assert.equal(restarted.state.records[recordKey].operationId, operationIdBeforeRestart,
+      "the exact same Witness operation ID must survive restart");
     await assert.rejects(
       restarted.sign(envelope),
       { code: "SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN" },

@@ -170,3 +170,48 @@ test("signer journal persists a stable random Witness operation ID and upgrades 
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("durable signed result is replayed exactly after restart without invoking the key provider", async () => {
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-signer-signed-replay-"));
+  const config = { dataDir, chainId: "signed-replay-test", publicKey };
+  const envelope = {
+    version: 1, chainId: config.chainId, validator: publicKey,
+    height: 4, round: 1, operation: "prevote", targetHash: "a".repeat(64),
+  };
+  let providerCalls = 0;
+  let signer;
+  let restarted;
+  try {
+    signer = new ValidatorSignerJournal({
+      ...config,
+      signMessage: async (message) => {
+        providerCalls += 1;
+        return signText(privateKeyDer, message);
+      },
+    });
+    const signature = await signer.sign(envelope);
+    assert.equal(providerCalls, 1);
+    const recordKey = [config.chainId, publicKey, envelope.height, envelope.round, envelope.operation].join("|");
+    const operationId = signer.state.records[recordKey].operationId;
+    await signer.closeAsync();
+    signer = null;
+
+    restarted = new ValidatorSignerJournal({
+      ...config,
+      signMessage: async () => {
+        providerCalls += 1;
+        throw new Error("signed replay must not call key provider");
+      },
+    });
+    assert.equal(restarted.state.records[recordKey].operationId, operationId);
+    assert.equal(await restarted.sign(envelope), signature);
+    assert.equal(providerCalls, 1, "durable signed replay returns the exact signature without another key call");
+  } finally {
+    await restarted?.closeAsync();
+    await signer?.closeAsync();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

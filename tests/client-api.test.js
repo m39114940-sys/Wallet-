@@ -6,7 +6,6 @@ import { createTlsIdentity } from "../node/tls.js";
 
 function request(server, { method = "GET", path, body, origin, contentType = "application/json" }) {
   return new Promise((resolve, reject) => {
-    const tls = createTlsIdentity("snn-client-api-test");
     // The test uses a disposable self-signed certificate; production clients must validate
     // a publicly trusted server certificate and must not disable certificate validation.
     const options = {

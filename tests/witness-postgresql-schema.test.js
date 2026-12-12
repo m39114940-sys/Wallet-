@@ -42,3 +42,13 @@ test("Witness validator revocation is monotonic and cannot be reversed", () => {
     "revocation rollback must fail closed with a stable error",
   );
 });
+
+test("Witness operation IDs have at least 128 bits of entropy and are unique across operation types", () => {
+  const declarations = migration.match(/operation_id\s+char\(64\)\s+NOT NULL CHECK \(operation_id ~ '\^\[0-9a-f\]\{64\}\$'\)/g) ?? [];
+  assert.equal(declarations.length, 2, "operation and audit IDs must use 256-bit lowercase-hex identifiers");
+  assert.ok(
+    migration.includes("CREATE UNIQUE INDEX witness_operation_id_unique_per_validator"),
+    "the same operation ID must not be reused under another operation type",
+  );
+  assert.doesNotMatch(migration, /operation_id\s+uuid\b/i, "UUIDv4 does not provide 128 random bits");
+});

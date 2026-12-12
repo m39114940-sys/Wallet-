@@ -351,3 +351,34 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
     },
   }), /result checkpoint durability uncertain/);
 });
+
+test("durable intent checkpoint retains signed receipt evidence for restart verification", async () => {
+  const { coordinator, stored } = setup();
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const checkpoint = stored.get(operation.operationId);
+  assert.equal(checkpoint.intentReceipts.length, 4);
+  const altered = { ...checkpoint.intentReceipts[0], payload: { ...checkpoint.intentReceipts[0].payload, resultingJournalDigest: "9".repeat(64) } };
+  checkpoint.intentReceipts[0] = altered;
+  const resumed = createIndependentWitnessQuorumCoordinator({
+    authoritySet, authorities: clients(), persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await assert.rejects(resumed.commitIntent({ operation, expectedReceipt: intentBinding }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
+});
+
+test("durable result checkpoint retains both intent and result receipt evidence", async () => {
+  const { coordinator, stored } = setup();
+  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const signature = "cd".repeat(64);
+  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  const expectedResult = {
+    ...intentExpected, operationType: "SIGNATURE_RESULT", resultDigest,
+    resultCode: "SIGNATURE_COMMITTED",
+  };
+  await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  const checkpoint = stored.get(operation.operationId);
+  assert.equal(checkpoint.phase, "RESULT_QUORUM_COMMITTED");
+  assert.equal(checkpoint.intentReceipts.length, 4);
+  assert.equal(checkpoint.resultReceipts.length, 4);
+  assert.equal(checkpoint.resultAuthorityIds.length, 4);
+});

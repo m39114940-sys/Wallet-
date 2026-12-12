@@ -119,3 +119,8 @@ PR #218 now includes `node/witness-authority-state.js` with:
 Tests cover valid signed statements, replayed sequence, stale challenge, wrong chain, payload tampering, revoked authority, invalid phase/result-digest combinations, matching 3-of-4, conflicting fourth authority, fewer than three statements, and duplicate authority identity.
 
 This is deliberately only the verification layer. It does not implement the HTTPS state endpoint, generate challenges, persist sequence high-water marks, or establish authoritative-primary reads. The caller must durably persist each accepted authority sequence before relying on the state result; the verifier must not be described as production preflight until those service and persistence controls exist.
+
+
+## 10. Mandatory sequence checkpoint input
+
+The state verifier now fails closed unless the caller supplies a non-negative, safe-integer durable high-water mark for every authority statement being verified. The quorum verifier rejects an incomplete map and invalid values; it no longer silently treats a missing authority checkpoint as sequence zero. This prevents an integration caller from accidentally bypassing replay protection by omitting persisted sequence state. The verifier still does not implement or guarantee the durability/rollback resistance of that store; production integration must commit accepted sequence updates atomically to protected signer-side storage before relying on the preflight result.

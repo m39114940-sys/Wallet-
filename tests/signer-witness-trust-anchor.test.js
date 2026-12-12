@@ -84,6 +84,25 @@ test("rejects symlinked trust-anchor files", () => {
   }
 });
 
+test("rejects trust anchors reached through a symlinked ancestor directory", () => {
+  const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-ancestor-"));
+  chmodSync(root, 0o700);
+  const real = join(root, "real");
+  const alias = join(root, "alias");
+  mkdirSync(real, { mode: 0o700 });
+  const target = join(real, "trust.json");
+  writeFileSync(target, JSON.stringify(valid), { flag: "wx", mode: 0o400 });
+  symlinkSync(real, alias, "dir");
+  try {
+    assert.throws(
+      () => loadSignerWitnessTrustAnchor(join(alias, "trust.json"), chainId),
+      { code: "SIGNER_TRUST_ANCHOR_DIRECTORY_UNSAFE" },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("rejects trust-anchor files when the parent directory is writable by others", () => {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-dir-"));
   const path = join(root, "trust.json");

@@ -105,3 +105,29 @@ The proposed schema binds one caller-generated 256-bit operation ID to one valid
 Additional database guards check enrolled validator identity and current fencing epoch, immutable operation fields, legal phase transitions, matching append-only audit events, deferred audit completeness, and non-deletable tombstones.
 
 This remains **schema-only**. The PostgreSQL transaction adapter, signed-receipt verifier, HTTP operation routes, remote client methods, operation-ID persistence, and mandatory `ValidatorSignerJournal.signOne()` guard are not implemented. Static source assertions are not PostgreSQL execution evidence. Do not deploy Migration 002 or enable production signing until the full end-to-end path and fault-injection gates pass.
+
+## New partial implementation: authority receipt verifier
+
+The security branch now includes `node/witness-authority-receipts.js` with a
+seven-plus-case cryptographic test suite in
+`tests/witness-authority-receipts.test.js`. It verifies Ed25519 envelopes,
+requires three distinct members of a four-entry pinned authority set, binds
+operation-critical fields to caller expectations, and rejects duplicate,
+unknown, revoked, malformed, or conflicting authority evidence.
+
+This closes only the isolated signature-verification primitive gap. It does
+**not** close the end-to-end gap:
+
+- the current remote client still uses the legacy unkeyed receipt format;
+- the HTTPS Witness service does not issue authority-signed envelopes;
+- no signer CLI authority-set loading/pinning is connected to this verifier;
+- `ValidatorSignerJournal.signOne()` does not require a verified intent quorum
+  before invoking the private-key provider or a result quorum before returning;
+- no durable PostgreSQL adapter, operation-status route, or multi-authority
+  transaction/recovery implementation exists.
+
+The serializer is constrained to the receipt schema's safe JSON subset and
+rejects unsafe integers and invalid Unicode scalar strings. It still requires
+cross-implementation RFC 8785/JCS vectors and independent cryptographic review.
+No production signing is authorized by this partial module.
+

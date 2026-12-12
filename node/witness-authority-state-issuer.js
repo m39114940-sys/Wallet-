@@ -1,6 +1,7 @@
 // Authority-local signer for challenge-bound Witness state statements.
-// The caller must provide an authoritative-primary state reader and a durable,
-// monotonic sequence allocator owned by this authority. This module is not storage.
+// The caller must provide one atomic authoritative-primary snapshot-and-sequence
+// operation. Reading state and allocating its freshness sequence separately creates
+// a race in which stale state can receive a fresh sequence.
 import { sign as signEd25519 } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
 
@@ -26,21 +27,22 @@ function validateRequest(request, authoritySetVersion) {
 }
 
 export function createWitnessAuthorityStateIssuer({
-  authorityId, keyId, authoritySetVersion, privateKey, readAuthoritativeState, allocateStatementSequence,
+  authorityId, keyId, authoritySetVersion, privateKey, readAndAllocateStatementSequence,
 }) {
   if (!ID.test(authorityId ?? "") || !ID.test(keyId ?? "") ||
       !Number.isSafeInteger(authoritySetVersion) || authoritySetVersion < 1 ||
-      !privateKey || typeof readAuthoritativeState !== "function" ||
-      typeof allocateStatementSequence !== "function") {
-    throw new TypeError("authority identity, signing key, authoritative state reader and durable sequence allocator are required");
+      !privateKey || typeof readAndAllocateStatementSequence !== "function") {
+    throw new TypeError("authority identity, signing key, and atomic authoritative snapshot/sequence allocator are required");
   }
 
   return Object.freeze({
     async issue(request) {
       validateRequest(request, authoritySetVersion);
-      // Read the authoritative primary only. The callback must fail closed when primary
-      // freshness/availability cannot be established; a replica is never a fallback.
-      const state = await readAuthoritativeState(Object.freeze({
+      // Read state and allocate its monotonic sequence under one authority-local
+      // transaction/snapshot. The callback must lock the validator state, read the
+      // matching operation and audit checkpoint, increment the sequence on the same
+      // writable primary, then commit before returning. A replica is never a fallback.
+      const snapshot = await readAndAllocateStatementSequence(Object.freeze({
         chainId: request.chainId,
         validatorPublicKey: request.validatorPublicKey,
         signerInstanceId: request.signerInstanceId,
@@ -50,6 +52,8 @@ export function createWitnessAuthorityStateIssuer({
         consensusRound: request.consensusRound,
         consensusOperationType: request.consensusOperationType,
       }));
+      const state = snapshot?.state;
+      const statementSequence = snapshot?.statementSequence;
       if (!state || typeof state !== "object" || Array.isArray(state) ||
           state.chainId !== request.chainId ||
           state.validatorPublicKey !== request.validatorPublicKey ||
@@ -71,9 +75,8 @@ export function createWitnessAuthorityStateIssuer({
           typeof state.resultCode !== "string" || !/^[A-Z0-9_:-]{1,128}$/.test(state.resultCode)) {
         fail("WITNESS_AUTHORITY_STATE_BACKEND_INVALID");
       }
-      // Allocation must be a durable atomic increment in this authority's own store.
-      // A failed response consumes the sequence; it must never be reused.
-      const statementSequence = await allocateStatementSequence();
+      // The sequence was allocated in the same durable transaction as the state
+      // snapshot. A lost response consumes it; it must never be reused.
       if (!Number.isSafeInteger(statementSequence) || statementSequence < 1) {
         fail("WITNESS_AUTHORITY_SEQUENCE_ALLOCATION_INVALID");
       }

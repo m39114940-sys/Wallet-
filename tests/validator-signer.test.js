@@ -1272,6 +1272,58 @@ test("signer rejects a private data directory beneath a writable non-sticky ance
 });
 
 
+test("external signer retry after an ambiguous provider outcome reuses the durable intent", async () => {
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { ValidatorSignerJournal } = await import("../node/validator-signer-journal.js");
+  const { voteMessage } = await import("../chain/core.js");
+  const account = await createAccount();
+  const publicKey = toHex(account.publicKey);
+  const privateKeyDer = toHex(account.privateKeyDer);
+  const chainId = "provider-ambiguous-outcome-test";
+  const dataDir = fs.mkdtempSync(join(tmpdir(), "snn-provider-ambiguous-"));
+  const envelope = {
+    version: 1, chainId, validator: publicKey,
+    height: 3, round: 2, operation: "precommit", targetHash: "a".repeat(64),
+  };
+  const message = voteMessage(chainId, "precommit", 3, 2, envelope.targetHash);
+  let providerCalls = 0;
+  const signMessage = async (preimage) => {
+    providerCalls += 1;
+    const signature = await signText(privateKeyDer, preimage);
+    if (providerCalls === 1) {
+      // Model a signer that completed the cryptographic operation but whose
+      // response was lost before the journal could persist the signature.
+      throw new Error("simulated response lost after signing");
+    }
+    return signature;
+  };
+  try {
+    const first = new ValidatorSignerJournal({ dataDir, chainId, publicKey, signMessage });
+    await assert.rejects(first.sign(envelope), /simulated response lost/);
+    const intent = first.historySnapshot({ challenge: "b".repeat(64), maxRecords: 8 });
+    assert.equal(intent.recordCount, 1);
+    assert.equal(intent.records[0].status, "intent");
+    await first.closeAsync();
+
+    const restarted = new ValidatorSignerJournal({ dataDir, chainId, publicKey, signMessage });
+    const recovered = await restarted.sign(envelope);
+    assert.equal(providerCalls, 2, "recovery retries the exact same Ed25519 preimage");
+    assert.equal(await verifyText(publicKey, message, recovered), true);
+    assert.equal(await restarted.sign(envelope), recovered,
+      "once persisted, exact retry returns the original signature without another provider call");
+    assert.equal(providerCalls, 2);
+    await assert.rejects(
+      restarted.sign({ ...envelope, targetHash: "c".repeat(64) }),
+      { code: "SIGNER_ANTI_EQUIVOCATION_CONFLICT" },
+    );
+    await restarted.closeAsync();
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("durable signer journal accepts an external key provider without retaining private key material", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");

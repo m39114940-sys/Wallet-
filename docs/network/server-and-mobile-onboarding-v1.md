@@ -145,9 +145,9 @@ This onboarding contract is ready for implementation only when:
 
 The repository has a server peer protocol, Relay mode, and node read/RPC routes. The README states that the browser wallet is local and does not automatically connect to a node. The existing peer path requires mutual TLS and operator trust admission.
 
-A first isolated API factory now exists in `node/client-api.js`, with focused tests in `tests/client-api.test.js`. It exposes only capabilities, gateway-reported status, SNN balance reads, and submission of an already-signed SNN transaction. It requires a separate HTTPS key/certificate, has bounded request bodies, exact-origin CORS allowlisting, and bounded per-IP read/submit rate buckets. It does not expose peer, validator, Witness, block, or arbitrary RPC routes.
+The isolated API factory in `node/client-api.js` has focused tests in `tests/client-api.test.js` and is now wired into `node/cli.js` as an opt-in second HTTPS listener. It exposes only capabilities, gateway-reported status, SNN balance reads, and submission of an already-signed SNN transaction. It requires a separate HTTPS key/certificate, has bounded request bodies, exact HTTPS-origin CORS allowlisting, and bounded per-IP read/submit rate buckets. It does not expose peer, validator, Witness, block, or arbitrary RPC routes. The listener is disabled unless `--client-api-port`, `--client-api-key`, and `--client-api-cert` are all supplied; its bind host defaults to `127.0.0.1`.
 
-**Important limitation:** this factory is not wired into `node/cli.js`, has not been run through CI at this revision, and is not listening on any port by default. It is an isolated implementation/test seam, not a deployable public gateway or completed mobile integration. A reviewed CLI/reverse-proxy integration, certificate lifecycle, production rate-limit strategy, and end-to-end tests remain required.
+**Important limitation:** the CLI integration and tests have not yet been executed locally or confirmed by CI at this revision. This is not a production-ready internet gateway: certificate issuance/renewal, reverse-proxy configuration, proxy-level rate limiting, observability, end-to-end startup/shutdown/restart tests, and mobile integration remain. Do not bind publicly until those controls are deployed and reviewed.
 
 ## 11. Example opt-in Relay configuration
 

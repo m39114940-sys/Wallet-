@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -79,12 +78,7 @@ func OpenDurableStore(path, chainID string, verifier AuthorizationVerifier) (*Du
 	if info.Mode().Perm()&0077 != 0 { return fail(errors.New("witness WAL permissions must not grant group or other access")) }
 	if info.Size() > MaxWALBytes { return fail(errors.New("witness WAL exceeds configured size limit; checkpoint/retention is required")) }
 	// Persist directory entries for the newly-created WAL and lock before accepting writes.
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil { return fail(err) }
-	dirSyncErr := dir.Sync()
-	dirCloseErr := dir.Close()
-	if dirSyncErr != nil { return fail(dirSyncErr) }
-	if dirCloseErr != nil { return fail(dirCloseErr) }
+		if err := syncWALParentDir(path); err != nil { return fail(err) }
 
 	var offset int64
 	for {

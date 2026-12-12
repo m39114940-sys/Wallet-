@@ -162,6 +162,21 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         operationType: "SIGNATURE_RESULT",
         resultDigest: createHash("sha256").update(Buffer.from(validatorSignature, "hex")).digest("hex"),
       };
+      const forgedResultExpected = { ...resultExpected, resultDigest: "9".repeat(64) };
+      await assert.rejects(
+        ledger.commitResult({
+          operation,
+          message,
+          signature: validatorSignature,
+          receiptBundle: receiptBundle(forgedResultExpected),
+          expectedReceipt,
+        }),
+        (error) => error.code === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
+      );
+      const stillIntent = await ledger.status(operation);
+      assert.equal(stillIntent.operation.phase, "INTENT_COMMITTED",
+        "a signed receipt for a different signature digest must not advance the result state");
+
       const committed = await ledger.commitResult({
         operation,
         message,

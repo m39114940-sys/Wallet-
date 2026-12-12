@@ -47,3 +47,43 @@ func TestWALDataOpenRejectsSymlink(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if string(got) != "do not modify" { t.Fatal("symlink target was modified") }
 }
+
+func TestBlockStoreUsesPersistentKernelLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "blocks.wal")
+	first, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatal(err) }
+	if _, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("second block store opened the same WAL concurrently")
+	}
+	if err := first.Close(); err != nil { t.Fatal(err) }
+	if info, err := os.Lstat(path + ".lock"); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("block-store lock inode must persist after close: info=%v err=%v", info, err)
+	}
+	second, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+	if err != nil { t.Fatalf("block-store kernel lock was not released: %v", err) }
+	if err := second.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestBlockStoreRejectsLockAndDataSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	lockTarget := filepath.Join(dir, "lock-target")
+	dataTarget := filepath.Join(dir, "data-target")
+	if err := os.WriteFile(lockTarget, []byte("lock target"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(dataTarget, []byte("data target"), 0600); err != nil { t.Fatal(err) }
+	lockPath := filepath.Join(dir, "locked.wal.lock")
+	if err := os.Symlink(lockTarget, lockPath); err != nil { t.Skipf("symlinks unavailable: %v", err) }
+	if _, err := OpenBlockStore(filepath.Join(dir, "locked.wal"), "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("block store accepted a symlink lock path")
+	}
+	if err := os.Remove(lockPath); err != nil { t.Fatal(err) }
+	dataPath := filepath.Join(dir, "linked.wal")
+	if err := os.Symlink(dataTarget, dataPath); err != nil { t.Skipf("symlinks unavailable: %v", err) }
+	if _, err := OpenBlockStore(dataPath, "snn-machine-test", testAuthorizationVerifier{}); err == nil {
+		t.Fatal("block store accepted a symlink data path")
+	}
+	for path, want := range map[string]string{lockTarget: "lock target", dataTarget: "data target"} {
+		got, err := os.ReadFile(path)
+		if err != nil { t.Fatal(err) }
+		if string(got) != want { t.Fatalf("symlink target %s was modified", path) }
+	}
+}

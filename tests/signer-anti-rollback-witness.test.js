@@ -139,6 +139,16 @@ test("enrollment rejects a receipt for a different digest or identity", async ()
   );
 });
 
+test("witness client rejects a no-op digest advance before sending a request", async () => {
+  const calls = [];
+  const client = makeClient(() => { throw new Error("request must not be sent"); }, calls);
+  await assert.rejects(client.advance({
+    expectedGeneration: 4, expectedDigest: digest0,
+    nextGeneration: 5, nextDigest: digest0,
+  }), /exactly one/);
+  assert.equal(calls.length, 0);
+});
+
 test("advance enforces a one-step generation CAS and validates its receipt", async () => {
   const calls = [];
   const client = makeClient(() => ({

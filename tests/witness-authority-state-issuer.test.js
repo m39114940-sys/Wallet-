@@ -94,6 +94,6 @@ test("signature covers every statement field", async () => {
     highestAcceptedSequence: 8,
   }), (error) => error.code === "WITNESS_AUTHORITY_STATE_SIGNATURE_INVALID");
   assert.equal(verify(null, Buffer.concat([
-    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n"), canonicalizeWitnessReceiptPayload(statement.payload),
+    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"), canonicalizeWitnessReceiptPayload(statement.payload),
   ]), pairs[0].publicKey, Buffer.from(statement.signature, "hex")), true);
 });

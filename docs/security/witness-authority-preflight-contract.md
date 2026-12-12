@@ -148,7 +148,7 @@ The repository now includes `node/witness-authority-postgres-sequence.js`. It ch
 
 Unit tests cover primary enforcement, standby rejection, ambiguous query failure, malformed/unsafe sequence values, and fixed authority identity. The live PostgreSQL integration test now exercises concurrent allocation through this adapter rather than calling the SQL function directly.
 
-This still does not provide a deployed endpoint, database credentials, role provisioning, or independent authority operation. The adapter's primary check is a point-in-time guard on the same connection, not a proof against malicious database administrators or backup rollback. The database function and table must be installed separately in each authority's independently controlled database; production grants must give the runtime role EXECUTE on the allocator only.
+This still does not provide a deployed endpoint, database credentials, role provisioning, or independent authority operation. The adapter's primary check is a point-in-time guard on the same connection, not a proof against malicious database administrators or backup rollback. The database function and table must be installed separately in each authority's independently controlled database; production grants must give the runtime role EXECUTE on the allocator only. Because the allocator is SECURITY DEFINER, apply the migration under a dedicated non-superuser authority database owner; never let a superuser-owned function become the runtime's privilege boundary. Provision a separate runtime role, grant it EXECUTE on the allocator only, and do not grant membership in the owner role.
 
 
 ## 14. mTLS state endpoint implementation boundary

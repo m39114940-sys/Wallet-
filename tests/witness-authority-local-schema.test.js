@@ -46,7 +46,7 @@ test("authority-local transition trigger preserves head-before-operation lock or
   );
   assert.equal((trigger.match(/FOR UPDATE/g) ?? []).length, 1,
     "only a new reservation may acquire the head lock inside this trigger");
-  assert.match(trigger, /-- touching this operation row; this trigger deliberately takes no head lock\./);
+  assert.match(migration, /-- touching this operation row; this trigger deliberately takes no head lock\./);
   assert.match(trigger, /NEW\.previous_generation <> h\.generation/);
   assert.match(trigger, /NEW\.previous_journal_digest IS DISTINCT FROM h\.journal_digest/);
   assert.match(trigger, /OLD\.phase = 'INTENT_COMMITTED' AND NEW\.phase = 'RESULT_COMMITTED'/);

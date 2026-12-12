@@ -127,6 +127,10 @@ BEGIN
     RAISE EXCEPTION 'WITNESS_VALIDATOR_IDENTITY_IMMUTABLE';
   END IF;
 
+  IF OLD.enrollment_status = 'REVOKED' AND NEW.enrollment_status <> 'REVOKED' THEN
+    RAISE EXCEPTION 'WITNESS_VALIDATOR_REVOCATION_ROLLBACK';
+  END IF;
+
   IF NEW.generation < OLD.generation OR
      NEW.last_committed_sequence < OLD.last_committed_sequence OR
      NEW.fence_epoch < OLD.fence_epoch THEN

@@ -6,6 +6,7 @@ import (
  "os"
  "os/exec"
  "path/filepath"
+ "syscall"
  "testing"
 )
 
@@ -88,4 +89,33 @@ func TestWALKernelLockReleasedAfterProcessCrash(t *testing.T) {
  if output,err:=cmd.CombinedOutput(); err!=nil { t.Fatalf("crash helper failed: %v: %s",err,output) }
  store,err:=OpenDurableStore(path,"snn-machine-test",testAuthorizationVerifier{}); if err!=nil { t.Fatalf("lock held after process exit: %v",err) }
  if err:=store.Close(); err!=nil { t.Fatal(err) }
+}
+
+
+// A parent directory descriptor must continue to refer to the opened directory
+// even if its pathname is concurrently renamed and replaced by another directory.
+func TestWALParentDescriptorRemainsAnchoredAcrossDirectoryRename(t *testing.T) {
+ root := t.TempDir()
+ original := filepath.Join(root, "wal")
+ moved := filepath.Join(root, "wal-moved")
+ if err := os.Mkdir(original, 0700); err != nil { t.Fatal(err) }
+
+ dir, base, err := openWALParentDir(filepath.Join(original, "state.wal"))
+ if err != nil { t.Fatal(err) }
+ defer dir.Close()
+
+ if err := os.Rename(original, moved); err != nil { t.Fatal(err) }
+ if err := os.Mkdir(original, 0700); err != nil { t.Fatal(err) }
+
+ fd, err := syscall.Openat(int(dir.Fd()), base,
+  syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0600)
+ if err != nil { t.Fatalf("open relative to pinned directory: %v", err) }
+ if err := syscall.Close(fd); err != nil { t.Fatal(err) }
+
+ if _, err := os.Stat(filepath.Join(moved, "state.wal")); err != nil {
+  t.Fatalf("file was not created in originally opened directory: %v", err)
+ }
+ if _, err := os.Stat(filepath.Join(original, "state.wal")); !os.IsNotExist(err) {
+  t.Fatalf("file followed replaced pathname into attacker-controlled directory: err=%v", err)
+ }
 }

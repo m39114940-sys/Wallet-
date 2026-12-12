@@ -124,3 +124,11 @@ A new isolated follow-up branch was fast-forwarded into the existing Draft PR #1
 **Disposition:** R1's provider-controlled boolean bypass is removed in code, but R1 is not declared fully closed yet. CI for the new head must pass, and a positive integration test must demonstrate a real Witness record proof bound to the same valid CometBFT LightBlock in the startup gate. The current CLI integration test is deliberately negative/fail-closed; it is not a production success-path test.
 
 **Remaining blockers:** trust-anchor bootstrap/rotation ceremony; durable anti-rollback high-water state; production adapter for replay-verified chain/node snapshots and committed Witness commands; replicated independent Witness operators; crash/restart, partition, and Byzantine-provider tests; HSM/key isolation; and independent security review. No Mainnet, Testnet, Genesis, consensus, or real-funds configuration was changed.
+
+## Trust-anchor validation hardening — 2026-12-12
+
+The local trust-anchor loader now rejects incomplete pinned LightBlocks before startup proceeds. It requires the trusted header and commit to agree on height, a non-empty commit-signature list, non-empty current and next validator sets, and an explicit provider identity. It also validates the exact trust-policy key set and requires a well-formed positive trust threshold, positive trusting period, and non-negative clock drift. Unknown policy fields are rejected.
+
+Regression tests cover incomplete LightBlocks, malformed thresholds, unknown policy fields, wrong chain identity, unsafe file/directory permissions, and symlinked trust-anchor files.
+
+This is input hardening only. It does not establish that the trust anchor was bootstrapped authentically, that validator-set transitions are operationally managed, or that the four-node Witness network produces a committed schema-v3 record proof which is then accepted end-to-end by the signer startup gate. Those remain release blockers. CI for the updated head must pass before this change is considered verified.

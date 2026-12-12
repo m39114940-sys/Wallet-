@@ -254,3 +254,29 @@ Verification:
   `0481169f005aa2569d79671c07a45b5b2de78c5a`: **success** after the fix.
 - This is an adapter-level authorization correction, not evidence that the
   HTTPS API, remote client, or signer call path is integrated.
+
+## 2026-12-12 follow-up: local signer recovery hardening and signature-result receipt binding
+
+The current branch has since added two source-level improvements that supersede the earlier statements above about local operation identity and blind retry:
+
+- ValidatorSignerJournal now persists a random 256-bit operationId in each durable intent and migrates legacy records once. The ID is stable across subsequent restarts and is not regenerated for an unresolved operation.
+- The call that creates and durably persists a new intent is the only call allowed to invoke the external key provider. A later same-process retry or restart that finds an unresolved intent fails with SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN. A successfully persisted signed record is replayed exactly without another provider invocation.
+- Regression coverage now exercises provider response loss, persistence failure after a valid provider signature, unresolved restart, and exact replay of a durably stored signature.
+
+A further receipt-binding issue was identified and corrected:
+
+- Earlier SIGNATURE_RESULT receipts bound the operation/request but did not bind the exact validator signature bytes. A receipt could therefore attest to a generic committed result without cryptographically identifying which signature was committed.
+- Receipt payloads now require resultDigest: null for ENROLL and INTENT; for SIGNATURE_RESULT, SHA-256 of the exact 64-byte Ed25519 signature.
+- resultDigest is part of the quorum-critical projection. The PostgreSQL adapter derives it from the signature bytes rather than trusting a caller-supplied digest.
+- Tests cover valid signature-result receipt binding and reject a validly signed authority receipt set whose result digest differs from the signature being committed.
+
+These changes strengthen local crash safety and the isolated adapter/verifier boundary. They do NOT establish distributed signer authorization. In particular:
+
+1. ValidatorSignerJournal.signOne() still has no mandatory independent 3-of-4 Witness guard.
+2. The operation ID is currently local journal state; it is not yet sent to four independent authority-local ledgers.
+3. The PostgreSQL adapter still models one database ledger and does not implement four independently operated authorities or their local receipt issuers.
+4. The HTTPS service, remote client, and CLI still lack the complete reserve/intent/result/status quorum workflow.
+5. No production authority keys, governance ceremony, RDS instance, credentials, or endpoint are provisioned.
+6. A local signed record is not equivalent to a verified 3-of-4 result quorum. Until the end-to-end protocol is integrated, callers must not interpret local replay as Witness finality.
+
+The exact-head CI for the latest commits must be green before treating these changes as verified. Keep PR #218 Draft and keep production signing disabled.

@@ -144,3 +144,11 @@ test("rejects duplicate authority state statements", () => {
     authoritySet, expected,
   }), (error) => error.code === "WITNESS_DUPLICATE_AUTHORITY");
 });
+
+test("does not trust inherited sequence high-water marks", () => {
+  const inherited = Object.create({ "authority-1": 100 });
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
+    authoritySet, expected, highestAcceptedSequences: inherited,
+  }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+});

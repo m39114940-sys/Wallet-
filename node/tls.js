@@ -63,8 +63,14 @@ export function peerFingerprintOf(socket) {
 // True only if the connected client presented a certificate whose fingerprint is pinned.
 export function isPinnedSocket(socket, pins) {
   const raw = socket.getPeerCertificate?.().raw;
-  if (!raw) return false;
-  return pins.has(fingerprintOfCertificate(new X509Certificate(raw)));
+  if (!raw || !(pins instanceof Set)) return false;
+  try {
+    const certificate = new X509Certificate(raw);
+    return isCertificateCurrentlyValid(certificate) &&
+      pins.has(fingerprintOfCertificate(certificate));
+  } catch {
+    return false;
+  }
 }
 
 // Sends one JSON request to a peer over HTTPS, pinned to `pins` (a Set of fingerprints).

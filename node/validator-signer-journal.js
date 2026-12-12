@@ -447,16 +447,29 @@ export class ValidatorSignerJournal {
       return prior.signature;
     }
 
+    let createdIntent = false;
     if (!prior) {
       const intent = { envelope: normalized, requestId, message, status: "intent" };
       const next = { ...this.state, records: { ...this.state.records, [key]: intent } };
       this.persist(next); // durable write-ahead intent before private-key use
       this.state = next;
+      createdIntent = true;
       // Advance only after the intent is durably committed. An ambiguous signing
       // outcome must still prevent any lower height/round from being signed.
       this.advanceHighWater(normalized);
+    } else if (prior.status === "intent") {
+      // A durable intent does not prove whether the external key provider was
+      // invoked before a crash or transport failure. Re-invoking it could create
+      // a second signature operation with an unknown first outcome. Fail closed:
+      // recover only from a separately persisted signed record or operator action.
+      const error = new Error("SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN");
+      error.code = "SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN";
+      throw error;
     }
 
+    // Only the call that created and durably persisted this intent may invoke the
+    // provider. Any later attempt sees the unresolved intent above and is blocked.
+    if (!createdIntent) throw new Error("SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN");
     const signature = await this.signMessage(message);
     if (!(await verifyText(this.publicKey, message, signature))) {
       throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");

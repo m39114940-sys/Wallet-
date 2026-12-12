@@ -3,6 +3,7 @@ import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGT
 import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
 import { ClientApiClient } from "./client-api-client.js";
+import { persistLedgerMutation } from "./ledger-persistence.js";
 import {
   deriveLedgerKey,
   sealLedgerSnapshot,
@@ -395,26 +396,28 @@ async function executeSend(form) {
         units: units.toString(),
         nonce,
       });
-      const previousSnapshot = ledger.toJSON();
-      const tx = await ledger.transfer({
-        chainId: TESTNET_CHAIN_ID,
-        from: session.address,
-        to,
-        amount: units,
-        nonce,
-        publicKey: session.publicKey,
-        signature,
-      });
-      let saved = false;
+      let tx;
       try {
-        saved = await saveLedger(session.ledgerKey, session.address);
-      } catch {
-        ledger = await Ledger.fromSnapshot(previousSnapshot, TESTNET_CHAIN_ID);
-        throw new LedgerError("STORAGE_FAULT", "تعذّر حفظ التحويل؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
-      }
-      if (!saved) {
-        ledger = await Ledger.fromSnapshot(previousSnapshot, TESTNET_CHAIN_ID);
-        throw new LedgerError("STORAGE_FAULT", "مساحة التخزين غير متاحة؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
+        tx = await persistLedgerMutation(
+          ledger,
+          (current) => current.transfer({
+            chainId: TESTNET_CHAIN_ID,
+            from: session.address,
+            to,
+            amount: units,
+            nonce,
+            publicKey: session.publicKey,
+            signature,
+          }),
+          () => saveLedger(session.ledgerKey, session.address),
+          (snapshot) => Ledger.fromSnapshot(snapshot, TESTNET_CHAIN_ID),
+        );
+      } catch (error) {
+        if (error.restoredLedger) ledger = error.restoredLedger;
+        if (error.code === "STORAGE_FAULT") {
+          throw new LedgerError("STORAGE_FAULT", "تعذّر حفظ التحويل؛ أُعيدت حالة المحفظة السابقة ولم يُعتمد التحويل.");
+        }
+        throw error;
       }
       cancelPendingSend();
       form.reset();

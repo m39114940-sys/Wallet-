@@ -71,8 +71,16 @@ export function createRemoteWitnessAuthorityStateClient({
           identity: clientIdentity,
           timeoutMs,
         });
-      } catch {
-        fail("WITNESS_UNAVAILABLE");
+      } catch (error) {
+        const code = error?.code;
+        if (["TIMEOUT", "ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "EAI_AGAIN"].includes(code)) {
+          fail("WITNESS_UNAVAILABLE");
+        }
+        if (code === "TLS_PIN_MISMATCH") fail("WITNESS_AUTHORITY_TLS_PIN_MISMATCH");
+        if (code === "BAD_JSON" || code === "TOO_LARGE" || code === "INSECURE_PEER") {
+          fail("WITNESS_AUTHORITY_TRANSPORT_INVALID");
+        }
+        fail("WITNESS_AUTHORITY_TRANSPORT_FAILURE");
       }
       if (!response || response.status !== 200 ||
           !response.body || typeof response.body !== "object" || Array.isArray(response.body)) {

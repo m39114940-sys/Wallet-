@@ -32,3 +32,18 @@ Do not connect this model to production signing as a substitute for those missin
 ## Verification
 
 The accompanying test file covers the decision matrix only. CI success validates the reference model's behavior; it does not establish production safety or authorize Testnet/Mainnet activation.
+
+## Current startup-gate behavior
+
+The production reconciliation function now rejects a journal instance whose
+`journalWasMissingAtStartup` signal is true, before reading chain, node, or
+Witness responses. This is intentionally a fail-closed recovery gate, not a
+first-enrollment implementation. The current CLI has no production first-
+enrollment ceremony, so an operator must not delete the journal and expect
+startup to recreate it. Recovery requires the separately administered Witness
+procedure described above; until that procedure is implemented and reviewed,
+a missing journal remains a hard stop.
+
+The signal is derived from an `lstat` result where only `ENOENT` is classified
+as absent. Permission errors, I/O errors, symlinks, inode replacement, malformed
+content, and size violations remain errors rather than first-use indications.

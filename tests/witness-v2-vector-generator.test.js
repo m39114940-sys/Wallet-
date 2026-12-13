@@ -161,3 +161,23 @@ test("generates authority replay, duplicate-identity, and equivocation negative 
     Buffer.from(canonical(equivocation.statement.payload), "utf8").toString("hex"),
   );
 });
+
+test("publishes stable rejection expectations for every negative vector family", () => {
+  const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
+  const ids = vectors.negativeVectorExpectations.map(({ id }) => id);
+  assert.deepEqual(ids, [
+    "stale-owner-epoch",
+    "stale-fence-epoch",
+    "provider-sequence-rollback",
+    "provider-fence-disabled",
+    "provider-idempotency-disabled",
+    "provider-challenge-mismatch",
+    "authority-sequence-replay",
+    "duplicate-authority",
+    "authority-equivocation",
+  ]);
+  for (const expectation of vectors.negativeVectorExpectations) {
+    assert.equal(expectation.expected, "reject");
+    assert.match(expectation.errorCode, /^WITNESS_V2_[A-Z_]+$/);
+  }
+});

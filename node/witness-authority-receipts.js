@@ -88,8 +88,8 @@ function validatePayload(payload, authoritySet) {
       !["COMMITTED", "REJECTED"].includes(payload.terminalStatus) ||
       typeof payload.resultCode !== "string" || payload.resultCode.length < 1 ||
       payload.resultCode.length > 128 || !/^[A-Z0-9_:-]+$/.test(payload.resultCode) ||
-      typeof payload.auditCheckpoint !== "string" || payload.auditCheckpoint.length < 1 ||
-      payload.auditCheckpoint.length > 256) {
+      typeof payload.auditCheckpoint !== "string" ||
+      !/^sha256:[0-9a-f]{64}$/.test(payload.auditCheckpoint)) {
     throw new Error("WITNESS_RECEIPT_PAYLOAD_INVALID");
   }
   if (payload.operationType === "ENROLL") {
@@ -160,6 +160,15 @@ export function verifyWitnessReceiptQuorum({ receipts, authoritySet, expected })
     throw new Error("WITNESS_QUORUM_NOT_REACHED");
   }
   const authorities = validateAuthoritySet(authoritySet);
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)) {
+    throw new TypeError("expected operation binding is required");
+  }
+  // The final audit hash is produced inside each authority's local transaction.
+  // If the caller cannot know it before collection, pin it to the first signed
+  // receipt and require every other authority to present exactly the same value.
+  const expectedBinding = Object.hasOwn(expected, "auditCheckpoint")
+    ? expected
+    : { ...expected, auditCheckpoint: receipts[0]?.payload?.auditCheckpoint };
   const accepted = new Map();
   let binding = null;
   for (const envelope of receipts) {
@@ -169,7 +178,7 @@ export function verifyWitnessReceiptQuorum({ receipts, authoritySet, expected })
     }
     const payload = envelope.payload;
     validatePayload(payload, authoritySet);
-    assertExpected(payload, expected);
+    assertExpected(payload, expectedBinding);
     const authority = authorities.get(payload.authorityId);
     if (!authority || authority.revoked !== false || authority.keyId !== payload.authorityKeyId) {
       throw new Error("WITNESS_AUTHORITY_UNKNOWN_OR_REVOKED");

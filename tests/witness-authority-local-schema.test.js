@@ -6,6 +6,10 @@ const migration = readFileSync(
   new URL("../migrations/postgresql/004_witness_authority_local_signing_journal.sql", import.meta.url),
   "utf8",
 );
+const auditMigration = readFileSync(
+  new URL("../migrations/postgresql/006_witness_authority_audit_hash_chain.sql", import.meta.url),
+  "utf8",
+);
 
 test("authority-local migration is transactional and pins one identity per database", () => {
   assert.match(migration, /\nBEGIN;/);
@@ -75,4 +79,14 @@ test("local receipt issuance is explicitly post-commit and not quorum-dependent"
   assert.match(migration, /Apply separately to EACH authority database/);
   assert.doesNotMatch(migration, /verifyReceiptQuorum/);
   assert.doesNotMatch(migration, /3-of-4 receipt bundle/);
+});
+
+
+test("audit hash-chain migration fails closed on unanchored legacy audit history", () => {
+  assert.match(auditMigration, /WITNESS_AUDIT_HASH_BACKFILL_REQUIRED/);
+  assert.match(auditMigration, /previous_audit_hash bytea NOT NULL/);
+  assert.match(auditMigration, /audit_hash bytea NOT NULL/);
+  assert.match(auditMigration, /NEW\.previous_audit_hash IS DISTINCT FROM h\.audit_hash/);
+  assert.match(auditMigration, /WITNESS_LOCAL_HEAD_AUDIT_HASH_MISMATCH/);
+  assert.match(auditMigration, /WITNESS_LOCAL_AUDIT_HASH_MUST_ADVANCE/);
 });

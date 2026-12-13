@@ -21,7 +21,7 @@ function snapshot(value, code) {
     const copy = structuredClone(value);
     if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
         Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
-    return copy;
+    return Object.freeze(copy);
   } catch {
     fail(code);
   }

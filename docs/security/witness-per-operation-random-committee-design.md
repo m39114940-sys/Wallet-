@@ -157,3 +157,35 @@ No implementation may be called production-ready until independent reviewers can
 5. both INTENT and RESULT enforce the selected threshold;
 6. profile downgrade, duplicate identities, stale snapshots, and conflicting proofs fail closed;
 7. the complete signer runtime uses the same committee protocol end-to-end.
+
+## 11. Research checkpoint — candidate beacon families (2026-12-13)
+
+This is a protocol-research checkpoint, not a primitive selection or implementation approval.
+
+### Threshold BLS beacon reference: drand
+
+The published drand specification describes a DKG-created distributed BLS key, private key shares held by participants, and periodic rounds in which a threshold of partial signatures is combined into a publicly verifiable signature; the beacon output is derived by hashing that signature. Its group threshold is specified to be greater than 50% of the group. The specification also supports resharing while preserving the distributed public key.
+
+Relevant primary references:
+- https://docs.drand.love/docs/specification/
+- https://docs.drand.love/docs/security-model/
+
+This is a useful reference architecture for a distributed, publicly verifiable randomness beacon, but it is **not a drop-in per-operation threshold VRF**. It is a periodically generated beacon. SmartNode could derive an operation-specific seed by hashing a fixed, finalized beacon round output together with the canonical operation context and domain separator, but only if the exact round is precommitted before its output is knowable and every retry reuses that same round and operation context.
+
+### Important availability / selective-release limitation
+
+The drand security model explicitly documents that a participant who can collect enough partials may control when the final beacon is published, and that denial of service against enough participants can halt beacon generation. Therefore, a publicly verifiable threshold beacon alone does not eliminate selective withholding. SmartNode must not respond to a missing/withheld round by trying later rounds until a favorable committee appears. The round-selection rule, deadline, and failure behavior must be fixed before output reveal; a missing round must fail closed or enter a precommitted, non-adaptive recovery rule.
+
+### Threshold ECVRF versus threshold BLS
+
+RFC 9381 specifies single-key ECVRF properties and verification; it does not define a threshold ECVRF protocol. A threshold construction requires its own reviewed protocol, distributed key generation, share verification, complaint handling, proof-combination rules, and security analysis. Do not label a threshold BLS beacon as RFC 9381 VRF.
+
+RFC reference: https://www.rfc-editor.org/rfc/rfc9381/
+
+### Current recommendation
+
+Keep both families under evaluation:
+1. A threshold BLS randomness beacon with publicly verifiable outputs, using a protocol implementation with reviewed DKG, threshold, resharing, and withholding behavior.
+2. A genuine threshold-VRF construction only if a mature, independently audited implementation and a complete proof/verification contract can be identified.
+
+No primitive is selected yet. Before selection, compare the adversary threshold, output uniqueness, bias resistance, selective-abort behavior, liveness, DKG trust assumptions, resharing, cryptographic implementation provenance, language/runtime compatibility, and independent audit evidence. The SmartNode application layer must additionally prebind the operation ID, request digest, registry snapshot, beacon identifier, and round before the output is available.

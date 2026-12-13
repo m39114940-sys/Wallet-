@@ -40,8 +40,16 @@ function validateAuthoritySet(authoritySet, authorities) {
 }
 
 function validateOperation(operation) {
+  const operationKeys = [
+    "chainId", "validatorPublicKey", "signerInstanceId", "operationId",
+    "requestDigest", "operationType", "consensusHeight", "consensusRound",
+    "messageDigest", "fenceEpoch",
+  ].sort().join("|");
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
-      !OPERATION_ID.test(operation.operationId ?? "") ||
+      Object.keys(operation).sort().join("|") !== operationKeys) {
+    fail("WITNESS_V2_OPERATION_INVALID");
+  }
+  if (!OPERATION_ID.test(operation.operationId ?? "") ||
       !HASH.test(operation.requestDigest ?? "") ||
       typeof operation.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(operation.chainId) ||
       typeof operation.validatorPublicKey !== "string" || !HASH.test(operation.validatorPublicKey) ||

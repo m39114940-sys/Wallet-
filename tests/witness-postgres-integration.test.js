@@ -47,6 +47,13 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       await pool.query(migration004);
       await pool.query(migration005);
 
+      // Provision exactly one immutable identity for this disposable authority DB.
+      await pool.query(
+        `INSERT INTO witness_local_authority_identity
+          (authority_id, authority_key_id, authority_set_version)
+         VALUES ('preflight-authority-1', 'preflight-key-1', 5)`,
+      );
+
       // The authority-local sequence allocator must be atomic under concurrent
       // requests, independent across authority IDs, and never reuse a value.
       const allocateAuthoritySequence = createPostgresWitnessAuthoritySequenceAllocator({
@@ -156,20 +163,15 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       // Exercise one authority's own durable journal independently of the
       // signer-side quorum ledger: local transitions commit with matching
       // append-only audit entries and advance the local journal head.
-      await pool.query(
-        `INSERT INTO witness_local_authority_identity
-          (authority_id, authority_key_id, authority_set_version)
-         VALUES ('local-authority-ci', 'local-authority-key-ci', 1)`,
-      );
       // Verify migration 005 against a live PostgreSQL engine, not source-text matching.
       await assert.rejects(
         pool.query(`UPDATE witness_local_authority_identity
-          SET authority_key_id = 'attacker-selected-key' WHERE authority_id = 'local-authority-ci'`),
+          SET authority_key_id = 'attacker-selected-key' WHERE authority_id = 'preflight-authority-1'`),
         /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
       );
       await assert.rejects(
         pool.query(`DELETE FROM witness_local_authority_identity
-          WHERE authority_id = 'local-authority-ci'`),
+          WHERE authority_id = 'preflight-authority-1'`),
         /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
       );
       await assert.rejects(

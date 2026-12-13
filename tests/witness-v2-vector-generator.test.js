@@ -181,3 +181,19 @@ test("publishes stable rejection expectations for every negative vector family",
     assert.match(expectation.errorCode, /^WITNESS_V2_[A-Z_]+$/);
   }
 });
+
+test("includes a complete valid four-of-four authority statement set", () => {
+  const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
+  assert.deepEqual(vectors.validFourOfFourQuorumAuthorityIds, [
+    "authority-1", "authority-2", "authority-3", "authority-4",
+  ]);
+  assert.equal(vectors.authorityStateStatements.length, 4);
+  for (const statement of vectors.authorityStateStatements) {
+    verifyVector(
+      "SNN-WITNESS-AUTHORITY-STATE-v2\\n",
+      statement.payload,
+      statement.signature,
+      statement.payload.authorityId,
+    );
+  }
+});

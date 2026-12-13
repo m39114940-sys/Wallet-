@@ -18,7 +18,8 @@ const PAYLOAD_FIELDS = [
 const ENVELOPE_FIELDS = ["protocol", "payload", "signatures"];
 const SIGNATURE_FIELDS = ["keyId", "signature"];
 const HEX_32 = /^[0-9a-f]{64}$/;
-const HEX_64 = /^[0-9a-f]{128}$/;\nconst ASCII_KEY_ID = /^[\\x21-\\x7e]+$/;
+const HEX_64 = /^[0-9a-f]{128}$/;
+const ASCII_KEY_ID = /^[\x21-\x7e]+$/;
 
 function fail(code) {
   throw new Error(code);

@@ -3,8 +3,6 @@
 import { TextDecoder } from "node:util";
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
-const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
-
 function assertUnicodeScalarString(value) {
   for (let i = 0; i < value.length; i += 1) {
     const unit = value.charCodeAt(i);
@@ -194,6 +192,7 @@ class StrictJsonParser {
 export function parseCanonicalWitnessV2Json(input) {
   let bytes;
   if (typeof input === "string") {
+    assertUnicodeScalarString(input);
     bytes = Buffer.from(input, "utf8");
   } else if (Buffer.isBuffer(input) || input instanceof Uint8Array) {
     bytes = Buffer.from(input);

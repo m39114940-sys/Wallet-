@@ -34,6 +34,7 @@ const expected = {
   terminalStatus: "COMMITTED",
   resultCode: "INTENT_ACCEPTED",
   resultDigest: null,
+  auditCheckpoint: "sha256:" + "1".repeat(64),
 };
 
 function makeReceipt(index, changes = {}) {
@@ -41,7 +42,7 @@ function makeReceipt(index, changes = {}) {
     ...expected,
     authorityId: authoritySet.authorities[index].authorityId,
     authorityKeyId: authoritySet.authorities[index].keyId,
-    auditCheckpoint: `checkpoint-${index + 1}`,
+    auditCheckpoint: expected.auditCheckpoint,
     ...changes,
   };
   const message = Buffer.concat([
@@ -94,6 +95,16 @@ test("a changed payload with an old signature is rejected", () => {
 test("a signed receipt for a different operation-critical field is rejected", () => {
   assert.throws(() => verifyWitnessReceiptQuorum({
     receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, { chainId: "snn-mainnet" })],
+    authoritySet,
+    expected,
+  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+});
+
+test("a quorum cannot combine authorities with different audit-chain checkpoints", () => {
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, {
+      auditCheckpoint: "sha256:" + "9".repeat(64),
+    })],
     authoritySet,
     expected,
   }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
@@ -179,7 +190,7 @@ test("receipt signed by a key not in the pinned authority set is rejected", () =
     ...expected,
     authorityId: "witness-unknown",
     authorityKeyId: "unknown-key",
-    auditCheckpoint: "unknown-checkpoint",
+    auditCheckpoint: expected.auditCheckpoint,
   };
   const message = Buffer.concat([
     Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
@@ -224,10 +235,11 @@ test("signature-result receipts bind the exact committed signature digest", () =
     operationType: "SIGNATURE_RESULT",
     resultDigest,
     resultCode: "SIGNATURE_COMMITTED",
+    auditCheckpoint: "sha256:" + "2".repeat(64),
   };
   const resultReceipts = [0, 1, 2].map((index) => makeReceipt(index, {
     ...resultExpected,
-    auditCheckpoint: `result-checkpoint-${index + 1}`,
+    auditCheckpoint: resultExpected.auditCheckpoint,
   }));
   const result = verifyWitnessReceiptQuorum({
     receipts: resultReceipts,

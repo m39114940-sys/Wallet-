@@ -379,3 +379,44 @@ test("refuses providers that do not declare the fenced idempotent operation cont
     async persistOperationCheckpoint() { return true; },
   }), /four pinned authorities, key provider, result authorization and durable checkpoint callbacks are required/);
 });
+
+test("does not recover a provider result from an old fencing epoch", async () => {
+  let calls = 0;
+  const state = setup({ provider: {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce() { calls += 1; throw new Error("response lost"); },
+    async resolveOperation(input) {
+      return {
+        status: "COMPLETED",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch - 1,
+        messageDigest: input.messageDigest,
+        signature: sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex"),
+      };
+    },
+  } });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  assert.equal(calls, 1);
+});
+
+test("does not checkpoint a malformed signature recovered from provider lookup", async () => {
+  const state = setup({ provider: {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce() { throw new Error("response lost"); },
+    async resolveOperation(input) {
+      return {
+        status: "COMPLETED",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest,
+        signature: "0".repeat(128),
+      };
+    },
+  } });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_OUTCOME_UNKNOWN");
+});

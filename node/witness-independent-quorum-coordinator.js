@@ -6,6 +6,11 @@ import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATION_ID = /^[0-9a-f]{64}$/;
+const TRANSIENT_AUTHORITY_FAILURES = new Set([
+  "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH",
+  "ENETUNREACH", "EAI_AGAIN", "WITNESS_UNAVAILABLE",
+  "WITNESS_PRIMARY_UNAVAILABLE", "WITNESS_LOCAL_PRIMARY_UNAVAILABLE",
+]);
 
 function fail(code) {
   const error = new Error(code);
@@ -103,9 +108,12 @@ async function collect(authorities, method, request, operationType, authoritySet
       return { authority, error };
     }
   }));
-  const malformed = outcomes.find((item) =>
-    item.error?.code === "WITNESS_AUTHORITY_RESPONSE_IDENTITY_MISMATCH");
-  if (malformed) throw malformed.error;
+  // Only explicitly classified transport/availability failures may be
+  // excluded from the 3-of-4 quorum. Identity, fence, phase, digest, database,
+  // signature, and unknown errors are security-relevant and must halt the round.
+  const fatal = outcomes.find((item) => item.error &&
+    !TRANSIENT_AUTHORITY_FAILURES.has(item.error.code));
+  if (fatal) throw fatal.error;
   const receipts = outcomes.filter((item) => item.receipt).map((item) => item.receipt);
   if (receipts.length < 3) fail("WITNESS_QUORUM_NOT_REACHED");
 

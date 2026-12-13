@@ -223,10 +223,35 @@ export function createWitnessV2ResultAuthorization({
         expectedReceipt,
       });
       validateCertificate(certificate, pinnedAuthoritySet, operation, expectedReceipt);
+      // The coordinator may share this checkpoint store and have already committed
+      // RESULT_QUORUM_COMMITTED. Re-read before writing to avoid a false CAS failure.
+      const current = await loadOperationCheckpoint(operation.operationId);
+      if (current?.phase === "RESULT_QUORUM_COMMITTED") {
+        if (current.resultDigest !== resultDigest ||
+            (current.signatureDigest !== undefined && current.signatureDigest !== resultDigest) ||
+            current.operation?.operationId !== operation.operationId ||
+            current.operation?.requestDigest !== operation.requestDigest) {
+          fail("WITNESS_V2_RESULT_CHECKPOINT_CONFLICT");
+        }
+        const persistedCertificate = {
+          authoritySetVersion: pinnedAuthoritySet.version,
+          authorityIds: current.resultAuthorityIds,
+          matchingReceipts: current.resultReceipts?.length,
+          threshold: 3,
+          operationId: operation.operationId,
+          operationType: "SIGNATURE_RESULT",
+          receipts: current.resultReceipts,
+        };
+        validateCertificate(persistedCertificate, pinnedAuthoritySet, operation, expectedReceipt);
+        return Object.freeze(persistedCertificate);
+      }
+      if (current?.phase !== "RESULT_SUBMITTING") {
+        fail("WITNESS_V2_RESULT_CHECKPOINT_CONFLICT");
+      }
       const saved = await persistOperationCheckpoint(Object.freeze({
         expected: "RESULT_SUBMITTING",
         next: Object.freeze({
-          ...prior,
+          ...current,
           phase: "RESULT_QUORUM_COMMITTED",
           resultDigest,
           resultAuthorityIds: certificate.authorityIds,

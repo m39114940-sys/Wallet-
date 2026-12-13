@@ -129,7 +129,7 @@ GRANT UPDATE (
 GRANT INSERT (
   audit_sequence, chain_id, validator_public_key, operation_id, event_type,
   request_digest, fence_epoch, previous_generation, resulting_generation,
-  previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash
+  previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash, result_code
 ) ON witness_local_signing_audit TO witness_local_adapter_runtime;
 GRANT UPDATE (generation, journal_digest, audit_sequence, audit_hash)
   ON witness_local_journal_head TO witness_local_adapter_runtime;

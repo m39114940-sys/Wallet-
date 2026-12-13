@@ -1,0 +1,138 @@
+// Fail-closed orchestration for the reservation -> signed preflight -> INTENT boundary.
+// This deliberately stops before private-key invocation. It does not provide a
+// rollback-resistant checkpoint backend or make the downstream coordinator production-ready.
+import { deriveWitnessIntentReceiptExpectation } from "./witness-authority-transition-expectation.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function validateOperation(operation) {
+  if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
+      !ID.test(operation.chainId ?? "") ||
+      !HASH.test(operation.validatorPublicKey ?? "") ||
+      !ID.test(operation.signerInstanceId ?? "") ||
+      !HASH.test(operation.operationId ?? "") ||
+      !HASH.test(operation.requestDigest ?? "") ||
+      !["proposal", "prevote", "precommit"].includes(operation.operationType) ||
+      !Number.isSafeInteger(operation.consensusHeight) || operation.consensusHeight < 1 ||
+      !Number.isSafeInteger(operation.consensusRound) || operation.consensusRound < 0 ||
+      !HASH.test(operation.messageDigest ?? "") ||
+      !Number.isSafeInteger(operation.fenceEpoch) || operation.fenceEpoch < 1) {
+    fail("WITNESS_V2_OPERATION_INVALID");
+  }
+}
+
+function snapshotOperation(operation) {
+  validateOperation(operation);
+  return Object.freeze(structuredClone(operation));
+}
+
+export function createWitnessV2IntentAuthorization({
+  authoritySet,
+  authorities,
+  preflight,
+  quorumCoordinator,
+  persistOperationCheckpoint,
+}) {
+  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
+      !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
+      !Array.isArray(authorities) || authorities.length !== 4 ||
+      typeof preflight?.preflight !== "function" ||
+      typeof quorumCoordinator?.commitIntent !== "function" ||
+      typeof persistOperationCheckpoint !== "function") {
+    throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint callback are required");
+  }
+
+  const pinnedIds = authoritySet.authorities.map((entry) => entry.authorityId).sort();
+  if (pinnedIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(pinnedIds).size !== 4) {
+    throw new TypeError("authority set must contain four unique authority IDs");
+  }
+  const clientsById = new Map();
+  for (const authority of authorities) {
+    if (!authority || !pinnedIds.includes(authority.authorityId) ||
+        clientsById.has(authority.authorityId) ||
+        typeof authority.reserve !== "function") {
+      throw new TypeError("each pinned authority must expose one unique reserve client");
+    }
+    clientsById.set(authority.authorityId, Object.freeze({
+      authorityId: authority.authorityId,
+      reserve: authority.reserve,
+    }));
+  }
+  if (clientsById.size !== 4) throw new TypeError("all four pinned authorities are required");
+  const clients = Object.freeze(pinnedIds.map((id) => clientsById.get(id)));
+
+  return Object.freeze({
+    async authorizeIntent(input) {
+      const operation = snapshotOperation(input?.operation);
+
+      // Persist the stable operation identity before any network side effect.
+      // The callback must be backed by a separately operated monotonic trust
+      // anchor in production; an ordinary file or authority database is not enough.
+      await persistOperationCheckpoint(Object.freeze({
+        phase: "OPERATION_CREATED",
+        operation,
+        authoritySetVersion: authoritySet.version,
+      }));
+
+      const reservations = await Promise.allSettled(clients.map((authority) =>
+        authority.reserve(operation),
+      ));
+      const reservationFailure = reservations.find((result) =>
+        result.status === "rejected" ||
+        result.value?.phase !== "RESERVED");
+      if (reservationFailure) {
+        fail("WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED");
+      }
+
+      const preflightOperation = Object.freeze({
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        consensusHeight: operation.consensusHeight,
+        consensusRound: operation.consensusRound,
+        consensusOperationType: operation.operationType,
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+      });
+      const result = await preflight.preflight(preflightOperation);
+      const verifiedQuorum = result?.quorum;
+      // deriveWitnessIntentReceiptExpectation accepts only the exact quorum
+      // object marked by the cryptographic preflight verifier after its
+      // high-water checkpoint callback succeeds.
+      const expectedReceipt = deriveWitnessIntentReceiptExpectation({
+        operation,
+        preflight: verifiedQuorum,
+      });
+
+      const certificate = await quorumCoordinator.commitIntent({
+        operation,
+        expectedReceipt,
+      });
+      if (!certificate || certificate.threshold !== 3 ||
+          certificate.matchingReceipts < 3 ||
+          certificate.operationId !== operation.operationId ||
+          certificate.operationType !== "INTENT") {
+        fail("WITNESS_V2_INTENT_CERTIFICATE_INVALID");
+      }
+
+      // If this durable checkpoint fails, the caller must not invoke the key.
+      // Recovery must inspect the same operation ID and never create a new one.
+      await persistOperationCheckpoint(Object.freeze({
+        phase: "INTENT_QUORUM_COMMITTED",
+        operation,
+        authoritySetVersion: authoritySet.version,
+        authorityIds: certificate.authorityIds,
+        receipts: certificate.receipts,
+      }));
+      return certificate;
+    },
+  });
+}

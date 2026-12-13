@@ -590,7 +590,7 @@ test("result receipt must advance exactly from the committed intent generation",
       operationType: "SIGNATURE_RESULT", resultDigest,
       resultCode: "SIGNATURE_COMMITTED",
     },
-  }), (error) => error.code === "WITNESS_RESULT_EXPECTATION_INVALID");
+  }), (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
   assert.equal(resultCalls, 0);
 });
 

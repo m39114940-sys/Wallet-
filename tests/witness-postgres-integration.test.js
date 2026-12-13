@@ -781,6 +781,18 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const localStatus = await ackLossStore.status(localOperation);
       assert.equal(localStatus.status, "FOUND");
       assert.equal(localStatus.operation.phase, "RESULT_COMMITTED");
+      const wrongIdentityReadStore = createPostgresWitnessAuthorityLocalStore({
+        pool,
+        authorityId: "attacker-selected-authority",
+        keyId: "attacker-selected-key",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async () => true,
+      });
+      await assert.rejects(
+        wrongIdentityReadStore.status(localOperation),
+        (error) => error.code === "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
+      );
       const localFinalHead = await pool.query(
         `SELECT generation, journal_digest, audit_sequence FROM witness_local_journal_head
           WHERE chain_id=$1 AND validator_public_key=$2`,

@@ -24,7 +24,8 @@ The selector tests exercise the published ranking vector, proof rejection, stale
 - It does not provide Sybil-resistant admission or prove real-world operator independence.
 - `node/witness-dual-phase-authorization.js` verifies fixed 3/4 AND network 3/4 receipt sets independently for either INTENT or SIGNATURE_RESULT, bound to the same operation ID, request digest, and fencing epoch. It rejects pooled 6-of-8 and cross-group overlap. This is a verifier primitive only; it does not collect receipts or integrate the selected committee into the existing Witness INTENT/RESULT coordinators or signer runtime.
 - It does not change the fixed 4/3 Witness modules, activate 7/5, or authorize any signing.
-- It does not establish rollback-resistant storage, provider idempotency, or leader/key fencing.
+- The isolated v2 key-invocation gate now requires the explicit fenced/idempotent provider API, resolves a lost response only by querying the same operation ID, and refuses to retry on NOT_FOUND/unknown results or stale fence metadata. Unit tests cover lost-response recovery and stale/invalid provider results. This remains an interface contract and test harness; it does not prove a deployed KMS/HSM enforces idempotency or fencing.
+- It does not establish rollback-resistant storage, a production anti-rollback anchor, or leader/key fencing at a deployed key service.
 
 The current design deliberately leaves the beacon primitive open. The existing RFC 9381 ECVRF code is not a threshold/distributed beacon and must not be treated as one. A production implementation still needs an independently reviewed beacon protocol, DKG/key lifecycle, proof verifier, anti-withholding policy, immutable beacon-round assignment, and cross-implementation vectors.
 
@@ -35,7 +36,7 @@ The current design deliberately leaves the beacon primitive open. The existing R
 3. Generalize INTENT and RESULT authorization so both fixed 3/4 and selected network 3/4 quorums are mandatory for the same operation certificate.
 4. Make the same operation ID and committee certificate durable before any authority request; exact retries must never reroll or change committees.
 5. Wire the complete dual-quorum path into `ValidatorSignerJournal.signOne()` and every signer entry point.
-6. Add four independent authority stores, operation-ledger idempotency, provider-side idempotency/fencing, and crash/rollback/leader-epoch fault injection.
+6. Add four independent authority stores, operation-ledger idempotency, production provider-side idempotency/fencing, and crash/rollback/leader-epoch fault injection.
 7. Demonstrate four independent operators, accounts, key custody domains, backup domains, and failure domains with deployment evidence.
 8. Extend the existing INTENT, key-invocation, RESULT and coordinator gates to carry both authority sets and the exact committee certificate; verify both phase quorums before/after key invocation.
 9. Migrate `ValidatorSignerJournal.signOne()` and every signer entry point only after the previous gates pass; keep legacy signing interlocked until then.

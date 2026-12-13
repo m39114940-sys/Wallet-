@@ -135,19 +135,19 @@ test("signer CLI rejects a duplicated first-enrollment flag before opening key m
 
 test("signer CLI blocks legacy Witness v1 signing unless explicitly opted in", () => {
   const blocked = runCli([...required, "--client-fingerprint", "a".repeat(64)]);
-  assert.equal(blocked.status, 1);
+  assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
 
   const explicitLegacyOptIn = runCli([
     ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
   ]);
-  assert.equal(explicitLegacyOptIn.status, 1);
+  assert.equal(explicitLegacyOptIn.status, 2);
   assert.doesNotMatch(explicitLegacyOptIn.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
   assert.match(explicitLegacyOptIn.stderr, /Genesis file|ENOENT|no such file/i);
 
   const productionOverride = runCli([
     ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
   ], { ...process.env, NODE_ENV: "production" });
-  assert.equal(productionOverride.status, 1);
+  assert.equal(productionOverride.status, 2);
   assert.match(productionOverride.stderr, /LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION/);
 });

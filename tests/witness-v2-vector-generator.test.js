@@ -127,7 +127,7 @@ test("generates correctly signed provider attestations that must fail trusted-co
   for (const item of Object.values(negatives)) {
     const { payload } = item.statement;
     const unsigned = Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "attestationDigest"));
-    assert.notEqual(sha256(Buffer.from(canonical(unsigned))), payload.attestationDigest);
+    assert.equal(sha256(Buffer.from(canonical(unsigned))), payload.attestationDigest);
   }
   assert.notEqual(
     negatives.challengeMismatch.statement.payload.challenge,

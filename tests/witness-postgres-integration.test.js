@@ -176,6 +176,35 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         pool.query("TRUNCATE witness_local_authority_identity"),
         /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
       );
+
+      // Runtime principal receives read-only identity access. This is a
+      // privilege-boundary test, distinct from trigger tests run as the
+      // migration owner/superuser above.
+      await pool.query("CREATE ROLE witness_runtime_ci NOLOGIN");
+      await pool.query("GRANT SELECT ON witness_local_authority_identity TO witness_runtime_ci");
+      const runtimeClient = await pool.connect();
+      try {
+        await runtimeClient.query("SET ROLE witness_runtime_ci");
+        const identityRead = await runtimeClient.query(
+          "SELECT authority_id, authority_key_id, authority_set_version FROM witness_local_authority_identity",
+        );
+        assert.equal(identityRead.rows.length, 1);
+        await assert.rejects(
+          runtimeClient.query("UPDATE witness_local_authority_identity SET authority_key_id = 'runtime-write'"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          runtimeClient.query("DELETE FROM witness_local_authority_identity"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          runtimeClient.query("TRUNCATE witness_local_authority_identity"),
+          (error) => error.code === "42501",
+        );
+      } finally {
+        await runtimeClient.query("RESET ROLE");
+        runtimeClient.release();
+      }
       await pool.query(
         `INSERT INTO witness_local_journal_head (
           chain_id, validator_public_key, signer_instance_id, generation,

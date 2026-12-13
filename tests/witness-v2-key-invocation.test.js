@@ -40,7 +40,7 @@ function receipt(payload, index) {
   return {
     payload,
     signature: sign(null, Buffer.concat([
-      Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+      Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
       canonicalizeWitnessReceiptPayload(payload),
     ]), pairs[index].privateKey).toString("hex"),
   };

@@ -232,6 +232,9 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
         if (operation.phase === "INTENT_COMMITTED" || operation.phase === "RESULT_COMMITTED") {
+          if (operation.intent_receipt_payload?.resultCode !== input.resultCode) {
+            fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
+          }
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.intent_receipt_payload });
         }
         if (operation.phase !== "RESERVED") fail("WITNESS_LOCAL_PHASE_CONFLICT");
@@ -297,6 +300,9 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (operation.phase === "RESULT_COMMITTED") {
           if (Buffer.from(operation.result_digest).toString("hex") !== resultDigest) {
             fail("WITNESS_LOCAL_RESULT_CONFLICT");
+          }
+          if (operation.result_receipt_payload?.resultCode !== input.resultCode) {
+            fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
           }
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.result_receipt_payload });
         }

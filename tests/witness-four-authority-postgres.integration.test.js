@@ -137,14 +137,14 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         authoritySet,
         expected,
       });
-      assert.equal(quorum.authorityCount, 3);
+      assert.equal(quorum.matchingReceipts, 3);
       assert.throws(
         () => verifyWitnessReceiptQuorum({ receipts: receipts.slice(0, 2), authoritySet, expected }),
         /WITNESS_QUORUM_NOT_REACHED/,
       );
       assert.throws(
         () => verifyWitnessReceiptQuorum({ receipts, authoritySet, expected }),
-        /WITNESS_QUORUM_CONFLICT/,
+        /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
       );
     } finally {
       await Promise.all(pools.map((pool) => pool.end()));

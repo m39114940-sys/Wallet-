@@ -39,6 +39,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration005 = await readFile(
         new URL("../migrations/postgresql/005_witness_authority_identity_immutability.sql", import.meta.url), "utf8",
       );
+      const migration006 = await readFile(
+        new URL("../migrations/postgresql/006_witness_authority_audit_hash_chain.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
@@ -47,6 +50,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       await pool.query(migration003);
       await pool.query(migration004);
       await pool.query(migration005);
+      await pool.query(migration006);
 
       // Provision exactly one immutable identity for this disposable authority DB.
       await pool.query(
@@ -818,6 +822,34 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       );
       assert.deepEqual(localAdapterAudit.rows.map((row) => row.event_type),
         ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+      const verifiedAudit = await ackLossStore.verifyAuditChain(localOperation);
+      assert.equal(verifiedAudit.valid, true);
+      assert.equal(verifiedAudit.verifiedEvents, 3);
+      assert.equal(verifiedAudit.checkpoint, localResult.receiptPayload.auditCheckpoint);
+      const auditHashes = await pool.query(
+        `SELECT previous_audit_hash, audit_hash FROM witness_local_signing_audit
+          WHERE chain_id=$1 AND validator_public_key=$2 ORDER BY audit_sequence`,
+        [localChainId, localValidatorPublicKey],
+      );
+      assert.equal(Buffer.from(auditHashes.rows[0].previous_audit_hash).toString("hex"), "00".repeat(32));
+      assert.notEqual(
+        Buffer.from(auditHashes.rows[0].audit_hash).toString("hex"),
+        Buffer.from(auditHashes.rows[1].audit_hash).toString("hex"),
+      );
+      // Simulate a database-owner-level tamper: disable user triggers, alter an
+      // earlier audit hash, then verify the chain detects the broken link.
+      await pool.query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pool.query(
+          `UPDATE witness_local_signing_audit SET audit_hash=decode(repeat('ab',32),'hex')
+            WHERE chain_id=$1 AND validator_public_key=$2 AND audit_sequence=1`,
+          [localChainId, localValidatorPublicKey],
+        );
+      } finally {
+        await pool.query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      const tamperedAudit = await ackLossStore.verifyAuditChain(localOperation);
+      assert.equal(tamperedAudit.valid, false);
     } finally {
       await pool.end();
     }

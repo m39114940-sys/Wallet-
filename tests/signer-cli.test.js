@@ -84,3 +84,12 @@ test("signer CLI accepts exactly one external provider mode with a Genesis valid
   assert.equal(missingPublicKey.status, 2);
   assert.match(missingPublicKey.stderr, /requires a valid --validator-public-key/);
 });
+
+test("signer CLI rejects a duplicated first-enrollment flag before opening key material", () => {
+  const result = runCli([
+    ...required, "--client-fingerprint", "a".repeat(64),
+    "--initialize-signer-journal", "--initialize-signer-journal",
+  ]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /duplicate option: --initialize-signer-journal/);
+});

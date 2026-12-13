@@ -71,7 +71,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -81,6 +81,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
   };
   if (corruptIntent) checkpoint.receipts[0].signature = "0".repeat(128);
   let invocations = 0;
+  let resultCalls = 0;
   const keyProvider = provider ?? {
     async invoke({ message: exactMessage }) {
       invocations += 1;
@@ -90,6 +91,16 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
   const gate = createWitnessV2KeyInvocation({
     authoritySet,
     keyProvider,
+    resultAuthorization: {
+      async authorizeResult({ operation: resultOperation, message: resultMessage, signature }) {
+        resultCalls += 1;
+        assert.equal(resultOperation.operationId, operation.operationId);
+        assert.equal(resultMessage, message);
+        assert.equal(signature.length, 128);
+        if (failResultAuthorization) throw new Error("result quorum unavailable");
+        return true;
+      },
+    },
     async loadOperationCheckpoint() { return structuredClone(checkpoint); },
     async persistOperationCheckpoint({ expected, next }) {
       if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
@@ -98,7 +109,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
       return true;
     },
   });
-  return { gate, getCheckpoint: () => checkpoint, getInvocations: () => invocations };
+  return { gate, getCheckpoint: () => checkpoint, getInvocations: () => invocations, getResultCalls: () => resultCalls };
 }
 
 test("key invocation requires a verified INTENT quorum and durably checkpoints before calling the provider", async () => {
@@ -142,6 +153,22 @@ test("a provider signature for the wrong key or message is never released", asyn
   const state = setup({ provider: { async invoke() { return "0".repeat(128); } } });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID/);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_FAILED");
+});
+
+test("signature is withheld until the RESULT authorization gate succeeds", async () => {
+  const state = setup({ failResultAuthorization: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_RESULT_AUTHORIZATION_PENDING/,
+  );
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getInvocations(), 1);
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_RESULT_AUTHORIZATION_PENDING/,
+  );
+  assert.equal(state.getInvocations(), 1);
+  assert.equal(state.getResultCalls(), 2);
 });
 
 test("message bytes must match the operation's precommitted message digest", async () => {

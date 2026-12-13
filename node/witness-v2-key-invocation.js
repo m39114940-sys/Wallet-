@@ -1,5 +1,5 @@
 // Fail-closed at-most-once key invocation boundary for Witness v2.
-// This does not provide provider-side idempotency or an anti-rollback backend.
+// The provider contract requires atomic operation-ID deduplication and fence enforcement at the actual key boundary. The adapter still cannot prove a remote provider deployment satisfies that contract.
 // Its checkpoint callbacks must be backed by the independent monotonic trust
 // domain specified in docs/security/witness-v2-signer-integration-contract.md.
 import { createHash } from "node:crypto";
@@ -180,6 +180,21 @@ async function authorizeAndValidateResult(
   return certificate;
 }
 
+function validateProviderCompletion(result, operation, messageDigest) {
+  const keys = ["status", "operationId", "requestDigest", "fenceEpoch", "messageDigest", "signature"];
+  if (!result || typeof result !== "object" || Array.isArray(result) ||
+      Object.keys(result).sort().join("|") !== keys.slice().sort().join("|") ||
+      result.status !== "COMPLETED" ||
+      result.operationId !== operation.operationId ||
+      result.requestDigest !== operation.requestDigest ||
+      result.fenceEpoch !== operation.fenceEpoch ||
+      result.messageDigest !== messageDigest ||
+      typeof result.signature !== "string" || !SIGNATURE.test(result.signature)) {
+    return null;
+  }
+  return result.signature;
+}
+
 function operationMatches(left, right) {
   return left && right &&
     left.chainId === right.chainId &&
@@ -203,7 +218,9 @@ export function createWitnessV2KeyInvocation({
 }) {
   if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
-      typeof keyProvider?.invoke !== "function" ||
+      keyProvider?.protocol !== "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1" ||
+      typeof keyProvider?.invokeOnce !== "function" ||
+      typeof keyProvider?.resolveOperation !== "function" ||
       typeof resultAuthorization?.authorizeResult !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
@@ -245,15 +262,68 @@ export function createWitnessV2KeyInvocation({
           signatureDigest: prior.signatureDigest,
         });
       }
-      if (prior?.phase === "KEY_INVOCATION_SUBMITTING" ||
-          prior?.phase === "KEY_INVOCATION_OUTCOME_UNKNOWN") {
-        fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
-      }
       if (prior?.phase === "KEY_INVOCATION_FAILED") {
         fail("WITNESS_V2_KEY_INVOCATION_FAILED");
       }
 
-      const intent = verifyIntentCheckpoint(operation, prior, pinnedAuthoritySet);
+      const intent = verifyIntentCheckpoint(
+        operation,
+        prior && ["KEY_INVOCATION_SUBMITTING", "KEY_INVOCATION_OUTCOME_UNKNOWN"].includes(prior.phase)
+          ? { ...prior, phase: "INTENT_QUORUM_COMMITTED" }
+          : prior,
+        pinnedAuthoritySet,
+      );
+      if (prior && ["KEY_INVOCATION_SUBMITTING", "KEY_INVOCATION_OUTCOME_UNKNOWN"].includes(prior.phase)) {
+        // Resolve only against the provider's authoritative idempotency ledger.
+        // NOT_FOUND is not permission to create a new operation or call the key
+        // again: an ambiguous invocation remains halted for operator recovery.
+        let resolution;
+        try {
+          resolution = await keyProvider.resolveOperation(Object.freeze({
+            operationId: operation.operationId,
+            requestDigest: operation.requestDigest,
+            fenceEpoch: operation.fenceEpoch,
+            messageDigest,
+          }));
+        } catch {
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
+        const recovered = validateProviderCompletion(resolution, operation, messageDigest);
+        if (!recovered) fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        const signatureDigest = createHash("sha256")
+          .update(Buffer.from(recovered, "hex"))
+          .digest("hex");
+        const saved = await persistOperationCheckpoint(Object.freeze({
+          expected: prior.phase,
+          next: Object.freeze({
+            ...prior,
+            phase: "KEY_INVOCATION_COMPLETED",
+            operation,
+            authoritySetVersion: pinnedAuthoritySet.version,
+            authorityIds: intent.authorityIds,
+            receipts: intent.receipts,
+            messageDigest,
+            signature: recovered,
+            signatureDigest,
+          }),
+        }));
+        if (saved !== true) fail("WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE");
+        const recoveredCheckpoint = {
+          ...prior,
+          phase: "KEY_INVOCATION_COMPLETED",
+          operation,
+          authoritySetVersion: pinnedAuthoritySet.version,
+          authorityIds: intent.authorityIds,
+          receipts: intent.receipts,
+          messageDigest,
+          signature: recovered,
+          signatureDigest,
+        };
+        await authorizeAndValidateResult(
+          resultAuthorization, operation, message, recovered, recoveredCheckpoint, pinnedAuthoritySet,
+        );
+        return Object.freeze({ operationId: operation.operationId, signature: recovered, signatureDigest });
+      }
       const savedIntent = await persistOperationCheckpoint(Object.freeze({
         expected: "INTENT_QUORUM_COMMITTED",
         next: Object.freeze({
@@ -270,7 +340,7 @@ export function createWitnessV2KeyInvocation({
 
       let signature;
       try {
-        signature = await keyProvider.invoke(Object.freeze({
+        const providerResult = await keyProvider.invokeOnce(Object.freeze({
           operation,
           operationId: operation.operationId,
           requestDigest: operation.requestDigest,
@@ -278,9 +348,11 @@ export function createWitnessV2KeyInvocation({
           messageDigest,
           message,
         }));
+        signature = validateProviderCompletion(providerResult, operation, messageDigest);
+        if (!signature) throw new Error("SIGNER_KEY_PROVIDER_OUTCOME_UNKNOWN");
       } catch {
-        // A thrown provider call may have reached the key boundary. Never retry
-        // it automatically: retain UNKNOWN even if the follow-up checkpoint fails.
+        // A thrown or ambiguous provider call may have reached the key boundary.
+        // Never issue a replacement operation; resolve only by the same durable ID.
         try {
           await persistOperationCheckpoint(Object.freeze({
             expected: "KEY_INVOCATION_SUBMITTING",

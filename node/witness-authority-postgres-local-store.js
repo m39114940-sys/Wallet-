@@ -340,17 +340,28 @@ export function createPostgresWitnessAuthorityLocalStore({
 
     async status(input) {
       validateOperation(input);
-      const primary = await pool.query("SELECT pg_is_in_recovery() AS in_recovery");
-      if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
-      const result = await pool.query(
-        `SELECT * FROM witness_local_signing_operations
-          WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
-        [input.chainId, input.validatorPublicKey, input.operationId],
-      );
-      const row = result.rows[0];
-      if (!row) return Object.freeze({ status: "NOT_FOUND" });
-      assertSame(row, input);
-      return Object.freeze({ status: "FOUND", operation: view(row) });
+      // Use one pinned connection for the primary-role check and lookup. A pool
+      // or failover proxy must not route the two reads to different servers.
+      const client = await pool.connect();
+      let discard = false;
+      try {
+        const primary = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
+        if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
+        const result = await client.query(
+          `SELECT * FROM witness_local_signing_operations
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
+          [input.chainId, input.validatorPublicKey, input.operationId],
+        );
+        const row = result.rows[0];
+        if (!row) return Object.freeze({ status: "NOT_FOUND" });
+        assertSame(row, input);
+        return Object.freeze({ status: "FOUND", operation: view(row) });
+      } catch (error) {
+        if (error?.code === "57P01" || error?.code === "08006" || error?.code === "08003") discard = true;
+        throw error;
+      } finally {
+        client.release(discard ? true : undefined);
+      }
     },
   });
 }

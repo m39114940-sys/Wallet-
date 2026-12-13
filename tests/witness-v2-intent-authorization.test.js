@@ -11,7 +11,7 @@ const operation = {
   validatorPublicKey: "a".repeat(64),
   signerInstanceId: "signer-01",
   operationId: "b".repeat(64),
-  requestDigest: "c".repeat(64),
+  requestDigest: "a5b53de170d5f7f1563043938de21f00f2ca177d3204fa774d79322e515dc15e",
   operationType: "prevote",
   consensusHeight: 12,
   consensusRound: 0,

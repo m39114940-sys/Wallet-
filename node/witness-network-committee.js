@@ -34,7 +34,7 @@ function canonicalAscii(value) {
     fail("WITNESS_COMMITTEE_NON_CANONICAL_VALUE");
   }
   const keys = Object.keys(value);
-  if (keys.some((key) => !/^[\\x20-\\x7e]+$/.test(key))) fail("WITNESS_COMMITTEE_NON_ASCII_KEY");
+  if (keys.some((key) => !/^[\x20-\x7e]+$/.test(key))) fail("WITNESS_COMMITTEE_NON_ASCII_KEY");
   return `{${keys.sort().map((key) =>
     `${JSON.stringify(key)}:${canonicalAscii(value[key])}`,
   ).join(",")}}`;

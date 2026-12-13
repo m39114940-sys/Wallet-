@@ -119,6 +119,29 @@ attestation.attestationDigest = digestWithout(attestation, "attestationDigest");
 const attestationDomain = "SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\n";
 const attestationSignature = signPayload(attestationDomain, attestation, providerKey);
 
+function makeProviderNegative(field, value) {
+  const payload = { ...attestation, [field]: value };
+  return {
+    payload,
+    canonicalPayloadHex: canonicalBytes(payload).toString("hex"),
+    signature: signPayload(attestationDomain, payload, providerKey),
+  };
+}
+
+const negativeProviderAttestations = {
+  staleProviderSequence: {
+    expectedProviderSequence: attestation.providerSequence + 1,
+    statement: makeProviderNegative("providerSequence", attestation.providerSequence),
+  },
+  fenceNotEnforced: {
+    statement: makeProviderNegative("fenceEnforced", false),
+  },
+  challengeMismatch: {
+    expectedChallenge: challenge,
+    statement: makeProviderNegative("challenge", "66".repeat(32)),
+  },
+};
+
 const stateDomain = "SNN-WITNESS-AUTHORITY-STATE-v2\n";
 const statements = authorityKeys.map((authority) => {
   const payload = {
@@ -206,5 +229,6 @@ const output = {
   authorityStateStatements: statements,
   validQuorumAuthorityIds: statements.slice(0, 3).map(({ payload }) => payload.authorityId),
   negativeQuorums: staleEpochQuorums,
+  negativeProviderAttestations,
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

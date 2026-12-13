@@ -26,6 +26,7 @@ function exactKeys(value, expected) {
   }
 }
 function safePositive(value) { return Number.isSafeInteger(value) && value > 0; }
+function safeNonNegative(value) { return Number.isSafeInteger(value) && value >= 0; }
 function digestPayload(payload) {
   const unsigned = Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "attestationDigest"));
   return createHash("sha256").update(canonicalizeWitnessV2Value(unsigned)).digest("hex");
@@ -91,7 +92,7 @@ export function verifyWitnessV2KeyFenceAttestation(input, signatureHex, trustPol
         "WITNESS_V2_PROVIDER_CONTEXT_MISMATCH");
     }
   }
-  if (!safePositive(expected.lastProviderSequence) || payload.providerSequence <= expected.lastProviderSequence) {
+  if (!safeNonNegative(expected.lastProviderSequence) || payload.providerSequence <= expected.lastProviderSequence) {
     fail("WITNESS_V2_PROVIDER_SEQUENCE_ROLLBACK");
   }
   if (payload.fenceEnforced !== true) fail("WITNESS_V2_FENCE_NOT_ENFORCED");

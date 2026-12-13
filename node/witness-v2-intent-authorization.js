@@ -2,6 +2,7 @@
 // This deliberately stops before private-key invocation. It does not provide a
 // rollback-resistant checkpoint backend or make the downstream coordinator production-ready.
 import { deriveWitnessIntentReceiptExpectation } from "./witness-authority-transition-expectation.js";
+import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -147,9 +148,29 @@ export function createWitnessV2IntentAuthorization({
         expectedReceipt,
       });
       if (!certificate || certificate.threshold !== 3 ||
-          certificate.matchingReceipts < 3 ||
+          !Number.isSafeInteger(certificate.matchingReceipts) ||
+          certificate.matchingReceipts < 3 || certificate.matchingReceipts > 4 ||
+          certificate.authoritySetVersion !== pinnedAuthoritySet.version ||
           certificate.operationId !== operation.operationId ||
-          certificate.operationType !== "INTENT") {
+          certificate.operationType !== "INTENT" ||
+          !Array.isArray(certificate.authorityIds) ||
+          certificate.authorityIds.length !== certificate.matchingReceipts ||
+          new Set(certificate.authorityIds).size !== certificate.authorityIds.length ||
+          certificate.authorityIds.some((id) => !pinnedIds.includes(id)) ||
+          !Array.isArray(certificate.receipts) ||
+          certificate.receipts.length !== certificate.matchingReceipts) {
+        fail("WITNESS_V2_INTENT_CERTIFICATE_INVALID");
+      }
+      // Do not trust an injected coordinator's summary fields. Independently verify
+      // the actual signed receipts against the exact expectation derived from the
+      // verifier-marked preflight quorum and the pinned authority keys.
+      const verifiedCertificate = verifyWitnessReceiptQuorum({
+        receipts: certificate.receipts,
+        authoritySet: pinnedAuthoritySet,
+        expected: expectedReceipt,
+      });
+      if (verifiedCertificate.matchingReceipts !== certificate.matchingReceipts ||
+          verifiedCertificate.authorityIds.join("|") !== certificate.authorityIds.slice().sort().join("|")) {
         fail("WITNESS_V2_INTENT_CERTIFICATE_INVALID");
       }
 

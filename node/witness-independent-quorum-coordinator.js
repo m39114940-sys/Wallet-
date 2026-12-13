@@ -321,6 +321,17 @@ export function createIndependentWitnessQuorumCoordinator({
       if (verifiedResult.authorityIds.join("|") !== prior.resultAuthorityIds?.slice().sort().join("|")) {
         fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
       }
+      // A committed RESULT is terminal for this operation. Re-verify the saved
+      // certificate and return it; do not ask authorities to repeat the transition.
+      return Object.freeze({
+        authoritySetVersion: verifiedResult.authoritySetVersion,
+        authorityIds: verifiedResult.authorityIds,
+        matchingReceipts: verifiedResult.matchingReceipts,
+        threshold: verifiedResult.threshold,
+        operationType: "SIGNATURE_RESULT",
+        operationId: operation.operationId,
+        receipts: Object.freeze(prior.resultReceipts.slice()),
+      });
     }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
       await persistCheckpoint(Object.freeze({

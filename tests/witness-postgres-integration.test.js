@@ -35,6 +35,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration004 = await readFile(
         new URL("../migrations/postgresql/004_witness_authority_local_signing_journal.sql", import.meta.url), "utf8",
       );
+      const migration005 = await readFile(
+        new URL("../migrations/postgresql/005_witness_authority_identity_immutability.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
@@ -42,6 +45,14 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       await pool.query(migration002);
       await pool.query(migration003);
       await pool.query(migration004);
+      await pool.query(migration005);
+
+      // Provision exactly one immutable identity for this disposable authority DB.
+      await pool.query(
+        `INSERT INTO witness_local_authority_identity
+          (authority_id, authority_key_id, authority_set_version)
+         VALUES ('preflight-authority-1', 'preflight-key-1', 5)`,
+      );
 
       // The authority-local sequence allocator must be atomic under concurrent
       // requests, independent across authority IDs, and never reuse a value.
@@ -104,6 +115,21 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         operationId: randomBytes(32).toString("hex"),
         requestDigest: createHash("sha256").update("preflight-integration-request").digest("hex"),
       };
+      const mismatchedPreflightIssuer = createPostgresWitnessAuthorityStateIssuer({
+        pool,
+        authorityId: "attacker-selected-authority",
+        keyId: "preflight-key-1",
+        authoritySetVersion: preflightAuthoritySet.version,
+        privateKey: preflightPairs[0].privateKey,
+        readAuthoritativeState: async () => {
+          throw new Error("state reader must not run for a mismatched database identity");
+        },
+      });
+      await assert.rejects(
+        mismatchedPreflightIssuer.issue(preflightRequest),
+        (error) => error.code === "WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH",
+      );
+
       const preflightIssuer = createPostgresWitnessAuthorityStateIssuer({
         pool,
         authorityId: "preflight-authority-1",
@@ -152,11 +178,50 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       // Exercise one authority's own durable journal independently of the
       // signer-side quorum ledger: local transitions commit with matching
       // append-only audit entries and advance the local journal head.
-      await pool.query(
-        `INSERT INTO witness_local_authority_identity
-          (authority_id, authority_key_id, authority_set_version)
-         VALUES ('local-authority-ci', 'local-authority-key-ci', 1)`,
+      // Verify migration 005 against a live PostgreSQL engine, not source-text matching.
+      await assert.rejects(
+        pool.query(`UPDATE witness_local_authority_identity
+          SET authority_key_id = 'attacker-selected-key' WHERE authority_id = 'preflight-authority-1'`),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
       );
+      await assert.rejects(
+        pool.query(`DELETE FROM witness_local_authority_identity
+          WHERE authority_id = 'preflight-authority-1'`),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
+      );
+      await assert.rejects(
+        pool.query("TRUNCATE witness_local_authority_identity"),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
+      );
+
+      // Runtime principal receives read-only identity access. This is a
+      // privilege-boundary test, distinct from trigger tests run as the
+      // migration owner/superuser above.
+      await pool.query("CREATE ROLE witness_runtime_ci NOLOGIN");
+      await pool.query("GRANT SELECT ON witness_local_authority_identity TO witness_runtime_ci");
+      const runtimeClient = await pool.connect();
+      try {
+        await runtimeClient.query("SET ROLE witness_runtime_ci");
+        const identityRead = await runtimeClient.query(
+          "SELECT authority_id, authority_key_id, authority_set_version FROM witness_local_authority_identity",
+        );
+        assert.equal(identityRead.rows.length, 1);
+        await assert.rejects(
+          runtimeClient.query("UPDATE witness_local_authority_identity SET authority_key_id = 'runtime-write'"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          runtimeClient.query("DELETE FROM witness_local_authority_identity"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          runtimeClient.query("TRUNCATE witness_local_authority_identity"),
+          (error) => error.code === "42501",
+        );
+      } finally {
+        await runtimeClient.query("RESET ROLE");
+        runtimeClient.release();
+      }
       await pool.query(
         `INSERT INTO witness_local_journal_head (
           chain_id, validator_public_key, signer_instance_id, generation,

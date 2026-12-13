@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createWitnessV2KeyInvocation } from "../node/witness-v2-key-invocation.js";
+import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
@@ -153,6 +154,74 @@ test("a provider signature for the wrong key or message is never released", asyn
   const state = setup({ provider: { async invoke() { return "0".repeat(128); } } });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID/);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_FAILED");
+});
+
+test("key invocation releases a signature only after a real verified RESULT quorum", async () => {
+  let checkpoint = {
+    phase: "INTENT_QUORUM_COMMITTED",
+    operation,
+    authoritySetVersion: authoritySet.version,
+    authorityIds: ["authority-1", "authority-2", "authority-3"],
+    receipts: structuredClone(intentReceipts),
+  };
+  let providerCalls = 0;
+  const load = async () => structuredClone(checkpoint);
+  const persist = async ({ expected, next }) => {
+    if (checkpoint.phase !== expected) return false;
+    checkpoint = structuredClone(next);
+    return true;
+  };
+  const resultAuthorization = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: {
+      async commitResult({ expectedReceipt }) {
+        assert.equal(checkpoint.phase, "RESULT_SUBMITTING");
+        const receipts = [0, 1, 2].map((index) => receipt({
+          ...expectedReceipt,
+          authorityId: authoritySet.authorities[index].authorityId,
+          authorityKeyId: authoritySet.authorities[index].keyId,
+          auditCheckpoint: `sha256:${String(index + 5).repeat(64)}`,
+        }, index));
+        const certificate = {
+          authoritySetVersion: authoritySet.version,
+          authorityIds: ["authority-1", "authority-2", "authority-3"],
+          matchingReceipts: 3,
+          threshold: 3,
+          operationId: operation.operationId,
+          operationType: "SIGNATURE_RESULT",
+          receipts,
+        };
+        checkpoint = {
+          ...checkpoint,
+          phase: "RESULT_QUORUM_COMMITTED",
+          resultDigest: expectedReceipt.resultDigest,
+          resultAuthorityIds: certificate.authorityIds,
+          resultReceipts: certificate.receipts,
+        };
+        return certificate;
+      },
+    },
+    loadOperationCheckpoint: load,
+    persistOperationCheckpoint: persist,
+  });
+  const gate = createWitnessV2KeyInvocation({
+    authoritySet,
+    resultAuthorization,
+    keyProvider: {
+      async invoke({ message: exactMessage }) {
+        providerCalls += 1;
+        return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+      },
+    },
+    loadOperationCheckpoint: load,
+    persistOperationCheckpoint: persist,
+  });
+  const first = await gate.invoke({ operation, message });
+  assert.equal(checkpoint.phase, "RESULT_QUORUM_COMMITTED");
+  assert.equal(first.signature.length, 128);
+  const second = await gate.invoke({ operation, message });
+  assert.equal(second.signature, first.signature);
+  assert.equal(providerCalls, 1);
 });
 
 test("signature is withheld until the RESULT authorization gate succeeds", async () => {

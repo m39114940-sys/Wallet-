@@ -190,7 +190,7 @@ test("includes a complete valid four-of-four authority statement set", () => {
   assert.equal(vectors.authorityStateStatements.length, 4);
   for (const statement of vectors.authorityStateStatements) {
     verifyVector(
-      "SNN-WITNESS-AUTHORITY-STATE-v2\\n",
+      "SNN-WITNESS-AUTHORITY-STATE-v2\n",
       statement.payload,
       statement.signature,
       statement.payload.authorityId,

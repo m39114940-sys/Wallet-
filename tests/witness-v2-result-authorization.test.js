@@ -124,6 +124,15 @@ test("result gate verifies and durably records a signed 3-of-4 result quorum", a
     createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex"));
 });
 
+test("result gate rejects an invalid validator signature before contacting authorities", async () => {
+  const state = setup();
+  await assert.rejects(
+    state.gate.authorizeResult({ operation, message, signature: "00".repeat(64) }),
+    /WITNESS_V2_VALIDATOR_SIGNATURE_INVALID/,
+  );
+  assert.equal(state.getCommits(), 0);
+});
+
 test("result gate rejects a forged coordinator receipt", async () => {
   const state = setup({ tamper: true });
   await assert.rejects(

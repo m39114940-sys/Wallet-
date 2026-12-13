@@ -28,7 +28,10 @@ function setup({ failReserve = -1 } = {}) {
       events.push(`reserve:${index + 1}`);
       assert.deepEqual(received, operation);
       if (index === failReserve) throw Object.assign(new Error("offline"), { code: "ETIMEDOUT" });
-      return { phase: "RESERVED" };
+      return {
+        ...operation,
+        phase: "RESERVED",
+      };
     },
   }));
   const gate = createWitnessV2IntentAuthorization({
@@ -58,6 +61,7 @@ function setup({ failReserve = -1 } = {}) {
     async loadOperationCheckpoint() { return null; },
     async persistOperationCheckpoint(checkpoint) {
       events.push(`checkpoint:${checkpoint.next.phase}`);
+      return true;
     },
   });
   return { gate, events, get coordinatorCalls() { return coordinatorCalls; } };

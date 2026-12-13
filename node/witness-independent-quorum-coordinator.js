@@ -3,6 +3,7 @@
 // This module does not provide authority storage, HTTPS transport, or production key custody.
 import { createHash } from "node:crypto";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { assertVerifiedWitnessV2IntentAuthorization } from "./witness-v2-intent-authorization.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATION_ID = /^[0-9a-f]{64}$/;
@@ -176,6 +177,12 @@ export function createIndependentWitnessQuorumCoordinator({
     new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
 
   async function commitIntent(input) {
+    assertVerifiedWitnessV2IntentAuthorization({
+      authorization: input?.authorization,
+      operation: input?.operation,
+      expectedReceipt: input?.expectedReceipt,
+      authoritySetVersion: pinnedAuthoritySet.version,
+    });
     const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_INTENT_EXPECTATION_INVALID");
     validateOperation(operation);

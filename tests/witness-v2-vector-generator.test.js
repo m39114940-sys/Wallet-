@@ -131,3 +131,33 @@ test("generates correctly signed provider attestations that must fail trusted-co
     negatives.challengeMismatch.expectedChallenge,
   );
 });
+
+test("generates authority replay, duplicate-identity, and equivocation negative vectors", () => {
+  const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
+  const negatives = vectors.negativeAuthorityCases;
+
+  const replay = negatives.replayedSequence.statement;
+  verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", replay.payload, replay.signature, replay.payload.authorityId);
+  assert.ok(replay.payload.statementSequence < negatives.replayedSequence.expectedMinimumSequence);
+
+  const duplicate = negatives.duplicateAuthorityQuorum;
+  assert.equal(duplicate.length, 3);
+  const duplicateIds = duplicate.map(({ payload }) => payload.authorityId);
+  assert.notEqual(new Set(duplicateIds).size, duplicateIds.length);
+  for (const statement of duplicate) {
+    verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", statement.payload, statement.signature, statement.payload.authorityId);
+  }
+
+  const equivocation = negatives.divergentFourthAuthority;
+  verifyVector(
+    "SNN-WITNESS-AUTHORITY-STATE-v2\\n",
+    equivocation.statement.payload,
+    equivocation.statement.signature,
+    equivocation.statement.payload.authorityId,
+  );
+  assert.notEqual(equivocation.statement.payload.journalDigest, equivocation.expectedJournalDigest);
+  assert.equal(
+    equivocation.statement.canonicalPayloadHex,
+    Buffer.from(canonical(equivocation.statement.payload), "utf8").toString("hex"),
+  );
+});

@@ -78,7 +78,9 @@ function setup({ tamper = false } = {}) {
   const gate = createWitnessV2ResultAuthorization({
     authoritySet,
     quorumCoordinator: {
-      async commitResult({ expectedReceipt }) {
+      async commitResult({ operation: receivedOperation, expectedReceipt }) {
+        assert.equal(Object.isFrozen(receivedOperation), true);
+        assert.equal(receivedOperation.operationId, operation.operationId);
         commits += 1;
         const receipts = [0, 1, 2].map((index) => makeReceipt({
           ...expectedReceipt,

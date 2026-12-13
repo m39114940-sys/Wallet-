@@ -153,6 +153,12 @@ export function deriveWitnessNetworkCommittee({
     fail("WITNESS_COMMITTEE_REGISTRY_DIGEST_MISMATCH");
   }
   const contextBytes = validateContext(context, snapshotMeta.digest, snapshotMeta.version);
+  // INTENT and SIGNATURE_RESULT are phases of one signing operation. The
+  // selected committee must not change merely because the operation advances
+  // from pre-sign authorization to post-sign result authorization.
+  const committeeSeedContext = { ...context };
+  delete committeeSeedContext.operationType;
+  const committeeSeedBytes = Buffer.from(canonicalAscii(committeeSeedContext), "utf8");
   if (typeof beaconOutput !== "string" || !HASH.test(beaconOutput)) {
     fail("WITNESS_COMMITTEE_BEACON_OUTPUT_INVALID");
   }
@@ -179,13 +185,13 @@ export function deriveWitnessNetworkCommittee({
 
   const output = Buffer.from(beaconOutput, "hex");
   const contextLength = Buffer.alloc(4);
-  contextLength.writeUInt32BE(contextBytes.length);
+  contextLength.writeUInt32BE(committeeSeedBytes.length);
   const scored = registrySnapshot.authorities.map((authority) => {
     const id = Buffer.from(authority.authorityId, "utf8");
     const idLength = Buffer.alloc(2);
     idLength.writeUInt16BE(id.length);
     const score = sha256(Buffer.concat([
-      SCORE_DOMAIN, contextLength, contextBytes, output, idLength, id,
+      SCORE_DOMAIN, contextLength, committeeSeedBytes, output, idLength, id,
     ]));
     return { authority, score };
   });

@@ -184,10 +184,10 @@ function assertOperationAudit(operation, auditRows) {
     const intent = events[1];
     const payload = operation.intent_receipt_payload;
     if (!payload || payload.auditCheckpoint !== `sha256:${Buffer.from(intent.audit_hash).toString("hex")}` ||
-        payload.previousGeneration !== Number(operation.previous_generation) ||
-        payload.resultingGeneration !== Number(operation.resulting_generation) ||
-        payload.previousJournalDigest !== Buffer.from(operation.previous_journal_digest).toString("hex") ||
-        payload.resultingJournalDigest !== Buffer.from(operation.resulting_journal_digest).toString("hex") ||
+        payload.previousGeneration !== Number(intent.previous_generation) ||
+        payload.resultingGeneration !== Number(intent.resulting_generation) ||
+        payload.previousJournalDigest !== Buffer.from(intent.previous_journal_digest).toString("hex") ||
+        payload.resultingJournalDigest !== Buffer.from(intent.resulting_journal_digest).toString("hex") ||
         payload.resultCode !== intent.result_code) {
       fail("WITNESS_LOCAL_INTENT_AUDIT_BINDING_INVALID");
     }
@@ -196,6 +196,10 @@ function assertOperationAudit(operation, auditRows) {
     const result = events[2];
     const payload = operation.result_receipt_payload;
     if (!payload || payload.auditCheckpoint !== `sha256:${Buffer.from(result.audit_hash).toString("hex")}` ||
+        payload.previousGeneration !== Number(result.previous_generation) ||
+        payload.resultingGeneration !== Number(result.resulting_generation) ||
+        payload.previousJournalDigest !== Buffer.from(result.previous_journal_digest).toString("hex") ||
+        payload.resultingJournalDigest !== Buffer.from(result.resulting_journal_digest).toString("hex") ||
         payload.resultDigest !== Buffer.from(operation.result_digest).toString("hex") ||
         payload.resultCode !== result.result_code) {
       fail("WITNESS_LOCAL_RESULT_AUDIT_BINDING_INVALID");

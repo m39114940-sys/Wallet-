@@ -12,6 +12,12 @@ test("parses canonical UTF-8 JSON and returns its typed JSON value", () => {
   assert.deepEqual(parseCanonicalWitnessV2Json(bytes), { a: [true, null, 7], z: "hello" });
 });
 
+test("parses canonical escaped strings and Unicode scalar pairs", () => {
+  const value = { text: 'quote " slash \\\\ newline\\n', astral: "😀" };
+  const bytes = canonicalizeWitnessV2Value(value);
+  assert.deepEqual(parseCanonicalWitnessV2Json(bytes), value);
+});
+
 test("uses JavaScript UTF-16 code-unit ordering for object keys", () => {
   const value = { "\u{10000}": 1, "\uE000": 2, "a": 3 };
   assert.equal(

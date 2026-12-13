@@ -257,6 +257,7 @@ const output = {
   },
   authorityStateStatements: statements,
   validQuorumAuthorityIds: statements.slice(0, 3).map(({ payload }) => payload.authorityId),
+  validFourOfFourQuorumAuthorityIds: statements.map(({ payload }) => payload.authorityId),
   negativeQuorums: staleEpochQuorums,
   negativeProviderAttestations,
   negativeAuthorityCases: {

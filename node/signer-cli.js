@@ -123,6 +123,9 @@ async function main() {
   if (args["allow-legacy-witness-v1"] !== true) {
     throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: legacy Witness v1 signing is disabled by default; use --allow-legacy-witness-v1 only for controlled test environments");
   }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION: the compatibility path cannot be enabled in production");
+  }
   const host = args.host ?? "127.0.0.1";
 
   const genesis = parseJsonWithoutDuplicateKeys(

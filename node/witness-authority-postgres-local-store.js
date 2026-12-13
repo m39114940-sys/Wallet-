@@ -69,7 +69,7 @@ function assertSame(row, input) {
   }
 }
 const ZERO_AUDIT_HASH = "00".repeat(32);
-const AUDIT_DOMAIN = Buffer.from("SNN-WITNESS-AUDIT-HASH-v1\\n", "utf8");
+const AUDIT_DOMAIN = Buffer.from("SNN-WITNESS-AUDIT-HASH-v1\n", "utf8");
 
 function auditEventHash({
   previousAuditHash, auditSequence, chainId, validatorPublicKey, operationId,

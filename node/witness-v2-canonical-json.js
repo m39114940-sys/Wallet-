@@ -89,7 +89,7 @@ class StrictJsonParser {
   }
 
   whitespace() {
-    while (this.offset < this.source.length && /[\\t\\n\\r ]/.test(this.source[this.offset])) {
+    while (this.offset < this.source.length && /[\t\n\r ]/.test(this.source[this.offset])) {
       this.offset += 1;
     }
   }
@@ -150,7 +150,7 @@ class StrictJsonParser {
 
   number() {
     const rest = this.source.slice(this.offset);
-    const match = /^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(rest);
+    const match = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/.exec(rest);
     if (!match) this.fail();
     const token = match[0];
     // The v2 encoding profile permits safe integers only, not fractions or exponents.

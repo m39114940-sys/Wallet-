@@ -131,3 +131,17 @@ test("signer CLI rejects a duplicated first-enrollment flag before opening key m
   assert.equal(result.status, 2);
   assert.match(result.stderr, /duplicate option: --initialize-signer-journal/);
 });
+
+
+test("signer CLI blocks legacy Witness v1 signing unless explicitly opted in", () => {
+  const blocked = runCli([...required, "--client-fingerprint", "a".repeat(64)]);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
+
+  const explicitLegacyOptIn = runCli([
+    ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
+  ]);
+  assert.equal(explicitLegacyOptIn.status, 1);
+  assert.doesNotMatch(explicitLegacyOptIn.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
+  assert.match(explicitLegacyOptIn.stderr, /Genesis file|ENOENT|no such file/i);
+});

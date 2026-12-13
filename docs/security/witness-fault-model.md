@@ -28,7 +28,7 @@ The two groups are never pooled into a single 6-of-8 count. A 4+2 or 2+4 split c
 
 ## Interpretation
 
-With eight genuinely independent control domains, an attacker must compromise at least three domains in each committee to forge both quorums. This is not a guarantee if control domains are misclassified: a single shared provider or operator controlling three members in both groups can collapse the intended independence.
+With eight genuinely independent control domains, an attacker must compromise at least three domains in each committee to forge both quorums. In the 6,561-assignment baseline, 81 assignments meet that modeled forgery condition; all 81 are also liveness-unavailable under the conservative rule that Byzantine authorities do not count as honest responders. There are 6,480 liveness-unavailable assignments in total, so the overlap is 81, not an additional disjoint category. The remaining 81 assignments are both non-forgeable and live. These are combinatorial model counts, not probabilities or forecasts. This is not a guarantee if control domains are misclassified: a single shared provider or operator controlling three members in both groups can collapse the intended independence.
 
 The model is conservative about liveness: Byzantine authorities are not counted as honest responders, even if they happen to respond. It does not predict whether a malicious authority will withhold, equivocate, or sign selectively in a particular run; it enumerates the capability envelope.
 

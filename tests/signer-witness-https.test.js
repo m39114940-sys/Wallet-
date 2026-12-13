@@ -178,6 +178,45 @@ test("witness HTTPS transport authenticates mTLS and serves read, enrollment, an
     const after = await read();
     assert.equal(after.body.state.generation, 1);
     assert.equal(after.body.state.journalDigest, digest1);
+
+    // Issue #206: a second intent is refused until the digest-only update settles the first.
+    const pending = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/witness/advance",
+      body: {
+        identity, expectedGeneration: 1, expectedDigest: digest1,
+        nextGeneration: 2, nextDigest: "e".repeat(64),
+      },
+    });
+    assert.equal(pending.status, 409);
+    assert.equal(pending.body.error, "WITNESS_DIGEST_UPDATE_PENDING");
+
+    const settled = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/witness/update-digest",
+      body: {
+        identity, expectedGeneration: 1, expectedDigest: digest1, nextDigest: "f".repeat(64),
+      },
+    });
+    assert.equal(settled.status, 200);
+    assert.equal(settled.body.receipt.operation, "update-digest");
+    assert.equal(settled.body.receipt.newGeneration, 1);
+    assert.equal(settled.body.receipt.auditSequence, 3);
+
+    const invalid = await post({
+      port, client: clientIdentity, server: serverIdentity,
+      path: "/v1/witness/update-digest",
+      body: {
+        identity, expectedGeneration: 1, expectedDigest: "f".repeat(64), nextDigest: "f".repeat(64),
+      },
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error, "WITNESS_DIGEST_UPDATE_INVALID");
+
+    const final = await read();
+    assert.equal(final.body.state.generation, 1);
+    assert.equal(final.body.state.journalDigest, "f".repeat(64));
+    assert.equal(final.body.state.lastCommittedSequence, 3);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

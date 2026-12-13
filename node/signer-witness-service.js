@@ -90,6 +90,15 @@ function receipt({ operation, identity, oldGeneration, newGeneration,
   });
 }
 
+// enroll -> seq 1 (generation 0); advance to g -> seq 2g; update-digest at g -> seq 2g + 1.
+function sequenceFor(operation, generation) {
+  if (operation === "enroll") return generation === 0 ? 1 : NaN;
+  if (generation < 1) return NaN;
+  if (operation === "advance") return 2 * generation;
+  if (operation === "update-digest") return 2 * generation + 1;
+  return NaN;
+}
+
 function validRecord(record, identity) {
   if (!record || typeof record !== "object" ||
       record.chainId !== identity.chainId ||
@@ -99,7 +108,7 @@ function validRecord(record, identity) {
       !Number.isSafeInteger(record.generation) || record.generation < 0 ||
       !HASH.test(record.journalDigest ?? "") ||
       !Number.isSafeInteger(record.lastCommittedSequence) ||
-      record.lastCommittedSequence !== record.generation + 1) {
+      record.lastCommittedSequence !== sequenceFor(record.lastReceipt?.operation, record.generation)) {
     return false;
   }
   const last = record.lastReceipt;
@@ -136,6 +145,11 @@ function validRecord(record, identity) {
   if (record.generation === 0) {
     return last.operation === "enroll" && last.oldGeneration === null &&
       last.oldJournalDigest === null && last.auditSequence === 1;
+  }
+  if (last.operation === "update-digest") {
+    return last.oldGeneration === record.generation &&
+      HASH.test(last.oldJournalDigest ?? "") &&
+      last.oldJournalDigest !== last.newJournalDigest;
   }
   return last.operation === "advance" &&
     last.oldGeneration === record.generation - 1 &&
@@ -265,11 +279,13 @@ export function createSignerWitnessService({
       if (current.generation !== expectedGeneration || current.journalDigest !== expectedDigest) {
         fail("WITNESS_CAS_CONFLICT");
       }
+      // An intent (advance) must be settled by its digest-only update before the next one.
+      if (previous?.operation === "advance") fail("WITNESS_DIGEST_UPDATE_PENDING");
       const nextReceipt = receipt({
         operation: "advance", identity,
         oldGeneration: expectedGeneration, newGeneration: nextGeneration,
         oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
-        auditSequence: current.lastCommittedSequence + 1,
+        auditSequence: sequenceFor("advance", nextGeneration),
       });
       const nextState = {
         ...current, generation: nextGeneration, journalDigest: nextDigest,
@@ -280,5 +296,50 @@ export function createSignerWitnessService({
     });
   }
 
-  return Object.freeze({ read, enroll, advance });
+  async function updateDigest({ clientFingerprint, request }) {
+    const identity = validIdentity(request?.identity);
+    authorize(clientFingerprint, identity);
+    const { expectedGeneration, expectedDigest, nextDigest } = request;
+    if (!Number.isSafeInteger(expectedGeneration) || expectedGeneration < 1 ||
+        !HASH.test(expectedDigest ?? "") || !HASH.test(nextDigest ?? "") ||
+        nextDigest === expectedDigest) {
+      fail("WITNESS_DIGEST_UPDATE_INVALID");
+    }
+
+    return backend.transact(identityKey(identity), (current) => {
+      if (current !== null && current.signerInstanceId !== identity.signerInstanceId) {
+        fail("WITNESS_OWNER_MISMATCH");
+      }
+      if (!validRecord(current, identity)) fail("WITNESS_UNENROLLED");
+      if (current.status === "revoked") fail("WITNESS_REVOKED");
+
+      const previous = current.lastReceipt;
+      // Exact retry after a lost response: return the committed receipt unchanged.
+      if (current.generation === expectedGeneration && current.journalDigest === nextDigest &&
+          previous?.operation === "update-digest" &&
+          previous.oldGeneration === expectedGeneration &&
+          previous.oldJournalDigest === expectedDigest) {
+        return { nextState: current, result: { receipt: previous } };
+      }
+      if (current.generation !== expectedGeneration || current.journalDigest !== expectedDigest) {
+        fail("WITNESS_CAS_CONFLICT");
+      }
+      // Generation never moves here, and only one digest update follows each advance.
+      if (previous?.operation !== "advance") fail("WITNESS_DIGEST_UPDATE_NOT_ALLOWED");
+      const nextReceipt = receipt({
+        operation: "update-digest", identity,
+        oldGeneration: expectedGeneration, newGeneration: expectedGeneration,
+        oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
+        auditSequence: sequenceFor("update-digest", expectedGeneration),
+      });
+      const nextState = {
+        ...current, journalDigest: nextDigest,
+        lastCommittedSequence: nextReceipt.auditSequence,
+        lastReceipt: nextReceipt,
+      };
+      return { nextState, result: { receipt: nextReceipt } };
+    });
+  }
+
+  return Object.freeze({ read, enroll, advance, updateDigest });
 }

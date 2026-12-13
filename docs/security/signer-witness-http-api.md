@@ -97,6 +97,16 @@ The service MUST perform a linearizable compare-and-set over generation and dige
 
 The receipt binds identity, old/new generation, old/new digest, operation, audit sequence, and receipt ID. The client validates every field before accepting it.
 
+### Digest-only update
+
+`POST /v1/witness/update-digest`
+
+Request fields:
+- `expectedGeneration` (≥ 1) and `expectedDigest`;
+- `nextDigest`, which MUST differ from `expectedDigest`.
+
+The generation does not change. The service accepts this only directly after an `advance`, and refuses a new `advance` until it has happened. Receipt `operation` is `update-digest`, `oldGeneration === newGeneration`, and `auditSequence === 2 * generation + 1` (an `advance` to generation *g* has `auditSequence === 2g`; enrollment has 1). Invalid input returns 400 `WITNESS_DIGEST_UPDATE_INVALID`; ordering violations return 409 `WITNESS_DIGEST_UPDATE_PENDING` or `WITNESS_DIGEST_UPDATE_NOT_ALLOWED`.
+
 ## 3. Error behavior
 
 The service may return explicit error codes:
@@ -106,6 +116,8 @@ The service may return explicit error codes:
 - `WITNESS_REVOKED`
 - `WITNESS_STALE`
 - `WITNESS_UNAUTHORIZED`
+- `WITNESS_DIGEST_UPDATE_PENDING`
+- `WITNESS_DIGEST_UPDATE_NOT_ALLOWED`
 
 Network errors, non-200 responses, malformed JSON, invalid state, wrong identity, malformed receipts, or unrecognized errors fail closed. A timeout is an ambiguous outcome, not proof that an operation failed. Under this current protocol, a fresh state read cannot prove that a timed-out handler will never commit later; the signer MUST remain halted and MUST NOT retry under a new operation identity. Safe automatic resolution requires the operation-ledger extension in section 6.
 

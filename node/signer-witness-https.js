@@ -15,6 +15,7 @@ const ROUTES = new Map([
   ["/v1/witness/read", "read"],
   ["/v1/witness/enroll", "enroll"],
   ["/v1/witness/advance", "advance"],
+  ["/v1/witness/update-digest", "updateDigest"],
   ["/v1/authority/state", "authorityState"],
 ]);
 
@@ -42,11 +43,14 @@ function errorStatus(error) {
     case "WITNESS_IDENTITY_INVALID":
     case "WITNESS_ENROLLMENT_INVALID":
     case "WITNESS_ADVANCE_INVALID":
+    case "WITNESS_DIGEST_UPDATE_INVALID":
     case "WITNESS_AUTHORITY_STATE_REQUEST_INVALID": return 400;
     case "WITNESS_OWNER_MISMATCH":
     case "WITNESS_ALREADY_ENROLLED":
     case "WITNESS_CAS_CONFLICT":
-    case "WITNESS_REVOKED": return 409;
+    case "WITNESS_REVOKED":
+    case "WITNESS_DIGEST_UPDATE_PENDING":
+    case "WITNESS_DIGEST_UPDATE_NOT_ALLOWED": return 409;
     case "WITNESS_UNENROLLED": return 404;
     default: return 503;
   }
@@ -60,7 +64,7 @@ export function createSignerWitnessHttpsServer({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxRequestBytes = MAX_REQUEST_BYTES,
 }) {
-  if (!service || !["read", "enroll", "advance", "authorityState"].some((name) => typeof service[name] === "function")) {
+  if (!service || !["read", "enroll", "advance", "updateDigest", "authorityState"].some((name) => typeof service[name] === "function")) {
     throw new TypeError("at least one supported signer or authority witness service method is required");
   }
   if (typeof key !== "string" || !key || typeof cert !== "string" || !cert ||

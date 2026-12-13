@@ -30,7 +30,9 @@ function makeClient(handler, calls = []) {
 }
 
 function receipt(operation, oldGeneration, newGeneration, oldJournalDigest, newJournalDigest) {
-  const auditSequence = newGeneration === 0 ? 1 : newGeneration + 1;
+  // enroll -> 1, advance to g -> 2g, update-digest at g -> 2g + 1 (issue #206).
+  const auditSequence = operation === "enroll" ? 1
+    : operation === "advance" ? 2 * newGeneration : 2 * newGeneration + 1;
   const receiptId = createHash("sha256").update(JSON.stringify([
     operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
     oldGeneration, newGeneration, oldJournalDigest, newJournalDigest, auditSequence,
@@ -56,7 +58,7 @@ test("remote witness client requires pinned HTTPS and a dedicated mTLS identity"
 test("read returns only an identity-bound enrolled witness state", async () => {
   const state = {
     ...identity, status: "enrolled", generation: 3,
-    journalDigest: digest0, lastCommittedSequence: 4,
+    journalDigest: digest0, lastCommittedSequence: 7,
   };
   const calls = [];
   const client = makeClient(() => ({ status: 200, body: { state } }), calls);
@@ -84,11 +86,19 @@ test("read rejects a witness state for another validator or malformed generation
     body: {
       state: {
         ...identity, status: "enrolled", generation: 3,
-        journalDigest: digest0, lastCommittedSequence: 7,
+        journalDigest: digest0, lastCommittedSequence: 4,
       },
     },
   }));
+  // generation + 1 was the old advance-only model; it is no longer a valid audit position.
   await assert.rejects(inconsistentSequence.read(), /WITNESS_STATE_INVALID/);
+  for (const lastCommittedSequence of [5, 8]) {
+    const outOfRange = makeClient(() => ({
+      status: 200,
+      body: { state: { ...identity, status: "enrolled", generation: 3, journalDigest: digest0, lastCommittedSequence } },
+    }));
+    await assert.rejects(outOfRange.read(), /WITNESS_STATE_INVALID/);
+  }
 });
 
 test("first enrollment requires an approval token and validates the create-if-absent receipt", async () => {
@@ -208,4 +218,70 @@ test("witness client rejects receipts with unrecognized nested identity fields",
     client.enroll({ initialJournalDigest: digest0, approval: "operator-approval-0001" }),
     /WITNESS_RECEIPT_INVALID/,
   );
+});
+
+
+test("updateDigest keeps the generation, changes only the digest, and validates its receipt", async () => {
+  const calls = [];
+  const client = makeClient(() => ({
+    status: 200,
+    body: { receipt: receipt("update-digest", 5, 5, digest0, digest1) },
+  }), calls);
+  const result = await client.updateDigest({
+    expectedGeneration: 5, expectedDigest: digest0, nextDigest: digest1,
+  });
+  assert.equal(result.operation, "update-digest");
+  assert.equal(result.oldGeneration, 5);
+  assert.equal(result.newGeneration, 5);
+  assert.equal(result.auditSequence, 11);
+  assert.equal(calls[0].path, "/v1/witness/update-digest");
+  assert.deepEqual(Object.keys(calls[0].body).sort(),
+    ["expectedDigest", "expectedGeneration", "identity", "nextDigest"]);
+});
+
+test("updateDigest refuses unchanged digests and generation 0 before any request", async () => {
+  const calls = [];
+  const client = makeClient(() => { throw new Error("must not be called"); }, calls);
+  await assert.rejects(client.updateDigest({
+    expectedGeneration: 2, expectedDigest: digest0, nextDigest: digest0,
+  }), /must change/);
+  await assert.rejects(client.updateDigest({
+    expectedGeneration: 0, expectedDigest: digest0, nextDigest: digest1,
+  }), /prior witnessed advance/);
+  assert.equal(calls.length, 0);
+});
+
+test("updateDigest rejects receipts that move the generation or use the wrong audit position", async () => {
+  const moved = makeClient(() => ({
+    status: 200, body: { receipt: receipt("update-digest", 5, 6, digest0, digest1) },
+  }));
+  await assert.rejects(moved.updateDigest({
+    expectedGeneration: 5, expectedDigest: digest0, nextDigest: digest1,
+  }), /WITNESS_RECEIPT_INVALID/);
+
+  const asAdvance = makeClient(() => ({
+    status: 200, body: { receipt: receipt("advance", 5, 5, digest0, digest1) },
+  }));
+  await assert.rejects(asAdvance.updateDigest({
+    expectedGeneration: 5, expectedDigest: digest0, nextDigest: digest1,
+  }), /WITNESS_RECEIPT_INVALID/);
+
+  const wrongSequence = { ...receipt("update-digest", 5, 5, digest0, digest1), auditSequence: 10 };
+  wrongSequence.receiptId = createHash("sha256").update(JSON.stringify([
+    wrongSequence.operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    5, 5, digest0, digest1, 10,
+  ])).digest("hex");
+  const sequenced = makeClient(() => ({ status: 200, body: { receipt: wrongSequence } }));
+  await assert.rejects(sequenced.updateDigest({
+    expectedGeneration: 5, expectedDigest: digest0, nextDigest: digest1,
+  }), /WITNESS_RECEIPT_INVALID/);
+});
+
+test("digest-update ordering errors from the witness stay explicit", async () => {
+  for (const code of ["WITNESS_DIGEST_UPDATE_PENDING", "WITNESS_DIGEST_UPDATE_NOT_ALLOWED"]) {
+    const client = makeClient(() => ({ status: 200, body: { error: code } }));
+    await assert.rejects(client.updateDigest({
+      expectedGeneration: 1, expectedDigest: digest0, nextDigest: digest1,
+    }), (error) => error instanceof SignerWitnessError && error.code === code);
+  }
 });

@@ -78,7 +78,7 @@ export function createPostgresWitnessAuthorityLocalStore({
   if (!pool || typeof pool.connect !== "function" || typeof pool.query !== "function" ||
       !ID.test(authorityId ?? "") || !ID.test(keyId ?? "") ||
       !Number.isSafeInteger(authoritySetVersion) || authoritySetVersion < 1 ||
-      authoritativePrimary !== true) {
+      typeof verifyValidatorSignature !== "function" || authoritativePrimary !== true) {
     throw new TypeError("authoritative PostgreSQL primary and pinned authority identity are required");
   }
 
@@ -277,10 +277,18 @@ export function createPostgresWitnessAuthorityLocalStore({
 
     async commitResult(input) {
       validateOperation(input);
-      if (!plain(input) || !HASH.test(input.resultDigest ?? "") ||
+      if (!plain(input) || !/^[0-9a-f]{128}$/.test(input.signature ?? "") ||
+          typeof input.message !== "string" ||
+          createHash("sha256").update(input.message, "utf8").digest("hex") !== input.messageDigest ||
           typeof input.resultCode !== "string" || !/^[A-Z0-9_:-]{1,128}$/.test(input.resultCode)) {
         fail("WITNESS_LOCAL_RESULT_INVALID");
       }
+      const signatureBytes = Buffer.from(input.signature, "hex");
+      const verified = await verifyValidatorSignature({
+        validatorPublicKey: input.validatorPublicKey, message: input.message, signature: input.signature,
+      });
+      if (verified !== true) fail("WITNESS_LOCAL_VALIDATOR_SIGNATURE_INVALID");
+      const resultDigest = createHash("sha256").update(signatureBytes).digest("hex");
       return withTransaction(async (client) => {
         const head = await lockHead(client, input);
         const operation = await lockOperation(client, input);
@@ -305,7 +313,7 @@ export function createPostgresWitnessAuthorityLocalStore({
           requestDigest: input.requestDigest, consensusOperationType: input.operationType,
           consensusHeight: input.consensusHeight, consensusRound: input.consensusRound,
           fenceEpoch: input.fenceEpoch, phase: "RESULT_COMMITTED",
-          previousGeneration, previousJournalDigest, resultDigest: input.resultDigest,
+          previousGeneration, previousJournalDigest, resultDigest,
         });
         const sequence = Number(head.audit_sequence) + 1;
         const identity = await identityInTransaction(client);

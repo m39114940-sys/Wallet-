@@ -121,6 +121,7 @@ const attestationSignature = signPayload(attestationDomain, attestation, provide
 
 function makeProviderNegative(field, value) {
   const payload = { ...attestation, [field]: value };
+  payload.attestationDigest = digestWithout(payload, "attestationDigest");
   return {
     payload,
     canonicalPayloadHex: canonicalBytes(payload).toString("hex"),

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createIndependentWitnessQuorumCoordinator } from "../node/witness-independent-quorum-coordinator.js";
+import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
+import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
 
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
@@ -87,6 +89,68 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
     },
   }));
 }
+
+async function authorizedCommitIntent(coordinator, input = { operation, expectedReceipt: intentBinding }) {
+  const ids = authoritySet.authorities.map((authority) => authority.authorityId);
+  let highWater = Object.fromEntries(ids.map((id) => [id, 0]));
+  const stateClients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
+    authority.authorityId,
+    {
+      async state(request) {
+        const payload = {
+          protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+          authoritySetVersion: authoritySet.version,
+          authorityId: authority.authorityId,
+          authorityKeyId: authority.keyId,
+          ...request,
+          generation: 4,
+          journalDigest: "e".repeat(64),
+          fenceEpoch: input.operation.fenceEpoch,
+          signerStatus: "ACTIVE",
+          operationPhase: "RESERVED",
+          resultDigest: null,
+          statementSequence: 1,
+          auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
+          resultCode: "STATE_OK",
+        };
+        const bytes = Buffer.concat([
+          Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n"),
+          canonicalizeWitnessReceiptPayload(payload),
+        ]);
+        return { payload, signature: sign(null, bytes, keyPairs[index].privateKey).toString("hex") };
+      },
+    },
+  ]));
+  const preflight = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: stateClients,
+    loadHighestAcceptedSequences: async () => ({ ...highWater }),
+    persistHighestAcceptedSequences: async ({ expected, next }) => {
+      if (JSON.stringify(expected) !== JSON.stringify(highWater)) return false;
+      highWater = { ...next };
+      return true;
+    },
+  });
+  const checkpointStore = new Map();
+  const gate = createWitnessV2IntentAuthorization({
+    authoritySet,
+    authorities: authoritySet.authorities.map(({ authorityId }) => ({
+      authorityId,
+      async reserve(received) { return { ...received, phase: "RESERVED" }; },
+    })),
+    preflight,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async (id) => checkpointStore.get(id) ?? null,
+    persistOperationCheckpoint: async ({ expected, next }) => {
+      const current = checkpointStore.get(next.operationId) ?? null;
+      if (expected === null ? current !== null : current?.phase !== expected) return false;
+      checkpointStore.set(next.operationId, next);
+      return true;
+    },
+  });
+  return gate.authorizeIntent({ operation: input.operation });
+}
+
 function setup(options = {}) {
   const checkpoints = [];
   const stored = new Map();
@@ -118,7 +182,7 @@ const resultTransition = {
 
 test("four independent authority receipts form signer-side intent quorum", async () => {
   const { coordinator, checkpoints } = setup();
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 4);
   assert.deepEqual(result.authorityIds, ["authority-1", "authority-2", "authority-3", "authority-4"]);
   assert.deepEqual(checkpoints.map((entry) => entry.phase), [

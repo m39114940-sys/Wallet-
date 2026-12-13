@@ -3,8 +3,15 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createIndependentWitnessQuorumCoordinator } from "../node/witness-independent-quorum-coordinator.js";
+import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
+import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
+import { computeWitnessAuthorityTransitionDigest } from "../node/witness-authority-transition.js";
+import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority-transition-expectation.js";
 
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+const validatorKeyPair = generateKeyPairSync("ed25519");
+const message = "witness coordinator exact validator message";
 const authoritySet = {
   version: 7,
   authorities: keyPairs.map((pair, index) => ({
@@ -16,13 +23,13 @@ const authoritySet = {
 };
 const operationFields = {
   chainId: "snn-testnet",
-  validatorPublicKey: "b".repeat(64),
+  validatorPublicKey: validatorKeyPair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
   signerInstanceId: "signer-01",
   operationId: "c".repeat(64),
   operationType: "prevote",
   consensusHeight: 12,
   consensusRound: 0,
-  messageDigest: "a".repeat(64),
+  messageDigest: createHash("sha256").update(message, "utf8").digest("hex"),
   fenceEpoch: 2,
 };
 const operation = Object.freeze({
@@ -33,6 +40,21 @@ const operation = Object.freeze({
     operationFields.consensusHeight, operationFields.consensusRound, operationFields.messageDigest,
     operationFields.fenceEpoch,
   ]), "utf8").digest("hex"),
+});
+const intentTransition = computeWitnessAuthorityTransitionDigest({
+  chainId: operation.chainId,
+  validatorPublicKey: operation.validatorPublicKey,
+  signerInstanceId: operation.signerInstanceId,
+  operationId: operation.operationId,
+  requestDigest: operation.requestDigest,
+  consensusOperationType: operation.operationType,
+  consensusHeight: operation.consensusHeight,
+  consensusRound: operation.consensusRound,
+  fenceEpoch: operation.fenceEpoch,
+  phase: "INTENT_COMMITTED",
+  previousGeneration: 4,
+  previousJournalDigest: "e".repeat(64),
+  resultDigest: null,
 });
 const intentExpected = Object.freeze({
   protocol: "SNN-WITNESS-RECEIPT-v1",
@@ -46,12 +68,19 @@ const intentExpected = Object.freeze({
   previousGeneration: 4,
   resultingGeneration: 5,
   previousJournalDigest: "e".repeat(64),
-  resultingJournalDigest: "f".repeat(64),
+  resultingJournalDigest: intentTransition.resultingJournalDigest,
   resultDigest: null,
   fenceEpoch: operation.fenceEpoch,
   terminalStatus: "COMMITTED",
   resultCode: "INTENT_COMMITTED",
 });
+function expectedResultFor(signature) {
+  return deriveWitnessResultReceiptExpectation({
+    operation,
+    intentExpectation: { ...intentExpected, authoritySetVersion: authoritySet.version },
+    signature,
+  });
+}
 function makeReceipt(index, expected, changes = {}) {
   const payload = {
     ...expected,
@@ -74,19 +103,105 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
       return { receipt: makeReceipt(index, intentExpected,
         index === conflictIndex ? { resultingJournalDigest: "9".repeat(64) } : {}) };
     },
-    async commitResult({ resultDigest }) {
+    async commitResult({ signature }) {
       if (unavailable.includes(index)) throw Object.assign(new Error("authority unavailable"), { code: "WITNESS_UNAVAILABLE" });
-      const expected = {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
-        resultDigest,
-        resultCode: "SIGNATURE_COMMITTED",
-      };
-      return { receipt: makeReceipt(index, expected) };
+      return { receipt: makeReceipt(index, expectedResultFor(signature)) };
     },
   }));
 }
+
+async function authorizedCommitIntent(coordinator, input = { operation, expectedReceipt: intentBinding }) {
+  const ids = authoritySet.authorities.map((authority) => authority.authorityId);
+  let highWater = Object.fromEntries(ids.map((id) => [id, 0]));
+  const stateClients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
+    authority.authorityId,
+    {
+      async state(request) {
+        const payload = {
+          protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+          authoritySetVersion: authoritySet.version,
+          authorityId: authority.authorityId,
+          authorityKeyId: authority.keyId,
+          ...request,
+          generation: 4,
+          journalDigest: "e".repeat(64),
+          fenceEpoch: input.operation.fenceEpoch,
+          signerStatus: "ACTIVE",
+          operationPhase: "RESERVED",
+          resultDigest: null,
+          statementSequence: 1,
+          auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
+          resultCode: "STATE_OK",
+        };
+        const bytes = Buffer.concat([
+          Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"),
+          canonicalizeWitnessReceiptPayload(payload),
+        ]);
+        return { payload, signature: sign(null, bytes, keyPairs[index].privateKey).toString("hex") };
+      },
+    },
+  ]));
+  const preflight = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: stateClients,
+    loadHighestAcceptedSequences: async () => ({ ...highWater }),
+    persistHighestAcceptedSequences: async ({ expected, next }) => {
+      if (JSON.stringify(expected) !== JSON.stringify(highWater)) return false;
+      highWater = { ...next };
+      return true;
+    },
+  });
+  const checkpointStore = new Map();
+  const gate = createWitnessV2IntentAuthorization({
+    authoritySet,
+    authorities: authoritySet.authorities.map(({ authorityId }) => ({
+      authorityId,
+      async reserve(received) { return { ...received, phase: "RESERVED" }; },
+    })),
+    preflight,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async (id) => checkpointStore.get(id) ?? null,
+    persistOperationCheckpoint: async ({ expected, next }) => {
+      const current = checkpointStore.get(next.operationId) ?? null;
+      if (expected === null ? current !== null : current?.phase !== expected) return false;
+      checkpointStore.set(next.operationId, next);
+      return true;
+    },
+  });
+  return gate.authorizeIntent({ operation: input.operation });
+}
+
+async function authorizedCommitResult(coordinator, checkpointStore, signature) {
+  const operationCheckpoints = new Map();
+  const prior = checkpointStore.get(operation.operationId);
+  if (prior) {
+    const signatureDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+    operationCheckpoints.set(operation.operationId, {
+      ...prior,
+      operation,
+      signature,
+      signatureDigest,
+      resultDigest: prior.phase === "RESULT_QUORUM_COMMITTED" ? signatureDigest : prior.resultDigest,
+    });
+  }
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async (id) => operationCheckpoints.get(id) ?? null,
+    persistOperationCheckpoint: async ({ expected, next }) => {
+      const current = operationCheckpoints.get(next.operation.operationId) ?? null;
+      if (current?.phase !== expected) return false;
+      operationCheckpoints.set(next.operation.operationId, next);
+      return true;
+    },
+  });
+  return gate.authorizeResult({ operation, message, signature });
+}
+
+function validSignature() {
+  return sign(null, Buffer.from(message, "utf8"), validatorKeyPair.privateKey).toString("hex");
+}
+
 function setup(options = {}) {
   const checkpoints = [];
   const stored = new Map();
@@ -96,6 +211,7 @@ function setup(options = {}) {
     persistCheckpoint: async (checkpoint) => {
       checkpoints.push(checkpoint);
       stored.set(checkpoint.operationId, checkpoint);
+      return true;
     },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
@@ -118,7 +234,7 @@ const resultTransition = {
 
 test("four independent authority receipts form signer-side intent quorum", async () => {
   const { coordinator, checkpoints } = setup();
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 4);
   assert.deepEqual(result.authorityIds, ["authority-1", "authority-2", "authority-3", "authority-4"]);
   assert.deepEqual(checkpoints.map((entry) => entry.phase), [
@@ -128,14 +244,14 @@ test("four independent authority receipts form signer-side intent quorum", async
 
 test("three of four authorities are sufficient when one is unavailable", async () => {
   const { coordinator } = setup({ unavailable: [3] });
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 3);
 });
 
 test("two unavailable authorities fail closed without recording a quorum", async () => {
   const { coordinator, checkpoints } = setup({ unavailable: [2, 3] });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_QUORUM_NOT_REACHED",
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -144,7 +260,7 @@ test("two unavailable authorities fail closed without recording a quorum", async
 test("a validly signed but conflicting fourth authority receipt halts quorum", async () => {
   const { coordinator, checkpoints } = setup({ conflictIndex: 3 });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -162,10 +278,10 @@ test("a sequence-primary outage is classified as transient unavailability", asyn
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => null,
   });
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 3);
 });
 
@@ -180,11 +296,11 @@ test("a fatal authority identity or fence error halts even when three peers retu
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => checkpoints.push(checkpoint),
+    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); return true; },
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -196,30 +312,21 @@ test("authority endpoint cannot return another authority's receipt", async () =>
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities,
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_AUTHORITY_RESPONSE_IDENTITY_MISMATCH",
   );
 });
 
 test("result quorum binds exact signature digest and persists before and after collection", async () => {
-  const { coordinator, checkpoints } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "ab".repeat(64);
+  const { coordinator, checkpoints, stored } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-  const expectedResult = {
-    ...intentExpected,
-    ...resultTransition,
-    operationType: "SIGNATURE_RESULT",
-    resultDigest,
-    resultCode: "SIGNATURE_COMMITTED",
-  };
-  const result = await coordinator.commitResult({
-    operation, signature, expectedReceipt: expectedResult,
-  });
+  const result = await authorizedCommitResult(coordinator, stored, signature);
   assert.equal(result.matchingReceipts, 4);
   assert.deepEqual(checkpoints.map((entry) => entry.phase), [
     "INTENT_SUBMITTING", "INTENT_QUORUM_COMMITTED",
@@ -230,21 +337,49 @@ test("result quorum binds exact signature digest and persists before and after c
 
 test("result quorum rejects a caller-supplied digest that differs from signature bytes", async () => {
   const { coordinator, checkpoints } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   await assert.rejects(
     coordinator.commitResult({
       operation,
-      signature: "ab".repeat(64),
+      signature,
       expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
+        ...expectedResultFor(signature),
         resultDigest: "9".repeat(64),
-        resultCode: "SIGNATURE_COMMITTED",
       },
     }),
-    (error) => error.code === "WITNESS_RESULT_EXPECTATION_INVALID",
+    (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED",
   );
-  assert.equal(checkpoints.length, 0);
+  assert.deepEqual(checkpoints.map((entry) => entry.phase), [
+    "INTENT_SUBMITTING", "INTENT_QUORUM_COMMITTED",
+  ]);
+});
+
+test("result quorum rejects caller-controlled transition fields even with the correct signature digest", async () => {
+  let resultCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitResult;
+    authority.commitResult = async (...args) => { resultCalls += 1; return original(...args); };
+  }
+  const stored = new Map();
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
+  await assert.rejects(coordinator.commitResult({
+    operation,
+    signature,
+    expectedReceipt: {
+      ...expectedResultFor(signature),
+      resultingJournalDigest: "9".repeat(64),
+    },
+  }), (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
+  assert.equal(resultCalls, 0);
 });
 
 test("result quorum cannot be reached with only two authority responses", async () => {
@@ -256,23 +391,14 @@ test("result quorum cannot be reached with only two authority responses", async 
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); },
+    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "ab".repeat(64);
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(
-    coordinator.commitResult({
-      operation, signature,
-      expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
-        resultDigest,
-        resultCode: "SIGNATURE_COMMITTED",
-      },
-    }),
+    authorizedCommitResult(coordinator, stored, signature),
     (error) => error.code === "WITNESS_QUORUM_NOT_REACHED",
   );
 });
@@ -281,31 +407,21 @@ test("result quorum cannot be reached with only two authority responses", async 
 test("coordinator recomputes the canonical operation digest before contacting authorities", async () => {
   const { coordinator, checkpoints } = setup();
   await assert.rejects(
-    coordinator.commitIntent({
+    authorizedCommitIntent(coordinator, {
       operation: { ...operation, consensusHeight: operation.consensusHeight + 1 },
       expectedReceipt: intentBinding,
     }),
-    (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID",
+    (error) => error.code === "WITNESS_TRANSITION_REQUEST_DIGEST_INVALID",
   );
   assert.equal(checkpoints.length, 0);
 });
 
 test("result receipts cannot be collected before a durable intent quorum", async () => {
-  const { coordinator, checkpoints } = setup();
-  const signature = "ab".repeat(64);
-  const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+  const { coordinator, checkpoints, stored } = setup();
+  const signature = validSignature();
   await assert.rejects(
-    coordinator.commitResult({
-      operation, signature,
-      expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
-        resultDigest,
-        resultCode: "SIGNATURE_COMMITTED",
-      },
-    }),
-    (error) => error.code === "WITNESS_INTENT_QUORUM_REQUIRED",
+    authorizedCommitResult(coordinator, stored, signature),
+    /WITNESS_V2_INTENT_CHECKPOINT_REQUIRED/,
   );
   assert.equal(checkpoints.length, 0);
 });
@@ -317,11 +433,11 @@ test("coordinator snapshots pinned authority keys against caller mutation", asyn
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet: mutableAuthoritySet,
     authorities: clients(),
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   mutableAuthoritySet.authorities[0].publicKey = "9".repeat(64);
-  const result = await coordinator.commitIntent({
+  const result = await authorizedCommitIntent(coordinator, {
     operation, expectedReceipt: intentBinding,
   });
   assert.equal(result.matchingReceipts, 4);
@@ -332,7 +448,7 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: clients(),
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => ({
       phase: "INTENT_QUORUM_COMMITTED",
       operationId: operation.operationId,
@@ -341,20 +457,14 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
       authorityIds: ["rogue-a", "rogue-b", "rogue-c"],
     }),
   });
-  const signature = "ab".repeat(64);
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(
     coordinator.commitResult({
       operation, signature,
-      expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
-        resultDigest,
-        resultCode: "SIGNATURE_COMMITTED",
-      },
+      expectedReceipt: expectedResultFor(signature),
     }),
-    (error) => error.code === "WITNESS_CHECKPOINT_QUORUM_INVALID",
+    (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED",
   );
 });
 
@@ -371,9 +481,32 @@ test("coordinator does not contact authorities when durable intent-submission ch
     persistCheckpoint: async () => { throw new Error("durable checkpoint unavailable"); },
     loadCheckpoint: async () => null,
   });
-  await assert.rejects(coordinator.commitIntent({
+  await assert.rejects(authorizedCommitIntent(coordinator, {
     operation, expectedReceipt: intentBinding,
   }), /durable checkpoint unavailable/);
+  assert.equal(authorityCalls, 0);
+});
+
+test("coordinator stops before authority calls when checkpoint store does not confirm durability", async () => {
+  let authorityCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitIntent;
+    authority.commitIntent = async (...args) => {
+      authorityCalls += 1;
+      return original(...args);
+    };
+  }
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => false,
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_CHECKPOINT_NOT_DURABLE",
+  );
   assert.equal(authorityCalls, 0);
 });
 
@@ -388,47 +521,44 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
         throw new Error("result checkpoint durability uncertain");
       }
       stored.set(checkpoint.operationId, checkpoint);
+      return true;
     },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "ab".repeat(64);
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   failFinalWrite = true;
-  await assert.rejects(coordinator.commitResult({
-    operation, signature,
-    expectedReceipt: {
-      ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT", resultDigest,
-      resultCode: "SIGNATURE_COMMITTED",
-    },
-  }), /result checkpoint durability uncertain/);
+  await assert.rejects(authorizedCommitResult(coordinator, stored, signature), /result checkpoint durability uncertain/);
 });
 
 test("durable intent checkpoint retains signed receipt evidence for restart verification", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const checkpoint = structuredClone(stored.get(operation.operationId));
   assert.equal(checkpoint.intentReceipts.length, 4);
   const altered = { ...checkpoint.intentReceipts[0], payload: { ...checkpoint.intentReceipts[0].payload, resultingJournalDigest: "9".repeat(64) } };
   checkpoint.intentReceipts[0] = altered;
   stored.set(operation.operationId, checkpoint);
   const resumed = createIndependentWitnessQuorumCoordinator({
-    authoritySet, authorities: clients(), persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    authoritySet, authorities: clients(), persistCheckpoint: async (value) => { stored.set(value.operationId, value); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await assert.rejects(resumed.commitIntent({ operation, expectedReceipt: intentBinding }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+  // Recovery must re-enter through the verified v2 authorization boundary.
+  // The coordinator then verifies its persisted receipt evidence before accepting
+  // another INTENT collection; a modified receipt must be rejected as tampered.
+  await assert.rejects(
+    authorizedCommitIntent(resumed),
+    (error) => error.message === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
+  );
 });
 
 test("durable result checkpoint retains both intent and result receipt evidence", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "cd".repeat(64);
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-  const expectedResult = {
-    ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT", resultDigest,
-    resultCode: "SIGNATURE_COMMITTED",
-  };
-  await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  await authorizedCommitResult(coordinator, stored, signature);
   const checkpoint = stored.get(operation.operationId);
   assert.equal(checkpoint.phase, "RESULT_QUORUM_COMMITTED");
   assert.equal(checkpoint.intentReceipts.length, 4);
@@ -446,11 +576,11 @@ test("result receipt must advance exactly from the committed intent generation",
   const stored = new Map();
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "ef".repeat(64);
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(coordinator.commitResult({
     operation, signature,
@@ -460,20 +590,45 @@ test("result receipt must advance exactly from the committed intent generation",
       operationType: "SIGNATURE_RESULT", resultDigest,
       resultCode: "SIGNATURE_COMMITTED",
     },
-  }), (error) => error.code === "WITNESS_RESULT_GENERATION_CHAIN_INVALID");
+  }), (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
+  assert.equal(resultCalls, 0);
+});
+
+test("committed RESULT recovery returns verified receipts without contacting authorities again", async () => {
+  const stored = new Map();
+  let resultCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitResult;
+    authority.commitResult = async (...args) => {
+      resultCalls += 1;
+      return original(...args);
+    };
+  }
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
+  const first = await authorizedCommitResult(coordinator, stored, signature);
+  assert.equal(first.matchingReceipts, 4);
+  assert.equal(resultCalls, 4);
+  resultCalls = 0;
+  const recovered = await authorizedCommitResult(coordinator, stored, signature);
+  assert.equal(recovered.matchingReceipts, 4);
+  assert.equal(recovered.receipts.length, 4);
   assert.equal(resultCalls, 0);
 });
 
 test("restart rejects tampered persisted result receipt evidence", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
-  const signature = "de".repeat(64);
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-  const expectedResult = {
-    ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT",
-    resultDigest, resultCode: "SIGNATURE_COMMITTED",
-  };
-  await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  await authorizedCommitResult(coordinator, stored, signature);
   const checkpoint = structuredClone(stored.get(operation.operationId));
   checkpoint.resultReceipts[0] = {
     ...checkpoint.resultReceipts[0],
@@ -482,12 +637,11 @@ test("restart rejects tampered persisted result receipt evidence", async () => {
   stored.set(operation.operationId, checkpoint);
   const resumed = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: clients(),
-    persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    persistCheckpoint: async (value) => { stored.set(value.operationId, value); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await assert.rejects(resumed.commitResult({
-    operation, signature, expectedReceipt: expectedResult,
-  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+  await assert.rejects(authorizedCommitResult(resumed, stored, signature),
+    /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
 });
 
 test("coordinator snapshots operation identity before awaiting authority network calls", async () => {
@@ -505,13 +659,36 @@ test("coordinator snapshots operation identity before awaiting authority network
   const stored = new Map();
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   const mutableOperation = { ...operation };
-  const pending = coordinator.commitIntent({ operation: mutableOperation, expectedReceipt: intentBinding });
+  const pending = authorizedCommitIntent(coordinator, { operation: mutableOperation, expectedReceipt: intentBinding });
   mutableOperation.consensusHeight += 1;
   release();
   await pending;
   assert.equal(observedHeight, operation.consensusHeight);
+});
+
+
+test("direct coordinator callers cannot forge or bypass verified v2 intent authorization", async () => {
+  const { coordinator, checkpoints } = setup();
+  await assert.rejects(
+    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  await assert.rejects(
+    coordinator.commitIntent({
+      operation,
+      expectedReceipt: intentBinding,
+      authorization: {
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        authoritySetVersion: authoritySet.version,
+        expectedReceipt: intentBinding,
+      },
+    }),
+    (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  assert.equal(checkpoints.length, 0);
 });

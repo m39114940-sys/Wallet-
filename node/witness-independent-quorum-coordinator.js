@@ -2,7 +2,10 @@
 // Each authority commits its own durable transition before returning its own signed receipt.
 // This module does not provide authority storage, HTTPS transport, or production key custody.
 import { createHash } from "node:crypto";
-import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { canonicalizeWitnessReceiptPayload, verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
+import { assertVerifiedWitnessV2IntentAuthorization } from "./witness-v2-intent-authorization.js";
+import { assertVerifiedWitnessV2ResultAuthorization } from "./witness-v2-result-authorization.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATION_ID = /^[0-9a-f]{64}$/;
@@ -40,8 +43,16 @@ function validateAuthoritySet(authoritySet, authorities) {
 }
 
 function validateOperation(operation) {
+  const operationKeys = [
+    "chainId", "validatorPublicKey", "signerInstanceId", "operationId",
+    "requestDigest", "operationType", "consensusHeight", "consensusRound",
+    "messageDigest", "fenceEpoch",
+  ].sort().join("|");
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
-      !OPERATION_ID.test(operation.operationId ?? "") ||
+      Object.keys(operation).sort().join("|") !== operationKeys) {
+    fail("WITNESS_QUORUM_OPERATION_INVALID");
+  }
+  if (!OPERATION_ID.test(operation.operationId ?? "") ||
       !HASH.test(operation.requestDigest ?? "") ||
       typeof operation.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(operation.chainId) ||
       typeof operation.validatorPublicKey !== "string" || !HASH.test(operation.validatorPublicKey) ||
@@ -167,7 +178,18 @@ export function createIndependentWitnessQuorumCoordinator({
   const hasPinnedQuorumIds = (ids) => Array.isArray(ids) && ids.length >= 3 && ids.length <= 4 &&
     new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
 
+  async function persistDurably(checkpoint) {
+    const persisted = await persistCheckpoint(checkpoint);
+    if (persisted !== true) fail("WITNESS_CHECKPOINT_NOT_DURABLE");
+  }
+
   async function commitIntent(input) {
+    assertVerifiedWitnessV2IntentAuthorization({
+      authorization: input?.authorization,
+      operation: input?.operation,
+      expectedReceipt: input?.expectedReceipt,
+      authoritySetVersion: pinnedAuthoritySet.version,
+    });
     const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_INTENT_EXPECTATION_INVALID");
     validateOperation(operation);
@@ -200,7 +222,7 @@ export function createIndependentWitnessQuorumCoordinator({
       }
     }
     if (!intentAlreadyCommitted) {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         phase: "INTENT_SUBMITTING",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -212,7 +234,7 @@ export function createIndependentWitnessQuorumCoordinator({
       pinnedAuthoritySet, expectedReceipt,
     );
     if (!intentAlreadyCommitted) {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         phase: "INTENT_QUORUM_COMMITTED",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -225,9 +247,18 @@ export function createIndependentWitnessQuorumCoordinator({
   }
 
   async function commitResult(input) {
-    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
-    const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_RESULT_EXPECTATION_INVALID");
     const signature = input?.signature;
+    const signatureDigest = typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature)
+      ? createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex")
+      : null;
+    assertVerifiedWitnessV2ResultAuthorization({
+      authorization: input?.authorization,
+      operation: input?.operation,
+      signatureDigest,
+      expectedReceipt: input?.expectedReceipt,
+      authoritySetVersion: pinnedAuthoritySet.version,
+    });
+    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");
@@ -235,21 +266,12 @@ export function createIndependentWitnessQuorumCoordinator({
     const resultDigest = createHash("sha256")
       .update(Buffer.from(signature, "hex"))
       .digest("hex");
-    if (!expectedReceipt || expectedReceipt.operationType !== "SIGNATURE_RESULT" ||
-        expectedReceipt.operationId !== operation.operationId ||
-        expectedReceipt.requestDigest !== operation.requestDigest ||
-        expectedReceipt.chainId !== operation.chainId ||
-        expectedReceipt.validatorPublicKey !== operation.validatorPublicKey ||
-        expectedReceipt.signerInstanceId !== operation.signerInstanceId ||
-        expectedReceipt.fenceEpoch !== operation.fenceEpoch ||
-        expectedReceipt.resultDigest !== resultDigest ||
-        expectedReceipt.terminalStatus !== "COMMITTED") {
-      fail("WITNESS_RESULT_EXPECTATION_INVALID");
-    }
     const prior = await loadCheckpoint(operation.operationId);
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const allowedPrior = prior && (
       prior.phase === "INTENT_QUORUM_COMMITTED" ||
+      (prior.phase === "KEY_INVOCATION_COMPLETED" &&
+        prior.signatureDigest === resultDigest) ||
       ((prior.phase === "RESULT_SUBMITTING" || prior.phase === "RESULT_QUORUM_COMMITTED") &&
         prior.resultDigest === resultDigest)
     );
@@ -257,35 +279,54 @@ export function createIndependentWitnessQuorumCoordinator({
     if (!hasPinnedQuorumIds(prior.authorityIds)) fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
     const storedIntentReceipts = prior.intentReceipts ?? prior.receipts;
     const intentPayload = storedIntentReceipts?.[0]?.payload;
-    if (!intentPayload || expectedReceipt.previousGeneration !== intentPayload.resultingGeneration ||
-        expectedReceipt.previousJournalDigest !== intentPayload.resultingJournalDigest ||
-        expectedReceipt.resultingGeneration !== expectedReceipt.previousGeneration + 1) {
-      fail("WITNESS_RESULT_GENERATION_CHAIN_INVALID");
-    }
+    if (!intentPayload) fail("WITNESS_INTENT_RECEIPTS_REQUIRED");
+    const expectedIntent = {
+      protocol: "SNN-WITNESS-RECEIPT-v1",
+      authoritySetVersion: pinnedAuthoritySet.version,
+      chainId: operation.chainId,
+      validatorPublicKey: operation.validatorPublicKey,
+      signerInstanceId: operation.signerInstanceId,
+      operationType: "INTENT",
+      operationId: operation.operationId,
+      requestDigest: operation.requestDigest,
+      previousGeneration: intentPayload.previousGeneration,
+      resultingGeneration: intentPayload.resultingGeneration,
+      previousJournalDigest: intentPayload.previousJournalDigest,
+      resultingJournalDigest: intentPayload.resultingJournalDigest,
+      resultDigest: null,
+      fenceEpoch: operation.fenceEpoch,
+      terminalStatus: "COMMITTED",
+      resultCode: "INTENT_COMMITTED",
+    };
     const verifiedIntent = verifyWitnessReceiptQuorum({
       receipts: storedIntentReceipts,
       authoritySet: pinnedAuthoritySet,
-      expected: {
-        protocol: "SNN-WITNESS-RECEIPT-v1",
-        authoritySetVersion: pinnedAuthoritySet.version,
-        chainId: operation.chainId,
-        validatorPublicKey: operation.validatorPublicKey,
-        signerInstanceId: operation.signerInstanceId,
-        operationType: "INTENT",
-        operationId: operation.operationId,
-        requestDigest: operation.requestDigest,
-        previousGeneration: intentPayload.previousGeneration,
-        resultingGeneration: intentPayload.resultingGeneration,
-        previousJournalDigest: intentPayload.previousJournalDigest,
-        resultingJournalDigest: intentPayload.resultingJournalDigest,
-        resultDigest: null,
-        fenceEpoch: operation.fenceEpoch,
-        terminalStatus: "COMMITTED",
-        resultCode: "INTENT_COMMITTED",
-      },
+      expected: expectedIntent,
     });
     if (verifiedIntent.authorityIds.join("|") !== prior.authorityIds.slice().sort().join("|")) {
       fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
+    }
+    // Derive RESULT from the cryptographically verified, persisted INTENT evidence
+    // and exact signature bytes. A caller-provided expectation is never authoritative.
+    const expectedReceipt = deriveWitnessResultReceiptExpectation({
+      operation,
+      intentExpectation: {
+        ...expectedIntent,
+        authoritySetVersion: pinnedAuthoritySet.version,
+      },
+      signature,
+    });
+    if (input?.expectedReceipt !== undefined) {
+      let supplied;
+      try {
+        supplied = snapshotObject(input.expectedReceipt, "WITNESS_RESULT_EXPECTATION_INVALID");
+        if (!canonicalizeWitnessReceiptPayload(supplied).equals(
+          canonicalizeWitnessReceiptPayload(expectedReceipt))) {
+          fail("WITNESS_RESULT_EXPECTATION_INVALID");
+        }
+      } catch {
+        fail("WITNESS_RESULT_EXPECTATION_INVALID");
+      }
     }
     if (prior.phase === "RESULT_QUORUM_COMMITTED") {
       const verifiedResult = verifyWitnessReceiptQuorum({
@@ -296,9 +337,21 @@ export function createIndependentWitnessQuorumCoordinator({
       if (verifiedResult.authorityIds.join("|") !== prior.resultAuthorityIds?.slice().sort().join("|")) {
         fail("WITNESS_CHECKPOINT_QUORUM_INVALID");
       }
+      // A committed RESULT is terminal for this operation. Re-verify the saved
+      // certificate and return it; do not ask authorities to repeat the transition.
+      return Object.freeze({
+        authoritySetVersion: verifiedResult.authoritySetVersion,
+        authorityIds: verifiedResult.authorityIds,
+        matchingReceipts: verifiedResult.matchingReceipts,
+        threshold: verifiedResult.threshold,
+        operationType: "SIGNATURE_RESULT",
+        operationId: operation.operationId,
+        receipts: Object.freeze(prior.resultReceipts.slice()),
+      });
     }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
+        ...prior,
         phase: "RESULT_SUBMITTING",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -313,7 +366,8 @@ export function createIndependentWitnessQuorumCoordinator({
       pinnedAuthoritySet, expectedReceipt,
     );
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
+        ...prior,
         phase: "RESULT_QUORUM_COMMITTED",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,

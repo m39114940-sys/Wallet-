@@ -12,8 +12,16 @@ function fail(code) {
 }
 
 function validateOperation(operation) {
+  const operationKeys = [
+    "chainId", "validatorPublicKey", "signerInstanceId", "operationId",
+    "requestDigest", "operationType", "consensusHeight", "consensusRound",
+    "messageDigest", "fenceEpoch",
+  ].sort().join("|");
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
-      !ID.test(operation.chainId ?? "") ||
+      Object.keys(operation).sort().join("|") !== operationKeys) {
+    fail("WITNESS_TRANSITION_OPERATION_INVALID");
+  }
+  if (!ID.test(operation.chainId ?? "") ||
       !HASH.test(operation.validatorPublicKey ?? "") ||
       !ID.test(operation.signerInstanceId ?? "") ||
       !HASH.test(operation.operationId ?? "") ||

@@ -115,6 +115,9 @@ function entryFromRawTx(raw, chainId) {
   if (tx.data.length > 0) throw new RpcParamError("only plain value transfers are supported");
   if (tx.gasPrice !== TESTNET_GAS_POLICY.gasPriceBase) throw new RpcParamError("gas price must equal the Testnet gas price");
   if (tx.v === undefined || tx.r === undefined || tx.s === undefined) throw new RpcParamError("transaction is not signed");
+  // v = 27/28 is a pre-EIP-155 signature with no chain id: valid on every chain, so a
+  // transaction signed for any other network by the same key could be replayed here.
+  if (tx.v === 27n || tx.v === 28n) throw new RpcParamError("transaction must be EIP-155 replay-protected");
   const entry = {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),

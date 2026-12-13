@@ -106,6 +106,10 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   res = await post(JSON.stringify({ ...tx, type: "withdraw" }));
   assert.equal(res.status, 400);
   assert.equal((await res.json()).code, "BAD_TX");
+  const duplicateAmount = JSON.stringify(tx).replace('"nonce":', '"am\\u006funt":"99","nonce":');
+  res = await post(duplicateAmount);
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).code, "BAD_JSON", "escaped duplicate keys must be rejected before transaction validation");
   res = await post(JSON.stringify({ ...tx, pad: "x".repeat(9000) }));
   assert.equal(res.status, 413);
 
@@ -119,6 +123,21 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   res = await fetch(`${base}/blocks`);
   assert.equal(res.status, 404, "peer routes are never reachable through the wallet listener");
   assert.equal(res.headers.get("cache-control"), "no-store");
+});
+
+test("wallet API rejects malformed UTF-8 request bodies before JSON parsing", async (t) => {
+  const { base } = await setup(t);
+  const malformed = new Uint8Array([
+    0x7b, 0x22, 0x63, 0x68, 0x61, 0x69, 0x6e, 0x49, 0x64, 0x22, 0x3a, 0x22,
+    0x73, 0x6e, 0x6e, 0x2d, 0xff, 0x22, 0x7d,
+  ]);
+  const response = await fetch(`${base}/wallet-api/v1/tx`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: malformed,
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "BAD_JSON");
 });
 
 test("wallet API caps total request rate", async (t) => {

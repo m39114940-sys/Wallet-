@@ -18,7 +18,45 @@ const required = [
   "--client-ca", "./client-ca.pem",
   "--startup-reconciliation-module", "./startup-reconciliation.mjs",
   "--witness-trust-anchor", "./witness-trust-anchor.json",
+  "--signer-instance-id", "signer-01",
+  "--anti-rollback-witness-endpoint", "https://witness.example",
+  "--anti-rollback-witness-fingerprint", "e".repeat(64),
+  "--anti-rollback-witness-identity", "./witness-client-identity.json",
 ];
+
+const without = (list, option) => {
+  const index = list.indexOf(option);
+  return [...list.slice(0, index), ...list.slice(index + 2)];
+};
+
+test("signer CLI requires the anti-rollback witness configuration before it can open a signer", () => {
+  for (const option of [
+    "--signer-instance-id", "--anti-rollback-witness-endpoint",
+    "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
+  ]) {
+    const result = runCli([...without(required, option), "--client-fingerprint", "a".repeat(64)]);
+    assert.equal(result.status, 2, option);
+    assert.match(result.stderr, new RegExp(`${option} is required`));
+  }
+});
+
+test("signer CLI rejects a malformed witness fingerprint or signer instance id", () => {
+  const badFingerprint = runCli([
+    ...without(required, "--anti-rollback-witness-fingerprint"),
+    "--anti-rollback-witness-fingerprint", "NOT-HEX",
+    "--client-fingerprint", "a".repeat(64),
+  ]);
+  assert.equal(badFingerprint.status, 2);
+  assert.match(badFingerprint.stderr, /--anti-rollback-witness-fingerprint must be a lowercase SHA-256/);
+
+  const badInstance = runCli([
+    ...without(required, "--signer-instance-id"),
+    "--signer-instance-id", "bad id with spaces",
+    "--client-fingerprint", "a".repeat(64),
+  ]);
+  assert.equal(badInstance.status, 2);
+  assert.match(badInstance.stderr, /--signer-instance-id must be/);
+});
 
 test("signer CLI requires a startup reconciliation module before it can open a signer", () => {
   const withoutGate = required.filter((value, index, all) =>

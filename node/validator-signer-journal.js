@@ -125,15 +125,45 @@ function envelopeFromMessage(message, chainId, publicKey) {
   return envelope;
 }
 
+function sortedRecords(state) {
+  return Object.values(state.records).sort((a, b) => {
+    const left = tupleKey(a.envelope);
+    const right = tupleKey(b.envelope);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+}
+
+// Canonical journal digest shared by history snapshots, startup reconciliation
+// and the anti-rollback witness. It covers every record, including status and
+// signature, so the intent -> signed transition changes the digest.
+export function computeSignerJournalDigest(state) {
+  return sha256(canonicalJson({
+    version: state.version,
+    chainId: state.chainId,
+    publicKey: state.publicKey,
+    records: sortedRecords(state),
+  }));
+}
+
+function witnessFault(code, cause) {
+  const error = new Error(code);
+  error.code = code;
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
 export class ValidatorSignerJournal {
-  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null, onMissingJournal = "create" }) {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null, onMissingJournal = "create", witness = null }) {
     const hasSoftwareKey = typeof privateKeyDer === "string" && privateKeyDer.length > 0;
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
         (signMessage !== null && typeof signMessage !== "function") ||
         (typeof signMessage !== "function" && !hasSoftwareKey) ||
         (typeof signMessage === "function" && privateKeyDer !== undefined) ||
-        !["create", "halt"].includes(onMissingJournal)) {
+        !["create", "halt"].includes(onMissingJournal) ||
+        (witness !== null && (typeof witness !== "object" ||
+          typeof witness.read !== "function" || typeof witness.advance !== "function" ||
+          typeof witness.updateDigest !== "function"))) {
       throw new TypeError("validator signer journal configuration is invalid");
     }
     // "halt" is the production mode: an absent journal cannot be distinguished
@@ -141,6 +171,12 @@ export class ValidatorSignerJournal {
     // so it must never be silently replaced by an empty in-memory journal.
     // "create" is reserved for tests and an explicit first-enrollment ceremony.
     this.onMissingJournal = onMissingJournal;
+    // Optional anti-rollback witness client (node/signer-anti-rollback-witness.js).
+    // When configured, signing stays disabled until attachWitness() proves the
+    // local journal equals the witnessed generation/digest, and every intent and
+    // signed transition is witnessed (advance / updateDigest) in contract order.
+    this.witness = witness;
+    this.witnessCursor = null;
     this.chainId = chainId;
     this.publicKey = publicKey;
     // External providers keep private-key material outside this journal process.
@@ -360,19 +396,9 @@ export class ValidatorSignerJournal {
     // Each request derives a fresh synchronous snapshot. Continuation cursors are
     // bound to its challenge and full digest, so a write between pages invalidates
     // the continuation rather than silently mixing two journal generations.
-    const allRecords = Object.values(this.state.records)
-      .sort((a, b) => {
-        const left = tupleKey(a.envelope);
-        const right = tupleKey(b.envelope);
-        return left < right ? -1 : left > right ? 1 : 0;
-      });
+    const allRecords = sortedRecords(this.state);
     if (allRecords.length > 10_000) throw new Error("SIGNER_HISTORY_TOO_LARGE");
-    const stateDigest = sha256(canonicalJson({
-      version: this.state.version,
-      chainId: this.state.chainId,
-      publicKey: this.state.publicKey,
-      records: allRecords,
-    }));
+    const stateDigest = computeSignerJournalDigest(this.state);
     let offset = 0;
     if (cursor !== null) {
       let decoded;
@@ -423,6 +449,45 @@ export class ValidatorSignerJournal {
     };
   }
 
+  /**
+   * Verify the configured anti-rollback witness against the local journal before
+   * any signing. The witnessed generation must equal the local record count, the
+   * witnessed digest must equal the exact local journal digest, and the last
+   * witnessed operation must be settled (enrollment, or an advance followed by its
+   * digest-only update). Any other state halts: it indicates rollback, a missing
+   * or newer journal, or an interrupted transition that needs operator recovery.
+   */
+  async attachWitness() {
+    if (!this.witness) throw witnessFault("SIGNER_WITNESS_NOT_CONFIGURED");
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    if (this.pendingSignings > 0) throw witnessFault("SIGNER_WITNESS_ATTACH_BUSY");
+    let state;
+    try {
+      state = await this.witness.read();
+    } catch (error) {
+      throw witnessFault("SIGNER_WITNESS_UNAVAILABLE", error);
+    }
+    if (state?.chainId !== this.chainId || state?.validatorPublicKey !== this.publicKey) {
+      throw witnessFault("SIGNER_WITNESS_IDENTITY_MISMATCH");
+    }
+    if (state.status === "unenrolled") throw witnessFault("SIGNER_WITNESS_UNENROLLED");
+    if (state.status !== "enrolled") throw witnessFault("SIGNER_WITNESS_REVOKED");
+    const recordCount = Object.keys(this.state.records).length;
+    const localDigest = computeSignerJournalDigest(this.state);
+    const settledSequence = state.generation === 0 ? 1 : 2 * state.generation + 1;
+    if (state.generation === recordCount && state.journalDigest === localDigest &&
+        state.lastCommittedSequence !== settledSequence) {
+      // The local intent is witnessed but its digest-only settlement is not.
+      throw witnessFault("SIGNER_WITNESS_DIGEST_UPDATE_PENDING");
+    }
+    if (state.generation !== recordCount || state.journalDigest !== localDigest) {
+      throw witnessFault("SIGNER_WITNESS_JOURNAL_MISMATCH");
+    }
+    this.witnessCursor = { generation: state.generation, digest: state.journalDigest };
+    return Object.freeze({ generation: state.generation, journalDigest: state.journalDigest });
+  }
+
   sign(envelopeOrMessage, { signal } = {}) {
     if (this.closing || this.lockFd === null || this.lockFd === undefined) {
       return Promise.reject(new Error("SIGNER_JOURNAL_CLOSED"));
@@ -453,6 +518,7 @@ export class ValidatorSignerJournal {
   async signOne(envelope) {
     if (this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
     if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    if (this.witness && !this.witnessCursor) throw witnessFault("SIGNER_WITNESS_NOT_ATTACHED");
     const message = validateEnvelope(envelope, this.chainId, this.publicKey);
     const normalized = structuredClone(envelope);
     const requestId = sha256(canonicalJson(normalized));
@@ -496,6 +562,27 @@ export class ValidatorSignerJournal {
       // Advance only after the intent is durably committed. An ambiguous signing
       // outcome must still prevent any lower height/round from being signed.
       this.advanceHighWater(normalized);
+      if (this.witness) {
+        // Contract section 5, steps 4-6: witness the durable intent before the
+        // private key is used. Failure or timeout is never proof the advance did
+        // not commit, so the journal faults persistently and the key is not used.
+        const expected = this.witnessCursor;
+        const nextDigest = computeSignerJournalDigest(next);
+        const nextGeneration = Object.keys(next.records).length;
+        try {
+          if (nextGeneration !== expected.generation + 1) throw new Error("generation drift");
+          await this.witness.advance({
+            expectedGeneration: expected.generation,
+            expectedDigest: expected.digest,
+            nextGeneration,
+            nextDigest,
+          });
+        } catch (error) {
+          this.fault = witnessFault("SIGNER_WITNESS_ADVANCE_FAILED", error);
+          throw this.fault;
+        }
+        this.witnessCursor = { generation: nextGeneration, digest: nextDigest, pendingDigestUpdate: true };
+      }
     } else if (prior.status === "intent") {
       // A durable intent does not prove whether the external key provider was
       // invoked before a crash or transport failure. Re-invoking it could create
@@ -509,14 +596,41 @@ export class ValidatorSignerJournal {
     // Only the call that created and durably persisted this intent may invoke the
     // provider. Any later attempt sees the unresolved intent above and is blocked.
     if (!createdIntent) throw new Error("SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN");
-    const signature = await this.signMessage(message);
-    if (!(await verifyText(this.publicKey, message, signature))) {
-      throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
+    let signature;
+    try {
+      signature = await this.signMessage(message);
+      if (!(await verifyText(this.publicKey, message, signature))) {
+        throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
+      }
+    } catch (error) {
+      // With a witness, the advance for this intent is committed and the next
+      // advance is refused until its digest update. Fault explicitly instead of
+      // letting unrelated tuples fail later with an opaque witness conflict.
+      if (this.witness) this.fault = witnessFault("SIGNER_WITNESS_INTENT_UNSETTLED", error);
+      throw error;
     }
     const signed = { ...this.state.records[key], status: "signed", signature };
     const next = { ...this.state, records: { ...this.state.records, [key]: signed } };
     this.persist(next);
     this.state = next;
+    if (this.witness) {
+      // Step 7: settle the signed record with a digest-only update before the
+      // signature is released. An ambiguous outcome withholds the signature and
+      // faults; the tuple stays bound to this exact request.
+      const expected = this.witnessCursor;
+      const nextDigest = computeSignerJournalDigest(next);
+      try {
+        await this.witness.updateDigest({
+          expectedGeneration: expected.generation,
+          expectedDigest: expected.digest,
+          nextDigest,
+        });
+      } catch (error) {
+        this.fault = witnessFault("SIGNER_WITNESS_DIGEST_UPDATE_FAILED", error);
+        throw this.fault;
+      }
+      this.witnessCursor = { generation: expected.generation, digest: nextDigest };
+    }
     return signature;
   }
 

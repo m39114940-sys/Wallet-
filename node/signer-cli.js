@@ -18,11 +18,13 @@ import { RemoteValidatorSignerService } from "./remote-validator-signer-service.
 import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signer-https.js";
 import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
 import { loadSignerWitnessTrustAnchor } from "./signer-witness-trust-anchor.js";
+import { createRemoteSignerWitnessClient } from "./signer-anti-rollback-witness.js";
 
 const MAX_GENESIS_BYTES = 16 * 1024 * 1024;
 const MAX_KEYFILE_BYTES = 256 * 1024;
 const MAX_CA_BYTES = 256 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
+const INSTANCE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 // Check the opened file identity and size, then enforce the byte ceiling during the
 // descriptor read itself so an in-place growth cannot bypass the startup limit.
@@ -49,6 +51,8 @@ function parseArgs(argv) {
     "--host", "--port", "--data", "--genesis", "--validator-key", "--provider-module",
     "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
     "--startup-reconciliation-module", "--witness-trust-anchor",
+    "--signer-instance-id", "--anti-rollback-witness-endpoint",
+    "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
   ]);
   const flags = new Set(["--initialize-signer-journal"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -74,8 +78,18 @@ function parseArgs(argv) {
 }
 
 function validateArgs(args) {
-  for (const name of ["data", "genesis", "identity", "client-ca", "startup-reconciliation-module", "witness-trust-anchor", "port"]) {
+  for (const name of [
+    "data", "genesis", "identity", "client-ca", "startup-reconciliation-module", "witness-trust-anchor",
+    "signer-instance-id", "anti-rollback-witness-endpoint", "anti-rollback-witness-fingerprint",
+    "anti-rollback-witness-identity", "port",
+  ]) {
     if (!args[name]) throw new Error(`--${name} is required`);
+  }
+  if (!INSTANCE_ID.test(args["signer-instance-id"])) {
+    throw new Error("--signer-instance-id must be 1-128 characters of [A-Za-z0-9._:-]");
+  }
+  if (!HASH.test(args["anti-rollback-witness-fingerprint"])) {
+    throw new Error("--anti-rollback-witness-fingerprint must be a lowercase SHA-256 SPKI fingerprint");
   }
   const hasKeyfile = Boolean(args["validator-key"]);
   const hasProvider = Boolean(args["provider-module"]);
@@ -153,6 +167,33 @@ async function main() {
     throw new Error("signer client identity must be separate from the validator peer TLS identity");
   }
 
+  // The anti-rollback witness client uses its own mTLS identity, separate from
+  // the signer server, signer clients, and the validator peer identity.
+  const witnessClientIdentity = loadNodeIdentity(
+    args["anti-rollback-witness-identity"],
+    process.env.SNN_WITNESS_CLIENT_IDENTITY_PASSPHRASE,
+  );
+  if (!witnessClientIdentity.tls?.key || !witnessClientIdentity.tls?.cert ||
+      fingerprintOfPem(witnessClientIdentity.tls.cert) !== witnessClientIdentity.tls.fingerprint) {
+    throw new Error("anti-rollback witness client identity must contain a valid encrypted TLS identity");
+  }
+  const witnessClientFingerprint = witnessClientIdentity.tls.fingerprint;
+  if (witnessClientFingerprint === serverIdentity.tls.fingerprint ||
+      witnessClientFingerprint === genesisEntry.tlsFingerprint ||
+      args.clientFingerprints.includes(witnessClientFingerprint)) {
+    throw new Error("anti-rollback witness client identity must be separate from signer server, signer client, and validator peer identities");
+  }
+  const witnessClient = createRemoteSignerWitnessClient({
+    endpoint: args["anti-rollback-witness-endpoint"],
+    identity: {
+      chainId: genesis.chainId,
+      validatorPublicKey: publicKey,
+      signerInstanceId: args["signer-instance-id"],
+    },
+    clientIdentity: { key: witnessClientIdentity.tls.key, cert: witnessClientIdentity.tls.cert },
+    serverFingerprint: args["anti-rollback-witness-fingerprint"],
+  });
+
   const clientCa = readRegularFile(args["client-ca"], MAX_CA_BYTES, "signer client CA file");
   let provider = null;
   let reconciliationProvider = null;
@@ -175,6 +216,7 @@ async function main() {
       chainId: genesis.chainId,
       publicKey,
       onMissingJournal: initializeJournal ? "create" : "halt",
+      witness: witnessClient,
     };
     if (args["provider-module"]) {
       const providerPath = resolve(args["provider-module"]);
@@ -204,6 +246,13 @@ async function main() {
       journalConfig.privateKeyDer = validator.privateKeyDer;
     }
     journal = new ValidatorSignerJournal(journalConfig);
+    // Contract section 6: the local journal must equal the witnessed generation
+    // and digest (or, on first enrollment, the witnessed empty journal at
+    // generation 0) before chain reconciliation. Any mismatch halts startup.
+    const witnessState = await journal.attachWitness();
+    if (initializeJournal && witnessState.generation !== 0) {
+      throw new Error("first enrollment requires the anti-rollback witness at generation 0");
+    }
     const reconciliationPath = resolve(args["startup-reconciliation-module"]);
     const reconciliationStat = lstatSync(reconciliationPath);
     if (!reconciliationStat.isFile() || reconciliationStat.isSymbolicLink()) {
@@ -223,6 +272,9 @@ async function main() {
     if (typeof reconciliationProvider?.signerInstanceId !== "string" ||
         !/^[A-Za-z0-9._:-]{1,128}$/.test(reconciliationProvider.signerInstanceId)) {
       throw new Error("startup reconciliation provider must expose its configured signerInstanceId");
+    }
+    if (reconciliationProvider.signerInstanceId !== args["signer-instance-id"]) {
+      throw new Error("startup reconciliation signerInstanceId must match --signer-instance-id");
     }
     const trustContext = loadSignerWitnessTrustAnchor(
       resolve(args["witness-trust-anchor"]),
@@ -336,6 +388,7 @@ async function main() {
     authorizedClients: args.clientFingerprints.length,
     startupReconciliation: reconciliationReceipt.status,
     startupChainTipHeight: reconciliationReceipt.chainTipHeight,
+    antiRollbackWitness: "attached",
     tls: "TLSv1.3+mTLS",
   }));
   // Keep the service alive while listening; a signal closes HTTP first, then drains

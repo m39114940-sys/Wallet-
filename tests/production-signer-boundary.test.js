@@ -19,6 +19,12 @@ const PRODUCTION_ENTRY_POINTS = ["node/cli.js", "node/signer-cli.js"];
 const ALLOWED_WITNESS_MODULES = new Set([
   "node/signer-witness-trust-anchor.js", // loads the pinned Witness trust anchor
   "node/signer-witness-record-proof.js", // verifies Witness record/commit proofs
+  // Anti-rollback witness client (issue #206): pinned-mTLS HTTPS client that only
+  // reads and compare-and-sets the external journal generation/digest and verifies
+  // receipts. It issues no authorization; the reference service, HTTPS server and
+  // test backends stay outside the production graph. Added with the signOne()/CLI
+  // wiring and requires security review before any production signing.
+  "node/signer-anti-rollback-witness.js",
 ]);
 
 function staticImports(file) {

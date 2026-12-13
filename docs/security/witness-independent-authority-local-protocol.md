@@ -221,11 +221,11 @@ An authority receipt must bind:
 - operation and consensus tuple;
 - previous and resulting generation/journal digest;
 - fence epoch;
-- authority-local durable commit identifier/checkpoint;
+- common cryptographic audit-chain checkpoint (`sha256:<64 lowercase hex>`), derived from the same canonical event sequence at each authority;
 - exact phase and terminal status;
 - `resultDigest`: null for enrollment/intent; for result receipts, SHA-256 over the exact 64-byte Ed25519 validator signature. The signer derives this digest from the signature bytes and must not accept a caller-supplied substitute.
 
-The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The current verifier's omission of `auditCheckpoint` from its quorum-critical projection must be reviewed: checkpoint references may differ per authority, but each receipt's own checkpoint must still be validated against that authority's signed durable history. They should not be treated as identical cross-authority fields unless the protocol defines a common checkpoint.
+The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The audit checkpoint is now a deterministic SHA-256 hash-chain head over canonical authority-local events. Because the four authorities process the same operation and predecessor state, their resulting checkpoint must match exactly; `auditCheckpoint` is therefore quorum-critical and a differing checkpoint causes fail-closed quorum rejection. Each authority must also retain the signer-side externally anchored checkpoint so a database owner cannot silently rewrite both the local chain and its head.
 
 ## 10. Required independent test topology
 

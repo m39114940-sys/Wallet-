@@ -55,6 +55,8 @@ test("rejects unpaired surrogate escapes in values and keys", () => {
     (error) => error.message === "WITNESS_V2_UNPAIRED_SURROGATE");
   assert.throws(() => canonicalizeWitnessV2Value("\uD800"),
     (error) => error.message === "WITNESS_V2_UNPAIRED_SURROGATE");
+  assert.throws(() => parseCanonicalWitnessV2Json("\uD800"),
+    (error) => error.message === "WITNESS_V2_UNPAIRED_SURROGATE");
 });
 
 test("safely preserves special object member names without prototype mutation", () => {

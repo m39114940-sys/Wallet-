@@ -9,6 +9,7 @@ import {
 import { createPostgresWitnessSigningLedger, computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
 import { createPostgresWitnessAuthoritySequenceAllocator } from "../node/witness-authority-postgres-sequence.js";
 import { createPostgresWitnessAuthorityStateIssuer } from "../node/witness-authority-postgres-issuer.js";
+import { createPostgresWitnessAuthorityLocalStore } from "../node/witness-authority-postgres-local-store.js";
 import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
 
 const databaseUrl = process.env.WITNESS_POSTGRES_URL;
@@ -655,6 +656,103 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           consensusHeight: 8, messageDigest: createHash("sha256").update("next-message").digest("hex") })),
         (error) => error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID",
       );
+
+      // Exercise the real authority-local adapter (not hand-written SQL transitions)
+      // on a second validator identity in this disposable PostgreSQL primary.
+      const localValidatorKeys = generateKeyPairSync("ed25519");
+      const localValidatorPublicKey = localValidatorKeys.publicKey
+        .export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+      const localChainId = "snn-local-store-adapter";
+      const localSignerId = "ci-local-store-signer";
+      const localFenceEpoch = 1;
+      const initialJournalDigest = Buffer.alloc(32, 0x51);
+      await pool.query(
+        `INSERT INTO witness_validator_state (
+          chain_id, validator_public_key, signer_instance_id, enrollment_status,
+          generation, journal_digest, last_committed_sequence, fence_epoch
+        ) VALUES ($1,$2,$3,'ENROLLED',0,$4,1,$5)`,
+        [localChainId, localValidatorPublicKey, localSignerId, initialJournalDigest, localFenceEpoch],
+      );
+      await pool.query(
+        `INSERT INTO witness_local_journal_head (
+          chain_id, validator_public_key, signer_instance_id, generation,
+          journal_digest, fence_epoch, enrollment_status, audit_sequence
+        ) VALUES ($1,$2,$3,0,$4,$5,'ENROLLED',0)`,
+        [localChainId, localValidatorPublicKey, localSignerId, initialJournalDigest, localFenceEpoch],
+      );
+      const localMessage = "SNN-LOCAL-STORE-v1|prevote|101|0|" + "d".repeat(64);
+      const localOperation = withRequestDigest({
+        chainId: localChainId,
+        validatorPublicKey: localValidatorPublicKey,
+        signerInstanceId: localSignerId,
+        operationId: randomBytes(32).toString("hex"),
+        operationType: "prevote",
+        consensusHeight: 101,
+        consensusRound: 0,
+        messageDigest: createHash("sha256").update(localMessage, "utf8").digest("hex"),
+        fenceEpoch: localFenceEpoch,
+      });
+      const localStore = createPostgresWitnessAuthorityLocalStore({
+        pool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      const localReserved = await localStore.reserve(localOperation);
+      assert.equal(localReserved.phase, "RESERVED");
+      assert.equal((await localStore.reserve(localOperation)).operationId, localOperation.operationId);
+      const conflictingLocalRetry = withRequestDigest({
+        ...localOperation,
+        messageDigest: createHash("sha256").update("different-message", "utf8").digest("hex"),
+      });
+      await assert.rejects(
+        localStore.reserve(conflictingLocalRetry),
+        (error) => error.code === "WITNESS_LOCAL_OPERATION_ID_REUSE_CONFLICT",
+      );
+      const localIntent = await localStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
+      assert.equal(localIntent.phase, "INTENT_COMMITTED");
+      assert.equal(localIntent.receiptPayload.operationType, "INTENT");
+      assert.equal(localIntent.receiptPayload.resultingGeneration, 1);
+      const localSignature = sign(null, Buffer.from(localMessage, "utf8"), localValidatorKeys.privateKey).toString("hex");
+      const localResult = await localStore.commitResult({
+        ...localOperation,
+        message: localMessage,
+        signature: localSignature,
+        resultCode: "SIGNATURE_OK",
+      });
+      assert.equal(localResult.phase, "RESULT_COMMITTED");
+      assert.equal(localResult.receiptPayload.operationType, "SIGNATURE_RESULT");
+      assert.equal(localResult.receiptPayload.resultingGeneration, 2);
+      assert.equal(localResult.receiptPayload.resultDigest,
+        createHash("sha256").update(Buffer.from(localSignature, "hex")).digest("hex"));
+      assert.deepEqual(
+        await localStore.commitResult({
+          ...localOperation, message: localMessage, signature: localSignature, resultCode: "SIGNATURE_OK",
+        }),
+        localResult,
+      );
+      const localStatus = await localStore.status(localOperation);
+      assert.equal(localStatus.status, "FOUND");
+      assert.equal(localStatus.operation.phase, "RESULT_COMMITTED");
+      const localFinalHead = await pool.query(
+        `SELECT generation, journal_digest, audit_sequence FROM witness_local_journal_head
+          WHERE chain_id=$1 AND validator_public_key=$2`,
+        [localChainId, localValidatorPublicKey],
+      );
+      assert.equal(Number(localFinalHead.rows[0].generation), 2);
+      assert.equal(Number(localFinalHead.rows[0].audit_sequence), 3);
+      const localAdapterAudit = await pool.query(
+        `SELECT event_type FROM witness_local_signing_audit
+          WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+          ORDER BY audit_sequence`,
+        [localChainId, localValidatorPublicKey, localOperation.operationId],
+      );
+      assert.deepEqual(localAdapterAudit.rows.map((row) => row.event_type),
+        ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
     } finally {
       await pool.end();
     }

@@ -99,7 +99,14 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
         assert.equal(resultMessage, message);
         assert.equal(signature.length, 128);
         if (failResultAuthorization) throw new Error("result quorum unavailable");
-        return true;
+        return {
+          authoritySetVersion: authoritySet.version,
+          authorityIds: ["authority-1", "authority-2", "authority-3"],
+          matchingReceipts: 3,
+          threshold: 3,
+          operationId: operation.operationId,
+          operationType: "SIGNATURE_RESULT",
+        };
       },
     },
     async loadOperationCheckpoint() { return structuredClone(checkpoint); },

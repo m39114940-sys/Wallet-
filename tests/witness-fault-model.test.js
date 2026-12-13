@@ -31,6 +31,20 @@ test("separate quorums require Byzantine control of at least three authorities i
   }
 });
 
+test("reports overlapping forgeable and unavailable scenarios without double subtraction", () => {
+  const result = enumerateWitnessFaultScenarios(independentGroups());
+  assert.equal(result.authorizationForgeableScenarioCount, 81);
+  assert.equal(result.livenessUnavailableScenarioCount, 6480);
+  assert.equal(result.authorizationForgeableAndLivenessUnavailableScenarioCount, 81);
+  assert.equal(result.safeAndLiveScenarioCount, 81);
+  assert.equal(
+    result.safeAndLiveScenarioCount + result.livenessUnavailableScenarioCount,
+    result.scenarioCount,
+  );
+  assert.ok(result.scenarios.every((scenario) =>
+    !scenario.canForgeAuthorization || scenario.livenessUnavailable));
+});
+
 test("shared control domains expose correlated compromise across both committees", () => {
   const groups = independentGroups();
   groups.fixedAuthorities = groups.fixedAuthorities.map((authority, i) => ({

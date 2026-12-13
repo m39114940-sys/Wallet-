@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+
+const authoritySet = {
+  version: 2,
+  authorities: [1, 2, 3, 4].map((n) => ({ authorityId: `authority-${n}` })),
+};
+const operation = {
+  chainId: "snn-testnet",
+  validatorPublicKey: "a".repeat(64),
+  signerInstanceId: "signer-01",
+  operationId: "b".repeat(64),
+  requestDigest: "c".repeat(64),
+  operationType: "prevote",
+  consensusHeight: 12,
+  consensusRound: 0,
+  messageDigest: "d".repeat(64),
+  fenceEpoch: 3,
+};
+
+function setup({ failReserve = -1 } = {}) {
+  const events = [];
+  let coordinatorCalls = 0;
+  const authorities = authoritySet.authorities.map(({ authorityId }, index) => ({
+    authorityId,
+    async reserve(received) {
+      events.push(`reserve:${index + 1}`);
+      assert.deepEqual(received, operation);
+      if (index === failReserve) throw Object.assign(new Error("offline"), { code: "ETIMEDOUT" });
+      return { phase: "RESERVED" };
+    },
+  }));
+  const gate = createWitnessV2IntentAuthorization({
+    authoritySet,
+    authorities,
+    preflight: {
+      async preflight(received) {
+        events.push("preflight");
+        assert.equal(received.operationId, operation.operationId);
+        return { challenge: "fresh", quorum: { authorityIds: ["authority-1", "authority-2", "authority-3"] } };
+      },
+    },
+    quorumCoordinator: {
+      async commitIntent() {
+        coordinatorCalls += 1;
+        events.push("commit-intent");
+        return {
+          threshold: 3,
+          matchingReceipts: 3,
+          operationId: operation.operationId,
+          operationType: "INTENT",
+          authorityIds: ["authority-1", "authority-2", "authority-3"],
+          receipts: [],
+        };
+      },
+    },
+    async persistOperationCheckpoint(checkpoint) {
+      events.push(`checkpoint:${checkpoint.phase}`);
+    },
+  });
+  return { gate, events, get coordinatorCalls() { return coordinatorCalls; } };
+}
+
+test("persists operation identity before contacting all four authorities", async () => {
+  const { gate, events, coordinatorCalls } = setup();
+  await assert.rejects(
+    gate.authorizeIntent({ operation }),
+    (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED",
+  );
+  assert.equal(events[0], "checkpoint:OPERATION_CREATED");
+  assert.deepEqual(events.slice(1, 5), [
+    "reserve:1", "reserve:2", "reserve:3", "reserve:4",
+  ]);
+  assert.equal(events[5], "preflight");
+  assert.equal(coordinatorCalls, 0);
+});
+
+test("does not run preflight or commit intent unless all four reservations succeed", async () => {
+  const { gate, events, coordinatorCalls } = setup({ failReserve: 3 });
+  await assert.rejects(
+    gate.authorizeIntent({ operation }),
+    (error) => error.code === "WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED",
+  );
+  assert.equal(events.filter((event) => event === "preflight").length, 0);
+  assert.equal(coordinatorCalls, 0);
+});
+
+test("rejects caller-supplied expected receipts and does not accept forged preflight objects", async () => {
+  const { gate, coordinatorCalls } = setup();
+  await assert.rejects(
+    gate.authorizeIntent({ operation, expectedReceipt: { operationType: "INTENT" } }),
+    (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED",
+  );
+  assert.equal(coordinatorCalls, 0);
+});

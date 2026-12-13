@@ -1,0 +1,284 @@
+// Fail-closed at-most-once key invocation boundary for Witness v2.
+// This does not provide provider-side idempotency or an anti-rollback backend.
+// Its checkpoint callbacks must be backed by the independent monotonic trust
+// domain specified in docs/security/witness-v2-signer-integration-contract.md.
+import { createHash } from "node:crypto";
+import { verifyText } from "../chain/crypto.js";
+import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const SIGNATURE = /^[0-9a-f]{128}$/;
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function snapshot(value, code) {
+  try {
+    const copy = structuredClone(value);
+    if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
+        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
+    return Object.freeze(copy);
+  } catch {
+    fail(code);
+  }
+}
+
+function validateOperation(operation) {
+  if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
+      !ID.test(operation.chainId ?? "") ||
+      !HASH.test(operation.validatorPublicKey ?? "") ||
+      !ID.test(operation.signerInstanceId ?? "") ||
+      !HASH.test(operation.operationId ?? "") ||
+      !HASH.test(operation.requestDigest ?? "") ||
+      !["proposal", "prevote", "precommit"].includes(operation.operationType) ||
+      !Number.isSafeInteger(operation.consensusHeight) || operation.consensusHeight < 1 ||
+      !Number.isSafeInteger(operation.consensusRound) || operation.consensusRound < 0 ||
+      !HASH.test(operation.messageDigest ?? "") ||
+      !Number.isSafeInteger(operation.fenceEpoch) || operation.fenceEpoch < 1) {
+    fail("WITNESS_V2_OPERATION_INVALID");
+  }
+  const expectedDigest = createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1",
+    operation.chainId,
+    operation.validatorPublicKey,
+    operation.signerInstanceId,
+    operation.operationId,
+    operation.operationType,
+    operation.consensusHeight,
+    operation.consensusRound,
+    operation.messageDigest,
+    operation.fenceEpoch,
+  ]), "utf8").digest("hex");
+  if (expectedDigest !== operation.requestDigest) fail("WITNESS_V2_REQUEST_DIGEST_INVALID");
+}
+
+function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
+  if (!checkpoint || checkpoint.phase !== "INTENT_QUORUM_COMMITTED" ||
+      checkpoint.operation?.operationId !== operation.operationId ||
+      checkpoint.operation?.requestDigest !== operation.requestDigest ||
+      checkpoint.operation?.chainId !== operation.chainId ||
+      checkpoint.operation?.validatorPublicKey !== operation.validatorPublicKey ||
+      checkpoint.operation?.signerInstanceId !== operation.signerInstanceId ||
+      checkpoint.operation?.operationType !== operation.operationType ||
+      checkpoint.operation?.consensusHeight !== operation.consensusHeight ||
+      checkpoint.operation?.consensusRound !== operation.consensusRound ||
+      checkpoint.operation?.messageDigest !== operation.messageDigest ||
+      checkpoint.operation?.fenceEpoch !== operation.fenceEpoch ||
+      checkpoint.authoritySetVersion !== authoritySet.version) {
+    fail("WITNESS_V2_INTENT_CHECKPOINT_REQUIRED");
+  }
+  const receipts = checkpoint.receipts ?? checkpoint.intentReceipts;
+  const first = receipts?.[0]?.payload;
+  if (!first || first.operationType !== "INTENT" ||
+      first.resultCode !== "INTENT_COMMITTED" ||
+      first.terminalStatus !== "COMMITTED" || first.resultDigest !== null ||
+      first.authoritySetVersion !== authoritySet.version ||
+      first.chainId !== operation.chainId ||
+      first.validatorPublicKey !== operation.validatorPublicKey ||
+      first.signerInstanceId !== operation.signerInstanceId ||
+      first.operationId !== operation.operationId ||
+      first.requestDigest !== operation.requestDigest ||
+      first.fenceEpoch !== operation.fenceEpoch ||
+      !Number.isSafeInteger(first.previousGeneration) ||
+      !Number.isSafeInteger(first.resultingGeneration) ||
+      first.resultingGeneration !== first.previousGeneration + 1 ||
+      !HASH.test(first.previousJournalDigest ?? "") ||
+      !HASH.test(first.resultingJournalDigest ?? "")) {
+    fail("WITNESS_V2_INTENT_CHECKPOINT_INVALID");
+  }
+  const expected = {
+    protocol: "SNN-WITNESS-RECEIPT-v1",
+    authoritySetVersion: authoritySet.version,
+    chainId: operation.chainId,
+    validatorPublicKey: operation.validatorPublicKey,
+    signerInstanceId: operation.signerInstanceId,
+    operationType: "INTENT",
+    operationId: operation.operationId,
+    requestDigest: operation.requestDigest,
+    previousGeneration: first.previousGeneration,
+    resultingGeneration: first.resultingGeneration,
+    previousJournalDigest: first.previousJournalDigest,
+    resultingJournalDigest: first.resultingJournalDigest,
+    resultDigest: null,
+    fenceEpoch: operation.fenceEpoch,
+    terminalStatus: "COMMITTED",
+    resultCode: "INTENT_COMMITTED",
+  };
+  const verified = verifyWitnessReceiptQuorum({
+    receipts,
+    authoritySet,
+    expected,
+  });
+  if (!Array.isArray(checkpoint.authorityIds) ||
+      verified.authorityIds.join("|") !== checkpoint.authorityIds.slice().sort().join("|")) {
+    fail("WITNESS_V2_INTENT_CHECKPOINT_INVALID");
+  }
+  return Object.freeze({
+    receipts,
+    authorityIds: verified.authorityIds,
+    expected,
+  });
+}
+
+function operationMatches(left, right) {
+  return left && right &&
+    left.chainId === right.chainId &&
+    left.validatorPublicKey === right.validatorPublicKey &&
+    left.signerInstanceId === right.signerInstanceId &&
+    left.operationId === right.operationId &&
+    left.operationType === right.operationType &&
+    left.consensusHeight === right.consensusHeight &&
+    left.consensusRound === right.consensusRound &&
+    left.requestDigest === right.requestDigest &&
+    left.messageDigest === right.messageDigest &&
+    left.fenceEpoch === right.fenceEpoch;
+}
+
+export function createWitnessV2KeyInvocation({
+  authoritySet,
+  keyProvider,
+  loadOperationCheckpoint,
+  persistOperationCheckpoint,
+}) {
+  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
+      !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
+      typeof keyProvider?.invoke !== "function" ||
+      typeof loadOperationCheckpoint !== "function" ||
+      typeof persistOperationCheckpoint !== "function") {
+    throw new TypeError("four pinned authorities, key provider and durable checkpoint callbacks are required");
+  }
+  const pinnedAuthoritySet = Object.freeze({
+    version: authoritySet.version,
+    authorities: Object.freeze(authoritySet.authorities.map((entry) =>
+      Object.freeze({ ...entry }))),
+  });
+
+  return Object.freeze({
+    async invoke(input) {
+      const operation = snapshot(input?.operation, "WITNESS_V2_OPERATION_INVALID");
+      validateOperation(operation);
+      const message = input?.message;
+      if (typeof message !== "string") fail("WITNESS_V2_MESSAGE_INVALID");
+      const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
+      if (messageDigest !== operation.messageDigest) fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");
+
+      const prior = await loadOperationCheckpoint(operation.operationId);
+      if (prior && !operationMatches(prior.operation, operation)) {
+        fail("WITNESS_V2_OPERATION_CHECKPOINT_CONFLICT");
+      }
+      if (prior?.phase === "KEY_INVOCATION_COMPLETED") {
+        if (prior.messageDigest !== messageDigest ||
+            typeof prior.signature !== "string" || !SIGNATURE.test(prior.signature) ||
+            prior.signatureDigest !== createHash("sha256").update(Buffer.from(prior.signature, "hex")).digest("hex") ||
+            !(await verifyText(operation.validatorPublicKey, message, prior.signature))) {
+          fail("WITNESS_V2_COMPLETED_KEY_RESULT_INVALID");
+        }
+        return Object.freeze({
+          operationId: operation.operationId,
+          signature: prior.signature,
+          signatureDigest: prior.signatureDigest,
+        });
+      }
+      if (prior?.phase === "KEY_INVOCATION_SUBMITTING" ||
+          prior?.phase === "KEY_INVOCATION_OUTCOME_UNKNOWN") {
+        fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+      }
+      if (prior?.phase === "KEY_INVOCATION_FAILED") {
+        fail("WITNESS_V2_KEY_INVOCATION_FAILED");
+      }
+
+      const intent = verifyIntentCheckpoint(operation, prior, pinnedAuthoritySet);
+      const savedIntent = await persistOperationCheckpoint(Object.freeze({
+        expected: "INTENT_QUORUM_COMMITTED",
+        next: Object.freeze({
+          ...prior,
+          phase: "KEY_INVOCATION_SUBMITTING",
+          operation,
+          authoritySetVersion: pinnedAuthoritySet.version,
+          authorityIds: intent.authorityIds,
+          receipts: intent.receipts,
+          messageDigest,
+        }),
+      }));
+      if (savedIntent !== true) fail("WITNESS_V2_KEY_CHECKPOINT_NOT_DURABLE");
+
+      let signature;
+      try {
+        signature = await keyProvider.invoke(Object.freeze({
+          operationId: operation.operationId,
+          requestDigest: operation.requestDigest,
+          fenceEpoch: operation.fenceEpoch,
+          messageDigest,
+          message,
+        }));
+      } catch {
+        // A thrown provider call may have reached the key boundary. Never retry
+        // it automatically: retain UNKNOWN even if the follow-up checkpoint fails.
+        try {
+          await persistOperationCheckpoint(Object.freeze({
+            expected: "KEY_INVOCATION_SUBMITTING",
+            next: Object.freeze({
+              ...prior,
+              phase: "KEY_INVOCATION_OUTCOME_UNKNOWN",
+              operation,
+              authoritySetVersion: pinnedAuthoritySet.version,
+              authorityIds: intent.authorityIds,
+              receipts: intent.receipts,
+              messageDigest,
+            }),
+          }));
+        } catch {}
+        fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+      }
+
+      if (typeof signature !== "string" || !SIGNATURE.test(signature) ||
+          !(await verifyText(operation.validatorPublicKey, message, signature))) {
+        try {
+          await persistOperationCheckpoint(Object.freeze({
+            expected: "KEY_INVOCATION_SUBMITTING",
+            next: Object.freeze({
+              ...prior,
+              phase: "KEY_INVOCATION_FAILED",
+              operation,
+              authoritySetVersion: pinnedAuthoritySet.version,
+              authorityIds: intent.authorityIds,
+              receipts: intent.receipts,
+              messageDigest,
+              failureCode: "SIGNER_KEY_PROVIDER_SIGNATURE_INVALID",
+            }),
+          }));
+        } catch {}
+        fail("WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID");
+      }
+
+      const signatureDigest = createHash("sha256")
+        .update(Buffer.from(signature, "hex"))
+        .digest("hex");
+      const savedResult = await persistOperationCheckpoint(Object.freeze({
+        expected: "KEY_INVOCATION_SUBMITTING",
+        next: Object.freeze({
+          ...prior,
+          phase: "KEY_INVOCATION_COMPLETED",
+          operation,
+          authoritySetVersion: pinnedAuthoritySet.version,
+          authorityIds: intent.authorityIds,
+          receipts: intent.receipts,
+          messageDigest,
+          signature,
+          signatureDigest,
+        }),
+      }));
+      if (savedResult !== true) fail("WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE");
+
+      return Object.freeze({
+        operationId: operation.operationId,
+        signature,
+        signatureDigest,
+      });
+    },
+  });
+}

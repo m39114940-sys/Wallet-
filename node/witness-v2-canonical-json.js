@@ -36,6 +36,7 @@ function canonicalValue(value) {
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype ||
         Object.getOwnPropertySymbols(value).length !== 0 ||
+        Object.getOwnPropertyNames(value).length !== value.length + 1 ||
         Object.keys(value).length !== value.length) {
       throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
     }

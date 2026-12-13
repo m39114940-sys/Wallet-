@@ -1,0 +1,92 @@
+name: Witness four-authority PostgreSQL quorum
+
+on:
+  pull_request:
+    paths:
+      - "migrations/postgresql/**"
+      - "node/witness-authority-postgres-local-store.js"
+      - "node/witness-authority-transition.js"
+      - "node/witness-authority-receipts.js"
+      - "node/witness-postgres-signing-ledger.js"
+      - "tests/witness-four-authority-postgres.integration.test.js"
+      - ".github/workflows/witness-four-authority.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  four-authority-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      witness1:
+        image: postgres:16.6
+        env:
+          POSTGRES_DB: witness_1
+          POSTGRES_USER: authority_1
+          POSTGRES_PASSWORD: authority_1_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U authority_1 -d witness_1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      witness2:
+        image: postgres:16.6
+        env:
+          POSTGRES_DB: witness_2
+          POSTGRES_USER: authority_2
+          POSTGRES_PASSWORD: authority_2_test_password
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U authority_2 -d witness_2"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      witness3:
+        image: postgres:16.6
+        env:
+          POSTGRES_DB: witness_3
+          POSTGRES_USER: authority_3
+          POSTGRES_PASSWORD: authority_3_test_password
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U authority_3 -d witness_3"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      witness4:
+        image: postgres:16.6
+        env:
+          POSTGRES_DB: witness_4
+          POSTGRES_USER: authority_4
+          POSTGRES_PASSWORD: authority_4_test_password
+        ports:
+          - 5435:5432
+        options: >-
+          --health-cmd "pg_isready -U authority_4 -d witness_4"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      WITNESS_AUTHORITY_1_URL: postgres://authority_1:authority_1_test_password@localhost:5432/witness_1
+      WITNESS_AUTHORITY_2_URL: postgres://authority_2:authority_2_test_password@localhost:5433/witness_2
+      WITNESS_AUTHORITY_3_URL: postgres://authority_3:authority_3_test_password@localhost:5434/witness_3
+      WITNESS_AUTHORITY_4_URL: postgres://authority_4:authority_4_test_password@localhost:5435/witness_4
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Install locked application dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated PostgreSQL test driver
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - name: Exercise four independent authority databases and 3-of-4 quorum
+        run: node --test tests/witness-four-authority-postgres.integration.test.js

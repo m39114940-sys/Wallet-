@@ -195,9 +195,22 @@ export function checkEvmEntryShape(entry) {
 
 export const evmEntryId = (entry) => sha256Hex(canonicalJson(entry));
 
+// Every top-level Genesis field the protocol understands. An unknown field is rejected
+// rather than ignored: a key such as "signatureAlgorithm" must never look active while
+// the node silently disregards it, and a new algorithm or rule may only appear through a
+// reviewed change that adds it here together with the code that enforces it.
+const GENESIS_KEYS = new Set([
+  "chainId", "timestamp", "maxShareBps", "allocations", "validators", "rules",
+  "powTarget", "powRetargetWindow", "powBlockTimeMs", "stateRootV1", "stateRootVersion",
+  "evmChainId", "evmAllocations", "economics", "blockLimits",
+]);
+
 export function validateGenesis(config) {
   const bad = (msg) => new ChainError("BAD_GENESIS", msg);
-  if (config === null || typeof config !== "object") throw bad("ملف التأسيس غير صالح.");
+  if (config === null || typeof config !== "object" || Array.isArray(config)) throw bad("ملف التأسيس غير صالح.");
+  for (const key of Object.keys(config)) {
+    if (!GENESIS_KEYS.has(key)) throw bad(`حقل تأسيس غير معروف: ${key}`);
+  }
   if (typeof config.chainId !== "string" || config.chainId.length === 0) throw bad("معرّف الشبكة غير صالح.");
   if (!Number.isInteger(config.maxShareBps) || config.maxShareBps < 1 || config.maxShareBps > 10_000) {
     throw bad("حد الحصة يجب أن يكون عدداً صحيحاً بين 1 و 10000 نقطة أساس.");

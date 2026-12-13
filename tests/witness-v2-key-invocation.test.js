@@ -328,3 +328,54 @@ test("message bytes must match the operation's precommitted message digest", asy
   await assert.rejects(state.gate.invoke({ operation, message: message + "x" }), /WITNESS_V2_MESSAGE_DIGEST_MISMATCH/);
   assert.equal(state.getInvocations(), 0);
 });
+
+test("recovers a lost provider response by resolving the same durable operation ID", async () => {
+  let calls = 0;
+  const results = new Map();
+  const provider = {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce(input) {
+      calls += 1;
+      const result = {
+        status: "COMPLETED",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest,
+        signature: sign(null, Buffer.from(input.message, "utf8"), validator.privateKey).toString("hex"),
+      };
+      results.set(input.operationId, result);
+      // Simulate the key service committing successfully while its response is lost.
+      throw new Error("response channel dropped after commit");
+    },
+    async resolveOperation(input) {
+      return results.get(input.operationId) ?? {
+        status: "NOT_FOUND",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest,
+        signature: null,
+      };
+    },
+  };
+  const state = setup({ provider });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/,
+  );
+  const recovered = await state.gate.invoke({ operation, message });
+  assert.equal(recovered.signature.length, 128);
+  assert.equal(calls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+});
+
+test("refuses providers that do not declare the fenced idempotent operation contract", () => {
+  assert.throws(() => createWitnessV2KeyInvocation({
+    authoritySet,
+    keyProvider: { async invoke() {} },
+    resultAuthorization: { async authorizeResult() {} },
+    async loadOperationCheckpoint() { return null; },
+    async persistOperationCheckpoint() { return true; },
+  }), /four pinned authorities, key provider, result authorization and durable checkpoint callbacks are required/);
+});

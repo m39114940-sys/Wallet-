@@ -301,6 +301,7 @@ export function createIndependentWitnessQuorumCoordinator({
     }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
       await persistCheckpoint(Object.freeze({
+        ...prior,
         phase: "RESULT_SUBMITTING",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -316,6 +317,7 @@ export function createIndependentWitnessQuorumCoordinator({
     );
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
       await persistCheckpoint(Object.freeze({
+        ...prior,
         phase: "RESULT_QUORUM_COMMITTED",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,

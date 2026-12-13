@@ -26,6 +26,9 @@ function makePool({ inRecovery = false, failCommit = false } = {}) {
     async query(sql, values) {
       calls.push({ sql, values });
       if (sql.includes("pg_is_in_recovery")) return { rows: [{ in_recovery: inRecovery }] };
+      if (sql.includes("FROM witness_local_authority_identity")) {
+        return { rows: [{ authority_id: "authority-1", authority_key_id: "key-1", authority_set_version: "4" }] };
+      }
       if (sql.startsWith("SELECT witness_allocate_authority_statement_sequence")) {
         return { rows: [{ sequence: "42" }] };
       }
@@ -83,4 +86,36 @@ test("ambiguous snapshot commit destroys the connection and returns no statement
   await assert.rejects(issuer.issue(request),
     (error) => error.code === "WITNESS_AUTHORITY_SNAPSHOT_COMMIT_UNKNOWN");
   assert.equal(pool.released, true);
+});
+
+test("database identity mismatch fails closed before state read or sequence allocation", async () => {
+  const pool = makePool();
+  let stateRead = false;
+  const issuer = createPostgresWitnessAuthorityStateIssuer({
+    pool, authorityId: "attacker-selected-authority", keyId: "key-1", authoritySetVersion: 4,
+    privateKey: pair.privateKey,
+    readAuthoritativeState: async () => { stateRead = true; return state; },
+  });
+  await assert.rejects(issuer.issue(request),
+    (error) => error.code === "WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH");
+  assert.equal(stateRead, false);
+  assert.equal(pool.calls.some((call) => call.sql.startsWith("SELECT witness_allocate_authority_statement_sequence")), false);
+  assert.equal(pool.calls.at(-1).sql, "ROLLBACK");
+  assert.equal(pool.released, false);
+});
+
+test("database key ID and authority-set version are part of the identity binding", async () => {
+  for (const config of [
+    { authorityId: "authority-1", keyId: "wrong-key", authoritySetVersion: 4 },
+    { authorityId: "authority-1", keyId: "key-1", authoritySetVersion: 5 },
+  ]) {
+    const pool = makePool();
+    const issuer = createPostgresWitnessAuthorityStateIssuer({
+      pool, ...config, privateKey: pair.privateKey,
+      readAuthoritativeState: async () => state,
+    });
+    await assert.rejects(issuer.issue(request),
+      (error) => error.code === "WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH");
+    assert.equal(pool.calls.some((call) => call.sql.startsWith("SELECT witness_allocate_authority_statement_sequence")), false);
+  }
 });

@@ -323,7 +323,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             intent_receipt_payload=$6::jsonb
            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
           [chainId, validatorPublicKey, localOperationId, Buffer.alloc(32, 0x11),
-            localIntentDigest, JSON.stringify({ receipt: "intent-local" })],
+            localIntentDigest, JSON.stringify({ receipt: "intent-local", resultCode: "INTENT_LOCAL" })],
         );
         const audit2Hash = computeWitnessLocalAuditEventHash({
           previousAuditHash: audit1Hash, auditSequence: 2, chainId, validatorPublicKey,
@@ -332,14 +332,15 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           previousGeneration: 0, resultingGeneration: 1,
           previousJournalDigest: Buffer.alloc(32, 0x11).toString("hex"),
           resultingJournalDigest: localIntentDigest.toString("hex"),
+          resultCode: "INTENT_LOCAL",
         });
         await localClient.query(
           `INSERT INTO witness_local_signing_audit (
             audit_sequence, chain_id, validator_public_key, operation_id,
             event_type, request_digest, fence_epoch, previous_generation,
             resulting_generation, previous_journal_digest, resulting_journal_digest,
-            previous_audit_hash, audit_hash
-          ) VALUES (2,$1,$2,$3,'INTENT_COMMITTED',$4,$5,0,1,$6,$7,$8,$9)`,
+            previous_audit_hash, audit_hash, result_code
+          ) VALUES (2,$1,$2,$3,'INTENT_COMMITTED',$4,$5,0,1,$6,$7,$8,$9,'INTENT_LOCAL')`,
           [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
             Buffer.alloc(32, 0x11), localIntentDigest, Buffer.from(audit1Hash, "hex"),
             Buffer.from(audit2Hash, "hex")],
@@ -361,7 +362,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             completed_at=clock_timestamp()
            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
           [chainId, validatorPublicKey, localOperationId, localIntentDigest,
-            localResultJournalDigest, localResultDigest, JSON.stringify({ receipt: "result-local" })],
+            localResultJournalDigest, localResultDigest, JSON.stringify({ receipt: "result-local", resultCode: "RESULT_LOCAL" })],
         );
         const audit3Hash = computeWitnessLocalAuditEventHash({
           previousAuditHash: audit2Hash, auditSequence: 3, chainId, validatorPublicKey,
@@ -370,14 +371,15 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           previousGeneration: 1, resultingGeneration: 2,
           previousJournalDigest: localIntentDigest.toString("hex"),
           resultingJournalDigest: localResultJournalDigest.toString("hex"),
+          resultCode: "RESULT_LOCAL",
         });
         await localClient.query(
           `INSERT INTO witness_local_signing_audit (
             audit_sequence, chain_id, validator_public_key, operation_id,
             event_type, request_digest, fence_epoch, previous_generation,
             resulting_generation, previous_journal_digest, resulting_journal_digest,
-            previous_audit_hash, audit_hash
-          ) VALUES (3,$1,$2,$3,'RESULT_COMMITTED',$4,$5,1,2,$6,$7,$8,$9)`,
+            previous_audit_hash, audit_hash, result_code
+          ) VALUES (3,$1,$2,$3,'RESULT_COMMITTED',$4,$5,1,2,$6,$7,$8,$9,'RESULT_LOCAL')`,
           [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
             localIntentDigest, localResultJournalDigest, Buffer.from(audit2Hash, "hex"),
             Buffer.from(audit3Hash, "hex")],

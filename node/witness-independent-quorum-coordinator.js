@@ -250,6 +250,8 @@ export function createIndependentWitnessQuorumCoordinator({
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const allowedPrior = prior && (
       prior.phase === "INTENT_QUORUM_COMMITTED" ||
+      (prior.phase === "KEY_INVOCATION_COMPLETED" &&
+        prior.signatureDigest === resultDigest) ||
       ((prior.phase === "RESULT_SUBMITTING" || prior.phase === "RESULT_QUORUM_COMMITTED") &&
         prior.resultDigest === resultDigest)
     );

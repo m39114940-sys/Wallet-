@@ -5,10 +5,13 @@ import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-rec
 import { createIndependentWitnessQuorumCoordinator } from "../node/witness-independent-quorum-coordinator.js";
 import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
 import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
 import { computeWitnessAuthorityTransitionDigest } from "../node/witness-authority-transition.js";
 import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority-transition-expectation.js";
 
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+const validatorKeyPair = generateKeyPairSync("ed25519");
+const message = "witness coordinator exact validator message";
 const authoritySet = {
   version: 7,
   authorities: keyPairs.map((pair, index) => ({
@@ -20,13 +23,13 @@ const authoritySet = {
 };
 const operationFields = {
   chainId: "snn-testnet",
-  validatorPublicKey: "b".repeat(64),
+  validatorPublicKey: validatorKeyPair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
   signerInstanceId: "signer-01",
   operationId: "c".repeat(64),
   operationType: "prevote",
   consensusHeight: 12,
   consensusRound: 0,
-  messageDigest: "a".repeat(64),
+  messageDigest: createHash("sha256").update(message, "utf8").digest("hex"),
   fenceEpoch: 2,
 };
 const operation = Object.freeze({
@@ -166,6 +169,25 @@ async function authorizedCommitIntent(coordinator, input = { operation, expected
     },
   });
   return gate.authorizeIntent({ operation: input.operation });
+}
+
+async function authorizedCommitResult(coordinator, checkpointStore, signature) {
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async (id) => checkpointStore.get(id) ?? null,
+    persistOperationCheckpoint: async ({ expected, next }) => {
+      const current = checkpointStore.get(next.operation.operationId) ?? null;
+      if (current?.phase !== expected) return false;
+      checkpointStore.set(next.operation.operationId, next);
+      return true;
+    },
+  });
+  return gate.authorizeResult({ operation, message, signature });
+}
+
+function validSignature() {
+  return sign(null, Buffer.from(message, "utf8"), validatorKeyPair.privateKey).toString("hex");
 }
 
 function setup(options = {}) {

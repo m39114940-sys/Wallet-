@@ -1,42 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  createHash,
-  createPrivateKey,
-  createPublicKey,
-  verify,
-} from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, verify } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-const generator = fileURLToPath(
-  new URL("../scripts/generate-witness-v2-golden-vectors.mjs", import.meta.url),
-);
+const generator = fileURLToPath(new URL("../scripts/generate-witness-v2-golden-vectors.mjs", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function canonical(value) {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return JSON.stringify(value);
-  }
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "number") {
     assert.ok(Number.isSafeInteger(value) && !Object.is(value, -0));
     return String(value);
   }
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   assert.equal(Object.getPrototypeOf(value), Object.prototype);
-  return `{${Object.keys(value).sort().map((key) =>
-    `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
 }
 
 function publicKeyFor(label) {
-  const seed = createHash("sha256")
-    .update(`SNN-WITNESS-V2-TEST-ONLY:${label}`)
-    .digest();
+  const seed = createHash("sha256").update(`SNN-WITNESS-V2-TEST-ONLY:${label}`).digest();
   const privateKey = createPrivateKey({
-    key: Buffer.concat([
-      Buffer.from("302e020100300506032b657004220420", "hex"),
-      seed,
-    ]),
+    key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]),
     format: "der",
     type: "pkcs8",
   });
@@ -45,17 +30,14 @@ function publicKeyFor(label) {
 
 function verifyVector(domain, payload, signature, label) {
   const raw = Buffer.from(canonical(payload), "utf8");
-  assert.equal(
-    verify(null, Buffer.concat([Buffer.from(domain), raw]), publicKeyFor(label), Buffer.from(signature, "hex")),
-    true,
-  );
+  assert.equal(verify(null, Buffer.concat([Buffer.from(domain), raw]), publicKeyFor(label), Buffer.from(signature, "hex")), true);
 }
 
 test("Witness v2 vector generator is deterministic", () => {
   const first = execFileSync(process.execPath, [generator], { encoding: "utf8" });
   const second = execFileSync(process.execPath, [generator], { encoding: "utf8" });
   assert.equal(first, second);
-  assert.equal(sha256(Buffer.from(first)), "REPLACE_OUTPUT_SHA");
+  assert.equal(sha256(Buffer.from(first)), "1765ebcd6037de75bac694569f222f48c4b24bc1a2482912cc46e64cb1ecebef");
 });
 
 test("Witness v2 ownership and provider vectors have canonical bytes and valid digests", () => {
@@ -67,25 +49,19 @@ test("Witness v2 ownership and provider vectors have canonical bytes and valid d
   ]) {
     const raw = Buffer.from(canonical(vector.payload), "utf8");
     assert.equal(raw.toString("hex"), vector.canonicalPayloadHex);
-    const unsigned = Object.fromEntries(
-      Object.entries(vector.payload).filter(([key]) => key !== digestField),
-    );
+    const unsigned = Object.fromEntries(Object.entries(vector.payload).filter(([key]) => key !== digestField));
     assert.equal(sha256(Buffer.from(canonical(unsigned))), vector.digest);
     assert.equal(vector.payload[digestField], vector.digest);
   }
   assert.equal(vectors.ownershipRecord.signatures.length, 3);
+  assert.equal(vectors.ownershipRecord.threshold, 3);
   assert.equal(vectors.keyProviderAttestation.signatures.length, 1);
 });
 
 test("Witness v2 deterministic ownership and provider signatures verify", () => {
   const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
   for (const signature of vectors.ownershipRecord.signatures) {
-    verifyVector(
-      vectors.ownershipRecord.domain,
-      vectors.ownershipRecord.payload,
-      signature.signature,
-      signature.keyId,
-    );
+    verifyVector(vectors.ownershipRecord.domain, vectors.ownershipRecord.payload, signature.signature, signature.keyId);
   }
   verifyVector(
     vectors.keyProviderAttestation.domain,
@@ -98,21 +74,14 @@ test("Witness v2 deterministic ownership and provider signatures verify", () => 
 test("Witness v2 emits four independently signed authority states with a 3-of-4 quorum", () => {
   const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
   assert.equal(vectors.authorityStateStatements.length, 4);
-  assert.deepEqual(vectors.validQuorumAuthorityIds, [
-    "authority-1", "authority-2", "authority-3",
-  ]);
+  assert.deepEqual(vectors.validQuorumAuthorityIds, ["authority-1", "authority-2", "authority-3"]);
   const ids = new Set();
   for (const statement of vectors.authorityStateStatements) {
     const { authorityId, authorityKeyId } = statement.payload;
     assert.equal(ids.has(authorityId), false);
     ids.add(authorityId);
     assert.equal(statement.canonicalPayloadHex, Buffer.from(canonical(statement.payload)).toString("hex"));
-    verifyVector(
-      "SNN-WITNESS-AUTHORITY-STATE-v2\n",
-      statement.payload,
-      statement.signature,
-      authorityId.replace("authority-", ""),
-    );
+    verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\n", statement.payload, statement.signature, authorityId);
     assert.equal(authorityKeyId, `authority-key-${authorityId.slice("authority-".length)}`);
   }
 });

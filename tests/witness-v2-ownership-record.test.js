@@ -148,4 +148,9 @@ test("rejects invalid local trust policies, including duplicate public keys", ()
   ] };
   assert.throws(() => verifyWitnessV2OwnershipRecord(bytes(envelope()), duplicateKey, expected),
     (error) => error.message === "WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
+
+  const nonAsciiKey = { ...policy, keys: policy.keys.map((key, index) =>
+    index === 0 ? { ...key, keyId: "contrôle" } : key) };
+  assert.throws(() => verifyWitnessV2OwnershipRecord(bytes(envelope()), nonAsciiKey, expected),
+    (error) => error.message === "WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
 });

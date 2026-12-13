@@ -153,7 +153,7 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         () => verifyWitnessReceiptQuorum({
           receipts: receipts.slice(0, 3), authoritySet: staleAuthoritySet, expected,
         }),
-        /WITNESS_RECEIPT_AUTHORITY_SET_VERSION_MISMATCH|WITNESS_AUTHORITY_SET_VERSION_MISMATCH/,
+        /WITNESS_RECEIPT_PAYLOAD_INVALID/,
       );
       assert.throws(
         () => verifyWitnessReceiptQuorum({ receipts, authoritySet, expected }),

@@ -112,6 +112,16 @@ test("rejects unknown payload fields and trust-set version mismatch", () => {
   (error) => error.message === "WITNESS_V2_OWNERSHIP_SCHEMA_INVALID");
 });
 
+test("rejects a signature from a revoked control key", () => {
+  const revokedPolicy = {
+    ...policy,
+    threshold: 2,
+    keys: policy.keys.map((key, index) => ({ ...key, revoked: index === 0 })),
+  };
+  assert.throws(() => verifyWitnessV2OwnershipRecord(bytes(envelope()), revokedPolicy, expected),
+    (error) => error.message === "WITNESS_V2_REVOKED_CONTROL_KEY");
+});
+
 test("rejects invalid local trust policies, including duplicate public keys", () => {
   const duplicateKey = { ...policy, keys: [
     policy.keys[0],

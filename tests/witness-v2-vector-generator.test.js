@@ -103,6 +103,7 @@ test("generates three correctly signed statements carrying a stale fence epoch",
   for (const statement of negative.statements) {
     const authorityId = statement.payload.authorityId;
     verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\n", statement.payload, statement.signature, authorityId);
+    assert.equal(statement.payload.fenceEpoch, negative.expectedFenceEpoch - 1);
     assert.equal(statement.payload.expectedFenceEpoch, negative.expectedFenceEpoch - 1);
   }
 });

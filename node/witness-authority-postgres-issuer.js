@@ -37,8 +37,7 @@ export function createPostgresWitnessAuthorityStateIssuer({
       const identity = await client.query(
         `SELECT authority_id, authority_key_id, authority_set_version
            FROM witness_local_authority_identity
-          WHERE singleton_id = 1
-          FOR SHARE`,
+          WHERE singleton_id = 1`,
       );
       const configuredIdentity = identity.rows?.[0];
       if (!configuredIdentity ||

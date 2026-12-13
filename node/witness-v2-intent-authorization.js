@@ -41,7 +41,7 @@ export function createWitnessV2IntentAuthorization({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
-  if (!authoritySet || !Number.isSafeInteger(pinnedAuthoritySet.version) ||
+  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
       !Array.isArray(authorities) || authorities.length !== 4 ||
       typeof preflight?.preflight !== "function" ||

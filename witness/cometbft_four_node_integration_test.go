@@ -382,6 +382,86 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		t.Fatal("static-set verifier accepted an unverified validator-set transition")
 	}
 
+
+	// Exercise the proof verifier's rejection boundary directly against the
+	// valid certificate produced by the disposable four-node network above.
+	assertProofRejected := func(name string, header *types.Header, commit *types.Commit) {
+		t.Run(name, func(t *testing.T) {
+			if _, err := VerifyCommitProof(chainID, trustedValidatorSet, header, commit); err == nil {
+				t.Fatalf("%s was accepted", name)
+			}
+		})
+	}
+
+	invalidSignature := commitResult.Commit.Clone()
+	signatureChanged := false
+	for i := range invalidSignature.Signatures {
+		if len(invalidSignature.Signatures[i].Signature) == 0 {
+			continue
+		}
+		invalidSignature.Signatures[i].Signature = append([]byte(nil), invalidSignature.Signatures[i].Signature...)
+		invalidSignature.Signatures[i].Signature[0] ^= 0x01
+		signatureChanged = true
+		break
+	}
+	if !signatureChanged {
+		t.Fatal("valid CometBFT commit contained no signature to tamper with")
+	}
+	assertProofRejected("commit proof rejects a tampered validator signature", commitResult.Header, invalidSignature)
+
+	heightMismatch := commitResult.Commit.Clone()
+	heightMismatch.Height++
+	assertProofRejected("commit proof rejects a mismatched commit height", commitResult.Header, heightMismatch)
+
+	blockIDMismatch := commitResult.Commit.Clone()
+	blockIDMismatch.BlockID.Hash = append([]byte(nil), blockIDMismatch.BlockID.Hash...)
+	blockIDMismatch.BlockID.Hash[0] ^= 0x01
+	assertProofRejected("commit proof rejects a mismatched committed block hash", commitResult.Header, blockIDMismatch)
+
+	incompleteBlockID := commitResult.Commit.Clone()
+	incompleteBlockID.BlockID.PartSetHeader.Total = 0
+	assertProofRejected("commit proof rejects an incomplete block ID", commitResult.Header, incompleteBlockID)
+
+	wrongValidatorsHeader := *commitResult.Header
+	wrongValidatorsHeader.ValidatorsHash = append([]byte(nil), commitResult.Header.ValidatorsHash...)
+	wrongValidatorsHeader.ValidatorsHash[0] ^= 0x01
+	assertProofRejected("commit proof rejects an untrusted validators hash", &wrongValidatorsHeader, commitResult.Commit)
+
+	wrongChainHeader := *commitResult.Header
+	wrongChainHeader.ChainID = chainID + "-untrusted"
+	assertProofRejected("commit proof rejects a header for another chain", &wrongChainHeader, commitResult.Commit)
+
+	shortAppHashHeader := *commitResult.Header
+	shortAppHashHeader.AppHash = []byte{0x01}
+	assertProofRejected("commit proof rejects a non-32-byte application hash", &shortAppHashHeader, commitResult.Commit)
+
+	if _, err := DecodeCommitProofEnvelope(envelope, wrongSet); err == nil {
+		t.Fatal("proof envelope accepted a different trusted validator set")
+	}
+	wrongEnvelopeChain := bytes.Replace(envelope,
+		[]byte(`"chain_id":"`+chainID+`"`),
+		[]byte(`"chain_id":"`+chainID+`-untrusted"`), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongEnvelopeChain, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted a mismatched chain ID")
+	}
+	wrongEnvelopeHeight := bytes.Replace(envelope,
+		[]byte(`"height":"`+fmt.Sprint(proofHeight)+`"`),
+		[]byte(`"height":"`+fmt.Sprint(proofHeight+1)+`"`), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongEnvelopeHeight, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted a mismatched height")
+	}
+	trustedSetHashHex := hex.EncodeToString(trustedValidatorSet.Hash())
+	wrongEnvelopeSet := bytes.Replace(envelope,
+		[]byte(`"validator_set_hash":"`+trustedSetHashHex+`"`),
+		[]byte(`"validator_set_hash":"`+strings.Repeat("0", 64)+`"`), 1)
+	if _, err := DecodeCommitProofEnvelope(wrongEnvelopeSet, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted a mismatched validator-set hash")
+	}
+	nonCanonicalEnvelope := append(append([]byte(nil), envelope...), byte(' '))
+	if _, err := DecodeCommitProofEnvelope(nonCanonicalEnvelope, trustedValidatorSet); err == nil {
+		t.Fatal("proof envelope accepted non-canonical trailing whitespace")
+	}
+
 	// With two of four equal-power validators stopped, the remaining half of
 	// the voting power must not finalize another block.
 	if err := nodes[2].Stop(); err != nil {

@@ -85,16 +85,20 @@ A TPM NV counter, suitably configured HSM, or independently administered remote 
 
 ## Key-provider boundary
 
-The current `signMessage(message)` callback has no operation ID or fence argument. The v2 signer must not claim exactly-once key execution until the provider boundary supports:
+The legacy `signMessage(message)` callback has no operation ID or fence argument and is not an acceptable provider boundary for Witness v2. The isolated v2 key-invocation gate now requires a provider declaring `SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1` and exposing `invokeOnce(request)` plus `resolveOperation(request)`. Both calls are bound to the same operation ID, request digest, fence epoch, and message digest.
+
+The provider implementation must atomically enforce:
 
 - stable operation ID and exact message digest;
-- owner/fence epoch enforcement at the key service;
+- owner/fence epoch enforcement at the actual key service/HSM boundary;
 - idempotent replay of the same operation ID and digest;
-- rejection of the same operation ID with a different digest;
-- queryable outcome after timeout or process crash;
+- rejection of the same operation ID with a different digest or stale fence epoch;
+- a linearizable, authoritative operation-outcome lookup after timeout or process crash;
 - non-exportable key custody where required by the deployment threat model.
 
-If the provider cannot answer whether an invocation completed, the safe behavior is to withhold the signature and halt that operation. Automatically retrying can produce a second signing action with an unknown first outcome.
+The gate persists `KEY_INVOCATION_SUBMITTING` before calling the provider. If the response is lost, it queries `resolveOperation()` for that exact ID. Only a fully bound `COMPLETED` result with a valid signature can be recovered. `NOT_FOUND`, `IN_PROGRESS`, unknown, malformed, stale-fence, or unavailable responses do not authorize another key call; the operation remains halted for explicit recovery. This prevents automatic duplicate invocation but sacrifices availability when the provider cannot prove its result.
+
+**Important limitation:** a JavaScript interface name and unit tests do not prove that a real provider enforces atomic idempotency or fencing. Production deployment evidence from the HSM/KMS/provider and its independent durable ledger is still mandatory.
 
 ## Required production-entry integration
 

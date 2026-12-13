@@ -11,6 +11,24 @@ const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const SIGNATURE = /^[0-9a-f]{128}$/;
 
+// Only this module can mint the capability accepted by the coordinator.
+const VERIFIED_RESULT_AUTHORIZATIONS = new WeakSet();
+
+export function assertVerifiedWitnessV2ResultAuthorization({
+  authorization, operation, signatureDigest, expectedReceipt, authoritySetVersion,
+}) {
+  if (!authorization || typeof authorization !== "object" ||
+      !VERIFIED_RESULT_AUTHORIZATIONS.has(authorization) ||
+      authorization.operationId !== operation?.operationId ||
+      authorization.requestDigest !== operation?.requestDigest ||
+      authorization.signatureDigest !== signatureDigest ||
+      authorization.authoritySetVersion !== authoritySetVersion ||
+      authorization.expectedReceipt !== expectedReceipt) {
+    fail("WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
+  }
+}
+
+
 function fail(code) {
   const error = new Error(code);
   error.code = code;
@@ -231,10 +249,19 @@ export function createWitnessV2ResultAuthorization({
 
       // Retries after an unknown outcome must reuse the same operation ID and
       // exact signature bytes. A changed signature is rejected above.
+      const authorization = Object.freeze({
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        signatureDigest: resultDigest,
+        authoritySetVersion: pinnedAuthoritySet.version,
+        expectedReceipt,
+      });
+      VERIFIED_RESULT_AUTHORIZATIONS.add(authorization);
       const certificate = await quorumCoordinator.commitResult({
         operation,
         signature,
         expectedReceipt,
+        authorization,
       });
       validateCertificate(certificate, pinnedAuthoritySet, operation, expectedReceipt);
       // The coordinator may share this checkpoint store and have already committed

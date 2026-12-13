@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -124,22 +125,48 @@ function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
   });
 }
 
-async function authorizeAndValidateResult(resultAuthorization, operation, message, signature, authoritySetVersion) {
+async function authorizeAndValidateResult(
+  resultAuthorization, operation, message, signature, checkpoint, authoritySet,
+) {
   let certificate;
   try {
     certificate = await resultAuthorization.authorizeResult({ operation, message, signature });
   } catch {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
   }
+  const pinnedIds = new Set(authoritySet.authorities.map((entry) => entry.authorityId));
   if (!certificate || certificate.threshold !== 3 ||
       !Number.isSafeInteger(certificate.matchingReceipts) ||
       certificate.matchingReceipts < 3 || certificate.matchingReceipts > 4 ||
-      certificate.authoritySetVersion !== authoritySetVersion ||
+      certificate.authoritySetVersion !== authoritySet.version ||
       certificate.operationId !== operation.operationId ||
       certificate.operationType !== "SIGNATURE_RESULT" ||
       !Array.isArray(certificate.authorityIds) ||
       certificate.authorityIds.length !== certificate.matchingReceipts ||
-      new Set(certificate.authorityIds).size !== certificate.authorityIds.length) {
+      new Set(certificate.authorityIds).size !== certificate.authorityIds.length ||
+      certificate.authorityIds.some((id) => !pinnedIds.has(id)) ||
+      !Array.isArray(certificate.receipts) ||
+      certificate.receipts.length !== certificate.matchingReceipts) {
+    fail("WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
+  }
+  // Do not trust an injected result gate's summary. Re-verify both phases from
+  // the exact saved INTENT evidence and the exact validator signature bytes.
+  const intent = verifyIntentCheckpoint(operation, {
+    ...checkpoint,
+    phase: "INTENT_QUORUM_COMMITTED",
+  }, authoritySet);
+  const expectedResult = deriveWitnessResultReceiptExpectation({
+    operation,
+    intentExpectation: intent.expected,
+    signature,
+  });
+  const verified = verifyWitnessReceiptQuorum({
+    receipts: certificate.receipts,
+    authoritySet,
+    expected: expectedResult,
+  });
+  if (verified.matchingReceipts !== certificate.matchingReceipts ||
+      verified.authorityIds.join("|") !== certificate.authorityIds.slice().sort().join("|")) {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
   }
   return certificate;
@@ -202,7 +229,7 @@ export function createWitnessV2KeyInvocation({
           fail("WITNESS_V2_COMPLETED_KEY_RESULT_INVALID");
         }
         await authorizeAndValidateResult(
-          resultAuthorization, operation, message, prior.signature, pinnedAuthoritySet.version,
+          resultAuthorization, operation, message, prior.signature, prior, pinnedAuthoritySet,
         );
         return Object.freeze({
           operationId: operation.operationId,
@@ -305,7 +332,7 @@ export function createWitnessV2KeyInvocation({
       // A known key result is never released to consensus until the independent
       // RESULT quorum is durably committed. A retry resumes RESULT, not key use.
       await authorizeAndValidateResult(
-        resultAuthorization, operation, message, signature, pinnedAuthoritySet.version,
+        resultAuthorization, operation, message, signature, prior, pinnedAuthoritySet,
       );
       return Object.freeze({
         operationId: operation.operationId,

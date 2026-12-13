@@ -501,7 +501,7 @@ test("durable intent checkpoint retains signed receipt evidence for restart veri
   // another INTENT collection; a modified receipt must be rejected as tampered.
   await assert.rejects(
     authorizedCommitIntent(resumed),
-    (error) => error.code === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
+    (error) => error.message === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
   );
 });
 

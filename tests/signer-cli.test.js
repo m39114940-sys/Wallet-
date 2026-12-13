@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../node/signer-cli.js", import.meta.url));
 
-function runCli(args) {
-  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 5000 });
+function runCli(args, env = process.env) {
+  return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 5000, env });
 }
 
 const required = [
@@ -144,4 +144,10 @@ test("signer CLI blocks legacy Witness v1 signing unless explicitly opted in", (
   assert.equal(explicitLegacyOptIn.status, 1);
   assert.doesNotMatch(explicitLegacyOptIn.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
   assert.match(explicitLegacyOptIn.stderr, /Genesis file|ENOENT|no such file/i);
+
+  const productionOverride = runCli([
+    ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
+  ], { ...process.env, NODE_ENV: "production" });
+  assert.equal(productionOverride.status, 1);
+  assert.match(productionOverride.stderr, /LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION/);
 });

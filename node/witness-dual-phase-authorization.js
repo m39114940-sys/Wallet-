@@ -32,8 +32,11 @@ function assertExpectedBinding(operation, expected) {
       expected.operationId !== operation.operationId ||
       expected.requestDigest !== operation.requestDigest ||
       expected.fenceEpoch !== operation.fenceEpoch ||
+      expected.protocol !== "SNN-WITNESS-RECEIPT-v1" ||
       expected.operationType !== operation.phase ||
-      expected.terminalStatus !== "COMMITTED") {
+      expected.terminalStatus !== "COMMITTED" ||
+      (operation.phase === "INTENT" && expected.resultDigest !== null) ||
+      (operation.phase === "SIGNATURE_RESULT" && !HASH.test(expected.resultDigest ?? ""))) {
     fail("WITNESS_DUAL_PHASE_EXPECTATION_BINDING_INVALID");
   }
 }

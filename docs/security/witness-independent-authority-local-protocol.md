@@ -204,11 +204,17 @@ The local signer journal must distinguish at least:
 - result quorum verified;
 - signature released to caller.
 
-The current `ValidatorSignerJournal.signOne()` stores a local `intent` before calling `signMessage()`, but on restart an existing `intent` can flow through to another `signMessage()` call. That behavior is not sufficient for an external quorum protocol where the process may have crashed after the key provider performed the operation but before the result was persisted.
+The current `ValidatorSignerJournal.signOne()` implementation stores a local `intent` before calling `signMessage()`. On a later attempt, if that record is still in `intent` state, the current code throws `SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN`; it does **not** automatically call `signMessage()` again. This is the correct fail-closed behavior for an ambiguous crash, but it is not yet a complete v2 recovery protocol.
 
-Before external guard integration, the journal needs an explicit fail-closed recovery rule: if the key invocation may have occurred and its outcome is not durably known, do not invoke the provider again automatically. Resolve through an idempotent provider operation ID if the provider supports it; otherwise require a documented operator recovery path. Never generate a replacement Witness operation ID.
+Important remaining limitations:
 
-This recovery state must be persisted and validated atomically with the local journal. A process-local boolean or in-memory promise is not adequate.
+- The journal generates and persists a local random operation ID in its intent record, but the current `signMessage(message)` callback receives only the message. The operation ID is not passed to the key provider, so provider-side idempotency by operation ID is not established.
+- The local journal's `intent` / `signed` states are not yet atomically bound to the v2 coordinator's `INTENT_QUORUM_COMMITTED`, `KEY_INVOCATION_STARTED/UNKNOWN`, and `RESULT_QUORUM_COMMITTED` checkpoints.
+- The current `signOne()` path still uses the legacy optional single-witness `advance` / `updateDigest` interface. It does not invoke the four-authority preflight or 3-of-4 intent/result coordinator.
+
+Required behavior for the future integrated path: persist the stable operation ID and exact request digest before network calls; obtain a fresh verified 3-of-4 preflight; persist and verify the 3-of-4 intent certificate before any key invocation; pass the same operation ID to an idempotent key provider where supported; durably record invocation-started and unknown outcomes; obtain and persist a 3-of-4 result certificate before releasing the signature. If the provider cannot safely deduplicate and the invocation outcome is unknown, halt for explicit operator recovery. Never generate a replacement Witness operation ID for the same logical request.
+
+This recovery state must be persisted and validated atomically with the local signer journal and the independently rollback-protected v2 checkpoint. A process-local boolean or in-memory promise is not adequate.
 
 ## 9. Receipt requirements
 

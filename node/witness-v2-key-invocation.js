@@ -124,6 +124,27 @@ function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
   });
 }
 
+async function authorizeAndValidateResult(resultAuthorization, operation, message, signature, authoritySetVersion) {
+  let certificate;
+  try {
+    certificate = await resultAuthorization.authorizeResult({ operation, message, signature });
+  } catch {
+    fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
+  }
+  if (!certificate || certificate.threshold !== 3 ||
+      !Number.isSafeInteger(certificate.matchingReceipts) ||
+      certificate.matchingReceipts < 3 || certificate.matchingReceipts > 4 ||
+      certificate.authoritySetVersion !== authoritySetVersion ||
+      certificate.operationId !== operation.operationId ||
+      certificate.operationType !== "SIGNATURE_RESULT" ||
+      !Array.isArray(certificate.authorityIds) ||
+      certificate.authorityIds.length !== certificate.matchingReceipts ||
+      new Set(certificate.authorityIds).size !== certificate.authorityIds.length) {
+    fail("WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
+  }
+  return certificate;
+}
+
 function operationMatches(left, right) {
   return left && right &&
     left.chainId === right.chainId &&
@@ -180,11 +201,9 @@ export function createWitnessV2KeyInvocation({
             !(await verifyText(operation.validatorPublicKey, message, prior.signature))) {
           fail("WITNESS_V2_COMPLETED_KEY_RESULT_INVALID");
         }
-        try {
-          await resultAuthorization.authorizeResult({ operation, message, signature: prior.signature });
-        } catch {
-          fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
-        }
+        await authorizeAndValidateResult(
+          resultAuthorization, operation, message, prior.signature, pinnedAuthoritySet.version,
+        );
         return Object.freeze({
           operationId: operation.operationId,
           signature: prior.signature,
@@ -283,13 +302,11 @@ export function createWitnessV2KeyInvocation({
       }));
       if (savedResult !== true) fail("WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE");
 
-      try {
-        await resultAuthorization.authorizeResult({ operation, message, signature });
-      } catch {
-        // A known key result is never released to consensus until the independent
-        // RESULT quorum is durably committed. A retry resumes RESULT, not key use.
-        fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
-      }
+      // A known key result is never released to consensus until the independent
+      // RESULT quorum is durably committed. A retry resumes RESULT, not key use.
+      await authorizeAndValidateResult(
+        resultAuthorization, operation, message, signature, pinnedAuthoritySet.version,
+      );
       return Object.freeze({
         operationId: operation.operationId,
         signature,

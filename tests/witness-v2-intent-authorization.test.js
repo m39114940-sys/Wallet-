@@ -55,8 +55,9 @@ function setup({ failReserve = -1 } = {}) {
         };
       },
     },
+    async loadOperationCheckpoint() { return null; },
     async persistOperationCheckpoint(checkpoint) {
-      events.push(`checkpoint:${checkpoint.phase}`);
+      events.push(`checkpoint:${checkpoint.next.phase}`);
     },
   });
   return { gate, events, get coordinatorCalls() { return coordinatorCalls; } };

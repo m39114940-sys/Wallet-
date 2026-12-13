@@ -74,12 +74,12 @@ const AUDIT_DOMAIN = Buffer.from("SNN-WITNESS-AUDIT-HASH-v1\n", "utf8");
 function auditEventHash({
   previousAuditHash, auditSequence, chainId, validatorPublicKey, operationId,
   eventType, requestDigest, fenceEpoch, previousGeneration, resultingGeneration,
-  previousJournalDigest, resultingJournalDigest,
+  previousJournalDigest, resultingJournalDigest, resultCode,
 }) {
   const fields = [
     "SNN-WITNESS-AUDIT-v1", auditSequence, chainId, validatorPublicKey, operationId,
     eventType, requestDigest, fenceEpoch, previousGeneration, resultingGeneration,
-    previousJournalDigest, resultingJournalDigest,
+    previousJournalDigest, resultingJournalDigest, resultCode,
   ];
   return createHash("sha256").update(Buffer.concat([
     AUDIT_DOMAIN,
@@ -90,7 +90,7 @@ function auditEventHash({
 
 export { auditEventHash as computeWitnessLocalAuditEventHash };
 
-function nextAudit(head, input, eventType, sequence, transition = null) {
+function nextAudit(head, input, eventType, sequence, transition = null, resultCode = null) {
   const previousAuditHash = Buffer.from(head.audit_hash ?? Buffer.alloc(32)).toString("hex");
   const fields = {
     previousAuditHash,
@@ -105,6 +105,7 @@ function nextAudit(head, input, eventType, sequence, transition = null) {
     resultingGeneration: transition?.resultingGeneration ?? null,
     previousJournalDigest: transition?.previousJournalDigest ?? null,
     resultingJournalDigest: transition?.resultingJournalDigest ?? null,
+    resultCode,
   };
   return Object.freeze({ ...fields, auditHash: auditEventHash(fields) });
 }
@@ -133,6 +134,7 @@ function verifyAuditRow(row, expectedPreviousHash, expectedSequence) {
     resultingGeneration: row.resulting_generation === null ? null : Number(row.resulting_generation),
     previousJournalDigest: row.previous_journal_digest ? Buffer.from(row.previous_journal_digest).toString("hex") : null,
     resultingJournalDigest: row.resulting_journal_digest ? Buffer.from(row.resulting_journal_digest).toString("hex") : null,
+    resultCode: row.result_code ?? null,
   };
   return Number(row.audit_sequence) === expectedSequence &&
     previousAuditHash === expectedPreviousHash &&
@@ -218,14 +220,14 @@ export function createPostgresWitnessAuthorityLocalStore({
       `INSERT INTO witness_local_signing_audit (
          audit_sequence, chain_id, validator_public_key, operation_id, event_type,
          request_digest, fence_epoch, previous_generation, resulting_generation,
-         previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+         previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash, result_code
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [audit.auditSequence, input.chainId, input.validatorPublicKey, input.operationId, eventType,
        Buffer.from(input.requestDigest, "hex"), input.fenceEpoch,
        audit.previousGeneration, audit.resultingGeneration,
        audit.previousJournalDigest ? Buffer.from(audit.previousJournalDigest, "hex") : null,
        audit.resultingJournalDigest ? Buffer.from(audit.resultingJournalDigest, "hex") : null,
-       Buffer.from(audit.previousAuditHash, "hex"), Buffer.from(audit.auditHash, "hex")],
+       Buffer.from(audit.previousAuditHash, "hex"), Buffer.from(audit.auditHash, "hex"), audit.resultCode],
     );
   }
   function receiptPayload(identity, input, operationType, transition, resultDigest, audit, resultCode) {
@@ -321,7 +323,7 @@ export function createPostgresWitnessAuthorityLocalStore({
         const audit = nextAudit(head, input, "INTENT_COMMITTED", sequence, {
           previousGeneration, resultingGeneration: transition.resultingGeneration,
           previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
-        });
+        }, input.resultCode);
         const identity = await identityInTransaction(client);
         const payload = receiptPayload(identity, input, "INTENT", {
           previousGeneration, previousJournalDigest, ...transition,
@@ -397,7 +399,7 @@ export function createPostgresWitnessAuthorityLocalStore({
         const audit = nextAudit(head, input, "RESULT_COMMITTED", sequence, {
           previousGeneration, resultingGeneration: transition.resultingGeneration,
           previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
-        });
+        }, input.resultCode);
         const identity = await identityInTransaction(client);
         const payload = receiptPayload(identity, input, "SIGNATURE_RESULT", {
           previousGeneration, previousJournalDigest, ...transition,

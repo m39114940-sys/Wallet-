@@ -6,6 +6,8 @@ import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority
 import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+const validator = generateKeyPairSync("ed25519");
+const message = "snn-result-gate exact signing message";
 const authoritySet = {
   version: 4,
   authorities: pairs.map((pair, index) => ({
@@ -17,13 +19,13 @@ const authoritySet = {
 };
 const operation = {
   chainId: "snn-testnet",
-  validatorPublicKey: "a".repeat(64),
+  validatorPublicKey: validator.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
   signerInstanceId: "signer-result-01",
   operationId: "b".repeat(64),
   operationType: "prevote",
   consensusHeight: 8,
   consensusRound: 1,
-  messageDigest: "c".repeat(64),
+  messageDigest: createHash("sha256").update(message, "utf8").digest("hex"),
   fenceEpoch: 2,
 };
 operation.requestDigest = createHash("sha256").update(JSON.stringify([
@@ -66,9 +68,10 @@ const intentReceipts = [0, 1, 2].map((index) => makeReceipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ tamper = false } = {}) {
+function setup({ tamper = false, priorPhase = "INTENT_QUORUM_COMMITTED", priorResultDigest = undefined } = {}) {
   let checkpoint = {
-    phase: "INTENT_QUORUM_COMMITTED",
+    phase: priorPhase,
+    ...(priorResultDigest ? { resultDigest: priorResultDigest } : {}),
     operation,
     authoritySetVersion: authoritySet.version,
     authorityIds: ["authority-1", "authority-2", "authority-3"],
@@ -110,11 +113,11 @@ function setup({ tamper = false } = {}) {
   return { gate, getCheckpoint: () => checkpoint, getCommits: () => commits };
 }
 
-const signature = "12".repeat(64);
+const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
 
 test("result gate verifies and durably records a signed 3-of-4 result quorum", async () => {
   const state = setup();
-  const certificate = await state.gate.authorizeResult({ operation, signature });
+  const certificate = await state.gate.authorizeResult({ operation, message, signature });
   assert.equal(certificate.matchingReceipts, 3);
   assert.equal(state.getCheckpoint().phase, "RESULT_QUORUM_COMMITTED");
   assert.equal(state.getCheckpoint().resultDigest,
@@ -124,7 +127,7 @@ test("result gate verifies and durably records a signed 3-of-4 result quorum", a
 test("result gate rejects a forged coordinator receipt", async () => {
   const state = setup({ tamper: true });
   await assert.rejects(
-    state.gate.authorizeResult({ operation, signature }),
+    state.gate.authorizeResult({ operation, message, signature }),
     /WITNESS_RECEIPT_SIGNATURE_INVALID/,
   );
   assert.equal(state.getCheckpoint().phase, "RESULT_SUBMITTING");
@@ -132,20 +135,21 @@ test("result gate rejects a forged coordinator receipt", async () => {
 
 test("result gate returns the verified saved certificate without resubmitting", async () => {
   const state = setup();
-  const first = await state.gate.authorizeResult({ operation, signature });
-  const second = await state.gate.authorizeResult({ operation, signature });
+  const first = await state.gate.authorizeResult({ operation, message, signature });
+  const second = await state.gate.authorizeResult({ operation, message, signature });
   assert.equal(state.getCommits(), 1);
   assert.deepEqual(second.authorityIds, first.authorityIds);
 });
 
 test("result gate never permits a different signature for an unresolved operation", async () => {
-  const state = setup();
-  await state.gate.authorizeResult({ operation, signature });
+  const otherSignature = sign(null, Buffer.from(message, "utf8"), pairs[3].privateKey).toString("hex");
+  const otherDigest = createHash("sha256").update(Buffer.from(otherSignature, "hex")).digest("hex");
+  const state = setup({ priorPhase: "RESULT_SUBMITTING", priorResultDigest: otherDigest });
   await assert.rejects(
-    state.gate.authorizeResult({ operation, signature: "34".repeat(64) }),
+    state.gate.authorizeResult({ operation, message, signature }),
     /WITNESS_V2_RESULT_SIGNATURE_CONFLICT/,
   );
-  assert.equal(state.getCommits(), 1);
+  assert.equal(state.getCommits(), 0);
 });
 
 test("result expectation binds the exact signature bytes", () => {

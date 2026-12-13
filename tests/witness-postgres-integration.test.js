@@ -702,6 +702,12 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           validatorPublicKey === localValidatorPublicKey &&
           verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
       });
+      const concurrentReservations = await Promise.all([
+        localStore.reserve(localOperation),
+        localStore.reserve(localOperation),
+        localStore.reserve(localOperation),
+      ]);
+      assert.ok(concurrentReservations.every((entry) => entry.operationId === localOperation.operationId));
       const localReserved = await localStore.reserve(localOperation);
       assert.equal(localReserved.phase, "RESERVED");
       assert.equal((await localStore.reserve(localOperation)).operationId, localOperation.operationId);
@@ -713,12 +719,49 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         localStore.reserve(conflictingLocalRetry),
         (error) => error.code === "WITNESS_LOCAL_OPERATION_ID_REUSE_CONFLICT",
       );
-      const localIntent = await localStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
+      // Simulate a lost COMMIT acknowledgement after PostgreSQL has committed.
+      // Recovery must query/retry the SAME operation ID and must not advance twice.
+      let loseNextCommitAck = false;
+      const ackLossPool = {
+        query: (...args) => pool.query(...args),
+        connect: async () => {
+          const client = await pool.connect();
+          const originalQuery = client.query.bind(client);
+          client.query = async (...args) => {
+            const result = await originalQuery(...args);
+            if (loseNextCommitAck && String(args[0]).trim().toUpperCase() === "COMMIT") {
+              loseNextCommitAck = false;
+              throw new Error("simulated connection loss after server COMMIT");
+            }
+            return result;
+          };
+          return client;
+        },
+      };
+      const ackLossStore = createPostgresWitnessAuthorityLocalStore({
+        pool: ackLossPool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      loseNextCommitAck = true;
+      await assert.rejects(
+        ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" }),
+        (error) => error.code === "WITNESS_LOCAL_COMMIT_OUTCOME_UNKNOWN",
+      );
+      const recoveredAfterLostAck = await ackLossStore.status(localOperation);
+      assert.equal(recoveredAfterLostAck.status, "FOUND");
+      assert.equal(recoveredAfterLostAck.operation.phase, "INTENT_COMMITTED");
+      const localIntent = await ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
       assert.equal(localIntent.phase, "INTENT_COMMITTED");
       assert.equal(localIntent.receiptPayload.operationType, "INTENT");
       assert.equal(localIntent.receiptPayload.resultingGeneration, 1);
       const localSignature = sign(null, Buffer.from(localMessage, "utf8"), localValidatorKeys.privateKey).toString("hex");
-      const localResult = await localStore.commitResult({
+      const localResult = await ackLossStore.commitResult({
         ...localOperation,
         message: localMessage,
         signature: localSignature,
@@ -735,7 +778,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         }),
         localResult,
       );
-      const localStatus = await localStore.status(localOperation);
+      const localStatus = await ackLossStore.status(localOperation);
       assert.equal(localStatus.status, "FOUND");
       assert.equal(localStatus.operation.phase, "RESULT_COMMITTED");
       const localFinalHead = await pool.query(

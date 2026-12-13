@@ -11,11 +11,13 @@ The repository currently has separate building blocks:
 - `node/witness-authority-postgres-local-store.js` provides authority-local reservation, intent/result transitions, status lookup, and audit-chain verification.
 - `node/witness-authority-preflight.js` obtains challenge-bound signed state statements from four pinned authorities, verifies a 3-of-4 quorum, and calls injected high-water load/persist callbacks. The callbacks are interfaces; this repository state does not prove that they are backed by an independent rollback-resistant device or service.
 - `node/witness-authority-transition-expectation.js` derives INTENT and result receipt expectations. INTENT derivation accepts only the exact quorum object privately marked by the preflight module.
-- `node/witness-independent-quorum-coordinator.js` collects and verifies signed transition receipts and persists signer checkpoints. Its current public methods still accept caller-supplied `expectedReceipt`; it does not own reservation or mandatory preflight.
+- `node/witness-v2-intent-authorization.js` is a fail-closed orchestration gate for all-four reservation, fresh signed preflight, internal INTENT derivation, independent verification of returned signed INTENT receipts, and durable checkpointing. It deliberately stops before key invocation.
+- `node/witness-v2-result-authorization.js` is a separate post-signature gate. It verifies the persisted INTENT receipt quorum, derives the RESULT expectation from the exact signature bytes, binds retries to the same operation ID and signature digest, independently verifies returned RESULT receipts, and persists RESULT_SUBMITTING / RESULT_QUORUM_COMMITTED checkpoints. It does not invoke the key provider.
+- `node/witness-independent-quorum-coordinator.js` collects and verifies signed transition receipts and persists coordinator checkpoints. Its public methods still accept caller-supplied `expectedReceipt`; the two new gates constrain only their own call paths and do not make direct coordinator callers safe.
 - `node/validator-signer-journal.js` still uses the legacy optional single-Witness interface. It persists a local intent before invoking `signMessage(message)`, and blocks a recovered unresolved intent with `SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN`. It does not require the four-authority v2 flow.
 - `node/signer-cli.js` has not been migrated to require the v2 flow.
 
-Therefore, these components are not yet a complete integrated signing protocol.
+The INTENT and RESULT gates are tested as isolated orchestration components, but they are not yet wired into the signer journal or CLI. Therefore, these components are not yet a complete integrated signing protocol.
 
 ## Required operation identity
 

@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
+import { createWitnessV2KeyInvocation } from "../node/witness-v2-key-invocation.js";
+
+const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+const authoritySet = {
+  version: 5,
+  authorities: pairs.map((pair, index) => ({
+    authorityId: `authority-${index + 1}`,
+    keyId: `key-${index + 1}`,
+    publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+    revoked: false,
+  })),
+};
+const validator = generateKeyPairSync("ed25519");
+const validatorPublicKey = validator.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+const message = "SNN-VOTE-v1|snn-testnet|prevote|10|2|ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
+const operation = {
+  chainId: "snn-testnet",
+  validatorPublicKey,
+  signerInstanceId: "signer-key-01",
+  operationId: "a".repeat(64),
+  operationType: "prevote",
+  consensusHeight: 10,
+  consensusRound: 2,
+  messageDigest,
+  fenceEpoch: 3,
+};
+operation.requestDigest = createHash("sha256").update(JSON.stringify([
+  "SNN-WITNESS-OPERATION-v1", operation.chainId, operation.validatorPublicKey,
+  operation.signerInstanceId, operation.operationId, operation.operationType,
+  operation.consensusHeight, operation.consensusRound, operation.messageDigest,
+  operation.fenceEpoch,
+]), "utf8").digest("hex");
+
+function receipt(payload, index) {
+  return {
+    payload,
+    signature: sign(null, Buffer.concat([
+      Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+      canonicalizeWitnessReceiptPayload(payload),
+    ]), pairs[index].privateKey).toString("hex"),
+  };
+}
+
+const intentBase = {
+  protocol: "SNN-WITNESS-RECEIPT-v1",
+  authoritySetVersion: authoritySet.version,
+  chainId: operation.chainId,
+  validatorPublicKey: operation.validatorPublicKey,
+  signerInstanceId: operation.signerInstanceId,
+  operationType: "INTENT",
+  operationId: operation.operationId,
+  requestDigest: operation.requestDigest,
+  previousGeneration: 6,
+  resultingGeneration: 7,
+  previousJournalDigest: "b".repeat(64),
+  resultingJournalDigest: "c".repeat(64),
+  resultDigest: null,
+  fenceEpoch: operation.fenceEpoch,
+  terminalStatus: "COMMITTED",
+  resultCode: "INTENT_COMMITTED",
+};
+const intentReceipts = [0, 1, 2].map((index) => receipt({
+  ...intentBase,
+  authorityId: authoritySet.authorities[index].authorityId,
+  authorityKeyId: authoritySet.authorities[index].keyId,
+  auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
+}, index));
+
+function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false } = {}) {
+  let checkpoint = {
+    phase: "INTENT_QUORUM_COMMITTED",
+    operation,
+    authoritySetVersion: authoritySet.version,
+    authorityIds: ["authority-1", "authority-2", "authority-3"],
+    receipts: structuredClone(intentReceipts),
+  };
+  if (corruptIntent) checkpoint.receipts[0].signature = "0".repeat(128);
+  let invocations = 0;
+  const keyProvider = provider ?? {
+    async invoke({ message: exactMessage }) {
+      invocations += 1;
+      return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+    },
+  };
+  const gate = createWitnessV2KeyInvocation({
+    authoritySet,
+    keyProvider,
+    async loadOperationCheckpoint() { return structuredClone(checkpoint); },
+    async persistOperationCheckpoint({ expected, next }) {
+      if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
+      if (checkpoint.phase !== expected) return false;
+      checkpoint = structuredClone(next);
+      return true;
+    },
+  });
+  return { gate, getCheckpoint: () => checkpoint, getInvocations: () => invocations };
+}
+
+test("key invocation requires a verified INTENT quorum and durably checkpoints before calling the provider", async () => {
+  const state = setup();
+  const result = await state.gate.invoke({ operation, message });
+  assert.equal(result.signature.length, 128);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getInvocations(), 1);
+});
+
+test("a completed key invocation is returned from the checkpoint without a second provider call", async () => {
+  const state = setup();
+  const first = await state.gate.invoke({ operation, message });
+  const second = await state.gate.invoke({ operation, message });
+  assert.equal(second.signature, first.signature);
+  assert.equal(state.getInvocations(), 1);
+});
+
+test("unknown provider outcome is persisted and never blindly retried", async () => {
+  let calls = 0;
+  const state = setup({ provider: { async invoke() { calls += 1; throw new Error("connection lost"); } } });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_OUTCOME_UNKNOWN");
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  assert.equal(calls, 1);
+});
+
+test("a failed durable pre-invocation checkpoint prevents key-provider access", async () => {
+  const state = setup({ failSubmittingCheckpoint: true });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_CHECKPOINT_NOT_DURABLE/);
+  assert.equal(state.getInvocations(), 0);
+});
+
+test("forged INTENT evidence is rejected before the key provider is invoked", async () => {
+  const state = setup({ corruptIntent: true });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_RECEIPT_SIGNATURE_INVALID/);
+  assert.equal(state.getInvocations(), 0);
+});
+
+test("a provider signature for the wrong key or message is never released", async () => {
+  const state = setup({ provider: { async invoke() { return "0".repeat(128); } } });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID/);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_FAILED");
+});
+
+test("message bytes must match the operation's precommitted message digest", async () => {
+  const state = setup();
+  await assert.rejects(state.gate.invoke({ operation, message: message + "x" }), /WITNESS_V2_MESSAGE_DIGEST_MISMATCH/);
+  assert.equal(state.getInvocations(), 0);
+});

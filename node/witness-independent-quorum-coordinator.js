@@ -233,7 +233,14 @@ export function createIndependentWitnessQuorumCoordinator({
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
         authoritySetVersion: pinnedAuthoritySet.version,
-    async function commitResult(input) {
+        authorityIds: certificate.authorityIds,
+        intentReceipts: certificate.receipts,
+      }));
+    }
+    return certificate;
+  }
+
+  async function commitResult(input) {
     const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const signature = input?.signature;
     validateOperation(operation);

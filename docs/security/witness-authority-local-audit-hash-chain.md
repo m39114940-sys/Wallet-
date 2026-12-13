@@ -29,7 +29,7 @@ auditHash = SHA-256(
 
 The domain separator and fixed-order JSON array prevent ambiguous concatenation and cross-protocol reuse. PostgreSQL stores both hashes on every audit row. The authority-local journal head advances to the same hash in the same transaction. Database triggers require the new event to link to the prior head and require the head update to match the inserted event. Migration 006 provisions a dedicated `NOLOGIN` `witness_local_adapter_runtime` role with column-scoped INSERT/UPDATE rights for the adapter's legal transitions only; it cannot change the authority identity, delete audit records, truncate tables, or own the schema. Deployment must explicitly grant this role to the adapter's login principal.
 
-The receipt's `auditCheckpoint` is now `sha256:<64 lowercase hex>`. Quorum verification treats this checkpoint as operation-critical: all accepted authorities must sign the same checkpoint. If the caller cannot know the checkpoint before collection, the verifier pins it to the first signed receipt and checks every other receipt against it.
+The event hash also binds the committed `resultCode`, so the audit chain and signed receipt cannot silently disagree about the terminal meaning of an intent or result. The receipt's `auditCheckpoint` is now `sha256:<64 lowercase hex>`. Quorum verification treats this checkpoint as operation-critical: all accepted authorities must sign the same checkpoint. If the caller cannot know the checkpoint before collection, the verifier pins it to the first signed receipt and checks every other receipt against it.
 
 ## Verification and recovery
 

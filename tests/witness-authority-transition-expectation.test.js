@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
+import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
 import {
   deriveWitnessIntentReceiptExpectation,
   deriveWitnessResultReceiptExpectation,
@@ -17,39 +20,76 @@ const operation = {
   messageDigest: "d".repeat(64),
   fenceEpoch: 3,
 };
-const preflight = {
-  authoritySetVersion: 2,
-  generation: 7,
-  journalDigest: "e".repeat(64),
-  fenceEpoch: 3,
-  signerStatus: "ACTIVE",
-  operationPhase: "RESERVED",
-  threshold: 3,
-  matchingStatements: 3,
-  authorityIds: ["authority-a", "authority-b", "authority-c"],
-  statements: ["authority-a", "authority-b", "authority-c"].map((authorityId) => ({
-    payload: {
-      authoritySetVersion: 2,
-      authorityId,
-      chainId: operation.chainId,
-      validatorPublicKey: operation.validatorPublicKey,
-      signerInstanceId: operation.signerInstanceId,
-      operationId: operation.operationId,
-      requestDigest: operation.requestDigest,
-      consensusHeight: operation.consensusHeight,
-      consensusRound: operation.consensusRound,
-      consensusOperationType: operation.operationType,
-      generation: 7,
-      journalDigest: "e".repeat(64),
-      fenceEpoch: 3,
-      signerStatus: "ACTIVE",
-      operationPhase: "RESERVED",
-      resultDigest: null,
-    },
+
+const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
+const authoritySet = {
+  version: 2,
+  authorities: keyPairs.map((pair, index) => ({
+    authorityId: `authority-${index + 1}`,
+    keyId: `key-${index + 1}`,
+    publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+    revoked: false,
   })),
 };
 
-test("derives intent expectation from authenticated common preflight state", () => {
+async function trustedPreflight() {
+  const request = {
+    chainId: operation.chainId,
+    validatorPublicKey: operation.validatorPublicKey,
+    signerInstanceId: operation.signerInstanceId,
+    consensusHeight: operation.consensusHeight,
+    consensusRound: operation.consensusRound,
+    consensusOperationType: operation.operationType,
+    operationId: operation.operationId,
+    requestDigest: operation.requestDigest,
+  };
+  let highWater = Object.fromEntries(authoritySet.authorities.map((item) => [item.authorityId, 0]));
+  const clients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
+    authority.authorityId,
+    {
+      async state(challengeRequest) {
+        const payload = {
+          protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+          authoritySetVersion: authoritySet.version,
+          authorityId: authority.authorityId,
+          authorityKeyId: authority.keyId,
+          ...challengeRequest,
+          generation: 7,
+          journalDigest: "e".repeat(64),
+          fenceEpoch: operation.fenceEpoch,
+          signerStatus: "ACTIVE",
+          operationPhase: "RESERVED",
+          resultDigest: null,
+          statementSequence: 1,
+          auditCheckpoint: `audit-${index + 1}`,
+          resultCode: "STATE_OK",
+        };
+        const bytes = Buffer.concat([
+          Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"),
+          canonicalizeWitnessReceiptPayload(payload),
+        ]);
+        return {
+          payload,
+          signature: sign(null, bytes, keyPairs[index].privateKey).toString("hex"),
+        };
+      },
+    },
+  ]));
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients,
+    loadHighestAcceptedSequences: async () => ({ ...highWater }),
+    persistHighestAcceptedSequences: async ({ expected, next }) => {
+      assert.deepEqual(expected, highWater);
+      highWater = { ...next };
+      return true;
+    },
+  });
+  return (await coordinator.preflight(request)).quorum;
+}
+
+test("derives intent expectation only from cryptographically verified preflight quorum", async () => {
+  const preflight = await trustedPreflight();
   const expected = deriveWitnessIntentReceiptExpectation({ operation, preflight });
   assert.equal(expected.operationType, "INTENT");
   assert.equal(expected.previousGeneration, 7);
@@ -61,7 +101,8 @@ test("derives intent expectation from authenticated common preflight state", () 
   assert.equal(expected.terminalStatus, "COMMITTED");
 });
 
-test("derives result expectation from exact intent checkpoint and signature bytes", () => {
+test("derives result expectation from exact intent checkpoint and signature bytes", async () => {
+  const preflight = await trustedPreflight();
   const intentExpectation = deriveWitnessIntentReceiptExpectation({ operation, preflight });
   const expected = deriveWitnessResultReceiptExpectation({
     operation, intentExpectation, signature: "f".repeat(128),
@@ -74,21 +115,47 @@ test("derives result expectation from exact intent checkpoint and signature byte
   assert.equal(expected.terminalStatus, "COMMITTED");
 });
 
-test("rejects uncommitted, stale, or mismatched preflight evidence", () => {
-  assert.throws(() => deriveWitnessIntentReceiptExpectation({
-    operation, preflight: { ...preflight, operationPhase: "ABSENT" },
-  }), (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_INVALID");
-  const changed = {
-    ...preflight,
-    statements: preflight.statements.map((s, i) => ({
-      payload: { ...s.payload, ...(i === 0 ? { journalDigest: "9".repeat(64) } : {}) },
+test("rejects caller-forged preflight projections even when all visible fields match", () => {
+  const forged = {
+    authoritySetVersion: 2,
+    generation: 7,
+    journalDigest: "e".repeat(64),
+    fenceEpoch: 3,
+    signerStatus: "ACTIVE",
+    operationPhase: "RESERVED",
+    threshold: 3,
+    matchingStatements: 3,
+    authorityIds: ["authority-1", "authority-2", "authority-3"],
+    statements: ["authority-1", "authority-2", "authority-3"].map((authorityId) => ({
+      payload: {
+        authoritySetVersion: 2, authorityId,
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        consensusHeight: operation.consensusHeight,
+        consensusRound: operation.consensusRound,
+        consensusOperationType: operation.operationType,
+        generation: 7, journalDigest: "e".repeat(64), fenceEpoch: 3,
+        signerStatus: "ACTIVE", operationPhase: "RESERVED", resultDigest: null,
+      },
     })),
   };
-  assert.throws(() => deriveWitnessIntentReceiptExpectation({ operation, preflight: changed }),
-    (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_BINDING_INVALID");
+  assert.throws(() => deriveWitnessIntentReceiptExpectation({
+    operation, preflight: forged,
+  }), (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED");
 });
 
-test("rejects result expectation when operation or signature differs", () => {
+test("rejects copied preflight projections because copying drops verified provenance", async () => {
+  const verified = await trustedPreflight();
+  assert.throws(() => deriveWitnessIntentReceiptExpectation({
+    operation, preflight: { ...verified },
+  }), (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED");
+});
+
+test("rejects result expectation when operation or signature differs", async () => {
+  const preflight = await trustedPreflight();
   const intentExpectation = deriveWitnessIntentReceiptExpectation({ operation, preflight });
   assert.throws(() => deriveWitnessResultReceiptExpectation({
     operation: { ...operation, operationId: "9".repeat(64) },

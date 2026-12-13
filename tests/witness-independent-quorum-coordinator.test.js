@@ -579,3 +579,26 @@ test("coordinator snapshots operation identity before awaiting authority network
   await pending;
   assert.equal(observedHeight, operation.consensusHeight);
 });
+
+
+test("direct coordinator callers cannot forge or bypass verified v2 intent authorization", async () => {
+  const { coordinator, checkpoints } = setup();
+  await assert.rejects(
+    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  await assert.rejects(
+    coordinator.commitIntent({
+      operation,
+      expectedReceipt: intentBinding,
+      authorization: {
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        authoritySetVersion: authoritySet.version,
+        expectedReceipt: intentBinding,
+      },
+    }),
+    (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  assert.equal(checkpoints.length, 0);
+});

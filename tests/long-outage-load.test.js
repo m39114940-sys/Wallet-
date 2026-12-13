@@ -5,12 +5,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
+import { feeOf } from "../chain/core.js";
+import { parseAmount } from "../js/ledger.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { fetchAccount, fetchNodeStatus, submitTransfer } from "../js/node-client.js";
 
@@ -91,7 +93,6 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   const apis = wallets.map(walletFetch);
   const live = apis.slice(0, 3);
   for (const [i, api] of apis.entries()) await waitFor(() => fetchNodeStatus(api), `wallet API on v${i + 1}`);
-  const fee = (await fetchNodeStatus(apis[0])).feeUnits;
 
   // 1. Baseline: one transfer final on all four nodes.
   await submitTransfer(apis[0], await signedTransfer(alice, bob.address, "1", 0));
@@ -114,9 +115,25 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     }
     await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 120_000);
   }
-  const expectAlice = START_UNITS - BigInt(BURST + 1) * (1_000_000n + fee) + BigInt(BURST) * 2_000_000n;
-  const expectBob = START_UNITS + BigInt(BURST + 1) * 1_000_000n - BigInt(BURST) * (2_000_000n + fee);
   await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 120_000);
+
+  // Fees are dynamic and are calculated from each block's parent utilization. Do not reuse the
+  // startup fee for every transfer: derive the exact expected balances from the finalized blocks.
+  const canonical = JSON.parse(readFileSync(join(dir, "v1", "chain.json"), "utf8"));
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const expected = new Map([[alice.address, START_UNITS], [bob.address, START_UNITS]]);
+  for (let i = 1; i < canonical.blocks.length; i += 1) {
+    const block = canonical.blocks[i];
+    const fee = feeOf(canonical.blocks[i - 1], genesis);
+    for (const tx of block.txs) {
+      if (typeof tx.from !== "string" || typeof tx.to !== "string") continue;
+      const amount = parseAmount(tx.amount);
+      if (expected.has(tx.from)) expected.set(tx.from, expected.get(tx.from) - amount - fee);
+      if (expected.has(tx.to)) expected.set(tx.to, expected.get(tx.to) + amount);
+    }
+  }
+  const expectAlice = expected.get(alice.address);
+  const expectBob = expected.get(bob.address);
   for (const api of live) {
     assert.equal((await fetchAccount(api, alice.address)).units, expectAlice);
     assert.equal((await fetchAccount(api, bob.address)).units, expectBob);

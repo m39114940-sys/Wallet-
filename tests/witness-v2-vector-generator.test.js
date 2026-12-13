@@ -137,7 +137,7 @@ test("generates authority replay, duplicate-identity, and equivocation negative 
   const negatives = vectors.negativeAuthorityCases;
 
   const replay = negatives.replayedSequence.statement;
-  verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", replay.payload, replay.signature, replay.payload.authorityId);
+  verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\n", replay.payload, replay.signature, replay.payload.authorityId);
   assert.ok(replay.payload.statementSequence < negatives.replayedSequence.expectedMinimumSequence);
 
   const duplicate = negatives.duplicateAuthorityQuorum;
@@ -145,12 +145,12 @@ test("generates authority replay, duplicate-identity, and equivocation negative 
   const duplicateIds = duplicate.map(({ payload }) => payload.authorityId);
   assert.notEqual(new Set(duplicateIds).size, duplicateIds.length);
   for (const statement of duplicate) {
-    verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", statement.payload, statement.signature, statement.payload.authorityId);
+    verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\n", statement.payload, statement.signature, statement.payload.authorityId);
   }
 
   const equivocation = negatives.divergentFourthAuthority;
   verifyVector(
-    "SNN-WITNESS-AUTHORITY-STATE-v2\\n",
+    "SNN-WITNESS-AUTHORITY-STATE-v2\n",
     equivocation.statement.payload,
     equivocation.statement.signature,
     equivocation.statement.payload.authorityId,

@@ -91,10 +91,10 @@ export function verifyWitnessV2TransferAcknowledgement(input, signatureHex, trus
         "WITNESS_V2_TRANSFER_ACK_CONTEXT_MISMATCH");
     }
   }
-  if (!positive(expected.lastAuthorityControlSequence) || payload.authorityControlSequence <= expected.lastAuthorityControlSequence) {
+  if (!nonNegative(expected.lastAuthorityControlSequence) || payload.authorityControlSequence <= expected.lastAuthorityControlSequence) {
     fail("WITNESS_V2_TRANSFER_ACK_CONTROL_SEQUENCE_ROLLBACK");
   }
-  if (!positive(expected.lastStatementSequence) || payload.statementSequence <= expected.lastStatementSequence) {
+  if (!nonNegative(expected.lastStatementSequence) || payload.statementSequence <= expected.lastStatementSequence) {
     fail("WITNESS_V2_TRANSFER_ACK_STATEMENT_SEQUENCE_ROLLBACK");
   }
   if (!nonNegative(expected.minimumOperationLogHighWatermark) || payload.operationLogHighWatermark < expected.minimumOperationLogHighWatermark) {

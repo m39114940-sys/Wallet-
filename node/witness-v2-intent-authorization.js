@@ -7,6 +7,20 @@ import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
+// Only this module can mint the capability accepted by the quorum coordinator.
+const VERIFIED_INTENT_AUTHORIZATIONS = new WeakSet();
+
+export function assertVerifiedWitnessV2IntentAuthorization({ authorization, operation, expectedReceipt, authoritySetVersion }) {
+  if (!authorization || typeof authorization !== "object" ||
+      !VERIFIED_INTENT_AUTHORIZATIONS.has(authorization) ||
+      authorization.operationId !== operation?.operationId ||
+      authorization.requestDigest !== operation?.requestDigest ||
+      authorization.authoritySetVersion !== authoritySetVersion ||
+      authorization.expectedReceipt !== expectedReceipt) {
+    fail("WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
+  }
+}
+
 function fail(code) {
   const error = new Error(code);
   error.code = code;
@@ -151,9 +165,17 @@ export function createWitnessV2IntentAuthorization({
         preflight: verifiedQuorum,
       });
 
+      const authorization = Object.freeze({
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        authoritySetVersion: pinnedAuthoritySet.version,
+        expectedReceipt,
+      });
+      VERIFIED_INTENT_AUTHORIZATIONS.add(authorization);
       const certificate = await quorumCoordinator.commitIntent({
         operation,
         expectedReceipt,
+        authorization,
       });
       if (!certificate || certificate.threshold !== 3 ||
           !Number.isSafeInteger(certificate.matchingReceipts) ||

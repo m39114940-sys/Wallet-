@@ -264,5 +264,16 @@ const output = {
     duplicateAuthorityQuorum,
     divergentFourthAuthority,
   },
+  negativeVectorExpectations: [
+    { id: "stale-owner-epoch", expected: "reject", errorCode: "WITNESS_V2_OWNER_EPOCH_MISMATCH" },
+    { id: "stale-fence-epoch", expected: "reject", errorCode: "WITNESS_V2_FENCE_EPOCH_MISMATCH" },
+    { id: "provider-sequence-rollback", expected: "reject", errorCode: "WITNESS_V2_PROVIDER_SEQUENCE_ROLLBACK" },
+    { id: "provider-fence-disabled", expected: "reject", errorCode: "WITNESS_V2_FENCE_NOT_ENFORCED" },
+    { id: "provider-idempotency-disabled", expected: "reject", errorCode: "WITNESS_V2_IDEMPOTENCY_NOT_ENFORCED" },
+    { id: "provider-challenge-mismatch", expected: "reject", errorCode: "WITNESS_V2_CHALLENGE_MISMATCH" },
+    { id: "authority-sequence-replay", expected: "reject", errorCode: "WITNESS_V2_AUTHORITY_SEQUENCE_REPLAY" },
+    { id: "duplicate-authority", expected: "reject", errorCode: "WITNESS_V2_DUPLICATE_AUTHORITY" },
+    { id: "authority-equivocation", expected: "reject", errorCode: "WITNESS_V2_AUTHORITY_EQUIVOCATION" },
+  ],
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

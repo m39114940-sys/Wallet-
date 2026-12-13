@@ -41,7 +41,7 @@ export function createWitnessV2IntentAuthorization({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
-  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
+  if (!authoritySet || !Number.isSafeInteger(pinnedAuthoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
       !Array.isArray(authorities) || authorities.length !== 4 ||
       typeof preflight?.preflight !== "function" ||
@@ -51,7 +51,15 @@ export function createWitnessV2IntentAuthorization({
     throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
   }
 
-  const pinnedIds = authoritySet.authorities.map((entry) => entry.authorityId).sort();
+  // Pin a defensive snapshot: caller mutation after construction must not rotate the
+  // authority-set version or IDs underneath an in-flight authorization.
+  const pinnedAuthoritySet = Object.freeze({
+    version: authoritySet.version,
+    authorities: Object.freeze(authoritySet.authorities.map((entry) =>
+      Object.freeze({ ...entry }),
+    )),
+  });
+  const pinnedIds = pinnedAuthoritySet.authorities.map((entry) => entry.authorityId).sort();
   if (pinnedIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(pinnedIds).size !== 4) {
     throw new TypeError("authority set must contain four unique authority IDs");
@@ -87,7 +95,7 @@ export function createWitnessV2IntentAuthorization({
         next: Object.freeze({
           phase: "OPERATION_CREATED",
           operation,
-          authoritySetVersion: authoritySet.version,
+          authoritySetVersion: pinnedAuthoritySet.version,
         }),
       }));
       if (createdCheckpoint !== true) fail("WITNESS_V2_OPERATION_CHECKPOINT_NOT_DURABLE");
@@ -152,7 +160,7 @@ export function createWitnessV2IntentAuthorization({
         next: Object.freeze({
           phase: "INTENT_QUORUM_COMMITTED",
           operation,
-          authoritySetVersion: authoritySet.version,
+          authoritySetVersion: pinnedAuthoritySet.version,
           authorityIds: certificate.authorityIds,
           receipts: certificate.receipts,
         }),

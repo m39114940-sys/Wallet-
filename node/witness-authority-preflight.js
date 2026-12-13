@@ -3,6 +3,8 @@
 import { randomBytes } from "node:crypto";
 import { verifyWitnessAuthorityStateQuorum } from "./witness-authority-state.js";
 
+const VERIFIED_PREFLIGHT_QUORUMS = new WeakSet();
+
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const OP_TYPES = new Set(["proposal", "prevote", "precommit"]);
@@ -20,6 +22,12 @@ function fail(code) {
   const error = new Error(code);
   error.code = code;
   throw error;
+}
+
+export function assertVerifiedWitnessPreflightQuorum(quorum) {
+  if (!quorum || typeof quorum !== "object" || !VERIFIED_PREFLIGHT_QUORUMS.has(quorum)) {
+    fail("WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED");
+  }
 }
 
 function deepFreeze(value, seen = new WeakSet()) {
@@ -135,6 +143,9 @@ export function createWitnessAuthorityPreflight({
       }
       if (persisted !== true) fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
 
+      // Only the exact immutable quorum produced after signature verification and
+      // durable sequence checkpointing may authorize expectation derivation.
+      VERIFIED_PREFLIGHT_QUORUMS.add(quorum);
       return Object.freeze({
         challenge,
         quorum,

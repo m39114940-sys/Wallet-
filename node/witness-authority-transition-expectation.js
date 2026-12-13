@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { computeWitnessAuthorityTransitionDigest } from "./witness-authority-transition.js";
+import { assertVerifiedWitnessPreflightQuorum } from "./witness-authority-preflight.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -42,6 +43,7 @@ function validateOperation(operation) {
 }
 
 function validatePreflight(operation, preflight) {
+  assertVerifiedWitnessPreflightQuorum(preflight);
   if (!preflight || typeof preflight !== "object" || Array.isArray(preflight) ||
       !Number.isSafeInteger(preflight.authoritySetVersion) || preflight.authoritySetVersion < 1 ||
       preflight.threshold !== 3 || !Number.isSafeInteger(preflight.matchingStatements) ||

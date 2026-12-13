@@ -221,11 +221,11 @@ An authority receipt must bind:
 - operation and consensus tuple;
 - previous and resulting generation/journal digest;
 - fence epoch;
-- common cryptographic audit-chain checkpoint (`sha256:<64 lowercase hex>`), derived from the same canonical event sequence at each authority;
+- authority-specific cryptographic audit-chain checkpoint (`sha256:<64 lowercase hex>`), signed by its authority and checked against that authority's signer-side high-water checkpoint;
 - exact phase and terminal status;
 - `resultDigest`: null for enrollment/intent; for result receipts, SHA-256 over the exact 64-byte Ed25519 validator signature. The signer derives this digest from the signature bytes and must not accept a caller-supplied substitute.
 
-The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The audit checkpoint is a deterministic SHA-256 hash-chain head over canonical authority-local events. Because each authority has a separate audit history and sequence, checkpoints are authority-specific and naturally differ. The signer must pin and advance a separate rollback-resistant high-water checkpoint for each authority; a rollback or equivocation by one authority is rejected independently. Checkpoint equality across authorities is not required and must not be used as a quorum field.
+The receipt signature is created only after the authority-local database commit has succeeded. The authority signing key must be independently controlled from its database administrator. The audit checkpoint is a deterministic SHA-256 hash-chain head over canonical authority-local events. Because each authority has a separate audit history and sequence, checkpoints are authority-specific and naturally differ. The signer must pin and advance a separate rollback-resistant high-water checkpoint for each authority; a rollback or equivocation by one authority is rejected independently. Checkpoint equality across authorities is not required and must not be used as a quorum field. **Implementation status:** the local PostgreSQL adapter now emits and verifies its authority-local hash-chain head, but the signer-side per-authority monotonic high-water store is still a release blocker; the current coordinator does not yet enforce cross-operation checkpoint freshness.
 
 ## 10. Required independent test topology
 

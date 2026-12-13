@@ -3,6 +3,7 @@ name: Witness codec
 on:
   push:
     branches:
+      - main
       - work/reconcile-pqc-remote-signer-2026-12-10
     paths:
       - "witness/**"

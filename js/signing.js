@@ -65,8 +65,20 @@ export async function keyMatchesPublicKey(signingKey, publicKey) {
 }
 
 // Every field the signature covers. Amounts are integer micro-SNN strings, never decimals.
+// The fields are joined with "|", so every field must be free of that delimiter. Each one is checked here.
+const CHAIN_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const ADDRESS_FIELD_PATTERN = /^snn1[0-9a-f]{40}$/;
+const DECIMAL_FIELD_PATTERN = /^(0|[1-9][0-9]{0,30})$/;
+
 export function transferMessage({ chainId, from, to, units, nonce }) {
-  if (typeof chainId !== "string" || chainId.length === 0) throw new Error("معرّف الشبكة مطلوب لتوقيع التحويل.");
+  if (typeof chainId !== "string" || !CHAIN_ID_PATTERN.test(chainId)) {
+    throw new Error("معرّف الشبكة مطلوب لتوقيع التحويل.");
+  }
+  if (typeof from !== "string" || !ADDRESS_FIELD_PATTERN.test(from)) throw new Error("عنوان المرسل غير صالح.");
+  if (typeof to !== "string" || !ADDRESS_FIELD_PATTERN.test(to)) throw new Error("عنوان المستلم غير صالح.");
+  if (!DECIMAL_FIELD_PATTERN.test(String(units)) || !DECIMAL_FIELD_PATTERN.test(String(nonce))) {
+    throw new Error("المبلغ أو الرقم التسلسلي غير صالح.");
+  }
   return encoder.encode([TX_DOMAIN, chainId, from, to, String(units), String(nonce)].join("|"));
 }
 
@@ -90,8 +102,14 @@ export async function verifyTransferSignature({ chainId, from, to, units, nonce,
   if ((await addressFromPublicKey(pub)) !== from) {
     return { ok: false, code: "UNAUTHORIZED", message: "المفتاح العام لا يطابق عنوان المرسل." };
   }
+  let message;
+  try {
+    message = transferMessage({ chainId, from, to, units, nonce });
+  } catch (err) {
+    return { ok: false, code: "BAD_SIGNATURE", message: err.message };
+  }
   const key = await subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
-  const valid = await subtle.verify("Ed25519", key, sig, transferMessage({ chainId, from, to, units, nonce }));
+  const valid = await subtle.verify("Ed25519", key, sig, message);
   return valid
     ? { ok: true }
     : { ok: false, code: "BAD_SIGNATURE", message: "التوقيع لا يطابق بيانات التحويل." };

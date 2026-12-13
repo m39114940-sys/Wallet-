@@ -10,7 +10,6 @@ on:
       - "scripts/pqc-acvp-mldsa65-bc.mjs"
       - "tools/pqc-bc-oracle/**"
       - ".github/workflows/pqc-runtime.yml"
-      - ".github/workflows/pqc-acvp-kat.yml"
       - "docs/security/post-quantum-readiness.md"
       - "docs/security/pqc-acvp-kat-report.md"
   workflow_dispatch:

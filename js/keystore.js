@@ -137,6 +137,7 @@ export async function unlockKeystore(keystore, passphrase) {
   }
 
   const signingKey = await importSigningKey(privateKeyDer);
+  privateKeyDer.fill(0); // the imported key is held by WebCrypto; drop our plaintext copy
   if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
     throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
   }

@@ -3,6 +3,7 @@ name: Witness light client
 on:
   push:
     branches:
+      - main
       - work/witness-state-proof-2026-12-11
     paths:
       - "scripts/build-cometbft-light-client.sh"

@@ -14,6 +14,7 @@ on:
       - ".github/workflows/witness-postgresql.yml"
   push:
     branches:
+      - "main"
       - "work/witness-postgres-schema-2026-12-12"
     paths:
       - "migrations/postgresql/**"

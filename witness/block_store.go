@@ -332,6 +332,8 @@ func (s *BlockStore) CommitBlock(height uint64, blockID []byte, txs [][]byte) (B
 	s.blockID, s.lastTransactions = append([]byte(nil), blockID...), cloneTransactions(txs)
 	s.lastPreviousAppHash = append([]byte(nil), previous...)
 	s.lastResults = append([]BlockTxResult(nil), results...)
+	// A direct commit supersedes any staged candidate. Keeping it would block StageBlock for later heights.
+	s.pending = nil
 	return BlockCommit{Height:height, BlockID:append([]byte(nil), blockID...), PreviousAppHash:previous, AppHash:appHash, Results:results}, nil
 }
 

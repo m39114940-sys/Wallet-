@@ -189,3 +189,35 @@ Keep both families under evaluation:
 2. A genuine threshold-VRF construction only if a mature, independently audited implementation and a complete proof/verification contract can be identified.
 
 No primitive is selected yet. Before selection, compare the adversary threshold, output uniqueness, bias resistance, selective-abort behavior, liveness, DKG trust assumptions, resharing, cryptographic implementation provenance, language/runtime compatibility, and independent audit evidence. The SmartNode application layer must additionally prebind the operation ID, request digest, registry snapshot, beacon identifier, and round before the output is available.
+
+## 12. Sybil resistance and authority admission — unresolved policy gate
+
+Repository inspection found verification of a locally supplied, four-entry pinned authority set (unique authority IDs, key IDs, public keys, and revocation flags), but no network-wide authority admission registry or enforceable operator-independence admission process in the current Witness path. A list of distinct public keys is not proof of distinct operators.
+
+Candidate admission signals and their limitations:
+
+| Signal | Useful property | Limitation / attack |
+|---|---|---|
+| Economic bond or stake | Raises the cost of creating many identities; can support objective slashing for provable protocol violations | Wealth concentration, delegation/cartels, borrowed capital, and governance capture; no stake amount is approved |
+| Verified operator identity / legal entity | Can establish accountable operator separation | Jurisdictional exclusion, privacy cost, shell entities, and collusion |
+| Infrastructure and network-domain evidence | Helps detect shared hosting, ASN, cloud account, region, or backup domains | Evidence can be spoofed or change; different IPs do not prove independent control |
+| Proof of personhood / uniqueness | Can limit one-person-many-identities | Privacy, accessibility, issuer trust, recovery, and global coverage concerns |
+| Open admission with rate limits | Easy participation and low gatekeeping | Does not provide strong Sybil resistance by itself |
+
+### Required layered policy shape
+
+Before implementation, the owner/governance must choose an explicit admission model. A candidate layered policy for evaluation is:
+1. Stable, privacy-conscious operator identity with an accountable recovery and revocation process.
+2. Authority key proof-of-possession and independent key custody; validator keys and Witness receipt keys must not be reused.
+3. Evidence of operator, cloud/account, network, storage, and backup-domain separation; treat self-asserted labels as claims, not cryptographic proof.
+4. A pre-approved economic or resource commitment only if separately approved in the network economics; never invent a deposit or validator cost in this security change.
+5. Public, versioned admission decisions with appeal, rotation, revocation, and delayed activation rules.
+6. Committee sampling limits or correlation controls only if their inputs are objectively verifiable and resistant to gaming.
+
+The network must not claim a Byzantine fault bound based only on the number of registered keys. The effective adversarial fraction is measured over independently controlled operators / failure domains, and uncertainty about common control must be handled conservatively.
+
+### Required registry record (future schema proposal)
+
+Each authority membership record should bind: stable authority ID, current signing-key ID and proof-of-possession, admission-policy version, operator-identity commitment, independence-evidence references, failure-domain claims, activation height, expiry/review height, revocation state, and the finalized registry snapshot version. Sensitive identity evidence should not be placed in public chain state; publish privacy-preserving commitments and retain governed evidence off-chain.
+
+No admission method is selected in this change. Economic thresholds, identity requirements, and legal/operator attestations require an explicit owner/governance decision and threat-model review before they become protocol rules.

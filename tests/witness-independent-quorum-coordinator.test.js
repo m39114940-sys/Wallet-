@@ -496,7 +496,13 @@ test("durable intent checkpoint retains signed receipt evidence for restart veri
     authoritySet, authorities: clients(), persistCheckpoint: async (value) => stored.set(value.operationId, value),
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await assert.rejects(authorizedCommitIntent(resumed), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+  // Recovery must re-enter through the verified v2 authorization boundary.
+  // The coordinator then verifies its persisted receipt evidence before accepting
+  // another INTENT collection; a modified receipt must be rejected as tampered.
+  await assert.rejects(
+    authorizedCommitIntent(resumed),
+    (error) => error.code === "WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH",
+  );
 });
 
 test("durable result checkpoint retains both intent and result receipt evidence", async () => {

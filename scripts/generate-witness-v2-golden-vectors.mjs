@@ -136,6 +136,9 @@ const negativeProviderAttestations = {
   fenceNotEnforced: {
     statement: makeProviderNegative("fenceEnforced", false),
   },
+  idempotencyNotEnforced: {
+    statement: makeProviderNegative("idempotencyEnforced", false),
+  },
   challengeMismatch: {
     expectedChallenge: challenge,
     statement: makeProviderNegative("challenge", "66".repeat(32)),

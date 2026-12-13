@@ -431,9 +431,14 @@ export function createPostgresWitnessAuthorityLocalStore({
       validateOperation(input);
       const client = await pool.connect();
       let discard = false;
+      let began = false;
       try {
         const primary = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
         if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
+        // Read head and every audit row from one stable snapshot. Otherwise a
+        // concurrent append between the two SELECTs could look like tampering.
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        began = true;
         const identity = await client.query(
           `SELECT authority_id, authority_key_id, authority_set_version
              FROM witness_local_authority_identity WHERE singleton_id=1`,
@@ -461,6 +466,8 @@ export function createPostgresWitnessAuthorityLocalStore({
         for (const row of auditResult.rows) {
           sequence += 1;
           if (!verifyAuditRow(row, previousHash, sequence)) {
+            await client.query("ROLLBACK");
+            began = false;
             return Object.freeze({ valid: false, verifiedEvents: sequence - 1, checkpoint: `sha256:${previousHash}` });
           }
           previousHash = Buffer.from(row.audit_hash).toString("hex");
@@ -468,12 +475,17 @@ export function createPostgresWitnessAuthorityLocalStore({
         const expectedCount = Number(head.audit_sequence);
         const valid = Number.isSafeInteger(expectedCount) && expectedCount >= 0 &&
           sequence === expectedCount && previousHash === Buffer.from(head.audit_hash).toString("hex");
+        await client.query("COMMIT");
+        began = false;
         return Object.freeze({
           valid,
           verifiedEvents: sequence,
           checkpoint: `sha256:${previousHash}`,
         });
       } catch (error) {
+        if (began) {
+          try { await client.query("ROLLBACK"); } catch { discard = true; }
+        }
         if (error?.code === "57P01" || error?.code === "08006" || error?.code === "08003") discard = true;
         throw error;
       } finally {

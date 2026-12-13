@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload, verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 import { assertVerifiedWitnessV2IntentAuthorization } from "./witness-v2-intent-authorization.js";
+import { assertVerifiedWitnessV2ResultAuthorization } from "./witness-v2-result-authorization.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATION_ID = /^[0-9a-f]{64}$/;
@@ -246,8 +247,18 @@ export function createIndependentWitnessQuorumCoordinator({
   }
 
   async function commitResult(input) {
-    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const signature = input?.signature;
+    const signatureDigest = typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature)
+      ? createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex")
+      : null;
+    assertVerifiedWitnessV2ResultAuthorization({
+      authorization: input?.authorization,
+      operation: input?.operation,
+      signatureDigest,
+      expectedReceipt: input?.expectedReceipt,
+      authoritySetVersion: pinnedAuthoritySet.version,
+    });
+    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");

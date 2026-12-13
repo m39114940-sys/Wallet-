@@ -441,3 +441,45 @@ The current four-authority 3-of-4 code cannot be made compliant by merely adding
 10. independent cryptographic, protocol, and operational review.
 
 Until this migration is complete, the existing 4-authority 3-of-4 runtime remains a legacy implementation baseline only. It does not implement the 4-fixed + 4-dynamic dual-quorum design and must remain behind the existing production signer fail-closed gate.
+
+
+### 16.8 Cross-domain collusion: fixed authorities + community authorities
+
+This is an explicit adversary case, not an edge condition. An attacker may coordinate, bribe, coerce, compromise, or gain common administrative control over members of both F and D. The dual 3-of-4 rule prevents one group from substituting for the other, but **does not** prevent a cartel that controls at least three effective members in each group. Counting six signatures is not evidence that six independent decision-makers acted.
+
+#### Attack cases and required interpretation
+
+| Attack case | What the dual quorum guarantees | Remaining risk / required response |
+|---|---|---|
+| Cartel controls 3+ members of D but fewer than 3 of F | F quorum is not met | Reject authorization; do not lower the threshold |
+| Cartel controls 3+ members of F but fewer than 3 of D | D quorum is not met | Reject authorization; do not lower the threshold |
+| Same beneficial controller controls 3 members in F and 3 in D through affiliates | Nothing: both numerical quorums may pass | Treat as one correlated control domain; admission/selection must prevent or detect this concentration |
+| Different keys and hosting providers, but shared owner, administrator, recovery custodian, or coercing sponsor | Key and infrastructure diversity can be superficial | Independence review must assess effective control, not just key/IP/cloud diversity |
+| A governance coalition captures fixed-seat rotation and also dominates dynamic admission | Both groups may become captured over time | Separate governance constituencies, delayed transitions, public audit commitments, and independent challenge process are required |
+| A selected member is bribed or coerced after committee selection | Cryptographic signatures remain valid | Cryptography cannot prove voluntariness; use accountability, monitoring, rotation, evidence-based suspension, and incident recovery |
+
+#### Mandatory cross-domain independence controls
+
+1. **Control-domain graph:** maintain confidential, auditable relationships among authority IDs, beneficial controllers, affiliated entities, key custodians, administrators, cloud accounts, infrastructure operators, recovery agents, and governance sponsors. Public outputs should expose only privacy-preserving commitments and policy outcomes, not sensitive personal records.
+2. **One effective controller, one independence domain:** aliases, subsidiaries, nominees, shared administrators, delegated key custody, and common recovery control must be grouped when they create practical unilateral influence. Distinct legal names or public keys do not create independence.
+3. **Cross-set exclusion:** a dynamic candidate must be excluded if its effective control domain overlaps any fixed authority's domain. The same rule applies to indirect and material control, not merely exact authority-ID equality.
+4. **Concentration limits:** the eligible registry and selection policy must prevent one identified control domain or tightly affiliated cluster from occupying enough seats to satisfy either quorum, and especially both quorums. The exact registry-wide cap and evidence standard are unresolved policy decisions; do not invent numeric caps or silently encode them.
+5. **Selection after eligibility filtering:** derive D only from a finalized snapshot whose independence classifications and exclusions were fixed before the beacon output is revealed. Never remove or add candidates after seeing the random result to obtain a preferred committee. If fewer than four eligible independent candidates remain, fail closed or use only a separately precommitted, governance-approved recovery rule.
+6. **Independent governance:** fixed-seat appointment, dynamic-pool admission, suspension, and appeals must not all be controlled by the same constituency. No fixed authority or fixed-set majority may appoint its own successors or waive a conflict finding.
+7. **Continuous revalidation:** periodically and event-triggeredly reassess ownership, control, key custody, hosting, recovery, and affiliation changes. A material undisclosed change triggers a review and, where policy permits, prospective suspension/revocation. Preserve historical snapshots for audit.
+8. **Evidence and challenge:** publish signed, privacy-preserving admission decisions, conflict-of-interest declarations, policy versions, and audit commitments. Provide an independent challenge/appeal path with bounded deadlines and protection against malicious mass-reporting.
+9. **Incident response:** suspected collusion, coercion, bribery, or common compromise must freeze release for affected operations while evidence is assessed. Do not automatically substitute a new committee for an operation already bound to a certificate. Reconcile the operation under a deterministic, pre-approved recovery procedure.
+10. **No false cryptographic claim:** signatures prove control of keys and integrity of signed statements; they do not prove real-world independence, honesty, lack of coercion, or absence of collusion.
+
+#### Safety invariant and residual risk
+
+The protocol must enforce both numerical quorum and the approved independence policy. A candidate acceptance invariant is:
+
+- at least three valid F receipts and three valid D receipts for the same immutable operation and phase;
+- no duplicate authority, key, or effective-control domain across F and D;
+- no control domain may contribute more than the approved policy limit within either set or across the combined authorization;
+- the registry snapshot, conflict classifications, and policy version are finalized before beacon reveal and cryptographically bound into the committee certificate.
+
+The final concentration limits, definitions of material control/affiliation, evidence issuers, privacy model, review cadence, challenge authority, and emergency response powers remain unresolved governance inputs. This design must not claim protection against a fully coordinated cartel that captures the admission and governance processes themselves. That residual risk requires genuinely independent oversight outside the captured process, transparent audits, and a credible ability to replace compromised authorities.
+
+**Acceptance tests required before activation:** model at least (a) 3 fixed + 3 dynamic seats controlled by one cartel through affiliates, (b) shared key custodian with separate operators, (c) shared cloud administrator with separate accounts, (d) governance capture of fixed rotation and dynamic admission, (e) post-selection bribery/coercion report, (f) incomplete or conflicting independence evidence, and (g) too few independent candidates after filtering. Cases (a)-(f) must not be treated as independent merely because authority IDs and keys differ; case (g) must fail closed rather than weaken either quorum.

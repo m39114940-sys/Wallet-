@@ -18,7 +18,7 @@ const PAYLOAD_FIELDS = [
 const ENVELOPE_FIELDS = ["protocol", "payload", "signatures"];
 const SIGNATURE_FIELDS = ["keyId", "signature"];
 const HEX_32 = /^[0-9a-f]{64}$/;
-const HEX_64 = /^[0-9a-f]{128}$/;
+const HEX_64 = /^[0-9a-f]{128}$/;\nconst ASCII_KEY_ID = /^[\\x21-\\x7e]+$/;
 
 function fail(code) {
   throw new Error(code);
@@ -58,7 +58,7 @@ function validatePolicy(policy) {
   const publicKeys = new Set();
   let activeKeys = 0;
   for (const key of policy.keys) {
-    if (!key || !nonEmptyString(key.keyId) ||
+    if (!key || typeof key.keyId !== "string" || !ASCII_KEY_ID.test(key.keyId) ||
         typeof key.publicKeyHex !== "string" || !HEX_32.test(key.publicKeyHex) ||
         (key.revoked !== undefined && typeof key.revoked !== "boolean")) {
       fail("WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
@@ -136,7 +136,7 @@ function verifySignatures(payload, signatures, trustKeys, threshold) {
   const bytes = Buffer.concat([DOMAIN, canonicalizeWitnessV2Value(payload)]);
   for (const entry of signatures) {
     exactKeys(entry, SIGNATURE_FIELDS, "WITNESS_V2_OWNERSHIP_SIGNATURE_SCHEMA_INVALID");
-    if (!nonEmptyString(entry.keyId) || typeof entry.signature !== "string" ||
+    if (typeof entry.keyId !== "string" || !ASCII_KEY_ID.test(entry.keyId) || typeof entry.signature !== "string" ||
         !HEX_64.test(entry.signature)) {
       fail("WITNESS_V2_OWNERSHIP_SIGNATURE_SCHEMA_INVALID");
     }

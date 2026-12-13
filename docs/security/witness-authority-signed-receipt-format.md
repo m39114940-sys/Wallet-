@@ -38,7 +38,7 @@ Payload fields (all required unless explicitly versioned otherwise):
 - `fenceEpoch`: positive safe integer;
 - `terminalStatus`: `COMMITTED` or `REJECTED`;
 - `resultCode`: stable, bounded protocol result code;
-- `auditCheckpoint`: authority-local durable checkpoint identifier.
+- `auditCheckpoint`: deterministic authority-local audit hash-chain head, encoded as `sha256:<64 lowercase hex>`; it must match across all receipts in one quorum.
 
 The wire envelope contains exactly:
 - `payload`: the payload object above;

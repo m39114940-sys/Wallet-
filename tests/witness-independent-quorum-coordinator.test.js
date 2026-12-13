@@ -5,6 +5,7 @@ import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-rec
 import { createIndependentWitnessQuorumCoordinator } from "../node/witness-independent-quorum-coordinator.js";
 import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
 import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+import { computeWitnessAuthorityTransitionDigest } from "../node/witness-authority-transition.js";
 
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
@@ -36,6 +37,21 @@ const operation = Object.freeze({
     operationFields.fenceEpoch,
   ]), "utf8").digest("hex"),
 });
+const intentTransition = computeWitnessAuthorityTransitionDigest({
+  chainId: operation.chainId,
+  validatorPublicKey: operation.validatorPublicKey,
+  signerInstanceId: operation.signerInstanceId,
+  operationId: operation.operationId,
+  requestDigest: operation.requestDigest,
+  consensusOperationType: operation.operationType,
+  consensusHeight: operation.consensusHeight,
+  consensusRound: operation.consensusRound,
+  fenceEpoch: operation.fenceEpoch,
+  phase: "INTENT_COMMITTED",
+  previousGeneration: 4,
+  previousJournalDigest: "e".repeat(64),
+  resultDigest: null,
+});
 const intentExpected = Object.freeze({
   protocol: "SNN-WITNESS-RECEIPT-v1",
   authoritySetVersion: authoritySet.version,
@@ -48,7 +64,7 @@ const intentExpected = Object.freeze({
   previousGeneration: 4,
   resultingGeneration: 5,
   previousJournalDigest: "e".repeat(64),
-  resultingJournalDigest: "f".repeat(64),
+  resultingJournalDigest: intentTransition.resultingJournalDigest,
   resultDigest: null,
   fenceEpoch: operation.fenceEpoch,
   terminalStatus: "COMMITTED",

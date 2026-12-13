@@ -250,6 +250,23 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           return client;
         },
       };
+      const limitedRuntime = await runtimePool.connect();
+      try {
+        await assert.rejects(
+          limitedRuntime.query("UPDATE witness_local_authority_identity SET authority_key_id='runtime-forbidden'"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          limitedRuntime.query("DELETE FROM witness_local_signing_audit"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          limitedRuntime.query("TRUNCATE witness_local_signing_audit"),
+          (error) => error.code === "42501",
+        );
+      } finally {
+        limitedRuntime.release();
+      }
       await pool.query(
         `INSERT INTO witness_local_journal_head (
           chain_id, validator_public_key, signer_instance_id, generation,

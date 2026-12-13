@@ -366,12 +366,5 @@ export function createIndependentWitnessQuorumCoordinator({
     return certificate;
   }
 
-        intentReceipts: storedIntentReceipts,
-        resultReceipts: certificate.receipts,
-      }));
-    }
-    return certificate;
-  }
-
   return Object.freeze({ commitIntent, commitResult });
 }

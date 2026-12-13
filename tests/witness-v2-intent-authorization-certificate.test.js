@@ -118,7 +118,6 @@ test("intent gate rejects a coordinator certificate with a forged authority sign
   const gate = makeGate({ tamperReceipt: true });
   await assert.rejects(
     gate.authorizeIntent({ operation }),
-    (error) => error.code === "WITNESS_RECEIPT_SIGNATURE_INVALID" ||
-      error.code === "WITNESS_V2_INTENT_CERTIFICATE_INVALID",
+    /WITNESS_RECEIPT_SIGNATURE_INVALID/,
   );
 });

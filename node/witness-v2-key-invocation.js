@@ -141,15 +141,17 @@ function operationMatches(left, right) {
 export function createWitnessV2KeyInvocation({
   authoritySet,
   keyProvider,
+  resultAuthorization,
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
   if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
       typeof keyProvider?.invoke !== "function" ||
+      typeof resultAuthorization?.authorizeResult !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
-    throw new TypeError("four pinned authorities, key provider and durable checkpoint callbacks are required");
+    throw new TypeError("four pinned authorities, key provider, result authorization and durable checkpoint callbacks are required");
   }
   const pinnedAuthoritySet = Object.freeze({
     version: authoritySet.version,
@@ -170,12 +172,18 @@ export function createWitnessV2KeyInvocation({
       if (prior && !operationMatches(prior.operation, operation)) {
         fail("WITNESS_V2_OPERATION_CHECKPOINT_CONFLICT");
       }
-      if (prior?.phase === "KEY_INVOCATION_COMPLETED") {
+      if (["KEY_INVOCATION_COMPLETED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior?.phase)) {
         if (prior.messageDigest !== messageDigest ||
             typeof prior.signature !== "string" || !SIGNATURE.test(prior.signature) ||
             prior.signatureDigest !== createHash("sha256").update(Buffer.from(prior.signature, "hex")).digest("hex") ||
+            (prior.resultDigest !== undefined && prior.resultDigest !== prior.signatureDigest) ||
             !(await verifyText(operation.validatorPublicKey, message, prior.signature))) {
           fail("WITNESS_V2_COMPLETED_KEY_RESULT_INVALID");
+        }
+        try {
+          await resultAuthorization.authorizeResult({ operation, message, signature: prior.signature });
+        } catch {
+          fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
         }
         return Object.freeze({
           operationId: operation.operationId,
@@ -209,6 +217,7 @@ export function createWitnessV2KeyInvocation({
       let signature;
       try {
         signature = await keyProvider.invoke(Object.freeze({
+          operation,
           operationId: operation.operationId,
           requestDigest: operation.requestDigest,
           fenceEpoch: operation.fenceEpoch,
@@ -274,6 +283,13 @@ export function createWitnessV2KeyInvocation({
       }));
       if (savedResult !== true) fail("WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE");
 
+      try {
+        await resultAuthorization.authorizeResult({ operation, message, signature });
+      } catch {
+        // A known key result is never released to consensus until the independent
+        // RESULT quorum is durably committed. A retry resumes RESULT, not key use.
+        fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
+      }
       return Object.freeze({
         operationId: operation.operationId,
         signature,

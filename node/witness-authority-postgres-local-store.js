@@ -163,7 +163,7 @@ export function createPostgresWitnessAuthorityLocalStore({
       began = true;
       const identity = await client.query(
         `SELECT authority_id, authority_key_id, authority_set_version
-           FROM witness_local_authority_identity WHERE singleton_id=1 FOR SHARE`,
+           FROM witness_local_authority_identity WHERE singleton_id=1`,
       );
       const configured = identity.rows?.[0];
       if (!configured || configured.authority_id !== authorityId ||

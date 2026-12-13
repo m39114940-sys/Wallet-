@@ -130,3 +130,28 @@ test("rejects duplicate authority IDs inside one group via the base receipt veri
     fixedReceipts: duplicated, networkReceipts: networkThree, expected,
   }), /WITNESS_DUPLICATE_AUTHORITY/);
 });
+
+
+test("rejects cross-group key ID reuse even when authority IDs differ", () => {
+  const overlapping = {
+    ...networkAuthoritySet,
+    authorities: networkAuthoritySet.authorities.map((authority, index) =>
+      index === 0 ? { ...authority, keyId: fixedAuthoritySet.authorities[0].keyId } : authority),
+  };
+  assert.throws(() => verifyWitnessDualQuorum({
+    fixedAuthoritySet, networkAuthoritySet: overlapping,
+    fixedReceipts: fixedThree, networkReceipts: networkThree, expected,
+  }), /WITNESS_DUAL_QUORUM_GROUP_OVERLAP/);
+});
+
+test("rejects cross-group public-key reuse even when IDs and key IDs differ", () => {
+  const overlapping = {
+    ...networkAuthoritySet,
+    authorities: networkAuthoritySet.authorities.map((authority, index) =>
+      index === 0 ? { ...authority, publicKey: fixedAuthoritySet.authorities[0].publicKey } : authority),
+  };
+  assert.throws(() => verifyWitnessDualQuorum({
+    fixedAuthoritySet, networkAuthoritySet: overlapping,
+    fixedReceipts: fixedThree, networkReceipts: networkThree, expected,
+  }), /WITNESS_DUAL_QUORUM_GROUP_OVERLAP/);
+});

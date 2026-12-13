@@ -460,10 +460,7 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
   failFinalWrite = true;
   await assert.rejects(coordinator.commitResult({
     operation, signature,
-    expectedReceipt: {
-      ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT", resultDigest,
-      resultCode: "SIGNATURE_COMMITTED",
-    },
+    expectedReceipt: expectedResultFor(signature),
   }), /result checkpoint durability uncertain/);
 });
 

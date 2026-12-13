@@ -75,10 +75,13 @@ test("Witness v2 emits four independently signed authority states with a 3-of-4 
   assert.equal(vectors.authorityStateStatements.length, 4);
   assert.deepEqual(vectors.validQuorumAuthorityIds, ["authority-1", "authority-2", "authority-3"]);
   const ids = new Set();
+  const keyIds = new Set();
   for (const statement of vectors.authorityStateStatements) {
     const { authorityId, authorityKeyId } = statement.payload;
     assert.equal(ids.has(authorityId), false);
+    assert.equal(keyIds.has(authorityKeyId), false);
     ids.add(authorityId);
+    keyIds.add(authorityKeyId);
     assert.equal(statement.canonicalPayloadHex, Buffer.from(canonical(statement.payload)).toString("hex"));
     verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\n", statement.payload, statement.signature, authorityId);
     assert.equal(authorityKeyId, `authority-key-${authorityId.slice("authority-".length)}`);

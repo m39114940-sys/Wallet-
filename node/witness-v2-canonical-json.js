@@ -125,7 +125,7 @@ class StrictJsonParser {
     this.offset += 1;
     while (this.offset < this.source.length) {
       const ch = this.source[this.offset];
-      if (ch === "\\") {
+      if (ch === '"') {
         this.offset += 1;
         let value;
         try {
@@ -136,7 +136,7 @@ class StrictJsonParser {
         assertUnicodeScalarString(value);
         return value;
       }
-      if (ch === "\\\\") {
+      if (ch === "\\") {
         this.offset += 1;
         if (this.offset >= this.source.length) this.fail();
         this.offset += 1;

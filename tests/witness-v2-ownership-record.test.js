@@ -108,7 +108,7 @@ test("rejects duplicate, unsorted, unknown, and invalid control signatures", () 
     (error) => error.message === "WITNESS_V2_CONTROL_SIGNATURE_ORDER_INVALID");
 
   const unknown = envelope();
-  unknown.signatures[0].keyId = "not-pinned";
+  unknown.signatures[0].keyId = "aaa-unknown";
   assert.throws(() => verifyWitnessV2OwnershipRecord(bytes(unknown), policy, expected),
     (error) => error.message === "WITNESS_V2_UNKNOWN_CONTROL_KEY");
 });

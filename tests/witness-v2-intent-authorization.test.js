@@ -19,7 +19,7 @@ const operation = {
   fenceEpoch: 3,
 };
 
-function setup({ failReserve = -1 } = {}) {
+function setup({ failReserve = -1, badReservation = -1, checkpointResult = true } = {}) {
   const events = [];
   let coordinatorCalls = 0;
   const authorities = authoritySet.authorities.map(({ authorityId }, index) => ({
@@ -30,6 +30,7 @@ function setup({ failReserve = -1 } = {}) {
       if (index === failReserve) throw Object.assign(new Error("offline"), { code: "ETIMEDOUT" });
       return {
         ...operation,
+        ...(index === badReservation ? { requestDigest: "c".repeat(64) } : {}),
         phase: "RESERVED",
       };
     },
@@ -61,7 +62,7 @@ function setup({ failReserve = -1 } = {}) {
     async loadOperationCheckpoint() { return null; },
     async persistOperationCheckpoint(checkpoint) {
       events.push(`checkpoint:${checkpoint.next.phase}`);
-      return true;
+      return checkpointResult;
     },
   });
   return { gate, events, get coordinatorCalls() { return coordinatorCalls; } };
@@ -98,4 +99,23 @@ test("rejects caller-supplied expected receipts and does not accept forged prefl
     (error) => error.code === "WITNESS_TRANSITION_PREFLIGHT_UNVERIFIED",
   );
   assert.equal(coordinatorCalls, 0);
+});
+
+
+test("does not contact authorities when the operation checkpoint CAS is not durable", async () => {
+  const { gate, events } = setup({ checkpointResult: false });
+  await assert.rejects(
+    gate.authorizeIntent({ operation }),
+    (error) => error.code === "WITNESS_V2_OPERATION_CHECKPOINT_NOT_DURABLE",
+  );
+  assert.deepEqual(events, ["checkpoint:OPERATION_CREATED"]);
+});
+
+test("rejects a reservation receipt bound to a different request digest", async () => {
+  const { gate, events } = setup({ badReservation: 1 });
+  await assert.rejects(
+    gate.authorizeIntent({ operation }),
+    (error) => error.code === "WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED",
+  );
+  assert.equal(events.filter((event) => event === "preflight").length, 0);
 });

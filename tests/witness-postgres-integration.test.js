@@ -35,6 +35,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration004 = await readFile(
         new URL("../migrations/postgresql/004_witness_authority_local_signing_journal.sql", import.meta.url), "utf8",
       );
+      const migration005 = await readFile(
+        new URL("../migrations/postgresql/005_witness_authority_identity_immutability.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
@@ -42,6 +45,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       await pool.query(migration002);
       await pool.query(migration003);
       await pool.query(migration004);
+      await pool.query(migration005);
 
       // The authority-local sequence allocator must be atomic under concurrent
       // requests, independent across authority IDs, and never reuse a value.
@@ -156,6 +160,21 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         `INSERT INTO witness_local_authority_identity
           (authority_id, authority_key_id, authority_set_version)
          VALUES ('local-authority-ci', 'local-authority-key-ci', 1)`,
+      );
+      // Verify migration 005 against a live PostgreSQL engine, not source-text matching.
+      await assert.rejects(
+        pool.query(`UPDATE witness_local_authority_identity
+          SET authority_key_id = 'attacker-selected-key' WHERE authority_id = 'local-authority-ci'`),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
+      );
+      await assert.rejects(
+        pool.query(`DELETE FROM witness_local_authority_identity
+          WHERE authority_id = 'local-authority-ci'`),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
+      );
+      await assert.rejects(
+        pool.query("TRUNCATE witness_local_authority_identity"),
+        /WITNESS_LOCAL_AUTHORITY_IDENTITY_IMMUTABLE/,
       );
       await pool.query(
         `INSERT INTO witness_local_journal_head (

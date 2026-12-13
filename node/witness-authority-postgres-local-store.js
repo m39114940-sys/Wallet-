@@ -355,6 +355,16 @@ export function createPostgresWitnessAuthorityLocalStore({
       try {
         const primary = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
         if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
+        const identity = await client.query(
+          `SELECT authority_id, authority_key_id, authority_set_version
+             FROM witness_local_authority_identity WHERE singleton_id=1`,
+        );
+        const configured = identity.rows?.[0];
+        if (!configured || configured.authority_id !== authorityId ||
+            configured.authority_key_id !== keyId ||
+            Number(configured.authority_set_version) !== authoritySetVersion) {
+          fail("WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH");
+        }
         const result = await client.query(
           `SELECT * FROM witness_local_signing_operations
             WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,

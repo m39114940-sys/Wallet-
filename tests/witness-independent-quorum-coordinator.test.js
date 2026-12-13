@@ -349,7 +349,7 @@ test("coordinator recomputes the canonical operation digest before contacting au
       operation: { ...operation, consensusHeight: operation.consensusHeight + 1 },
       expectedReceipt: intentBinding,
     }),
-    (error) => error.code === "WITNESS_OPERATION_REQUEST_DIGEST_INVALID",
+    (error) => error.code === "WITNESS_TRANSITION_REQUEST_DIGEST_INVALID",
   );
   assert.equal(checkpoints.length, 0);
 });

@@ -177,6 +177,7 @@ function setup(options = {}) {
     persistCheckpoint: async (checkpoint) => {
       checkpoints.push(checkpoint);
       stored.set(checkpoint.operationId, checkpoint);
+      return true;
     },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
@@ -243,7 +244,7 @@ test("a sequence-primary outage is classified as transient unavailability", asyn
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => null,
   });
   const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
@@ -261,7 +262,7 @@ test("a fatal authority identity or fence error halts even when three peers retu
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => checkpoints.push(checkpoint),
+    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); return true; },
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
@@ -277,7 +278,7 @@ test("authority endpoint cannot return another authority's receipt", async () =>
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities,
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
@@ -334,7 +335,7 @@ test("result quorum rejects caller-controlled transition fields even with the co
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
@@ -359,7 +360,7 @@ test("result quorum cannot be reached with only two authority responses", async 
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); },
+    persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
@@ -408,7 +409,7 @@ test("coordinator snapshots pinned authority keys against caller mutation", asyn
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet: mutableAuthoritySet,
     authorities: clients(),
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   mutableAuthoritySet.authorities[0].publicKey = "9".repeat(64);
@@ -423,7 +424,7 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: clients(),
-    persistCheckpoint: async () => {},
+    persistCheckpoint: async () => true,
     loadCheckpoint: async () => ({
       phase: "INTENT_QUORUM_COMMITTED",
       operationId: operation.operationId,
@@ -462,6 +463,29 @@ test("coordinator does not contact authorities when durable intent-submission ch
   assert.equal(authorityCalls, 0);
 });
 
+test("coordinator stops before authority calls when checkpoint store does not confirm durability", async () => {
+  let authorityCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitIntent;
+    authority.commitIntent = async (...args) => {
+      authorityCalls += 1;
+      return original(...args);
+    };
+  }
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => false,
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_CHECKPOINT_NOT_DURABLE",
+  );
+  assert.equal(authorityCalls, 0);
+});
+
 test("coordinator withholds result quorum when final durable checkpoint write fails", async () => {
   const stored = new Map();
   let failFinalWrite = false;
@@ -473,6 +497,7 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
         throw new Error("result checkpoint durability uncertain");
       }
       stored.set(checkpoint.operationId, checkpoint);
+      return true;
     },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
@@ -495,7 +520,7 @@ test("durable intent checkpoint retains signed receipt evidence for restart veri
   checkpoint.intentReceipts[0] = altered;
   stored.set(operation.operationId, checkpoint);
   const resumed = createIndependentWitnessQuorumCoordinator({
-    authoritySet, authorities: clients(), persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    authoritySet, authorities: clients(), persistCheckpoint: async (value) => { stored.set(value.operationId, value); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   // Recovery must re-enter through the verified v2 authorization boundary.
@@ -531,7 +556,7 @@ test("result receipt must advance exactly from the committed intent generation",
   const stored = new Map();
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
@@ -563,7 +588,7 @@ test("committed RESULT recovery returns verified receipts without contacting aut
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
@@ -594,7 +619,7 @@ test("restart rejects tampered persisted result receipt evidence", async () => {
   stored.set(operation.operationId, checkpoint);
   const resumed = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: clients(),
-    persistCheckpoint: async (value) => stored.set(value.operationId, value),
+    persistCheckpoint: async (value) => { stored.set(value.operationId, value); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   await assert.rejects(resumed.commitResult({
@@ -617,7 +642,7 @@ test("coordinator snapshots operation identity before awaiting authority network
   const stored = new Map();
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet, authorities: authorityClients,
-    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   const mutableOperation = { ...operation };

@@ -25,7 +25,7 @@ const expected = {
 };
 const bytes = (value) => canonicalizeWitnessV2Value(value);
 const signPayload = (value) => sign(null,
-  Buffer.concat([Buffer.from("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\\n"), bytes(value)]), privateKey).toString("hex");
+  Buffer.concat([Buffer.from("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\n"), bytes(value)]), privateKey).toString("hex");
 const clone = () => structuredClone(payload);
 
 test("verifies canonical provider fence attestation against pinned key and operation context", () => {

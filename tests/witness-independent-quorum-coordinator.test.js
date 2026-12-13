@@ -151,6 +151,24 @@ test("a validly signed but conflicting fourth authority receipt halts quorum", a
 });
 
 
+
+test("a sequence-primary outage is classified as transient unavailability", async () => {
+  const authorityClients = clients();
+  authorityClients[3].commitIntent = async () => {
+    throw Object.assign(new Error("sequence primary unavailable"), {
+      code: "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE",
+    });
+  };
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => {},
+    loadCheckpoint: async () => null,
+  });
+  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  assert.equal(result.matchingReceipts, 3);
+});
+
 test("a fatal authority identity or fence error halts even when three peers return receipts", async () => {
   const authorityClients = clients();
   authorityClients[3].commitIntent = async () => {

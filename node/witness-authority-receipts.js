@@ -22,6 +22,7 @@ const CRITICAL_KEYS = [
   "signerInstanceId", "operationType", "operationId", "requestDigest",
   "previousGeneration", "resultingGeneration", "previousJournalDigest",
   "resultingJournalDigest", "resultDigest", "fenceEpoch", "terminalStatus", "resultCode",
+  "auditCheckpoint",
 ].sort();
 
 // The receipt schema intentionally permits only strings, null, and safe integers.

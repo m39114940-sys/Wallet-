@@ -106,6 +106,3 @@ test("candidate encoder rejects numeric JSON values", () => {
   assert.throws(() => canonicalAscii({ height: 8400 }), /protocol JSON numbers/);
 });
 
-test("candidate encoder rejects numeric JSON values", () => {
-  assert.throws(() => canonicalAscii({ height: 8400 }), /protocol JSON numbers/);
-});

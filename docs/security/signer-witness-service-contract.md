@@ -10,6 +10,7 @@ The service accepts an authenticated client fingerprint from the TLS transport a
 - `read({ clientFingerprint, request })`
 - `enroll({ clientFingerprint, request })`
 - `advance({ clientFingerprint, request })`
+- `updateDigest({ clientFingerprint, request })` — digest-only CAS for the intent → signed transition (issue #206)
 
 The caller must obtain `clientFingerprint` from the verified TLS peer certificate. Never accept it from an HTTP header or request body. The service is hosted by `node/signer-witness-https.js`, a separate TLS 1.3 mTLS adapter that derives the client fingerprint from the verified socket and enforces strict JSON parsing plus request/response size and time limits. The service itself remains transport-neutral.
 
@@ -32,6 +33,7 @@ A generic database, object-store conditional write, or process-local mutex is no
 - First enrollment is create-if-absent and requires the external approval callback.
 - An exact repeated enrollment returns the original receipt; conflicting enrollment is rejected.
 - Advance is a one-generation compare-and-set. A retry of the exact most recent transition returns the same receipt.
+- `updateDigest` changes only the digest, never the generation, and is allowed exactly once after each advance; the next advance is refused until it happens. Audit sequence is 1 at enrollment, 2g after advance to g, 2g + 1 after the digest update, and the service rejects stored state at any other position.
 - Revoked, unknown, unauthorized, malformed, or conflicting state fails closed.
 - The receipt ID is a deterministic digest of its receipt fields; it is not a digital signature or independent attestation.
 

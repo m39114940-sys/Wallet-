@@ -56,6 +56,17 @@ Enrollment must not be inferred merely because the local journal file is absent.
 - Stale generation, unexpected digest, skipped generation, or conflicting update is rejected.
 - Receipt binds identity, old/new generations, old/new digests, and witness audit sequence.
 
+### 4.4 Digest-only update (intent → signed)
+
+`updateDigest(identity, expectedGeneration, expectedDigest, nextDigest)` is a linearizable compare-and-set that changes **only** the journal digest. Decided in issue #206 (option 2): `generation` keeps counting journal records, so startup reconciliation (`signerGeneration === signerRecordCount`) stays unchanged, while the `intent → signed` transition, which does not add a record, still gets its own witnessed receipt.
+
+- `generation` is unchanged; `nextDigest` must differ from `expectedDigest`.
+- Allowed only when the last witnessed operation was an `advance` (one digest update per intent; never directly after enrollment).
+- A new `advance` is refused with `WITNESS_DIGEST_UPDATE_PENDING` while the previous intent is not settled by its digest update.
+- Exact retry is idempotent; a different `nextDigest` for the same expected state is `WITNESS_CAS_CONFLICT`; a second update for the same intent is `WITNESS_DIGEST_UPDATE_NOT_ALLOWED`.
+
+Audit sequence is deterministic: enrollment = 1, `advance` to generation *g* = 2*g*, `updateDigest` at *g* = 2*g* + 1. A state whose `lastCommittedSequence` is neither 2*g* nor 2*g* + 1 (or 1 at generation 0) is invalid. The client verifies receipts against these exact positions.
+
 The signer must never treat a timeout as proof that advance failed. Under the current protocol, a read-back of the prior state is not proof that the timed-out request cannot commit later. The signer must halt and preserve the exact request context; automatic resolution is prohibited until the operation-ID/status protocol in section 11 is implemented end to end.
 
 ## 5. Safe local write and witness ordering
@@ -66,7 +77,7 @@ The signer must never treat a timeout as proof that advance failed. Under the cu
 4. Advance the external witness with compare-and-set from the previously verified generation/digest.
 5. Verify the returned receipt, or perform an authenticated read if the response was lost.
 6. Only after the write-ahead intent is locally durable and externally witnessed may the signer invoke the private-key provider.
-7. Persist the signed result locally and advance the witness again before reporting completion.
+7. Persist the signed result locally and record it with the digest-only `updateDigest` (generation unchanged) before reporting completion.
 
 If local write succeeds but witness advancement fails or is ambiguous, the signer enters a persistent faulted state and performs no private-key operation for that intent. If a signature was already produced but the final witness update is ambiguous, the result remains unknown; a different request for that tuple is forbidden. Recovery requires terminal resolution of the original operation ID; the current implementation cannot safely automate this and requires operator-controlled halt/recovery.
 

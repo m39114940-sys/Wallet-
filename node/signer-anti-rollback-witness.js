@@ -33,6 +33,26 @@ function assertGeneration(value, name) {
   }
 }
 
+// Audit-sequence model (issue #206, digest-only option):
+//   enroll                -> generation 0, auditSequence 1
+//   advance to g (intent) -> generation g, auditSequence 2g
+//   update-digest at g    -> generation g, auditSequence 2g + 1 (signed/settled)
+// Every advance must be followed by exactly one update-digest before the next
+// advance, so generation keeps counting journal records while every durable
+// journal transition still gets its own witnessed, strictly ordered receipt.
+export function expectedAuditSequence(operation, generation) {
+  if (operation === "enroll") return generation === 0 ? 1 : null;
+  if (generation < 1) return null;
+  if (operation === "advance") return 2 * generation;
+  if (operation === "update-digest") return 2 * generation + 1;
+  return null;
+}
+
+function validSequence(generation, sequence) {
+  if (generation === 0) return sequence === 1;
+  return sequence === 2 * generation || sequence === 2 * generation + 1;
+}
+
 function validateWitnessState(state, identity) {
   if (!state || typeof state !== "object" || Array.isArray(state) ||
       state.chainId !== identity.chainId ||
@@ -50,7 +70,7 @@ function validateWitnessState(state, identity) {
   if (Object.keys(state).sort().join("|") !== "chainId|generation|journalDigest|lastCommittedSequence|signerInstanceId|status|validatorPublicKey" ||
       !Number.isSafeInteger(state.generation) || state.generation < 0 ||
       !Number.isSafeInteger(state.lastCommittedSequence) ||
-      state.lastCommittedSequence !== state.generation + 1) {
+      !validSequence(state.generation, state.lastCommittedSequence)) {
     throw new Error("WITNESS_STATE_INVALID");
   }
   assertDigest(state.journalDigest, "journalDigest");
@@ -64,7 +84,7 @@ function validateReceipt(receipt, expected) {
       Object.keys(receipt.identity).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
       !HASH.test(receipt.receiptId ?? "") ||
       !Number.isSafeInteger(receipt.auditSequence) ||
-      receipt.auditSequence !== expected.newGeneration + 1 ||
+      receipt.auditSequence !== expectedAuditSequence(expected.operation, expected.newGeneration) ||
       receipt.operation !== expected.operation ||
       receipt.identity?.chainId !== expected.identity.chainId ||
       receipt.identity?.validatorPublicKey !== expected.identity.validatorPublicKey ||
@@ -156,6 +176,7 @@ export function createRemoteSignerWitnessClient({
       const allowed = new Set([
         "WITNESS_UNENROLLED", "WITNESS_ALREADY_ENROLLED", "WITNESS_CAS_CONFLICT",
         "WITNESS_REVOKED", "WITNESS_STALE", "WITNESS_UNAUTHORIZED",
+        "WITNESS_DIGEST_UPDATE_PENDING", "WITNESS_DIGEST_UPDATE_NOT_ALLOWED",
       ]);
       throw new SignerWitnessError(allowed.has(response.body.error) ? response.body.error : "WITNESS_REQUEST_REJECTED");
     }
@@ -210,6 +231,31 @@ export function createRemoteSignerWitnessClient({
       return validateReceipt(body.receipt, {
         operation: "advance", identity: signerIdentity,
         oldGeneration: expectedGeneration, newGeneration: nextGeneration,
+        oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
+      });
+    },
+    // Digest-only CAS for the intent -> signed journal transition: the record count
+    // (generation) is unchanged, only the journal digest moves. Allowed exactly once
+    // after each advance; the receipt is bound to auditSequence 2g + 1.
+    async updateDigest({ expectedGeneration, expectedDigest, nextDigest }) {
+      assertGeneration(expectedGeneration, "expectedGeneration");
+      assertDigest(expectedDigest, "expectedDigest");
+      assertDigest(nextDigest, "nextDigest");
+      if (expectedGeneration < 1) {
+        throw new TypeError("digest-only update requires a prior witnessed advance");
+      }
+      if (nextDigest === expectedDigest) {
+        throw new TypeError("digest-only update must change the journal digest");
+      }
+      const body = await call("/v1/witness/update-digest", {
+        expectedGeneration,
+        expectedDigest,
+        nextDigest,
+      });
+      requireResponseKeys(body, "receipt");
+      return validateReceipt(body.receipt, {
+        operation: "update-digest", identity: signerIdentity,
+        oldGeneration: expectedGeneration, newGeneration: expectedGeneration,
         oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
       });
     },

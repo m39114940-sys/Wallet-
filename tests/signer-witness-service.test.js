@@ -268,3 +268,138 @@ test("enrollment approval denial and revoked identities fail closed", async () =
     },
   }), (error) => error.code === "WITNESS_REVOKED");
 });
+
+// ---- Issue #206: digest-only update (intent -> signed) without a generation bump ----
+const digest2 = "e".repeat(64);
+const digest3 = "f".repeat(64);
+const call = (service, method, request) =>
+  service[method]({ clientFingerprint: fingerprint, request: { identity, ...request } });
+const intent = (service, g, from, to) => call(service, "advance", {
+  expectedGeneration: g, expectedDigest: from, nextGeneration: g + 1, nextDigest: to,
+});
+const settle = (service, g, from, to) => call(service, "updateDigest", {
+  expectedGeneration: g, expectedDigest: from, nextDigest: to,
+});
+
+test("advance then updateDigest keeps generation = record count and audits both transitions", async () => {
+  const { service } = setup();
+  await enroll(service);
+  const a = await intent(service, 0, digest0, digest1);
+  assert.equal(a.receipt.auditSequence, 2);
+  const u = await settle(service, 1, digest1, digest2);
+  assert.equal(u.receipt.operation, "update-digest");
+  assert.equal(u.receipt.oldGeneration, 1);
+  assert.equal(u.receipt.newGeneration, 1);
+  assert.equal(u.receipt.auditSequence, 3);
+  const { state } = await call(service, "read", {});
+  assert.equal(state.generation, 1);
+  assert.equal(state.journalDigest, digest2);
+  assert.equal(state.lastCommittedSequence, 3);
+
+  const a2 = await intent(service, 1, digest2, digest3);
+  assert.equal(a2.receipt.auditSequence, 4);
+  assert.equal((await call(service, "read", {})).state.generation, 2);
+});
+
+test("updateDigest exact retry is idempotent; a different digest is a CAS conflict", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  const first = await settle(service, 1, digest1, digest2);
+  const retry = await settle(service, 1, digest1, digest2);
+  assert.deepEqual(retry, first);
+  await assert.rejects(settle(service, 1, digest1, digest3),
+    (error) => error.code === "WITNESS_CAS_CONFLICT");
+  assert.equal((await call(service, "read", {})).state.lastCommittedSequence, 3);
+});
+
+test("a second intent cannot be witnessed before the pending one is settled", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  await assert.rejects(intent(service, 1, digest1, digest2),
+    (error) => error.code === "WITNESS_DIGEST_UPDATE_PENDING");
+  const { state } = await call(service, "read", {});
+  assert.equal(state.generation, 1);
+  assert.equal(state.journalDigest, digest1);
+});
+
+test("updateDigest is refused right after enrollment or twice for one intent", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await assert.rejects(settle(service, 0, digest0, digest1),
+    (error) => error.code === "WITNESS_DIGEST_UPDATE_INVALID");
+  await intent(service, 0, digest0, digest1);
+  await settle(service, 1, digest1, digest2);
+  await assert.rejects(settle(service, 1, digest2, digest3),
+    (error) => error.code === "WITNESS_DIGEST_UPDATE_NOT_ALLOWED");
+});
+
+test("updateDigest validates input and cannot lower or move the generation", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  await assert.rejects(settle(service, 1, digest1, digest1),
+    (error) => error.code === "WITNESS_DIGEST_UPDATE_INVALID");
+  await assert.rejects(call(service, "updateDigest", {
+    expectedGeneration: 1, expectedDigest: "bad", nextDigest: digest2,
+  }), (error) => error.code === "WITNESS_DIGEST_UPDATE_INVALID");
+  // A restored older journal (stale generation/digest) is refused by CAS.
+  await assert.rejects(settle(service, 0, digest0, digest2),
+    (error) => error.code === "WITNESS_DIGEST_UPDATE_INVALID");
+  await assert.rejects(settle(service, 2, digest1, digest2),
+    (error) => error.code === "WITNESS_CAS_CONFLICT");
+  assert.equal((await call(service, "read", {})).state.generation, 1);
+});
+
+test("concurrent digest updates for one intent have exactly one winner", async () => {
+  const { service } = setup();
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  const outcomes = await Promise.allSettled([
+    settle(service, 1, digest1, digest2),
+    settle(service, 1, digest1, digest3),
+  ]);
+  assert.equal(outcomes.filter((o) => o.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter((o) =>
+    o.status === "rejected" && o.reason.code === "WITNESS_CAS_CONFLICT").length, 1);
+});
+
+test("unauthorized, revoked, and unenrolled identities cannot update the digest", async () => {
+  const { service, backend } = setup();
+  await assert.rejects(settle(service, 1, digest0, digest1),
+    (error) => error.code === "WITNESS_UNENROLLED");
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  await assert.rejects(service.updateDigest({
+    clientFingerprint: "0".repeat(64),
+    request: { identity, expectedGeneration: 1, expectedDigest: digest1, nextDigest: digest2 },
+  }), (error) => error.code === "WITNESS_UNAUTHORIZED");
+  await backend.transact(key(identity), (current) => ({
+    nextState: { ...current, status: "revoked" }, result: null,
+  }));
+  await assert.rejects(settle(service, 1, digest1, digest2),
+    (error) => error.code === "WITNESS_REVOKED");
+});
+
+test("backend state with an update-digest receipt at the wrong audit position is rejected", async () => {
+  const { service, backend } = setup();
+  await enroll(service);
+  await intent(service, 0, digest0, digest1);
+  await settle(service, 1, digest1, digest2);
+  await backend.transact(key(identity), (current) => {
+    const auditSequence = 2; // update-digest at generation 1 must be 3
+    const r = current.lastReceipt;
+    const receiptId = createHash("sha256").update(JSON.stringify([
+      r.operation, identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+      r.oldGeneration, r.newGeneration, r.oldJournalDigest, r.newJournalDigest, auditSequence,
+    ])).digest("hex");
+    return {
+      nextState: { ...current, lastCommittedSequence: auditSequence,
+        lastReceipt: { ...r, auditSequence, receiptId } },
+      result: null,
+    };
+  });
+  await assert.rejects(call(service, "read", {}),
+    (error) => error.code === "WITNESS_BACKEND_STATE_INVALID");
+});

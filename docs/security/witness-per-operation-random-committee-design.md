@@ -221,3 +221,19 @@ The network must not claim a Byzantine fault bound based only on the number of r
 Each authority membership record should bind: stable authority ID, current signing-key ID and proof-of-possession, admission-policy version, operator-identity commitment, independence-evidence references, failure-domain claims, activation height, expiry/review height, revocation state, and the finalized registry snapshot version. Sensitive identity evidence should not be placed in public chain state; publish privacy-preserving commitments and retain governed evidence off-chain.
 
 No admission method is selected in this change. Economic thresholds, identity requirements, and legal/operator attestations require an explicit owner/governance decision and threat-model review before they become protocol rules.
+
+## 13. Separate the randomness producer from the committee being selected
+
+The operation's selected Witness committee must not be responsible for producing the randomness that selects that same committee. That would create a circular dependency and give candidate signers an opportunity to influence their own selection.
+
+The randomness source must be finalized and independently verifiable **before** committee derivation. Its operator set, DKG / beacon keys, governance, and operational failure domain must be separately identified from the per-operation Witness committee. At minimum:
+- no selected Witness member may unilaterally choose, alter, or suppress the beacon output;
+- beacon signing keys are distinct from validator keys, Witness receipt keys, and provider keys;
+- the beacon public parameters and exact round are pinned by a versioned protocol configuration before the operation's random output is known;
+- the operation ID, request digest, registry snapshot, committee profile, and beacon round are durably fixed before output reveal;
+- the operation-specific seed is derived with a domain-separated hash over the verified beacon output and the exact canonical operation context;
+- every node rejects a beacon from an unapproved chain / group key, wrong round, stale predecessor, or mismatched context.
+
+A long-lived or epoch-based distributed beacon can therefore coexist with per-operation Witness committees: the beacon's output changes by round, while each signing operation derives a distinct seed from that output plus its own immutable context. The beacon committee is a randomness service, not a permanent Witness signing committee.
+
+If operational separation cannot be established, the system must document the correlated-control risk and must not claim that the randomness source prevents the selected Witness operators from biasing their own selection.

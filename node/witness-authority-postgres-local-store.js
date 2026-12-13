@@ -88,6 +88,8 @@ function auditEventHash({
   ])).digest("hex");
 }
 
+export { auditEventHash as computeWitnessLocalAuditEventHash };
+
 function nextAudit(head, input, eventType, sequence, transition = null) {
   const previousAuditHash = Buffer.from(head.audit_hash ?? Buffer.alloc(32)).toString("hex");
   const fields = {

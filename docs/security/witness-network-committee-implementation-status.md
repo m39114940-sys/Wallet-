@@ -1,6 +1,6 @@
 # Witness per-operation committee derivation: implementation boundary
 
-**Status:** deterministic selector prototype added; distributed beacon and production activation are NOT implemented.
+**Status:** deterministic selector and dual-phase receipt-verifier primitives added; distributed beacon, signer-runtime integration, and production activation are NOT implemented.
 
 ## What the code now does
 
@@ -14,7 +14,7 @@
 6. Rejects any selected member that overlaps the fixed four-authority group by authority ID, key ID, or public key.
 7. Returns a certificate binding the operation ID, request digest, registry version/digest, beacon ID/round/output/proof digest, selected IDs, and 4/3 profile.
 
-The test file exercises the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, and operation-context binding.
+The selector tests exercise the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, operation-context binding, and stable committee membership across INTENT and SIGNATURE_RESULT phases. The same network committee is now derived for both phases so a phase transition cannot silently rotate the network quorum.
 
 ## What this does NOT do
 
@@ -22,7 +22,7 @@ The test file exercises the published ranking vector, proof rejection, stale sna
 - It does not establish that the supplied beacon verifier is cryptographically sound or that the beacon resists bias, selective withholding, or rerolling.
 - It does not authenticate the finalized registry against SmartNode consensus state; that is the responsibility of the injected finalized-snapshot verifier.
 - It does not provide Sybil-resistant admission or prove real-world operator independence.
-- It does not integrate the selected committee into the existing Witness INTENT/RESULT coordinators or signer runtime.
+- `node/witness-dual-phase-authorization.js` verifies fixed 3/4 AND network 3/4 receipt sets independently for either INTENT or SIGNATURE_RESULT, bound to the same operation ID, request digest, and fencing epoch. It rejects pooled 6-of-8 and cross-group overlap. This is a verifier primitive only; it does not collect receipts or integrate the selected committee into the existing Witness INTENT/RESULT coordinators or signer runtime.
 - It does not change the fixed 4/3 Witness modules, activate 7/5, or authorize any signing.
 - It does not establish rollback-resistant storage, provider idempotency, or leader/key fencing.
 
@@ -37,5 +37,7 @@ The current design deliberately leaves the beacon primitive open. The existing R
 5. Wire the complete dual-quorum path into `ValidatorSignerJournal.signOne()` and every signer entry point.
 6. Add four independent authority stores, operation-ledger idempotency, provider-side idempotency/fencing, and crash/rollback/leader-epoch fault injection.
 7. Demonstrate four independent operators, accounts, key custody domains, backup domains, and failure domains with deployment evidence.
+8. Extend the existing INTENT, key-invocation, RESULT and coordinator gates to carry both authority sets and the exact committee certificate; verify both phase quorums before/after key invocation.
+9. Migrate `ValidatorSignerJournal.signOne()` and every signer entry point only after the previous gates pass; keep legacy signing interlocked until then.
 
 Until all gates pass, the existing production signer interlock must remain closed.

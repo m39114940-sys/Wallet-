@@ -114,7 +114,7 @@ async function authorizedCommitIntent(coordinator, input = { operation, expected
           resultCode: "STATE_OK",
         };
         const bytes = Buffer.concat([
-          Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n"),
+          Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"),
           canonicalizeWitnessReceiptPayload(payload),
         ]);
         return { payload, signature: sign(null, bytes, keyPairs[index].privateKey).toString("hex") };

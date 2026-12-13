@@ -4,7 +4,7 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { canonicalizeWitnessV2Value, parseCanonicalWitnessV2Json } from "./witness-v2-canonical-json.js";
 
-const DOMAIN = Buffer.from("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\\n", "utf8");
+const DOMAIN = Buffer.from("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\n", "utf8");
 const PROTOCOL = "SNN-WITNESS-KEY-FENCE-ATTESTATION-v2";
 const FIELDS = [
   "protocol", "keyProviderId", "keyId", "keyProviderKeySetVersion", "challenge",
@@ -14,7 +14,7 @@ const FIELDS = [
 ];
 const HEX_32 = /^[0-9a-f]{64}$/;
 const HEX_64 = /^[0-9a-f]{128}$/;
-const ASCII_ID = /^[\\x21-\\x7e]+$/;
+const ASCII_ID = /^[\x21-\x7e]+$/;
 
 function fail(code) { throw new Error(code); }
 function exactKeys(value, expected) {

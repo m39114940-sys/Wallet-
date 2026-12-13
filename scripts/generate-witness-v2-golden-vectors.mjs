@@ -161,6 +161,29 @@ const statements = authorityKeys.map((authority) => {
   };
 });
 
+function makeStaleEpochQuorum(field, staleValue) {
+  return authorityKeys.slice(0, 3).map((authority) => {
+    const base = statements.find(({ payload }) => payload.authorityId === authority.authorityId);
+    const payload = { ...base.payload, [field]: staleValue };
+    return {
+      payload,
+      canonicalPayloadHex: canonicalBytes(payload).toString("hex"),
+      signature: signPayload(stateDomain, payload, authority),
+    };
+  });
+}
+
+const staleEpochQuorums = {
+  staleOwnerEpoch: {
+    expectedOwnerEpoch: ownership.ownerEpoch,
+    statements: makeStaleEpochQuorum("ownerEpoch", ownership.ownerEpoch - 1),
+  },
+  staleFenceEpoch: {
+    expectedFenceEpoch: ownership.fenceEpoch,
+    statements: makeStaleEpochQuorum("expectedFenceEpoch", ownership.fenceEpoch - 1),
+  },
+};
+
 const output = {
   format: "snn-witness-v2-golden-vectors-draft-1",
   warning: "Deterministic TEST-ONLY keys. Never use these keys in production.",
@@ -182,5 +205,6 @@ const output = {
   },
   authorityStateStatements: statements,
   validQuorumAuthorityIds: statements.slice(0, 3).map(({ payload }) => payload.authorityId),
+  negativeQuorums: staleEpochQuorums,
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

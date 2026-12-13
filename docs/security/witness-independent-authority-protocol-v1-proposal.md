@@ -222,3 +222,75 @@ Do not enable production signing until all of the following are true:
 - Exact-head CI, race tests, dependency scans, and deployment checks pass.
 
 **Current decision:** keep Issue #206 open and all production signing disabled. This proposal is a basis for review, not evidence that any release gate has passed.
+
+
+## 13. Review resolutions: recovery, receipt durability, and epoch binding
+
+This section records the protocol-level decisions needed before implementation. It does not claim that the current runtime implements them.
+
+### 13.1 Partial reservation and recovery
+
+A one- or two-authority reservation is a durable safety lock, not an expiring lease. It must never be deleted or released merely because a timer elapsed, a client disconnected, or a majority cannot currently be reached.
+
+A reservation may be superseded only by a **fenced ownership-transfer procedure** with all of these conditions:
+
+1. An authenticated transfer authorization is approved by the configured governance/operator process and carries a strictly greater `ownerEpoch` and `fenceEpoch`. A transfer must not be inferred from a timeout or from authority unavailability.
+2. The key provider atomically advances its active fence floor using compare-and-set and permanently rejects every request carrying an older epoch. The provider must also reject new operations from the old owner identity.
+3. At least three of the four authorities durably record the new owner/fence epoch in their own local state before issuing signed transfer acknowledgements. Each acknowledgement binds the old and new epochs, authority-set version, transfer ID, and authorization digest.
+4. The signer verifies three distinct transfer acknowledgements and the key provider's authenticated active-epoch result before creating any operation under the new owner.
+5. Authorities reject delayed reserve/result requests carrying an epoch below their locally committed fence floor. The one authority that may remain behind cannot by itself form a 3-of-4 quorum with the old signer; it must synchronize before it can vote for new operations.
+6. Any operation already accepted before transfer remains queryable by its original operation ID. It must be resolved as the exact same result or remain quarantined. Transfer never authorizes substituting a different message/signature for that operation ID.
+
+If the key provider cannot prove that the old epoch is fenced, if fewer than three authorities durably acknowledge the transfer, or if any prior operation's outcome remains ambiguous at the key boundary, the validator remains **QUARANTINED**. Operator intervention may restore service only by completing the same auditable transfer/reconciliation procedure; it may not erase the reservation. There is no automatic expiry or administrative force-unlock.
+
+### 13.2 Receipt durability and key rotation
+
+The authority's durable transaction is the source of truth; a receipt is a reproducible attestation of that committed row, not a separate state transition.
+
+- Persist the exact canonical receipt payload fields, authority key ID/version, operation ID, request digest, phase, and signature/result digest in the same durable transaction or in an append-only outbox transactionally coupled to it.
+- After a crash between database commit and network response, the authority reloads the committed row and re-issues the same canonical payload under the same historical authority key version. Ed25519 signatures over identical bytes are deterministic; nevertheless, the stored key ID and canonical payload are authoritative and must be checked before re-issuance.
+- Never sign a receipt for an uncommitted row. Never silently replace a receipt's key ID after rotation.
+- Key rotation creates a new key ID and authority-set version for new statements. Historical public keys remain available for verifying already committed receipts. Revocation prevents new signatures under a compromised key; it does not rewrite historical rows or make an old signature trustworthy if compromise timing is unknown.
+- If the historical private key is unavailable, the authority may return the exact stored signed receipt if persisted; otherwise it must report recovery failure and quarantine the operation. It must not fabricate a new receipt under a different key as though it were the original.
+- Receipt recovery/status endpoints are authenticated and return the exact committed operation/result bytes needed by the signer. The signer re-verifies the canonical message and signature before releasing output.
+
+### 13.3 Preflight must bind the expected ownership epoch
+
+The current `witness-authority-preflight.js` and authority-state statement schema do not carry `ownerEpoch` and do not let the caller supply an expected `fenceEpoch`. Their current 3-of-4 agreement therefore proves agreement on observed state, not that the observed epoch is current.
+
+The protocol v1 request and signed state payload must be extended (under a new protocol version; do not silently change the v1 wire schema) to bind:
+
+- `ownerEpoch`: the expected monotonic owner generation;
+- `expectedFenceEpoch`: the fence floor authenticated by the key provider/ownership control plane;
+- the transfer/lease identifier and authority-set version that authorize those epochs.
+
+The signer accepts preflight only if every counted statement matches the exact expected owner and fence epochs, and the ownership source and key provider independently confirm that those epochs are current. A 3-of-4 quorum agreeing on an older epoch is rejected. The key provider must still atomically enforce the fence at the actual key operation; preflight is an additional check, not a replacement.
+
+### 13.4 Disagreement and quarantine rules
+
+- A stale, lagging, revoked, or conflicting authority is not allowed to have its durable reservation overwritten by majority vote.
+- If three authorities agree and the fourth reports a conflicting durable operation, the signer may proceed only for the exact operation whose three receipts match and only if the conflict is demonstrably unrelated; otherwise quarantine the validator/tuple and require operator review. No conflict is resolved by deleting data.
+- A response from a replica cannot establish `ABSENT`. Authoritative absence requires a primary read after in-flight handlers for the relevant identity/epoch have been fenced or drained.
+- An authority restored from backup must remain non-voting until its monotonic sequence, fence floor, authority-set version, and operation log are reconciled against independent evidence. A database restore alone is not proof of freshness.
+- Unknown fields, duplicate authorities, mismatched key IDs, stale epochs, malformed canonical bytes, or non-identical operation/result bindings fail closed.
+
+### 13.5 Quorum safety assumptions
+
+The 3-of-4 intersection argument is conditional, not unconditional. It assumes:
+
+1. At most one authority is Byzantine for the operation under consideration.
+2. Every honest authority durably enforces one reservation per consensus tuple and refuses conflicting operation identities.
+3. Honest authority storage is rollback-resistant, or a restored authority is prevented from voting until independently reconciled.
+4. Authority operators, credentials, signing keys, databases, backups, and control planes are meaningfully independent.
+5. The key provider atomically enforces owner/fence epochs and operation-ID idempotency.
+6. The signer never lowers the threshold and never releases a signature before a matching result quorum.
+
+If any assumption is not established, the system must stop signing; quorum arithmetic alone does not compensate for correlated administration, rollback, or an unfenced key.
+
+## 14. Implementation compatibility notes
+
+The epoch additions above are a **new wire-protocol version**. Existing `SNN-WITNESS-AUTHORITY-STATE-v1` payloads and their canonical signatures must remain verifiable as historical v1 records. Implement v2 as a separate schema/domain separator and add cross-version negative tests; do not mutate v1 field lists in place.
+
+Before implementation, freeze golden vectors for (a) exact canonical request bytes, (b) authority state statement v2, (c) reservation/result receipts, (d) transfer authorization and acknowledgements, and (e) stale-epoch, duplicate-authority, partial-reservation, key-rotation, and restore/rollback rejection cases.
+
+No database migration, runtime endpoint, key-provider, journal, signer CLI, or production activation is included in this document-only change.

@@ -35,7 +35,7 @@ operation.requestDigest = createHash("sha256").update(JSON.stringify([
 
 function makeReceipt(payload, index) {
   const signature = sign(null, Buffer.concat([
-    Buffer.from("SNN-WITNESS-RECEIPT-v1\\n", "utf8"),
+    Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
     canonicalizeWitnessReceiptPayload(payload),
   ]), pairs[index].privateKey).toString("hex");
   return { payload, signature };

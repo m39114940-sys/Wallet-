@@ -112,7 +112,7 @@ test("generates correctly signed provider attestations that must fail trusted-co
   const negatives = vectors.negativeProviderAttestations;
   for (const item of Object.values(negatives)) {
     const { payload, signature } = item.statement;
-    verifyVector("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\\n", payload, signature, "provider-1");
+    verifyVector("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\n", payload, signature, "provider-1");
   }
   assert.equal(
     negatives.staleProviderSequence.statement.payload.providerSequence,

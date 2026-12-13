@@ -330,7 +330,13 @@ test("result quorum rejects caller-controlled transition fields even with the co
     const original = authority.commitResult;
     authority.commitResult = async (...args) => { resultCalls += 1; return original(...args); };
   }
-  const { coordinator } = setup();
+  const stored = new Map();
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "bc".repeat(64);
   await assert.rejects(coordinator.commitResult({

@@ -107,6 +107,14 @@ function nextAudit(head, input, eventType, sequence, transition = null) {
   return Object.freeze({ ...fields, auditHash: auditEventHash(fields) });
 }
 
+function nextAuditSequence(head) {
+  const current = Number(head.audit_sequence);
+  if (!Number.isSafeInteger(current) || current < 0 || current >= Number.MAX_SAFE_INTEGER) {
+    fail("WITNESS_LOCAL_AUDIT_SEQUENCE_EXHAUSTED");
+  }
+  return current + 1;
+}
+
 function verifyAuditRow(row, expectedPreviousHash, expectedSequence) {
   const previousAuditHash = Buffer.from(row.previous_audit_hash).toString("hex");
   const auditHash = Buffer.from(row.audit_hash).toString("hex");
@@ -269,7 +277,7 @@ export function createPostgresWitnessAuthorityLocalStore({
            input.operationType, input.consensusHeight, input.consensusRound,
            Buffer.from(input.requestDigest, "hex"), Buffer.from(input.messageDigest, "hex"), input.fenceEpoch],
         );
-        const sequence = Number(head.audit_sequence) + 1;
+        const sequence = nextAuditSequence(head);
         const audit = nextAudit(head, input, "RESERVED", sequence);
         await appendAudit(client, input, "RESERVED", audit);
         await client.query(
@@ -307,7 +315,7 @@ export function createPostgresWitnessAuthorityLocalStore({
           fenceEpoch: input.fenceEpoch, phase: "INTENT_COMMITTED",
           previousGeneration, previousJournalDigest, resultDigest: null,
         });
-        const sequence = Number(head.audit_sequence) + 1;
+        const sequence = nextAuditSequence(head);
         const audit = nextAudit(head, input, "INTENT_COMMITTED", sequence, {
           previousGeneration, resultingGeneration: transition.resultingGeneration,
           previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
@@ -383,7 +391,7 @@ export function createPostgresWitnessAuthorityLocalStore({
           fenceEpoch: input.fenceEpoch, phase: "RESULT_COMMITTED",
           previousGeneration, previousJournalDigest, resultDigest,
         });
-        const sequence = Number(head.audit_sequence) + 1;
+        const sequence = nextAuditSequence(head);
         const audit = nextAudit(head, input, "RESULT_COMMITTED", sequence, {
           previousGeneration, resultingGeneration: transition.resultingGeneration,
           previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
@@ -455,8 +463,9 @@ export function createPostgresWitnessAuthorityLocalStore({
           }
           previousHash = Buffer.from(row.audit_hash).toString("hex");
         }
-        const valid = sequence === Number(head.audit_sequence) &&
-          previousHash === Buffer.from(head.audit_hash).toString("hex");
+        const expectedCount = Number(head.audit_sequence);
+        const valid = Number.isSafeInteger(expectedCount) && expectedCount >= 0 &&
+          sequence === expectedCount && previousHash === Buffer.from(head.audit_hash).toString("hex");
         return Object.freeze({
           valid,
           verifiedEvents: sequence,

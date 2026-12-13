@@ -82,6 +82,7 @@ For `COMMIT_RESULT(operationId, signature)`, each authority:
 6. Commits durably, then issues its own signed result receipt binding the signature digest.
 
 A repeated exact result returns the same terminal result. A different signature for the same operation ID is rejected.
+Because consensus signatures are public output (not private key material), each authority retains the exact committed signature bytes with the terminal operation and can return them through authenticated result/status recovery. The signer must independently verify the recovered bytes against the exact canonical message and the receipt's signature digest before releasing them; a digest-only receipt is not a substitute for recovering the signature itself.
 
 ### Status
 

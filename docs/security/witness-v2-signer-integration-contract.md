@@ -133,3 +133,12 @@ The fixed set is to be rotated gradually through multi-party governance and must
 Bitcoin is referenced only for resource-cost-based Sybil resistance in proof-of-work block production. Bitcoin does not authenticate miner identities. SmartNode's PoW/PoS consensus, the dynamic Witness admission policy, and the identity/accountability process for fixed Witness operators are separate layers. No mining rewards, stake amounts, validator weights, Genesis fields, or consensus rules are changed by this design.
 
 This topology is not implemented by the current four-authority code. The current 3-of-4 flow remains a legacy component baseline and cannot be described as satisfying the hybrid dual-quorum target.
+
+
+## Isolated dual-quorum verifier prototype (not wired to signing)
+
+A standalone verifier prototype now exists at `node/witness-dual-quorum.js`, with focused tests in `tests/witness-dual-quorum.test.js`. It reuses the existing Ed25519 receipt verifier independently for the fixed registry and the per-operation network registry, requires each registry to contain four authorities and each receipt set to independently reach 3-of-4, and rejects overlapping authority IDs, key IDs, or public keys across the two registries.
+
+The API intentionally takes `fixedReceipts` and `networkReceipts` as separate inputs. It never pools them. Tests cover valid 3+3, invalid 4+2 and 2+4 pooled totals, missing group quorum, cross-group overlap, mismatched operation binding, and duplicate signers.
+
+**Strict limitations:** this is a pure verification primitive and test prototype only. It does not establish that real-world operators are independent, validate identity evidence, select the dynamic committee, verify a beacon proof, authenticate finalized registry snapshots, implement fixed-set governance/rotation, persist dual-quorum INTENT/RESULT state, or connect to `ValidatorSignerJournal.signOne()`. It is not imported by the production signer path and must not be used as evidence that hybrid Witness signing is active or production-ready. Its registries and expected operation context must come from separately authenticated, versioned protocol state before any future integration.

@@ -172,7 +172,7 @@ export function createWitnessV2ResultAuthorization({
         fail("WITNESS_V2_INTENT_CHECKPOINT_REQUIRED");
       }
       const intent = intentExpectation(operation, prior.receipts ?? prior.intentReceipts, pinnedAuthoritySet);
-      if (Array.isArray(prior.authorityIds) &&
+      if (!Array.isArray(prior.authorityIds) ||
           intent.authorityIds.join("|") !== prior.authorityIds.slice().sort().join("|")) {
         fail("WITNESS_V2_INTENT_CHECKPOINT_INVALID");
       }
@@ -184,7 +184,8 @@ export function createWitnessV2ResultAuthorization({
       const resultDigest = expectedReceipt.resultDigest;
 
       if (prior.phase === "RESULT_QUORUM_COMMITTED") {
-        if (prior.resultDigest !== resultDigest) fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
+        if (prior.resultDigest !== resultDigest || prior.signatureDigest !== resultDigest ||
+            prior.signature !== signature) fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
         const certificate = {
           authoritySetVersion: pinnedAuthoritySet.version,
           authorityIds: prior.resultAuthorityIds,
@@ -200,7 +201,9 @@ export function createWitnessV2ResultAuthorization({
       if (prior.phase === "KEY_INVOCATION_COMPLETED" && prior.signatureDigest !== resultDigest) {
         fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
       }
-      if (prior.phase === "RESULT_SUBMITTING" && prior.resultDigest !== resultDigest) {
+      if (prior.phase === "RESULT_SUBMITTING" &&
+          (prior.resultDigest !== resultDigest || prior.signatureDigest !== resultDigest ||
+           prior.signature !== signature)) {
         fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
       }
       if (prior.phase !== "RESULT_SUBMITTING") {
@@ -210,6 +213,9 @@ export function createWitnessV2ResultAuthorization({
             ...prior,
             phase: "RESULT_SUBMITTING",
             resultDigest,
+            signature,
+            signatureDigest: resultDigest,
+            messageDigest: operation.messageDigest,
           }),
         }));
         if (saved !== true) fail("WITNESS_V2_RESULT_CHECKPOINT_NOT_DURABLE");
@@ -228,7 +234,8 @@ export function createWitnessV2ResultAuthorization({
       const current = await loadOperationCheckpoint(operation.operationId);
       if (current?.phase === "RESULT_QUORUM_COMMITTED") {
         if (current.resultDigest !== resultDigest ||
-            (current.signatureDigest !== undefined && current.signatureDigest !== resultDigest) ||
+            current.signatureDigest !== resultDigest ||
+            current.signature !== signature ||
             current.operation?.operationId !== operation.operationId ||
             current.operation?.requestDigest !== operation.requestDigest) {
           fail("WITNESS_V2_RESULT_CHECKPOINT_CONFLICT");

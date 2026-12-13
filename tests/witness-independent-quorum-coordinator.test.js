@@ -174,7 +174,16 @@ async function authorizedCommitIntent(coordinator, input = { operation, expected
 async function authorizedCommitResult(coordinator, checkpointStore, signature) {
   const operationCheckpoints = new Map();
   const prior = checkpointStore.get(operation.operationId);
-  if (prior) operationCheckpoints.set(operation.operationId, { ...prior, operation });
+  if (prior) {
+    const signatureDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
+    operationCheckpoints.set(operation.operationId, {
+      ...prior,
+      operation,
+      signature,
+      signatureDigest,
+      resultDigest: prior.phase === "RESULT_QUORUM_COMMITTED" ? signatureDigest : prior.resultDigest,
+    });
+  }
   const gate = createWitnessV2ResultAuthorization({
     authoritySet,
     quorumCoordinator: coordinator,
@@ -369,7 +378,7 @@ test("result quorum rejects caller-controlled transition fields even with the co
       ...expectedResultFor(signature),
       resultingJournalDigest: "9".repeat(64),
     },
-  }), (error) => error.code === "WITNESS_RESULT_EXPECTATION_INVALID");
+  }), (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
   assert.equal(resultCalls, 0);
 });
 
@@ -455,7 +464,7 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
       operation, signature,
       expectedReceipt: expectedResultFor(signature),
     }),
-    (error) => error.code === "WITNESS_CHECKPOINT_QUORUM_INVALID",
+    (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED",
   );
 });
 

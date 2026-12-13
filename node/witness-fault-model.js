@@ -36,6 +36,11 @@ function summarize(group, stateByDomain) {
  * Enumerate all 3^D domain-fault assignments (D <= 8 for two groups of four).
  * Malicious authorization requires >=3 Byzantine authorities in BOTH groups.
  * Honest liveness requires >=3 honest-online authorities in BOTH groups.
+ *
+ * These predicates are not mutually exclusive: every forgeable scenario is also
+ * unavailable under the conservative honest-online liveness definition. Keep
+ * their intersection explicit and compute safe-and-live scenarios by predicate,
+ * never by subtracting overlapping totals.
  */
 export function enumerateWitnessFaultScenarios({ fixedAuthorities, networkAuthorities }) {
   const ids = new Set();
@@ -76,6 +81,11 @@ export function enumerateWitnessFaultScenarios({ fixedAuthorities, networkAuthor
 
   const forgeable = scenarios.filter((scenario) => scenario.canForgeAuthorization);
   const unavailable = scenarios.filter((scenario) => scenario.livenessUnavailable);
+  const forgeableAndUnavailable = scenarios.filter((scenario) =>
+    scenario.canForgeAuthorization && scenario.livenessUnavailable);
+  const safeAndLive = scenarios.filter((scenario) =>
+    !scenario.canForgeAuthorization && scenario.honestQuorumAvailable);
+
   return Object.freeze({
     protocol: "SNN-WITNESS-FAULT-MODEL-3STATE-DOMAIN-v1",
     authorityCount: all.length,
@@ -83,7 +93,8 @@ export function enumerateWitnessFaultScenarios({ fixedAuthorities, networkAuthor
     scenarioCount: scenarios.length,
     authorizationForgeableScenarioCount: forgeable.length,
     livenessUnavailableScenarioCount: unavailable.length,
-    safeAndLiveScenarioCount: scenarios.length - forgeable.length - unavailable.length,
+    authorizationForgeableAndLivenessUnavailableScenarioCount: forgeableAndUnavailable.length,
+    safeAndLiveScenarioCount: safeAndLive.length,
     scenarios: Object.freeze(scenarios),
   });
 }

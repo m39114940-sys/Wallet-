@@ -24,6 +24,7 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         "003_witness_authority_statement_sequence.sql",
         "004_witness_authority_local_signing_journal.sql",
         "005_witness_authority_identity_immutability.sql",
+        "006_witness_authority_audit_hash_chain.sql",
       ]) {
         migrations.push(await readFile(
           new URL(`../migrations/postgresql/${name}`, import.meta.url), "utf8",
@@ -103,6 +104,10 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         assert.equal(reserved.phase, "RESERVED");
         const committed = await store.commitIntent({ ...operation, resultCode: "INTENT_OK" });
         assert.equal(committed.phase, "INTENT_COMMITTED");
+        const auditCheck = await store.verifyAuditChain(operation);
+        assert.equal(auditCheck.valid, true);
+        assert.equal(auditCheck.verifiedEvents, 2);
+        assert.equal(auditCheck.checkpoint, committed.receiptPayload.auditCheckpoint);
         const payload = committed.receiptPayload;
         const signedBytes = Buffer.concat([
           Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),

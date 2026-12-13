@@ -1,0 +1,143 @@
+// Long outage under load with four real validator processes and 10% outbound message loss.
+// One validator is frozen (SIGSTOP: its sockets stay open but it never answers) while a burst of
+// transfers is finalized by the other three. After it resumes it must catch up through retransmission
+// and sync, report exact balances, and end on the same tip as the rest of the network.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import net from "node:net";
+import { fileURLToPath } from "node:url";
+import { initNetwork } from "../node/tools.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
+import { fetchAccount, fetchNodeStatus, submitTransfer } from "../js/node-client.js";
+
+const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
+const CHAIN = "snn-long-outage-itest";
+const ROUND_MS = 500;
+const LOSS = "0.1";
+const KEY_PASSPHRASE = "long-outage-test-passphrase";
+const START_UNITS = 100_000_000n; // 100 SNN per Testnet allocation
+const BURST = 12; // transfers finalized while one validator is frozen
+const procs = [];
+let dir;
+let alice;
+let bob;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+const walletFetch = (port) => (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init);
+
+async function waitFor(predicate, label, timeoutMs = 60_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const v = await predicate();
+      if (v) return v;
+    } catch {
+      /* node busy or not ready yet */
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "snn-long-outage-"));
+  alice = await makeAccount(CHAIN);
+  bob = await makeAccount(CHAIN);
+  await initNetwork(dir, CHAIN, [alice.address, bob.address], { passphrase: KEY_PASSPHRASE });
+});
+
+after(async () => {
+  for (const p of procs) {
+    if (p.exitCode !== null || p.signalCode !== null) continue;
+    p.kill("SIGCONT");
+    const exited = new Promise((r) => p.once("exit", r));
+    p.kill("SIGTERM");
+    await exited;
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 360_000 }, async () => {
+  const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
+  const wallets = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
+  const urls = ports.map((p) => `https://127.0.0.1:${p}`);
+  for (let i = 0; i < 4; i++) {
+    const args = [CLI, "--port", String(ports[i]), "--data", join(dir, `v${i + 1}`), "--genesis", join(dir, "genesis.json"),
+      "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", String(ROUND_MS), "--loss-rate", LOSS,
+      "--wallet-api-port", String(wallets[i])];
+    for (const p of urls.filter((_, j) => j !== i)) args.push("--peer", p);
+    const child = spawn(process.execPath, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: KEY_PASSPHRASE, SNN_ALLOW_TEST_FAULTS: "1" },
+    });
+    child.stderr.on("data", (d) => process.env.SNN_TEST_DEBUG && process.stderr.write(d));
+    procs.push(child);
+  }
+  const apis = wallets.map(walletFetch);
+  const live = apis.slice(0, 3);
+  for (const [i, api] of apis.entries()) await waitFor(() => fetchNodeStatus(api), `wallet API on v${i + 1}`);
+  const fee = (await fetchNodeStatus(apis[0])).feeUnits;
+
+  // 1. Baseline: one transfer final on all four nodes.
+  await submitTransfer(apis[0], await signedTransfer(alice, bob.address, "1", 0));
+  for (const [i, api] of apis.entries()) {
+    await waitFor(async () => (await fetchAccount(api, alice.address)).nonce === 1, `baseline transfer on v${i + 1}`, 120_000);
+  }
+  const frozenFrom = (await fetchNodeStatus(apis[3])).height;
+
+  // 2. Freeze v4. Its peers keep reaching an open socket that never answers.
+  procs[3].kill("SIGSTOP");
+
+  // 3. Load: a burst of transfers from both accounts, spread over the live nodes, each submitted to
+  //    every live node because loss can drop any single relay. The three live validators hold quorum.
+  for (let n = 1; n <= BURST; n++) {
+    const fromAlice = await signedTransfer(alice, bob.address, "1", n);
+    const fromBob = await signedTransfer(bob, alice.address, "2", n - 1);
+    for (const api of live) {
+      await submitTransfer(api, fromAlice).catch(() => {});
+      await submitTransfer(api, fromBob).catch(() => {});
+    }
+    await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 120_000);
+  }
+  const expectAlice = START_UNITS - BigInt(BURST + 1) * (1_000_000n + fee) + BigInt(BURST) * 2_000_000n;
+  const expectBob = START_UNITS + BigInt(BURST + 1) * 1_000_000n - BigInt(BURST) * (2_000_000n + fee);
+  await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 120_000);
+  for (const api of live) {
+    assert.equal((await fetchAccount(api, alice.address)).units, expectAlice);
+    assert.equal((await fetchAccount(api, bob.address)).units, expectBob);
+  }
+  const liveHeight = (await fetchNodeStatus(live[0])).height;
+  assert.ok(liveHeight >= frozenFrom + BURST, `live validators advanced from ${frozenFrom} to ${liveHeight} during the outage`);
+
+  // 4. Resume v4: it must catch up to the exact balances and the shared tip.
+  procs[3].kill("SIGCONT");
+  await waitFor(async () => (await fetchAccount(apis[3], bob.address)).nonce === BURST, "v4 catches up after the outage", 180_000);
+  assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
+  assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
+
+  // 5. v4 takes part again: one more transfer submitted only to it becomes final everywhere,
+  //    and all four nodes settle on one tip.
+  await submitTransfer(apis[3], await signedTransfer(alice, bob.address, "1", BURST + 1));
+  for (const [i, api] of apis.entries()) {
+    await waitFor(async () => (await fetchAccount(api, alice.address)).nonce === BURST + 2, `post-outage transfer on v${i + 1}`, 120_000);
+  }
+  await waitFor(async () => {
+    const s = await Promise.all(apis.map((api) => fetchNodeStatus(api)));
+    return s.every((x) => x.height === s[0].height && x.tipHash === s[0].tipHash);
+  }, "all four validators share one tip", 60_000);
+});

@@ -2,6 +2,7 @@
 // The caller must supply rollback-resistant high-water checkpoint callbacks.
 import { randomBytes } from "node:crypto";
 import { verifyWitnessAuthorityStateQuorum } from "./witness-authority-state.js";
+import { markVerifiedWitnessPreflightQuorum } from "./witness-authority-preflight-provenance.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -135,6 +136,9 @@ export function createWitnessAuthorityPreflight({
       }
       if (persisted !== true) fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
 
+      // Only the exact immutable quorum produced after signature verification and
+      // durable sequence checkpointing may authorize expectation derivation.
+      markVerifiedWitnessPreflightQuorum(quorum);
       return Object.freeze({
         challenge,
         quorum,

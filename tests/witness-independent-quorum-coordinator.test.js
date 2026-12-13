@@ -57,7 +57,7 @@ function makeReceipt(index, expected, changes = {}) {
     ...expected,
     authorityId: authoritySet.authorities[index].authorityId,
     authorityKeyId: authoritySet.authorities[index].keyId,
-    auditCheckpoint: `checkpoint-${index + 1}`,
+    auditCheckpoint: "sha256:" + "d".repeat(64),
     ...changes,
   };
   const bytes = Buffer.concat([

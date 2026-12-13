@@ -16,6 +16,7 @@ import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
+import { isIP } from "node:net";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
@@ -81,7 +82,16 @@ if (!Number.isInteger(port) || port < 1 || port > 65535 || !args.data || !args.g
 
 let walletApiPort = null;
 const walletApiHost = args["wallet-api-host"] ?? "127.0.0.1";
+function isLoopbackHost(host) {
+  if (host === "localhost" || host === "::1") return true;
+  if (isIP(host) !== 4) return false;
+  const octets = host.split(".").map(Number);
+  return octets.length === 4 && octets[0] === 127 && octets.every((part) => Number.isInteger(part) && part >= 0 && part <= 255);
+}
 if (args["wallet-api-port"] !== undefined) {
+  if (!isLoopbackHost(walletApiHost)) {
+    fail("--wallet-api-host must be localhost, 127.0.0.0/8, or ::1; the wallet API is plain HTTP and must stay behind a same-host TLS reverse proxy");
+  }
   walletApiPort = Number(args["wallet-api-port"]);
   if (!Number.isInteger(walletApiPort) || walletApiPort < 1 || walletApiPort > 65535 || walletApiPort === port) {
     fail("--wallet-api-port must be an integer between 1 and 65535 and differ from --port");

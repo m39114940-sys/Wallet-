@@ -119,6 +119,12 @@ test("generates correctly signed provider attestations that must fail trusted-co
     negatives.staleProviderSequence.expectedProviderSequence - 1,
   );
   assert.equal(negatives.fenceNotEnforced.statement.payload.fenceEnforced, false);
+  assert.equal(negatives.idempotencyNotEnforced.statement.payload.idempotencyEnforced, false);
+  for (const item of Object.values(negatives)) {
+    const { payload } = item.statement;
+    const unsigned = Object.fromEntries(Object.entries(payload).filter(([key]) => key !== "attestationDigest"));
+    assert.notEqual(sha256(Buffer.from(canonical(unsigned))), payload.attestationDigest);
+  }
   assert.notEqual(
     negatives.challengeMismatch.statement.payload.challenge,
     negatives.challengeMismatch.expectedChallenge,

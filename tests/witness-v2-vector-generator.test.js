@@ -106,3 +106,21 @@ test("generates three correctly signed statements carrying a stale fence epoch",
     assert.equal(statement.payload.expectedFenceEpoch, negative.expectedFenceEpoch - 1);
   }
 });
+
+test("generates correctly signed provider attestations that must fail trusted-context checks", () => {
+  const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
+  const negatives = vectors.negativeProviderAttestations;
+  for (const item of Object.values(negatives)) {
+    const { payload, signature } = item.statement;
+    verifyVector("SNN-WITNESS-KEY-FENCE-ATTESTATION-v2\\n", payload, signature, "provider-1");
+  }
+  assert.equal(
+    negatives.staleProviderSequence.statement.payload.providerSequence,
+    negatives.staleProviderSequence.expectedProviderSequence - 1,
+  );
+  assert.equal(negatives.fenceNotEnforced.statement.payload.fenceEnforced, false);
+  assert.notEqual(
+    negatives.challengeMismatch.statement.payload.challenge,
+    negatives.challengeMismatch.expectedChallenge,
+  );
+});

@@ -54,7 +54,7 @@ function parseArgs(argv) {
     "--signer-instance-id", "--anti-rollback-witness-endpoint",
     "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
   ]);
-  const flags = new Set(["--initialize-signer-journal"]);
+  const flags = new Set(["--initialize-signer-journal", "--allow-legacy-witness-v1"]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
     if (flags.has(option)) {
@@ -117,6 +117,12 @@ function validateArgs(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const port = validateArgs(args);
+  // The current CLI still uses the legacy single-witness journal path. Keep it
+  // available only through an explicit, conspicuous compatibility opt-in until
+  // the production Witness v2 runtime is wired end-to-end.
+  if (args["allow-legacy-witness-v1"] !== true) {
+    throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: legacy Witness v1 signing is disabled by default; use --allow-legacy-witness-v1 only for controlled test environments");
+  }
   const host = args.host ?? "127.0.0.1";
 
   const genesis = parseJsonWithoutDuplicateKeys(

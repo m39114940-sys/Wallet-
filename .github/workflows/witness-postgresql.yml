@@ -8,6 +8,7 @@ on:
       - "node/witness-authority-receipts.js"
       - "node/witness-authority-postgres-sequence.js"
       - "node/witness-authority-postgres-issuer.js"
+      - "node/witness-authority-postgres-local-store.js"
       - "tests/witness-authority-postgres-sequence.test.js"
       - "tests/witness-authority-postgres-issuer.test.js"
       - "tests/witness-postgres-integration.test.js"

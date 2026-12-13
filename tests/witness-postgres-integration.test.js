@@ -9,6 +9,10 @@ import {
 import { createPostgresWitnessSigningLedger, computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
 import { createPostgresWitnessAuthoritySequenceAllocator } from "../node/witness-authority-postgres-sequence.js";
 import { createPostgresWitnessAuthorityStateIssuer } from "../node/witness-authority-postgres-issuer.js";
+import {
+  createPostgresWitnessAuthorityLocalStore,
+  computeWitnessLocalAuditEventHash,
+} from "../node/witness-authority-postgres-local-store.js";
 import { verifyWitnessAuthorityStateStatement } from "../node/witness-authority-state.js";
 
 const databaseUrl = process.env.WITNESS_POSTGRES_URL;
@@ -38,6 +42,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const migration005 = await readFile(
         new URL("../migrations/postgresql/005_witness_authority_identity_immutability.sql", import.meta.url), "utf8",
       );
+      const migration006 = await readFile(
+        new URL("../migrations/postgresql/006_witness_authority_audit_hash_chain.sql", import.meta.url), "utf8",
+      );
 
       // CI supplies a fresh, disposable PostgreSQL database. Fail rather than
       // silently reusing an old schema or concealing a non-idempotent migration.
@@ -46,6 +53,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       await pool.query(migration003);
       await pool.query(migration004);
       await pool.query(migration005);
+      await pool.query(migration006);
 
       // Provision exactly one immutable identity for this disposable authority DB.
       await pool.query(
@@ -222,6 +230,43 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         await runtimeClient.query("RESET ROLE");
         runtimeClient.release();
       }
+
+      // The adapter must work through a dedicated NOLOGIN role with only the
+      // column-level writes needed for reserve/intent/result transitions.
+      await pool.query("CREATE ROLE witness_local_adapter_ci NOLOGIN");
+      await pool.query("GRANT witness_local_adapter_runtime TO witness_local_adapter_ci");
+      const runtimePool = {
+        query: (...args) => pool.query(...args),
+        connect: async () => {
+          const client = await pool.connect();
+          await client.query("SET ROLE witness_local_adapter_ci");
+          const release = client.release.bind(client);
+          client.release = (error) => {
+            client.query("RESET ROLE").then(
+              () => release(error),
+              () => release(true),
+            );
+          };
+          return client;
+        },
+      };
+      const limitedRuntime = await runtimePool.connect();
+      try {
+        await assert.rejects(
+          limitedRuntime.query("UPDATE witness_local_authority_identity SET authority_key_id='runtime-forbidden'"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          limitedRuntime.query("DELETE FROM witness_local_signing_audit"),
+          (error) => error.code === "42501",
+        );
+        await assert.rejects(
+          limitedRuntime.query("TRUNCATE witness_local_signing_audit"),
+          (error) => error.code === "42501",
+        );
+      } finally {
+        limitedRuntime.release();
+      }
       await pool.query(
         `INSERT INTO witness_local_journal_head (
           chain_id, validator_public_key, signer_instance_id, generation,
@@ -247,17 +292,26 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           [chainId, validatorPublicKey, localOperationId, signerInstanceId,
             localRequestDigest, localMessageDigest, fenceEpoch],
         );
+        const audit1Previous = "00".repeat(32);
+        const audit1Hash = computeWitnessLocalAuditEventHash({
+          previousAuditHash: audit1Previous, auditSequence: 1, chainId, validatorPublicKey,
+          operationId: localOperationId, eventType: "RESERVED",
+          requestDigest: localRequestDigest.toString("hex"), fenceEpoch,
+          previousGeneration: null, resultingGeneration: null,
+          previousJournalDigest: null, resultingJournalDigest: null,
+        });
         await localClient.query(
           `INSERT INTO witness_local_signing_audit (
             audit_sequence, chain_id, validator_public_key, operation_id,
-            event_type, request_digest, fence_epoch
-          ) VALUES (1,$1,$2,$3,'RESERVED',$4,$5)`,
-          [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch],
+            event_type, request_digest, fence_epoch, previous_audit_hash, audit_hash
+          ) VALUES (1,$1,$2,$3,'RESERVED',$4,$5,$6,$7)`,
+          [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
+            Buffer.from(audit1Previous, "hex"), Buffer.from(audit1Hash, "hex")],
         );
         await localClient.query(
-          `UPDATE witness_local_journal_head SET audit_sequence=1
+          `UPDATE witness_local_journal_head SET audit_sequence=1, audit_hash=$3
             WHERE chain_id=$1 AND validator_public_key=$2`,
-          [chainId, validatorPublicKey],
+          [chainId, validatorPublicKey, Buffer.from(audit1Hash, "hex")],
         );
         await localClient.query("COMMIT");
 
@@ -269,22 +323,33 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             intent_receipt_payload=$6::jsonb
            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
           [chainId, validatorPublicKey, localOperationId, Buffer.alloc(32, 0x11),
-            localIntentDigest, JSON.stringify({ receipt: "intent-local" })],
+            localIntentDigest, JSON.stringify({ receipt: "intent-local", resultCode: "INTENT_LOCAL" })],
         );
+        const audit2Hash = computeWitnessLocalAuditEventHash({
+          previousAuditHash: audit1Hash, auditSequence: 2, chainId, validatorPublicKey,
+          operationId: localOperationId, eventType: "INTENT_COMMITTED",
+          requestDigest: localRequestDigest.toString("hex"), fenceEpoch,
+          previousGeneration: 0, resultingGeneration: 1,
+          previousJournalDigest: Buffer.alloc(32, 0x11).toString("hex"),
+          resultingJournalDigest: localIntentDigest.toString("hex"),
+          resultCode: "INTENT_LOCAL",
+        });
         await localClient.query(
           `INSERT INTO witness_local_signing_audit (
             audit_sequence, chain_id, validator_public_key, operation_id,
             event_type, request_digest, fence_epoch, previous_generation,
-            resulting_generation, previous_journal_digest, resulting_journal_digest
-          ) VALUES (2,$1,$2,$3,'INTENT_COMMITTED',$4,$5,0,1,$6,$7)`,
+            resulting_generation, previous_journal_digest, resulting_journal_digest,
+            previous_audit_hash, audit_hash, result_code
+          ) VALUES (2,$1,$2,$3,'INTENT_COMMITTED',$4,$5,0,1,$6,$7,$8,$9,'INTENT_LOCAL')`,
           [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
-            Buffer.alloc(32, 0x11), localIntentDigest],
+            Buffer.alloc(32, 0x11), localIntentDigest, Buffer.from(audit1Hash, "hex"),
+            Buffer.from(audit2Hash, "hex")],
         );
         await localClient.query(
           `UPDATE witness_local_journal_head SET generation=1,
-            journal_digest=$3, audit_sequence=2
+            journal_digest=$3, audit_sequence=2, audit_hash=$4
             WHERE chain_id=$1 AND validator_public_key=$2`,
-          [chainId, validatorPublicKey, localIntentDigest],
+          [chainId, validatorPublicKey, localIntentDigest, Buffer.from(audit2Hash, "hex")],
         );
         await localClient.query("COMMIT");
 
@@ -297,22 +362,33 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             completed_at=clock_timestamp()
            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
           [chainId, validatorPublicKey, localOperationId, localIntentDigest,
-            localResultJournalDigest, localResultDigest, JSON.stringify({ receipt: "result-local" })],
+            localResultJournalDigest, localResultDigest, JSON.stringify({ receipt: "result-local", resultCode: "RESULT_LOCAL" })],
         );
+        const audit3Hash = computeWitnessLocalAuditEventHash({
+          previousAuditHash: audit2Hash, auditSequence: 3, chainId, validatorPublicKey,
+          operationId: localOperationId, eventType: "RESULT_COMMITTED",
+          requestDigest: localRequestDigest.toString("hex"), fenceEpoch,
+          previousGeneration: 1, resultingGeneration: 2,
+          previousJournalDigest: localIntentDigest.toString("hex"),
+          resultingJournalDigest: localResultJournalDigest.toString("hex"),
+          resultCode: "RESULT_LOCAL",
+        });
         await localClient.query(
           `INSERT INTO witness_local_signing_audit (
             audit_sequence, chain_id, validator_public_key, operation_id,
             event_type, request_digest, fence_epoch, previous_generation,
-            resulting_generation, previous_journal_digest, resulting_journal_digest
-          ) VALUES (3,$1,$2,$3,'RESULT_COMMITTED',$4,$5,1,2,$6,$7)`,
+            resulting_generation, previous_journal_digest, resulting_journal_digest,
+            previous_audit_hash, audit_hash, result_code
+          ) VALUES (3,$1,$2,$3,'RESULT_COMMITTED',$4,$5,1,2,$6,$7,$8,$9,'RESULT_LOCAL')`,
           [chainId, validatorPublicKey, localOperationId, localRequestDigest, fenceEpoch,
-            localIntentDigest, localResultJournalDigest],
+            localIntentDigest, localResultJournalDigest, Buffer.from(audit2Hash, "hex"),
+            Buffer.from(audit3Hash, "hex")],
         );
         await localClient.query(
           `UPDATE witness_local_journal_head SET generation=2,
-            journal_digest=$3, audit_sequence=3
+            journal_digest=$3, audit_sequence=3, audit_hash=$4
             WHERE chain_id=$1 AND validator_public_key=$2`,
-          [chainId, validatorPublicKey, localResultJournalDigest],
+          [chainId, validatorPublicKey, localResultJournalDigest, Buffer.from(audit3Hash, "hex")],
         );
         await localClient.query("COMMIT");
       } catch (error) {
@@ -386,7 +462,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             fenceEpoch: expected.fenceEpoch,
             terminalStatus: expected.terminalStatus,
             resultCode: expected.resultCode,
-            auditCheckpoint: `ci-checkpoint-${authority.authorityId}`,
+            auditCheckpoint: "sha256:" + "c".repeat(64),
           };
           const bytes = Buffer.concat([domain, canonicalizeWitnessReceiptPayload(payload)]);
           return { payload, signature: sign(null, bytes, authority.privateKey).toString("hex") };
@@ -655,6 +731,209 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           consensusHeight: 8, messageDigest: createHash("sha256").update("next-message").digest("hex") })),
         (error) => error.code === "WITNESS_SIGNING_FENCE_OR_ENROLLMENT_INVALID",
       );
+
+      // Exercise the real authority-local adapter (not hand-written SQL transitions)
+      // on a second validator identity in this disposable PostgreSQL primary.
+      const localValidatorKeys = generateKeyPairSync("ed25519");
+      const localValidatorPublicKey = localValidatorKeys.publicKey
+        .export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+      const localChainId = "snn-local-store-adapter";
+      const localSignerId = "ci-local-store-signer";
+      const localFenceEpoch = 1;
+      const initialJournalDigest = Buffer.alloc(32, 0x51);
+      await pool.query(
+        `INSERT INTO witness_validator_state (
+          chain_id, validator_public_key, signer_instance_id, enrollment_status,
+          generation, journal_digest, last_committed_sequence, fence_epoch
+        ) VALUES ($1,$2,$3,'ENROLLED',0,$4,1,$5)`,
+        [localChainId, localValidatorPublicKey, localSignerId, initialJournalDigest, localFenceEpoch],
+      );
+      await pool.query(
+        `INSERT INTO witness_local_journal_head (
+          chain_id, validator_public_key, signer_instance_id, generation,
+          journal_digest, fence_epoch, enrollment_status, audit_sequence
+        ) VALUES ($1,$2,$3,0,$4,$5,'ENROLLED',0)`,
+        [localChainId, localValidatorPublicKey, localSignerId, initialJournalDigest, localFenceEpoch],
+      );
+      const localMessage = "SNN-LOCAL-STORE-v1|prevote|101|0|" + "d".repeat(64);
+      const localOperation = withRequestDigest({
+        chainId: localChainId,
+        validatorPublicKey: localValidatorPublicKey,
+        signerInstanceId: localSignerId,
+        operationId: randomBytes(32).toString("hex"),
+        operationType: "prevote",
+        consensusHeight: 101,
+        consensusRound: 0,
+        messageDigest: createHash("sha256").update(localMessage, "utf8").digest("hex"),
+        fenceEpoch: localFenceEpoch,
+      });
+      const localStore = createPostgresWitnessAuthorityLocalStore({
+        pool: runtimePool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      const concurrentReservations = await Promise.all([
+        localStore.reserve(localOperation),
+        localStore.reserve(localOperation),
+        localStore.reserve(localOperation),
+      ]);
+      assert.ok(concurrentReservations.every((entry) => entry.operationId === localOperation.operationId));
+      const localReserved = await localStore.reserve(localOperation);
+      assert.equal(localReserved.phase, "RESERVED");
+      assert.equal((await localStore.reserve(localOperation)).operationId, localOperation.operationId);
+      const conflictingLocalRetry = withRequestDigest({
+        ...localOperation,
+        messageDigest: createHash("sha256").update("different-message", "utf8").digest("hex"),
+      });
+      await assert.rejects(
+        localStore.reserve(conflictingLocalRetry),
+        (error) => error.code === "WITNESS_LOCAL_OPERATION_ID_REUSE_CONFLICT",
+      );
+      // Simulate a lost COMMIT acknowledgement after PostgreSQL has committed.
+      // Recovery must query/retry the SAME operation ID and must not advance twice.
+      let loseNextCommitAck = false;
+      const ackLossPool = {
+        query: (...args) => runtimePool.query(...args),
+        connect: async () => {
+          const client = await runtimePool.connect();
+          const originalQuery = client.query.bind(client);
+          client.query = async (...args) => {
+            const result = await originalQuery(...args);
+            if (loseNextCommitAck && String(args[0]).trim().toUpperCase() === "COMMIT") {
+              loseNextCommitAck = false;
+              throw new Error("simulated connection loss after server COMMIT");
+            }
+            return result;
+          };
+          return client;
+        },
+      };
+      const ackLossStore = createPostgresWitnessAuthorityLocalStore({
+        pool: ackLossPool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      loseNextCommitAck = true;
+      await assert.rejects(
+        ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" }),
+        (error) => error.code === "WITNESS_LOCAL_COMMIT_OUTCOME_UNKNOWN",
+      );
+      // Reconstruct the adapter as if the authority process restarted after
+      // losing the COMMIT acknowledgement. Recovery is database-backed, not
+      // dependent on the original in-memory adapter instance.
+      const restartedAfterLostAckStore = createPostgresWitnessAuthorityLocalStore({
+        pool: ackLossPool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      const recoveredAfterLostAck = await restartedAfterLostAckStore.status(localOperation);
+      assert.equal(recoveredAfterLostAck.status, "FOUND");
+      assert.equal(recoveredAfterLostAck.operation.phase, "INTENT_COMMITTED");
+      const localIntent = await restartedAfterLostAckStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
+      assert.equal(localIntent.phase, "INTENT_COMMITTED");
+      await assert.rejects(
+        ackLossStore.commitIntent({ ...localOperation, resultCode: "DIFFERENT_INTENT_CODE" }),
+        (error) => error.code === "WITNESS_LOCAL_RESULT_CODE_CONFLICT",
+      );
+      assert.equal(localIntent.receiptPayload.operationType, "INTENT");
+      assert.equal(localIntent.receiptPayload.resultingGeneration, 1);
+      const localSignature = sign(null, Buffer.from(localMessage, "utf8"), localValidatorKeys.privateKey).toString("hex");
+      const localResult = await ackLossStore.commitResult({
+        ...localOperation,
+        message: localMessage,
+        signature: localSignature,
+        resultCode: "SIGNATURE_OK",
+      });
+      assert.equal(localResult.phase, "RESULT_COMMITTED");
+      assert.equal(localResult.receiptPayload.operationType, "SIGNATURE_RESULT");
+      assert.equal(localResult.receiptPayload.resultingGeneration, 2);
+      assert.equal(localResult.receiptPayload.resultDigest,
+        createHash("sha256").update(Buffer.from(localSignature, "hex")).digest("hex"));
+      assert.deepEqual(
+        await localStore.commitResult({
+          ...localOperation, message: localMessage, signature: localSignature, resultCode: "SIGNATURE_OK",
+        }),
+        localResult,
+      );
+      await assert.rejects(
+        ackLossStore.commitResult({
+          ...localOperation, message: localMessage, signature: localSignature, resultCode: "DIFFERENT_RESULT_CODE",
+        }),
+        (error) => error.code === "WITNESS_LOCAL_RESULT_CODE_CONFLICT",
+      );
+      const localStatus = await ackLossStore.status(localOperation);
+      assert.equal(localStatus.status, "FOUND");
+      assert.equal(localStatus.operation.phase, "RESULT_COMMITTED");
+      const wrongIdentityReadStore = createPostgresWitnessAuthorityLocalStore({
+        pool,
+        authorityId: "attacker-selected-authority",
+        keyId: "attacker-selected-key",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async () => true,
+      });
+      await assert.rejects(
+        wrongIdentityReadStore.status(localOperation),
+        (error) => error.code === "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
+      );
+      const localFinalHead = await pool.query(
+        `SELECT generation, journal_digest, audit_sequence FROM witness_local_journal_head
+          WHERE chain_id=$1 AND validator_public_key=$2`,
+        [localChainId, localValidatorPublicKey],
+      );
+      assert.equal(Number(localFinalHead.rows[0].generation), 2);
+      assert.equal(Number(localFinalHead.rows[0].audit_sequence), 3);
+      const localAdapterAudit = await pool.query(
+        `SELECT event_type FROM witness_local_signing_audit
+          WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+          ORDER BY audit_sequence`,
+        [localChainId, localValidatorPublicKey, localOperation.operationId],
+      );
+      assert.deepEqual(localAdapterAudit.rows.map((row) => row.event_type),
+        ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"]);
+      const verifiedAudit = await ackLossStore.verifyAuditChain(localOperation);
+      assert.equal(verifiedAudit.valid, true);
+      assert.equal(verifiedAudit.verifiedEvents, 3);
+      assert.equal(verifiedAudit.checkpoint, localResult.receiptPayload.auditCheckpoint);
+      const auditHashes = await pool.query(
+        `SELECT previous_audit_hash, audit_hash FROM witness_local_signing_audit
+          WHERE chain_id=$1 AND validator_public_key=$2 ORDER BY audit_sequence`,
+        [localChainId, localValidatorPublicKey],
+      );
+      assert.equal(Buffer.from(auditHashes.rows[0].previous_audit_hash).toString("hex"), "00".repeat(32));
+      assert.notEqual(
+        Buffer.from(auditHashes.rows[0].audit_hash).toString("hex"),
+        Buffer.from(auditHashes.rows[1].audit_hash).toString("hex"),
+      );
+      // Simulate a database-owner-level tamper: disable user triggers, alter an
+      // earlier audit hash, then verify the chain detects the broken link.
+      await pool.query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pool.query(
+          `UPDATE witness_local_signing_audit SET audit_hash=decode(repeat('ab',32),'hex')
+            WHERE chain_id=$1 AND validator_public_key=$2 AND audit_sequence=1`,
+          [localChainId, localValidatorPublicKey],
+        );
+      } finally {
+        await pool.query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      const tamperedAudit = await ackLossStore.verifyAuditChain(localOperation);
+      assert.equal(tamperedAudit.valid, false);
     } finally {
       await pool.end();
     }

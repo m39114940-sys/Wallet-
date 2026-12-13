@@ -1,0 +1,166 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createPostgresWitnessAuthorityLocalStore } from "../node/witness-authority-postgres-local-store.js";
+import { computeWitnessOperationRequestDigest } from "../node/witness-postgres-signing-ledger.js";
+import {
+  canonicalizeWitnessReceiptPayload,
+  verifyWitnessReceiptQuorum,
+} from "../node/witness-authority-receipts.js";
+
+const urls = [1, 2, 3, 4].map((n) => process.env[`WITNESS_AUTHORITY_${n}_URL`]);
+
+test("four isolated Witness PostgreSQL authorities produce an independently verifiable 3-of-4 quorum",
+  { skip: urls.some((url) => !url) && "four dedicated authority PostgreSQL URLs are required" },
+  async () => {
+    const { Pool } = await import("pg");
+    const pools = urls.map((connectionString) => new Pool({ connectionString, max: 4 }));
+    try {
+      const migrations = [];
+      for (const name of [
+        "001_witness_operation_ledger.sql",
+        "002_witness_signing_operation_ledger.sql",
+        "003_witness_authority_statement_sequence.sql",
+        "004_witness_authority_local_signing_journal.sql",
+        "005_witness_authority_identity_immutability.sql",
+        "006_witness_authority_audit_hash_chain.sql",
+      ]) {
+        migrations.push(await readFile(
+          new URL(`../migrations/postgresql/${name}`, import.meta.url), "utf8",
+        ));
+      }
+      const authorities = Array.from({ length: 4 }, (_, index) => {
+        const pair = generateKeyPairSync("ed25519");
+        return {
+          authorityId: `witness-${index + 1}`,
+          keyId: `witness-key-${index + 1}-v1`,
+          publicKey: pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"),
+          privateKey: pair.privateKey,
+        };
+      });
+      const authoritySet = {
+        version: 5,
+        authorities: authorities.map(({ privateKey, ...entry }) => ({ ...entry, revoked: false })),
+      };
+      const validator = generateKeyPairSync("ed25519");
+      const validatorPublicKey = validator.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex");
+      const chainId = "snn-four-authority-ci";
+      const signerInstanceId = "four-authority-test-signer";
+      const operationId = randomBytes(32).toString("hex");
+      const message = "SNN-WITNESS-v1|prevote|44|0|" + "a".repeat(64);
+      const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
+      const operation = {
+        chainId,
+        validatorPublicKey,
+        signerInstanceId,
+        operationId,
+        operationType: "prevote",
+        consensusHeight: 44,
+        consensusRound: 0,
+        messageDigest,
+        fenceEpoch: 1,
+      };
+      operation.requestDigest = computeWitnessOperationRequestDigest(operation);
+
+      const receipts = [];
+      for (let index = 0; index < 4; index += 1) {
+        const pool = pools[index];
+        for (const migration of migrations) await pool.query(migration);
+        await pool.query(
+          `INSERT INTO witness_local_authority_identity
+             (authority_id, authority_key_id, authority_set_version)
+           VALUES ($1,$2,$3)`,
+          [authorities[index].authorityId, authorities[index].keyId, authoritySet.version],
+        );
+        // Three authorities share a common initial journal state. The fourth
+        // deliberately starts from a conflicting state to prove conflict halt.
+        const initialDigest = Buffer.alloc(32, index === 3 ? 0x62 : 0x61);
+        await pool.query(
+          `INSERT INTO witness_validator_state (
+             chain_id, validator_public_key, signer_instance_id, enrollment_status,
+             generation, journal_digest, last_committed_sequence, fence_epoch
+           ) VALUES ($1,$2,$3,'ENROLLED',0,$4,1,1)`,
+          [chainId, validatorPublicKey, signerInstanceId, initialDigest],
+        );
+        await pool.query(
+          `INSERT INTO witness_local_journal_head (
+             chain_id, validator_public_key, signer_instance_id, generation,
+             journal_digest, fence_epoch, enrollment_status, audit_sequence
+           ) VALUES ($1,$2,$3,0,$4,1,'ENROLLED',0)`,
+          [chainId, validatorPublicKey, signerInstanceId, initialDigest],
+        );
+        const store = createPostgresWitnessAuthorityLocalStore({
+          pool,
+          authorityId: authorities[index].authorityId,
+          keyId: authorities[index].keyId,
+          authoritySetVersion: authoritySet.version,
+          authoritativePrimary: true,
+          verifyValidatorSignature: async ({ validatorPublicKey: key, message: signedMessage, signature }) =>
+            key === validatorPublicKey &&
+            verify(null, Buffer.from(signedMessage, "utf8"), validator.publicKey, Buffer.from(signature, "hex")),
+        });
+        const reserved = await store.reserve(operation);
+        assert.equal(reserved.phase, "RESERVED");
+        const committed = await store.commitIntent({ ...operation, resultCode: "INTENT_OK" });
+        assert.equal(committed.phase, "INTENT_COMMITTED");
+        const auditCheck = await store.verifyAuditChain(operation);
+        assert.equal(auditCheck.valid, true);
+        assert.equal(auditCheck.verifiedEvents, 2);
+        assert.equal(auditCheck.checkpoint, committed.receiptPayload.auditCheckpoint);
+        const payload = committed.receiptPayload;
+        const signedBytes = Buffer.concat([
+          Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8"),
+          canonicalizeWitnessReceiptPayload(payload),
+        ]);
+        receipts.push({
+          payload,
+          signature: sign(null, signedBytes, authorities[index].privateKey).toString("hex"),
+        });
+      }
+
+      const expected = {
+        protocol: "SNN-WITNESS-RECEIPT-v1",
+        authoritySetVersion: authoritySet.version,
+        chainId,
+        validatorPublicKey,
+        signerInstanceId,
+        operationType: "INTENT",
+        operationId,
+        requestDigest: operation.requestDigest,
+        previousGeneration: 0,
+        resultingGeneration: 1,
+        previousJournalDigest: "61".repeat(32),
+        resultingJournalDigest: receipts[0].payload.resultingJournalDigest,
+        resultDigest: null,
+        fenceEpoch: 1,
+        terminalStatus: "COMMITTED",
+        auditCheckpoint: receipts[0].payload.auditCheckpoint,
+        resultCode: "INTENT_OK",
+      };
+      const quorum = verifyWitnessReceiptQuorum({
+        receipts: receipts.slice(0, 3),
+        authoritySet,
+        expected,
+      });
+      assert.equal(quorum.matchingReceipts, 3);
+      assert.throws(
+        () => verifyWitnessReceiptQuorum({ receipts: receipts.slice(0, 2), authoritySet, expected }),
+        /WITNESS_QUORUM_NOT_REACHED/,
+      );
+      const staleAuthoritySet = { ...authoritySet, version: authoritySet.version - 1 };
+      assert.throws(
+        () => verifyWitnessReceiptQuorum({
+          receipts: receipts.slice(0, 3), authoritySet: staleAuthoritySet, expected,
+        }),
+        /WITNESS_RECEIPT_PAYLOAD_INVALID/,
+      );
+      assert.throws(
+        () => verifyWitnessReceiptQuorum({ receipts, authoritySet, expected }),
+        /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
+      );
+    } finally {
+      await Promise.all(pools.map((pool) => pool.end()));
+    }
+  },
+);

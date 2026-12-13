@@ -38,7 +38,7 @@ Payload fields (all required unless explicitly versioned otherwise):
 - `fenceEpoch`: positive safe integer;
 - `terminalStatus`: `COMMITTED` or `REJECTED`;
 - `resultCode`: stable, bounded protocol result code;
-- `auditCheckpoint`: authority-local durable checkpoint identifier.
+- `auditCheckpoint`: deterministic authority-local audit hash-chain head, encoded as `sha256:<64 lowercase hex>`; it is signed by that authority and checked against the signer's per-authority rollback-resistant checkpoint. It is not expected to match other authorities.
 
 The wire envelope contains exactly:
 - `payload`: the payload object above;
@@ -93,7 +93,7 @@ A 3-of-4 quorum is counted only when three distinct authorities sign receipts wi
 - fencing epoch;
 - terminal status and result code.
 
-Authority-specific fields such as authority ID, key ID, and audit checkpoint naturally differ. Any disagreement on operation-critical fields is a conflict, not a majority vote over arbitrary values. The signer fails closed and records the evidence for operator review.
+Authority-specific fields such as authority ID, key ID, and audit checkpoint naturally differ. The signer must enforce monotonic checkpoint progression separately for each authority and fail closed on rollback or equivocation. Any disagreement on operation-critical fields is a conflict, not a majority vote over arbitrary values. The signer fails closed and records the evidence for operator review.
 
 ## 7. Required test vectors and negative tests
 

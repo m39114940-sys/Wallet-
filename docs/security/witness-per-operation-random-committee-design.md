@@ -268,3 +268,83 @@ Before implementation is accepted, publish cross-language vectors covering:
 - all implementations reject an invalid beacon proof before ranking.
 
 This algorithm remains a candidate pending primitive selection, formal review, and independent test vectors. Do not merge it into production committee selection or treat the pseudorandom ranking as a substitute for Sybil-resistant admission.
+
+## 15. Authority registry lifecycle and immutable snapshots
+
+This section defines a lifecycle model for future implementation. It deliberately does **not** choose the unresolved Sybil/admission policy, identity provider, bond amount, or governance authority. Those remain explicit policy inputs.
+
+### 15.1 Membership states
+
+An authority record must have exactly one protocol state at a given finalized registry version:
+
+| State | Meaning | Eligible for a new operation snapshot? |
+|---|---|---:|
+| `PROPOSED` | Application submitted; evidence and key proof are not yet accepted | No |
+| `UNDER_REVIEW` | Admission checks are being evaluated | No |
+| `APPROVED_PENDING` | Admission decision accepted, but activation height has not finalized | No |
+| `ACTIVE` | Admission and activation are finalized; key and policy versions are current | Yes |
+| `SUSPENDED` | Temporarily excluded by a finalized security/governance action | No |
+| `EXITING` | Voluntary exit accepted; new operations are prohibited after its finalized effective height | No after effective height |
+| `EXPIRED` | Membership validity/review window ended without finalized renewal | No |
+| `REVOKED` | Permanently or indefinitely removed by a finalized revocation decision | No |
+
+A state transition must be an authenticated, versioned registry event. Clients must reject unknown states, illegal transitions, missing event sequence numbers, duplicate authority IDs, and conflicting updates. A local node's unfinalized opinion must never alter eligibility.
+
+### 15.2 Allowed transitions
+
+The initial transition graph is:
+
+- `PROPOSED -> UNDER_REVIEW` when a complete application is accepted for review.
+- `UNDER_REVIEW -> APPROVED_PENDING` only after all checks required by the then-approved admission-policy version pass.
+- `UNDER_REVIEW -> REVOKED` for a rejected application only if the governance rules define that terminal rejection state; otherwise retain a distinct rejected/tombstoned record in the registry event history.
+- `APPROVED_PENDING -> ACTIVE` only after the activation height and approval event are finalized.
+- `ACTIVE -> SUSPENDED`, `EXITING`, `EXPIRED`, or `REVOKED` only through the applicable finalized policy event or deterministic expiry rule.
+- `SUSPENDED -> ACTIVE` only through a finalized reinstatement event that revalidates key status and admission requirements.
+- `EXITING -> EXPIRED` after its effective exit height; it must not silently return to ACTIVE.
+- `EXPIRED -> APPROVED_PENDING` only through an explicit renewal/re-admission event and a new activation height.
+- `REVOKED` is terminal for that authority identity. Re-entry, if permitted by future governance, must use a new identity and must not erase the old record or its history.
+
+No direct transition may skip review, approval, or finalization. Emergency suspension/revocation may have a separately specified fast path, but its authority, evidence, appeal, and finalization semantics must be approved before implementation.
+
+### 15.3 Snapshot eligibility and operation pinning
+
+For an operation bound to finalized registry snapshot version V at height H:
+
+1. Include only records that are `ACTIVE` at H, whose activation height is at or below H, whose expiry/review height is above H, and whose signing key is valid and not revoked at H.
+2. Sort and encode records using the future canonical registry encoding; reject duplicate authority IDs and duplicate active signing-key IDs unless an explicitly reviewed key-sharing policy says otherwise.
+3. Compute and pin the complete snapshot digest, version V, and height/hash H in the operation context before beacon output reveal.
+4. A later admission, suspension, exit, expiry, key rotation, or revocation creates a later registry version. It must not mutate the already-pinned snapshot or silently change the committee for an operation already bound to V.
+5. Whether an emergency revocation invalidates an in-flight operation must be a deterministic, versioned rule. It cannot be decided ad hoc by the coordinator after seeing the selected committee or collected signatures. Until that rule is approved, the safe default is to stop release and require explicit recovery/reconciliation rather than substitute members.
+
+The registry snapshot is immutable historical input. A node must be able to reconstruct and verify the exact record set and digest for any still-valid operation, including after restart.
+
+### 15.4 Key rotation and authority continuity
+
+Authority identity and signing-key identity are separate:
+
+- A stable authority ID identifies the admitted operator record; a key ID identifies one specific public key and algorithm/version.
+- Rotation is an explicit finalized event with old-key/new-key binding, proof of possession for the new key, activation height, and retirement height for the old key.
+- An operation snapshot uses only the key version valid at its pinned height. A retry must not switch to a newly rotated key.
+- A compromised-key revocation must be explicit and auditable. It must not erase old signatures or rewrite historical registry snapshots.
+- Reusing validator consensus keys, beacon keys, provider credentials, or other authority receipt keys is prohibited unless a separate cryptographic review explicitly approves a narrowly defined exception.
+
+### 15.5 Deterministic expiry, suspension, and recovery
+
+Expiry is derived from finalized height and the record's committed validity fields, not from a node's wall clock. A node that cannot prove the relevant registry version is finalized must fail closed for new committee derivations.
+
+Suspension and revocation events must include a reason code, policy version, effective height, authorizing proof, and event sequence. Sensitive operator evidence remains off-chain; the registry stores only the minimum privacy-preserving commitments needed for deterministic verification and audit.
+
+If registry data is unavailable, inconsistent, rolled back, or cannot reproduce the pinned digest, no new committee may be derived. Recovery must retrieve the exact finalized snapshot or halt; it must never substitute a newer snapshot to complete an old operation.
+
+### 15.6 Open governance decisions (not silently defaulted)
+
+Before registry implementation is activated, the owner/governance must approve:
+- who may propose, approve, suspend, reinstate, and revoke an authority;
+- what operator-independence evidence is mandatory and how often it is reviewed;
+- the Sybil-resistance model and its privacy, appeal, and geographic-access implications;
+- activation delays, membership validity windows, and renewal rules;
+- emergency revocation behavior for already-bound operations;
+- registry finality source, canonical encoding, and historical retention requirements.
+
+Until these decisions are explicit, this lifecycle is a safety-oriented specification candidate only. It does not authorize admission of new authorities or change the currently implemented four-authority runtime.
+

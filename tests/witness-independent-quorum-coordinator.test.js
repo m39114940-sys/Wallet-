@@ -192,14 +192,14 @@ test("four independent authority receipts form signer-side intent quorum", async
 
 test("three of four authorities are sufficient when one is unavailable", async () => {
   const { coordinator } = setup({ unavailable: [3] });
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 3);
 });
 
 test("two unavailable authorities fail closed without recording a quorum", async () => {
   const { coordinator, checkpoints } = setup({ unavailable: [2, 3] });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_QUORUM_NOT_REACHED",
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -208,7 +208,7 @@ test("two unavailable authorities fail closed without recording a quorum", async
 test("a validly signed but conflicting fourth authority receipt halts quorum", async () => {
   const { coordinator, checkpoints } = setup({ conflictIndex: 3 });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -229,7 +229,7 @@ test("a sequence-primary outage is classified as transient unavailability", asyn
     persistCheckpoint: async () => {},
     loadCheckpoint: async () => null,
   });
-  const result = await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  const result = await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   assert.equal(result.matchingReceipts, 3);
 });
 
@@ -248,7 +248,7 @@ test("a fatal authority identity or fence error halts even when three peers retu
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
   );
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
@@ -264,14 +264,14 @@ test("authority endpoint cannot return another authority's receipt", async () =>
     loadCheckpoint: async () => null,
   });
   await assert.rejects(
-    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
     (error) => error.code === "WITNESS_AUTHORITY_RESPONSE_IDENTITY_MISMATCH",
   );
 });
 
 test("result quorum binds exact signature digest and persists before and after collection", async () => {
   const { coordinator, checkpoints } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "ab".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
@@ -323,7 +323,7 @@ test("result quorum cannot be reached with only two authority responses", async 
     persistCheckpoint: async (checkpoint) => { checkpoints.push(checkpoint); stored.set(checkpoint.operationId, checkpoint); },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "ab".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(
@@ -345,7 +345,7 @@ test("result quorum cannot be reached with only two authority responses", async 
 test("coordinator recomputes the canonical operation digest before contacting authorities", async () => {
   const { coordinator, checkpoints } = setup();
   await assert.rejects(
-    coordinator.commitIntent({
+    authorizedCommitIntent(coordinator, {
       operation: { ...operation, consensusHeight: operation.consensusHeight + 1 },
       expectedReceipt: intentBinding,
     }),
@@ -385,7 +385,7 @@ test("coordinator snapshots pinned authority keys against caller mutation", asyn
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   mutableAuthoritySet.authorities[0].publicKey = "9".repeat(64);
-  const result = await coordinator.commitIntent({
+  const result = await authorizedCommitIntent(coordinator, {
     operation, expectedReceipt: intentBinding,
   });
   assert.equal(result.matchingReceipts, 4);
@@ -435,7 +435,7 @@ test("coordinator does not contact authorities when durable intent-submission ch
     persistCheckpoint: async () => { throw new Error("durable checkpoint unavailable"); },
     loadCheckpoint: async () => null,
   });
-  await assert.rejects(coordinator.commitIntent({
+  await assert.rejects(authorizedCommitIntent(coordinator, {
     operation, expectedReceipt: intentBinding,
   }), /durable checkpoint unavailable/);
   assert.equal(authorityCalls, 0);
@@ -455,7 +455,7 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
     },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "ab".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   failFinalWrite = true;
@@ -470,7 +470,7 @@ test("coordinator withholds result quorum when final durable checkpoint write fa
 
 test("durable intent checkpoint retains signed receipt evidence for restart verification", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const checkpoint = structuredClone(stored.get(operation.operationId));
   assert.equal(checkpoint.intentReceipts.length, 4);
   const altered = { ...checkpoint.intentReceipts[0], payload: { ...checkpoint.intentReceipts[0].payload, resultingJournalDigest: "9".repeat(64) } };
@@ -485,7 +485,7 @@ test("durable intent checkpoint retains signed receipt evidence for restart veri
 
 test("durable result checkpoint retains both intent and result receipt evidence", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "cd".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
@@ -513,7 +513,7 @@ test("result receipt must advance exactly from the committed intent generation",
     persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "ef".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   await assert.rejects(coordinator.commitResult({
@@ -530,7 +530,7 @@ test("result receipt must advance exactly from the committed intent generation",
 
 test("restart rejects tampered persisted result receipt evidence", async () => {
   const { coordinator, stored } = setup();
-  await coordinator.commitIntent({ operation, expectedReceipt: intentBinding });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "de".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
   const expectedResult = {
@@ -573,7 +573,7 @@ test("coordinator snapshots operation identity before awaiting authority network
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
   const mutableOperation = { ...operation };
-  const pending = coordinator.commitIntent({ operation: mutableOperation, expectedReceipt: intentBinding });
+  const pending = authorizedCommitIntent(coordinator, { operation: mutableOperation, expectedReceipt: intentBinding });
   mutableOperation.consensusHeight += 1;
   release();
   await pending;

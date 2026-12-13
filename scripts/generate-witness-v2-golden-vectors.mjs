@@ -213,6 +213,29 @@ const staleEpochQuorums = {
   },
 };
 
+const replayedSequence = {
+  expectedMinimumSequence: 2,
+  statement: statements[0],
+};
+const duplicateAuthorityQuorum = [
+  statements[0],
+  statements[1],
+  statements[0],
+];
+const divergentFourthAuthority = {
+  expectedJournalDigest: statements[0].payload.journalDigest,
+  statement: (() => {
+    const authority = authorityKeys[3];
+    const base = statements[3].payload;
+    const payload = { ...base, journalDigest: "77".repeat(32) };
+    return {
+      payload,
+      canonicalPayloadHex: canonicalBytes(payload).toString("hex"),
+      signature: signPayload(stateDomain, payload, authority),
+    };
+  })(),
+};
+
 const output = {
   format: "snn-witness-v2-golden-vectors-draft-1",
   warning: "Deterministic TEST-ONLY keys. Never use these keys in production.",
@@ -236,5 +259,10 @@ const output = {
   validQuorumAuthorityIds: statements.slice(0, 3).map(({ payload }) => payload.authorityId),
   negativeQuorums: staleEpochQuorums,
   negativeProviderAttestations,
+  negativeAuthorityCases: {
+    replayedSequence,
+    duplicateAuthorityQuorum,
+    divergentFourthAuthority,
+  },
 };
 process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

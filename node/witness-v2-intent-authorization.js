@@ -38,6 +38,7 @@ export function createWitnessV2IntentAuthorization({
   authorities,
   preflight,
   quorumCoordinator,
+  loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
   if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
@@ -45,8 +46,9 @@ export function createWitnessV2IntentAuthorization({
       !Array.isArray(authorities) || authorities.length !== 4 ||
       typeof preflight?.preflight !== "function" ||
       typeof quorumCoordinator?.commitIntent !== "function" ||
+      typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
-    throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint callback are required");
+    throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
   }
 
   const pinnedIds = authoritySet.authorities.map((entry) => entry.authorityId).sort();
@@ -76,10 +78,17 @@ export function createWitnessV2IntentAuthorization({
       // Persist the stable operation identity before any network side effect.
       // The callback must be backed by a separately operated monotonic trust
       // anchor in production; an ordinary file or authority database is not enough.
+      const prior = await loadOperationCheckpoint(operation.operationId);
+      if (prior !== null && prior !== undefined) {
+        fail("WITNESS_V2_OPERATION_ALREADY_EXISTS_REQUIRES_RECOVERY");
+      }
       await persistOperationCheckpoint(Object.freeze({
-        phase: "OPERATION_CREATED",
-        operation,
-        authoritySetVersion: authoritySet.version,
+        expected: null,
+        next: Object.freeze({
+          phase: "OPERATION_CREATED",
+          operation,
+          authoritySetVersion: authoritySet.version,
+        }),
       }));
 
       const reservations = await Promise.allSettled(clients.map((authority) =>
@@ -126,11 +135,14 @@ export function createWitnessV2IntentAuthorization({
       // If this durable checkpoint fails, the caller must not invoke the key.
       // Recovery must inspect the same operation ID and never create a new one.
       await persistOperationCheckpoint(Object.freeze({
-        phase: "INTENT_QUORUM_COMMITTED",
-        operation,
-        authoritySetVersion: authoritySet.version,
-        authorityIds: certificate.authorityIds,
-        receipts: certificate.receipts,
+        expected: "OPERATION_CREATED",
+        next: Object.freeze({
+          phase: "INTENT_QUORUM_COMMITTED",
+          operation,
+          authoritySetVersion: authoritySet.version,
+          authorityIds: certificate.authorityIds,
+          receipts: certificate.receipts,
+        }),
       }));
       return certificate;
     },

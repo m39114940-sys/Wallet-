@@ -119,3 +119,34 @@ test("rejects a reservation receipt bound to a different request digest", async 
   );
   assert.equal(events.filter((event) => event === "preflight").length, 0);
 });
+
+
+test("pins the authority-set version against caller mutation after construction", async () => {
+  const mutableSet = {
+    version: 7,
+    authorities: [1, 2, 3, 4].map((n) => ({ authorityId: `authority-${n}` })),
+  };
+  const checkpoints = [];
+  const authorities = mutableSet.authorities.map(({ authorityId }) => ({
+    authorityId,
+    async reserve(received) {
+      assert.deepEqual(received, operation);
+      return { ...operation, phase: "RESERVED" };
+    },
+  }));
+  const gate = createWitnessV2IntentAuthorization({
+    authoritySet: mutableSet,
+    authorities,
+    preflight: { async preflight() { throw new Error("stop after reservation"); } },
+    quorumCoordinator: { async commitIntent() { throw new Error("must not reach coordinator"); } },
+    async loadOperationCheckpoint() { return null; },
+    async persistOperationCheckpoint(checkpoint) {
+      checkpoints.push(checkpoint);
+      return true;
+    },
+  });
+  mutableSet.version = 99;
+  mutableSet.authorities[0].authorityId = "attacker-controlled-id";
+  await assert.rejects(gate.authorizeIntent({ operation }), /stop after reservation/);
+  assert.equal(checkpoints[0].next.authoritySetVersion, 7);
+});

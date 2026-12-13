@@ -758,6 +758,10 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       assert.equal(recoveredAfterLostAck.operation.phase, "INTENT_COMMITTED");
       const localIntent = await ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
       assert.equal(localIntent.phase, "INTENT_COMMITTED");
+      await assert.rejects(
+        ackLossStore.commitIntent({ ...localOperation, resultCode: "DIFFERENT_INTENT_CODE" }),
+        (error) => error.code === "WITNESS_LOCAL_RESULT_CODE_CONFLICT",
+      );
       assert.equal(localIntent.receiptPayload.operationType, "INTENT");
       assert.equal(localIntent.receiptPayload.resultingGeneration, 1);
       const localSignature = sign(null, Buffer.from(localMessage, "utf8"), localValidatorKeys.privateKey).toString("hex");
@@ -777,6 +781,12 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
           ...localOperation, message: localMessage, signature: localSignature, resultCode: "SIGNATURE_OK",
         }),
         localResult,
+      );
+      await assert.rejects(
+        ackLossStore.commitResult({
+          ...localOperation, message: localMessage, signature: localSignature, resultCode: "DIFFERENT_RESULT_CODE",
+        }),
+        (error) => error.code === "WITNESS_LOCAL_RESULT_CODE_CONFLICT",
       );
       const localStatus = await ackLossStore.status(localOperation);
       assert.equal(localStatus.status, "FOUND");

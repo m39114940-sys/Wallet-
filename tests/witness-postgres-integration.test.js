@@ -115,6 +115,21 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         operationId: randomBytes(32).toString("hex"),
         requestDigest: createHash("sha256").update("preflight-integration-request").digest("hex"),
       };
+      const mismatchedPreflightIssuer = createPostgresWitnessAuthorityStateIssuer({
+        pool,
+        authorityId: "attacker-selected-authority",
+        keyId: "preflight-key-1",
+        authoritySetVersion: preflightAuthoritySet.version,
+        privateKey: preflightPairs[0].privateKey,
+        readAuthoritativeState: async () => {
+          throw new Error("state reader must not run for a mismatched database identity");
+        },
+      });
+      await assert.rejects(
+        mismatchedPreflightIssuer.issue(preflightRequest),
+        (error) => error.code === "WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH",
+      );
+
       const preflightIssuer = createPostgresWitnessAuthorityStateIssuer({
         pool,
         authorityId: "preflight-authority-1",

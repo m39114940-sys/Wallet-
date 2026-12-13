@@ -87,8 +87,8 @@ test("operation context length and per-authority scores match the published vect
     ]));
     return { authorityId, score };
   }).sort((left, right) =>
-    left.score.localeCompare(right.score)
-      || Buffer.compare(Buffer.from(left.authorityId), Buffer.from(right.authorityId)),
+    Buffer.compare(Buffer.from(left.score, "hex"), Buffer.from(right.score, "hex"))
+      || Buffer.compare(Buffer.from(left.authorityId, "utf8"), Buffer.from(right.authorityId, "utf8")),
   );
 
   assert.deepEqual(actual, [
@@ -100,6 +100,10 @@ test("operation context length and per-authority scores match the published vect
   assert.deepEqual(actual.slice(0, 4).map(({ authorityId }) => authorityId), [
     "operator-1", "operator-4", "operator-2", "operator-3",
   ]);
+});
+
+test("candidate encoder rejects numeric JSON values", () => {
+  assert.throws(() => canonicalAscii({ height: 8400 }), /protocol JSON numbers/);
 });
 
 test("candidate encoder rejects numeric JSON values", () => {

@@ -305,21 +305,43 @@ test("result quorum binds exact signature digest and persists before and after c
 
 test("result quorum rejects a caller-supplied digest that differs from signature bytes", async () => {
   const { coordinator, checkpoints } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = "ab".repeat(64);
   await assert.rejects(
     coordinator.commitResult({
       operation,
-      signature: "ab".repeat(64),
+      signature,
       expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
+        ...expectedResultFor(signature),
         resultDigest: "9".repeat(64),
-        resultCode: "SIGNATURE_COMMITTED",
       },
     }),
     (error) => error.code === "WITNESS_RESULT_EXPECTATION_INVALID",
   );
-  assert.equal(checkpoints.length, 0);
+  assert.deepEqual(checkpoints.map((entry) => entry.phase), [
+    "INTENT_SUBMITTING", "INTENT_QUORUM_COMMITTED",
+  ]);
+});
+
+test("result quorum rejects caller-controlled transition fields even with the correct signature digest", async () => {
+  let resultCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitResult;
+    authority.commitResult = async (...args) => { resultCalls += 1; return original(...args); };
+  }
+  const { coordinator } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = "bc".repeat(64);
+  await assert.rejects(coordinator.commitResult({
+    operation,
+    signature,
+    expectedReceipt: {
+      ...expectedResultFor(signature),
+      resultingJournalDigest: "9".repeat(64),
+    },
+  }), (error) => error.code === "WITNESS_RESULT_EXPECTATION_INVALID");
+  assert.equal(resultCalls, 0);
 });
 
 test("result quorum cannot be reached with only two authority responses", async () => {

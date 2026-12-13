@@ -56,18 +56,22 @@ function validatePolicy(policy) {
   }
   const byId = new Map();
   const publicKeys = new Set();
+  let activeKeys = 0;
   for (const key of policy.keys) {
     if (!key || !nonEmptyString(key.keyId) ||
         typeof key.publicKeyHex !== "string" || !HEX_32.test(key.publicKeyHex) ||
-        key.revoked === true || (key.revoked !== undefined && key.revoked !== false)) {
+        (key.revoked !== undefined && typeof key.revoked !== "boolean")) {
       fail("WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
     }
     if (byId.has(key.keyId) || publicKeys.has(key.publicKeyHex)) {
       fail("WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
     }
-    byId.set(key.keyId, key.publicKeyHex);
+    const revoked = key.revoked === true;
+    byId.set(key.keyId, { publicKeyHex: key.publicKeyHex, revoked });
+    if (!revoked) activeKeys += 1;
     publicKeys.add(key.publicKeyHex);
   }
+  if (policy.threshold > activeKeys) fail("WITNESS_V2_CONTROL_TRUST_POLICY_INVALID");
   return byId;
 }
 
@@ -142,10 +146,11 @@ function verifySignatures(payload, signatures, trustKeys, threshold) {
     }
     seen.add(entry.keyId);
     previousKeyId = entry.keyId;
-    const publicKeyHex = trustKeys.get(entry.keyId);
-    if (!publicKeyHex) fail("WITNESS_V2_UNKNOWN_CONTROL_KEY");
+    const trustedKey = trustKeys.get(entry.keyId);
+    if (!trustedKey) fail("WITNESS_V2_UNKNOWN_CONTROL_KEY");
+    if (trustedKey.revoked) fail("WITNESS_V2_REVOKED_CONTROL_KEY");
     const publicKey = createPublicKey({
-      key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(publicKeyHex, "hex")]),
+      key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(trustedKey.publicKeyHex, "hex")]),
       format: "der",
       type: "spki",
     });

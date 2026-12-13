@@ -76,7 +76,7 @@ const ownership = {
   validatorPublicKey: "11".repeat(32),
   signerInstanceId: "signer-test-01",
   ownerId: "operator-a",
-  ownerEpoch: 1,
+  ownerEpoch: 2,
   fenceEpoch: 7,
   transferId: "genesis-enrollment-test",
   authoritySetVersion: 1,

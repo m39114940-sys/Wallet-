@@ -82,7 +82,7 @@ export function createWitnessV2IntentAuthorization({
       if (prior !== null && prior !== undefined) {
         fail("WITNESS_V2_OPERATION_ALREADY_EXISTS_REQUIRES_RECOVERY");
       }
-      await persistOperationCheckpoint(Object.freeze({
+      const createdCheckpoint = await persistOperationCheckpoint(Object.freeze({
         expected: null,
         next: Object.freeze({
           phase: "OPERATION_CREATED",
@@ -90,13 +90,26 @@ export function createWitnessV2IntentAuthorization({
           authoritySetVersion: authoritySet.version,
         }),
       }));
+      if (createdCheckpoint !== true) fail("WITNESS_V2_OPERATION_CHECKPOINT_NOT_DURABLE");
 
       const reservations = await Promise.allSettled(clients.map((authority) =>
         authority.reserve(operation),
       ));
-      const reservationFailure = reservations.find((result) =>
-        result.status === "rejected" ||
-        result.value?.phase !== "RESERVED");
+      const reservationFailure = reservations.find((result) => {
+        if (result.status !== "fulfilled") return true;
+        const receipt = result.value;
+        return !receipt || receipt.phase !== "RESERVED" ||
+          receipt.chainId !== operation.chainId ||
+          receipt.validatorPublicKey !== operation.validatorPublicKey ||
+          receipt.signerInstanceId !== operation.signerInstanceId ||
+          receipt.operationId !== operation.operationId ||
+          receipt.operationType !== operation.operationType ||
+          receipt.consensusHeight !== operation.consensusHeight ||
+          receipt.consensusRound !== operation.consensusRound ||
+          receipt.requestDigest !== operation.requestDigest ||
+          receipt.messageDigest !== operation.messageDigest ||
+          receipt.fenceEpoch !== operation.fenceEpoch;
+      });
       if (reservationFailure) {
         fail("WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED");
       }
@@ -134,7 +147,7 @@ export function createWitnessV2IntentAuthorization({
 
       // If this durable checkpoint fails, the caller must not invoke the key.
       // Recovery must inspect the same operation ID and never create a new one.
-      await persistOperationCheckpoint(Object.freeze({
+      const intentCheckpoint = await persistOperationCheckpoint(Object.freeze({
         expected: "OPERATION_CREATED",
         next: Object.freeze({
           phase: "INTENT_QUORUM_COMMITTED",
@@ -144,6 +157,7 @@ export function createWitnessV2IntentAuthorization({
           receipts: certificate.receipts,
         }),
       }));
+      if (intentCheckpoint !== true) fail("WITNESS_V2_INTENT_CHECKPOINT_NOT_DURABLE");
       return certificate;
     },
   });

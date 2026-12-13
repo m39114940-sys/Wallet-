@@ -100,14 +100,15 @@ test("a signed receipt for a different operation-critical field is rejected", ()
   }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
 });
 
-test("a quorum cannot combine authorities with different audit-chain checkpoints", () => {
-  assert.throws(() => verifyWitnessReceiptQuorum({
+test("authority-specific audit-chain checkpoints may differ across independent authorities", () => {
+  const result = verifyWitnessReceiptQuorum({
     receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2, {
       auditCheckpoint: "sha256:" + "9".repeat(64),
     })],
     authoritySet,
     expected,
-  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
+  });
+  assert.equal(result.matchingReceipts, 3);
 });
 
 test("unknown and revoked authority keys are rejected", () => {

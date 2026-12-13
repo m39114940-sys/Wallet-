@@ -77,6 +77,14 @@ test("requires a top-level object and rejects sparse or extended arrays", () => 
   extended.extra = true;
   assert.throws(() => canonicalizeWitnessV2Value(extended),
     (error) => error.message === "WITNESS_V2_UNSUPPORTED_VALUE");
+  const hidden = [1];
+  Object.defineProperty(hidden, "hidden", { value: 2, enumerable: false });
+  assert.throws(() => canonicalizeWitnessV2Value(hidden),
+    (error) => error.message === "WITNESS_V2_UNSUPPORTED_VALUE");
+  const accessor = {};
+  Object.defineProperty(accessor, "value", { get() { return 1; }, enumerable: true });
+  assert.throws(() => canonicalizeWitnessV2Value(accessor),
+    (error) => error.message === "WITNESS_V2_UNSUPPORTED_VALUE");
 });
 
 test("rejects malformed JSON and non-byte input", () => {

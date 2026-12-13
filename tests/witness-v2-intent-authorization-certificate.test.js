@@ -66,7 +66,7 @@ function makeGate({ tamperReceipt = false } = {}) {
             statementSequence: 1,
             auditCheckpoint: `audit-${index + 1}`,
             resultCode: "STATE_OK",
-          }, index, "SNN-WITNESS-AUTHORITY-STATE-v1\\n");
+          }, index, "SNN-WITNESS-AUTHORITY-STATE-v1\n");
         },
       },
     ])),
@@ -81,7 +81,7 @@ function makeGate({ tamperReceipt = false } = {}) {
         authorityId: authoritySet.authorities[index].authorityId,
         authorityKeyId: authoritySet.authorities[index].keyId,
         auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
-      }, index, "SNN-WITNESS-RECEIPT-v1\\n"));
+      }, index, "SNN-WITNESS-RECEIPT-v1\n"));
       if (tamperReceipt) receipts[0].signature = "0".repeat(128);
       return {
         authoritySetVersion: authoritySet.version,

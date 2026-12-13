@@ -437,13 +437,7 @@ test("result phase rejects a durable checkpoint naming unpinned authorities", as
   await assert.rejects(
     coordinator.commitResult({
       operation, signature,
-      expectedReceipt: {
-        ...intentExpected,
-        ...resultTransition,
-        operationType: "SIGNATURE_RESULT",
-        resultDigest,
-        resultCode: "SIGNATURE_COMMITTED",
-      },
+      expectedReceipt: expectedResultFor(signature),
     }),
     (error) => error.code === "WITNESS_CHECKPOINT_QUORUM_INVALID",
   );
@@ -560,10 +554,7 @@ test("restart rejects tampered persisted result receipt evidence", async () => {
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
   const signature = "de".repeat(64);
   const resultDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-  const expectedResult = {
-    ...intentExpected, ...resultTransition, operationType: "SIGNATURE_RESULT",
-    resultDigest, resultCode: "SIGNATURE_COMMITTED",
-  };
+  const expectedResult = expectedResultFor(signature);
   await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
   const checkpoint = structuredClone(stored.get(operation.operationId));
   checkpoint.resultReceipts[0] = {

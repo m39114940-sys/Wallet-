@@ -64,6 +64,7 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
       operation.requestDigest = computeWitnessOperationRequestDigest(operation);
 
       const receipts = [];
+      const stores = [];
       for (let index = 0; index < 4; index += 1) {
         const pool = pools[index];
         for (const migration of migrations) await pool.query(migration);
@@ -100,10 +101,18 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
             key === validatorPublicKey &&
             verify(null, Buffer.from(signedMessage, "utf8"), validator.publicKey, Buffer.from(signature, "hex")),
         });
+        stores.push(store);
         const reserved = await store.reserve(operation);
         assert.equal(reserved.phase, "RESERVED");
         const committed = await store.commitIntent({ ...operation, resultCode: "INTENT_OK" });
         assert.equal(committed.phase, "INTENT_COMMITTED");
+        const retriedIntent = await store.commitIntent({ ...operation, resultCode: "INTENT_OK" });
+        assert.equal(retriedIntent.phase, "INTENT_COMMITTED");
+        assert.deepEqual(retriedIntent.receiptPayload, committed.receiptPayload);
+        const recovered = await store.status(operation);
+        assert.equal(recovered.status, "FOUND");
+        assert.equal(recovered.verifiedAuditEvents, 2);
+        assert.equal(recovered.auditCheckpoint, committed.receiptPayload.auditCheckpoint);
         const auditCheck = await store.verifyAuditChain(operation);
         assert.equal(auditCheck.valid, true);
         assert.equal(auditCheck.verifiedEvents, 2);
@@ -158,6 +167,28 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
       assert.throws(
         () => verifyWitnessReceiptQuorum({ receipts, authoritySet, expected }),
         /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
+      );
+
+      // Simulate an administrator-level historical audit edit. Status and
+      // idempotent intent retries must not trust the still-present operation row.
+      await pools[0].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pools[0].query(
+          `UPDATE witness_local_signing_audit SET result_code='TAMPERED'
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+              AND event_type='RESERVED'`,
+          [chainId, validatorPublicKey, operationId],
+        );
+      } finally {
+        await pools[0].query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      await assert.rejects(
+        () => stores[0].status(operation),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+      );
+      await assert.rejects(
+        () => stores[0].commitIntent({ ...operation, resultCode: "INTENT_OK" }),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
       );
     } finally {
       await Promise.all(pools.map((pool) => pool.end()));

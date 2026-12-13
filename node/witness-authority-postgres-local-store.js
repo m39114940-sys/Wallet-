@@ -141,6 +141,72 @@ function verifyAuditRow(row, expectedPreviousHash, expectedSequence) {
     auditEventHash(fields) === auditHash;
 }
 
+async function verifyAuditChainOnClient(client, input, knownHead = null) {
+  const headResult = knownHead ? { rows: [knownHead] } : await client.query(
+    `SELECT audit_sequence, audit_hash FROM witness_local_journal_head
+      WHERE chain_id=$1 AND validator_public_key=$2`,
+    [input.chainId, input.validatorPublicKey],
+  );
+  const head = headResult.rows?.[0];
+  if (!head) fail("WITNESS_LOCAL_AUDIT_HEAD_NOT_FOUND");
+  const auditResult = await client.query(
+    `SELECT * FROM witness_local_signing_audit
+      WHERE chain_id=$1 AND validator_public_key=$2 ORDER BY audit_sequence ASC`,
+    [input.chainId, input.validatorPublicKey],
+  );
+  let previousHash = ZERO_AUDIT_HASH;
+  let sequence = 0;
+  for (const row of auditResult.rows) {
+    sequence += 1;
+    if (!verifyAuditRow(row, previousHash, sequence)) {
+      return Object.freeze({ valid: false, verifiedEvents: sequence - 1,
+        checkpoint: `sha256:${previousHash}`, rows: auditResult.rows });
+    }
+    previousHash = Buffer.from(row.audit_hash).toString("hex");
+  }
+  const expectedCount = Number(head.audit_sequence);
+  const valid = Number.isSafeInteger(expectedCount) && expectedCount >= 0 &&
+    sequence === expectedCount && previousHash === Buffer.from(head.audit_hash).toString("hex");
+  return Object.freeze({ valid, verifiedEvents: sequence,
+    checkpoint: `sha256:${previousHash}`, rows: auditResult.rows });
+}
+
+function assertOperationAudit(operation, auditRows) {
+  const events = auditRows.filter((row) => row.operation_id === operation.operation_id);
+  const phases = operation.phase === "RESERVED" ? ["RESERVED"] :
+    operation.phase === "INTENT_COMMITTED" ? ["RESERVED", "INTENT_COMMITTED"] :
+    operation.phase === "RESULT_COMMITTED" ? ["RESERVED", "INTENT_COMMITTED", "RESULT_COMMITTED"] : null;
+  if (!phases || events.length !== phases.length ||
+      events.some((row, index) => row.event_type !== phases[index])) {
+    fail("WITNESS_LOCAL_OPERATION_AUDIT_BINDING_INVALID");
+  }
+  if (operation.phase !== "RESERVED") {
+    const intent = events[1];
+    const payload = operation.intent_receipt_payload;
+    if (!payload || payload.auditCheckpoint !== `sha256:${Buffer.from(intent.audit_hash).toString("hex")}` ||
+        payload.previousGeneration !== Number(intent.previous_generation) ||
+        payload.resultingGeneration !== Number(intent.resulting_generation) ||
+        payload.previousJournalDigest !== Buffer.from(intent.previous_journal_digest).toString("hex") ||
+        payload.resultingJournalDigest !== Buffer.from(intent.resulting_journal_digest).toString("hex") ||
+        payload.resultCode !== intent.result_code) {
+      fail("WITNESS_LOCAL_INTENT_AUDIT_BINDING_INVALID");
+    }
+  }
+  if (operation.phase === "RESULT_COMMITTED") {
+    const result = events[2];
+    const payload = operation.result_receipt_payload;
+    if (!payload || payload.auditCheckpoint !== `sha256:${Buffer.from(result.audit_hash).toString("hex")}` ||
+        payload.previousGeneration !== Number(result.previous_generation) ||
+        payload.resultingGeneration !== Number(result.resulting_generation) ||
+        payload.previousJournalDigest !== Buffer.from(result.previous_journal_digest).toString("hex") ||
+        payload.resultingJournalDigest !== Buffer.from(result.resulting_journal_digest).toString("hex") ||
+        payload.resultDigest !== Buffer.from(operation.result_digest).toString("hex") ||
+        payload.resultCode !== result.result_code) {
+      fail("WITNESS_LOCAL_RESULT_AUDIT_BINDING_INVALID");
+    }
+  }
+}
+
 export function createPostgresWitnessAuthorityLocalStore({
   pool, authorityId, keyId, authoritySetVersion, verifyValidatorSignature, authoritativePrimary = false,
 }) {
@@ -305,6 +371,15 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (operation.phase === "INTENT_COMMITTED" || operation.phase === "RESULT_COMMITTED") {
           if (operation.intent_receipt_payload?.resultCode !== input.resultCode) {
             fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
+          }
+          const audit = await verifyAuditChainOnClient(client, input, head);
+          if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+          assertOperationAudit(operation, audit.rows);
+          if (operation.phase === "INTENT_COMMITTED" &&
+              (Number(head.generation) !== Number(operation.resulting_generation) ||
+               Buffer.from(head.journal_digest).toString("hex") !==
+                 Buffer.from(operation.resulting_journal_digest).toString("hex"))) {
+            fail("WITNESS_LOCAL_INTENT_HEAD_MISMATCH");
           }
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.intent_receipt_payload });
         }
@@ -496,13 +571,15 @@ export function createPostgresWitnessAuthorityLocalStore({
     },
     async status(input) {
       validateOperation(input);
-      // Use one pinned connection for the primary-role check and lookup. A pool
-      // or failover proxy must not route the two reads to different servers.
+      // Pin identity, operation, head and the full audit chain to one primary snapshot.
       const client = await pool.connect();
       let discard = false;
+      let began = false;
       try {
         const primary = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
         if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        began = true;
         const identity = await client.query(
           `SELECT authority_id, authority_key_id, authority_set_version
              FROM witness_local_authority_identity WHERE singleton_id=1`,
@@ -519,10 +596,23 @@ export function createPostgresWitnessAuthorityLocalStore({
           [input.chainId, input.validatorPublicKey, input.operationId],
         );
         const row = result.rows[0];
-        if (!row) return Object.freeze({ status: "NOT_FOUND" });
+        if (!row) {
+          await client.query("COMMIT");
+          began = false;
+          return Object.freeze({ status: "NOT_FOUND" });
+        }
         assertSame(row, input);
-        return Object.freeze({ status: "FOUND", operation: view(row) });
+        const audit = await verifyAuditChainOnClient(client, input);
+        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        assertOperationAudit(row, audit.rows);
+        await client.query("COMMIT");
+        began = false;
+        return Object.freeze({ status: "FOUND", operation: view(row),
+          auditCheckpoint: audit.checkpoint, verifiedAuditEvents: audit.verifiedEvents });
       } catch (error) {
+        if (began) {
+          try { await client.query("ROLLBACK"); } catch { discard = true; }
+        }
         if (error?.code === "57P01" || error?.code === "08006" || error?.code === "08003") discard = true;
         throw error;
       } finally {

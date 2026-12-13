@@ -74,3 +74,37 @@ The signer checkpoint must retain the complete authority-signed receipt envelope
 ## In-memory request and receipt immutability
 
 The coordinator snapshots the operation and expected receipt projection at method entry, before its first asynchronous boundary. It also clones and freezes each authority-signed receipt envelope before verification and checkpointing. This prevents caller mutation of an operation while network requests are in flight, and prevents a mutable response object from changing the evidence after it has been counted. This is an in-process integrity measure only; it does not replace authenticated transport, signed receipts, or rollback-resistant checkpoint persistence.
+
+
+## Approved architecture baseline — 2026-12-13
+
+**Decision:** Adopt the Witness v2 trust-binding direction together with four independently operated authority-local state machines and a signer-verified **3-of-4 quorum**.
+
+This is an architecture decision only. It does not mark the implementation complete, authorize production signing, or approve a deployment.
+
+### Non-negotiable trust boundaries
+
+- Each of the four authorities owns a separate durable state machine, database, receipt-signing key, operator identity, backup/restore process, and administrative/security domain.
+- Each authority signs only claims about its own committed local state. It never waits for a quorum receipt bundle before committing the local state that produces its own receipt.
+- The signer verifies three matching receipts from distinct pinned authority identities. Two-of-four, duplicate identities, conflicting valid receipts, stale authority-set versions, and unknown outcomes halt signing.
+- The signer persists one stable 256-bit operation ID and canonical request digest before network activity. All retries reuse the same ID and exact request bytes.
+- A timeout is an unknown outcome, never proof of absence or rejection. Reservations are sticky and do not expire automatically.
+- Owner epoch, key-provider fence epoch, authority statement sequence, signer journal generation, and consensus height/round are distinct monotonic values.
+- The private-key provider must enforce the active owner/fence epoch and operation-ID idempotency at the actual key boundary. A software key accessible to an old process does not become revoked merely because Witness metadata changed.
+- Phones may participate as nodes/relays/observers subject to admission policy. They do not become Witness authorities or gain signing privileges merely by joining the network.
+
+### Ordered implementation gates
+
+1. Freeze canonical operation/receipt encodings and publish cross-language golden vectors.
+2. Complete and test one authority-local durable state machine, including reserve, intent commit, result commit, authoritative status, idempotent retry, and immutable terminal outcomes.
+3. Deploy/test four separately instantiated authority services and stores; prove no shared administrative or database failure domain.
+4. Complete signer-side preflight, quorum verification, stable-operation recovery, and rollback-resistant checkpoint persistence.
+5. Implement a fenced, idempotent key-provider boundary and audited owner transfer; prove old epochs cannot invoke the key.
+6. Integrate the quorum gate into every production signing entry point. No alternate unguarded path may remain.
+7. Run independent-host crash, partition, restore, failover, Byzantine, race, and key-boundary tests, followed by independent security review.
+
+### Current implementation status
+
+The repository already contains useful primitives for receipt verification, authority-state statements, challenge preflight, a signer-side quorum coordinator, PostgreSQL adapters, and a local signer journal. These are not yet equivalent to the approved end-to-end architecture: the current signer journal's `signOne()` path still uses the legacy single-Witness flow and does not invoke the 3-of-4 coordinator; the authority-local transition and key-fencing contracts still require production-grade implementation and independent-store evidence.
+
+**Release gate:** keep production validator signing disabled. Do not change Genesis, consensus rules, Testnet/Mainnet configuration, token economics, or funds as part of this security work.

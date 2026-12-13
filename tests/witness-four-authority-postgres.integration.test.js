@@ -135,6 +135,7 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         resultDigest: null,
         fenceEpoch: 1,
         terminalStatus: "COMMITTED",
+        auditCheckpoint: receipts[0].payload.auditCheckpoint,
         resultCode: "INTENT_OK",
       };
       const quorum = verifyWitnessReceiptQuorum({

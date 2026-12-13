@@ -61,7 +61,7 @@ jobs:
     # Run performance tools on benchmark PRs only; keep normal application CI lean.
     if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, 'benchmark')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,9 +76,15 @@ jobs:
         run: node scripts/bench-network.mjs 10 3 /tmp/snn-benchmark/network
       - name: Run certified block-size benchmark
         run: node scripts/bench-block-size.mjs 3 /tmp/snn-benchmark/block-size
+      - name: Run four-validator memory and CPU benchmark
+        run: node scripts/bench-resources.mjs 400 15 /tmp/snn-benchmark/resources
       - name: Publish benchmark reports
         run: |
           {
+            echo "## Four-validator memory and CPU benchmark"
+            echo '```json'
+            cat /tmp/snn-benchmark/resources/resource-results.json
+            echo '```'
             echo "## Four-validator network benchmark"
             echo '```json'
             cat /tmp/snn-benchmark/network/network-results.json
@@ -97,5 +103,6 @@ jobs:
             /tmp/snn-benchmark/network/network-dashboard.html
             /tmp/snn-benchmark/block-size/block-size-results.json
             /tmp/snn-benchmark/block-size/block-size-dashboard.html
+            /tmp/snn-benchmark/resources/resource-results.json
           if-no-files-found: error
           retention-days: 14

@@ -289,7 +289,9 @@ export function createWitnessV2KeyInvocation({
           fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
         }
         const recovered = validateProviderCompletion(resolution, operation, messageDigest);
-        if (!recovered) fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        if (!recovered || !(await verifyText(operation.validatorPublicKey, message, recovered))) {
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
         const signatureDigest = createHash("sha256")
           .update(Buffer.from(recovered, "hex"))
           .digest("hex");

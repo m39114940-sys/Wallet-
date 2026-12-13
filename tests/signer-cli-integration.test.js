@@ -103,6 +103,10 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
   const clientIdentity = await createNodeIdentity();
   clientIdentity.tls = createTlsIdentity("snn-signer-client");
   saveNodeIdentity(join(root, "signer-client-identity.json"), clientIdentity, identityPassphrase);
+  const witnessClientIdentity = await createNodeIdentity();
+  witnessClientIdentity.tls = createTlsIdentity("snn-anti-rollback-witness-client");
+  const witnessClientIdentityPath = join(root, "witness-client-identity.json");
+  saveNodeIdentity(witnessClientIdentityPath, witnessClientIdentity, identityPassphrase);
   const clientCaPath = join(root, "signer-client-ca.pem");
   writeFileSync(clientCaPath, clientIdentity.tls.cert, { flag: "wx", mode: 0o600 });
 
@@ -227,6 +231,8 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
   }), { flag: "wx", mode: 0o400 });
 
   const port = await freePort();
+  // No anti-rollback witness listens here: attachment must fail closed.
+  const witnessPort = await freePort();
   const args = [
     "--host", "localhost",
     "--port", String(port),
@@ -238,11 +244,16 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
     "--startup-reconciliation-module", reconciliationModulePath,
     "--witness-trust-anchor", trustAnchorPath,
     "--client-fingerprint", fingerprintOfPem(clientIdentity.tls.cert),
+    "--signer-instance-id", "signer-cli-test",
+    "--anti-rollback-witness-endpoint", `https://localhost:${witnessPort}`,
+    "--anti-rollback-witness-fingerprint", "f".repeat(64),
+    "--anti-rollback-witness-identity", witnessClientIdentityPath,
   ];
   const env = {
     ...process.env,
     SNN_VALIDATOR_PASSPHRASE: validatorPassphrase,
     SNN_SIGNER_IDENTITY_PASSPHRASE: identityPassphrase,
+    SNN_WITNESS_CLIENT_IDENTITY_PASSPHRASE: identityPassphrase,
     // Test-only mock provider. Production providers must keep key material in an
     // approved external keystore/HSM and must not expose it through environment variables.
     SNN_TEST_PROVIDER_PRIVATE_KEY: openValidatorKey(
@@ -278,11 +289,11 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
       /only valid for first enrollment; a signer journal already exists/,
     );
 
-    // With the explicit flag, startup still requires Witness reconciliation and
-    // does not write the empty journal when reconciliation fails.
+    // With the explicit flag, startup still requires the anti-rollback witness
+    // to anchor the empty journal; an unreachable witness halts before any write.
     await assert.rejects(
       startSigner({ args: [...args, "--initialize-signer-journal"], env }),
-      /signer CLI exited before ready/,
+      /signer CLI exited before ready[\s\S]*SIGNER_WITNESS_UNAVAILABLE/,
     );
     assert.equal(existsSync(join(signerData, "validator-signer-journal.json")), false);
     assert.equal(existsSync(trustAnchorPath), true);

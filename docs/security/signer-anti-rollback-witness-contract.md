@@ -1,6 +1,6 @@
 # Signer anti-rollback witness contract
 
-**Status:** contract plus provider-neutral pinned HTTPS client; independent witness server and signer integration remain unimplemented.
+**Status:** contract, provider-neutral pinned HTTPS client, reference service, and signer integration (`ValidatorSignerJournal` with `witness`, `attachWitness()`, and the required signer CLI options in section 12). A selected independent production backend and the operation-ID protocol in section 11 remain unimplemented.
 
 **Wire API:** see [External signer witness HTTPS API](signer-witness-http-api.md). The storage-level requirements for durable operation reservation, terminal outcomes, and delayed-request fencing are detailed in [Witness operation ledger backend contract](witness-operation-ledger-backend-contract.md). Client implementation: `node/signer-anti-rollback-witness.js`; focused contract tests: `tests/signer-anti-rollback-witness.test.js`. The client rejects unknown fields in successful response envelopes and nested receipt identities, so an adapter cannot silently extend or reinterpret the authenticated response schema.
 **Scope:** first enrollment, signer-journal freshness, and rollback detection for the remote validator signer.
@@ -127,7 +127,7 @@ Do not duplicate existing envelope, signature, TLS, or local anti-equivocation t
 
 Before implementing an adapter, explicitly choose and document: witness backend and independent trust root; linearizability/consistency and authenticated read semantics; signer-instance identity provisioning/revocation; operator approval and dual-control enrollment; ambiguous compare-and-set behavior; and availability, backup, restore, and incident runbooks.
 
-The current local signer journal and remote signer CLI do not implement this contract. This document is not evidence of anti-rollback protection or production readiness.
+The signer journal and remote signer CLI now implement the signer side of sections 5 and 6 (see section 12). Without a selected, independently operated backend that proves section 2 and section 11, this is not evidence of anti-rollback protection or production readiness.
 
 
 ## 10. Receipt authentication boundary clarification
@@ -173,3 +173,23 @@ For intent advancement, the signer must resolve the intent operation to `COMMITT
 19. Two signer processes racing on one validator cannot resolve one another's operation IDs or bypass the active signer-instance fence.
 
 **Implementation gate:** the current provider-neutral client and reference service do not, by themselves, prove these backend guarantees. Do not claim this section is implemented until the selected independent backend demonstrates the semantics under fault injection and the signer integration consumes them. This is a protocol requirement, not a substitute for production implementation.
+
+
+## 12. Signer integration (signOne and CLI)
+
+`ValidatorSignerJournal` accepts an optional `witness` client (`createRemoteSignerWitnessClient`). The remote signer CLI always configures one.
+
+**Attachment (startup, section 6).** `attachWitness()` reads the witness and requires: identity match; status `enrolled`; `generation` equal to the local record count; `journalDigest` equal to `computeSignerJournalDigest(state)` (the same digest returned as `stateDigest` by `historySnapshot()` and used by startup reconciliation); and a settled `lastCommittedSequence` (1 at generation 0, otherwise 2g+1). Otherwise it throws `SIGNER_WITNESS_UNAVAILABLE`, `SIGNER_WITNESS_UNENROLLED`, `SIGNER_WITNESS_REVOKED`, `SIGNER_WITNESS_IDENTITY_MISMATCH`, `SIGNER_WITNESS_DIGEST_UPDATE_PENDING`, or `SIGNER_WITNESS_JOURNAL_MISMATCH`. Until attachment succeeds, `sign()` fails with `SIGNER_WITNESS_NOT_ATTACHED` before writing anything.
+
+**signOne ordering (section 5).**
+1. Persist the write-ahead intent locally (fsync file and directory).
+2. `advance(g → g+1)` with the digest of the persisted journal. Any failure or timeout sets a persistent fault (`SIGNER_WITNESS_ADVANCE_FAILED`); the key provider is never called.
+3. Invoke the key provider. A provider failure after a witnessed advance faults the journal (`SIGNER_WITNESS_INTENT_UNSETTLED`).
+4. Persist the signed record locally.
+5. `updateDigest` at generation g+1. Failure faults the journal (`SIGNER_WITNESS_DIGEST_UPDATE_FAILED`) and the signature is withheld.
+
+An exact replay of an already settled record returns the stored signature without a witness transition. No outcome is resolved automatically: after any fault the operator follows the dual-controlled recovery in section 7, and the next start halts on the mismatch or pending state.
+
+**CLI options (required).** `--signer-instance-id`, `--anti-rollback-witness-endpoint` (HTTPS origin), `--anti-rollback-witness-fingerprint` (pinned server SPKI SHA-256), `--anti-rollback-witness-identity` (encrypted identity file; passphrase in `SNN_WITNESS_CLIENT_IDENTITY_PASSPHRASE`). The witness client identity must differ from the signer server, signer client and validator peer TLS identities. The witness is attached after the journal opens and before chain reconciliation; reconciliation's `signerInstanceId` must equal `--signer-instance-id`. With `--initialize-signer-journal`, the witness must already hold the operator-approved enrollment at generation 0 with the canonical empty digest; the CLI never calls `enroll`.
+
+Tests: `tests/validator-signer-witness.test.js` (contract tests 4, 5 [unavailable, unenrolled], 6, 8, 9, 10 and 12 against the reference service), `tests/signer-cli.test.js`, `tests/signer-cli-integration.test.js`. `node/signer-anti-rollback-witness.js` is allow-listed in `tests/production-signer-boundary.test.js`; that is a security-review decision.

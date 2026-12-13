@@ -39,6 +39,7 @@ The signer CLI now enforces the "absent journal is not first enrollment" rule at
 
 - `ValidatorSignerJournal` accepts `onMissingJournal: "halt" | "create"`. The CLI always uses `"halt"`, so a missing `validator-signer-journal.json` stops startup with `SIGNER_JOURNAL_MISSING` before any key use or listener.
 - First enrollment requires the explicit operator flag `--initialize-signer-journal`. It is refused if a journal already exists. The empty journal is written (fsynced) only after startup reconciliation succeeds and reports signer generation 0 with zero records; a failed reconciliation leaves no journal on disk.
+- Before reconciliation, the signer attaches the anti-rollback witness (`--anti-rollback-witness-*`). For first enrollment the witness must already hold the operator-approved enrollment at generation 0 with the canonical empty-journal digest; an unreachable, unenrolled or mismatched witness halts before any journal is written. See section 12 of the anti-rollback witness contract.
 - After enrollment, restarts run without the flag; a later deletion or loss halts again.
 
 If an operator re-runs the flag after losing a journal, startup reconciliation still compares local generation/digest with the external Witness record: any enrolled history (generation > 0) mismatches and halts. Re-initialisation succeeds only when the Witness itself proves the validator never signed.

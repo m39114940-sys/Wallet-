@@ -260,10 +260,31 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
   });
 
   try {
+    // Production default: an absent journal is not proof of first enrollment.
     await assert.rejects(
       startSigner({ args, env }),
+      /SIGNER_JOURNAL_MISSING/,
+    );
+    assert.equal(existsSync(join(signerData, "validator-signer-journal.json")), false);
+    assert.equal(existsSync(join(signerData, "validator-signer-journal.lock")), false);
+
+    // The first-enrollment flag refuses to run over an existing journal.
+    const enrolledData = join(root, "enrolled-signer-data");
+    mkdirSync(enrolledData, { mode: 0o700 });
+    writeFileSync(join(enrolledData, "validator-signer-journal.json"), "{}", { flag: "wx", mode: 0o600 });
+    const enrolledArgs = args.map((value) => value === signerData ? enrolledData : value);
+    await assert.rejects(
+      startSigner({ args: [...enrolledArgs, "--initialize-signer-journal"], env }),
+      /only valid for first enrollment; a signer journal already exists/,
+    );
+
+    // With the explicit flag, startup still requires Witness reconciliation and
+    // does not write the empty journal when reconciliation fails.
+    await assert.rejects(
+      startSigner({ args: [...args, "--initialize-signer-journal"], env }),
       /signer CLI exited before ready/,
     );
+    assert.equal(existsSync(join(signerData, "validator-signer-journal.json")), false);
     assert.equal(existsSync(trustAnchorPath), true);
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -32,3 +32,15 @@ Do not connect this model to production signing as a substitute for those missin
 ## Verification
 
 The accompanying test file covers the decision matrix only. CI success validates the reference model's behavior; it does not establish production safety or authorize Testnet/Mainnet activation.
+
+## Implemented fail-closed default (issue #209, partial)
+
+The signer CLI now enforces the "absent journal is not first enrollment" rule at startup:
+
+- `ValidatorSignerJournal` accepts `onMissingJournal: "halt" | "create"`. The CLI always uses `"halt"`, so a missing `validator-signer-journal.json` stops startup with `SIGNER_JOURNAL_MISSING` before any key use or listener.
+- First enrollment requires the explicit operator flag `--initialize-signer-journal`. It is refused if a journal already exists. The empty journal is written (fsynced) only after startup reconciliation succeeds and reports signer generation 0 with zero records; a failed reconciliation leaves no journal on disk.
+- After enrollment, restarts run without the flag; a later deletion or loss halts again.
+
+If an operator re-runs the flag after losing a journal, startup reconciliation still compares local generation/digest with the external Witness record: any enrolled history (generation > 0) mismatches and halts. Re-initialisation succeeds only when the Witness itself proves the validator never signed.
+
+Still open for #209: the authenticated enrollment ceremony bound to an independently administered Witness, operator dual control, recovery for lost storage that preserves anti-equivocation history, and the ambiguous-enrollment / Witness-unavailable test matrix against a real backend. The `"create"` policy remains for tests and the explicit ceremony only.

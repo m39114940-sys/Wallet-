@@ -126,15 +126,21 @@ function envelopeFromMessage(message, chainId, publicKey) {
 }
 
 export class ValidatorSignerJournal {
-  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null }) {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null, onMissingJournal = "create" }) {
     const hasSoftwareKey = typeof privateKeyDer === "string" && privateKeyDer.length > 0;
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
         (signMessage !== null && typeof signMessage !== "function") ||
         (typeof signMessage !== "function" && !hasSoftwareKey) ||
-        (typeof signMessage === "function" && privateKeyDer !== undefined)) {
+        (typeof signMessage === "function" && privateKeyDer !== undefined) ||
+        !["create", "halt"].includes(onMissingJournal)) {
       throw new TypeError("validator signer journal configuration is invalid");
     }
+    // "halt" is the production mode: an absent journal cannot be distinguished
+    // from deletion, disk loss, or rollback to a snapshot predating enrollment,
+    // so it must never be silently replaced by an empty in-memory journal.
+    // "create" is reserved for tests and an explicit first-enrollment ceremony.
+    this.onMissingJournal = onMissingJournal;
     this.chainId = chainId;
     this.publicKey = publicKey;
     // External providers keep private-key material outside this journal process.
@@ -234,6 +240,7 @@ export class ValidatorSignerJournal {
 
   load() {
     if (!existsSync(this.path)) {
+      if (this.onMissingJournal === "halt") throw new Error("SIGNER_JOURNAL_MISSING");
       return { version: 1, chainId: this.chainId, publicKey: this.publicKey, records: {} };
     }
     let parsed;
@@ -304,6 +311,21 @@ export class ValidatorSignerJournal {
     }
     if (migratedOperationIds) this.persist(parsed);
     return parsed;
+  }
+
+  /**
+   * Durably write the current journal if it has never been written. Used once
+   * by the first-enrollment path after the external Witness has authorized the
+   * canonical empty state, so a later restart in "halt" mode finds the journal.
+   * Returns true when a new file was created.
+   */
+  ensurePersisted() {
+    if (this.closing || this.lockFd === null || this.lockFd === undefined) throw new Error("SIGNER_JOURNAL_CLOSED");
+    if (this.fault) throw new Error("SIGNER_JOURNAL_STORAGE_FAULT");
+    if (existsSync(this.path)) return false;
+    if (Object.keys(this.state.records).length !== 0) throw new Error("SIGNER_JOURNAL_CORRUPT");
+    this.persist(this.state);
+    return true;
   }
 
   persist(nextState) {

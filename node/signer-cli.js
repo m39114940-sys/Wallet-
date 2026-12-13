@@ -2,11 +2,11 @@
 // Runs one isolated remote validator signer for one Genesis validator.
 // This is a reference deployment process, not an HSM or multi-host signer.
 import {
-  constants, closeSync, fstatSync, lstatSync, openSync,
+  constants, closeSync, existsSync, fstatSync, lstatSync, openSync,
 } from "node:fs";
 import { validateGenesis } from "../chain/core.js";
 import { signText, verifyText } from "../chain/crypto.js";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
@@ -50,8 +50,15 @@ function parseArgs(argv) {
     "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
     "--startup-reconciliation-module", "--witness-trust-anchor",
   ]);
+  const flags = new Set(["--initialize-signer-journal"]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
+    if (flags.has(option)) {
+      const name = option.slice(2);
+      if (Object.hasOwn(args, name)) throw new Error(`duplicate option: ${option}`);
+      args[name] = true;
+      continue;
+    }
     if (!values.has(option)) throw new Error(`unknown option: ${option}`);
     const value = argv[++i];
     if (value === undefined || value.startsWith("--")) throw new Error(`missing value for ${option}`);
@@ -154,10 +161,20 @@ async function main() {
   let service;
   let server;
   try {
+    // First enrollment must be explicit. Without --initialize-signer-journal a
+    // missing journal halts startup (it may have been deleted or rolled back).
+    // With it, an existing journal is refused, and the empty journal is written
+    // only after startup reconciliation proves the external Witness holds the
+    // matching enrollment (generation 0, canonical empty digest).
+    const initializeJournal = args["initialize-signer-journal"] === true;
+    if (initializeJournal && existsSync(join(args.data, "validator-signer-journal.json"))) {
+      throw new Error("--initialize-signer-journal is only valid for first enrollment; a signer journal already exists");
+    }
     let journalConfig = {
       dataDir: args.data,
       chainId: genesis.chainId,
       publicKey,
+      onMissingJournal: initializeJournal ? "create" : "halt",
     };
     if (args["provider-module"]) {
       const providerPath = resolve(args["provider-module"]);
@@ -222,6 +239,12 @@ async function main() {
     });
     if (reconciliationReceipt.status !== "reconciled" || reconciliationReceipt.signingAllowed !== true) {
       throw new Error("startup reconciliation did not authorize signing");
+    }
+    if (initializeJournal) {
+      if (reconciliationReceipt.signerGeneration !== 0 || reconciliationReceipt.signerRecordCount !== 0) {
+        throw new Error("first enrollment must reconcile the empty journal at generation 0");
+      }
+      journal.ensurePersisted();
     }
     service = new RemoteValidatorSignerService({
       authorizations: args.clientFingerprints.map((clientFingerprint) => ({

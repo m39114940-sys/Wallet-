@@ -68,8 +68,65 @@ function assertSame(row, input) {
     if (current[key] !== input[key]) fail("WITNESS_LOCAL_OPERATION_ID_REUSE_CONFLICT");
   }
 }
-function checkpoint(chainId, validatorPublicKey, sequence) {
-  return `local-audit:${chainId}:${validatorPublicKey}:${sequence}`;
+const ZERO_AUDIT_HASH = "00".repeat(32);
+const AUDIT_DOMAIN = Buffer.from("SNN-WITNESS-AUDIT-HASH-v1\\n", "utf8");
+
+function auditEventHash({
+  previousAuditHash, auditSequence, chainId, validatorPublicKey, operationId,
+  eventType, requestDigest, fenceEpoch, previousGeneration, resultingGeneration,
+  previousJournalDigest, resultingJournalDigest,
+}) {
+  const fields = [
+    "SNN-WITNESS-AUDIT-v1", auditSequence, chainId, validatorPublicKey, operationId,
+    eventType, requestDigest, fenceEpoch, previousGeneration, resultingGeneration,
+    previousJournalDigest, resultingJournalDigest,
+  ];
+  return createHash("sha256").update(Buffer.concat([
+    AUDIT_DOMAIN,
+    Buffer.from(previousAuditHash, "hex"),
+    Buffer.from(JSON.stringify(fields), "utf8"),
+  ])).digest("hex");
+}
+
+function nextAudit(head, input, eventType, sequence, transition = null) {
+  const previousAuditHash = Buffer.from(head.audit_hash ?? Buffer.alloc(32)).toString("hex");
+  const fields = {
+    previousAuditHash,
+    auditSequence: sequence,
+    chainId: input.chainId,
+    validatorPublicKey: input.validatorPublicKey,
+    operationId: input.operationId,
+    eventType,
+    requestDigest: input.requestDigest,
+    fenceEpoch: input.fenceEpoch,
+    previousGeneration: transition?.previousGeneration ?? null,
+    resultingGeneration: transition?.resultingGeneration ?? null,
+    previousJournalDigest: transition?.previousJournalDigest ?? null,
+    resultingJournalDigest: transition?.resultingJournalDigest ?? null,
+  };
+  return Object.freeze({ ...fields, auditHash: auditEventHash(fields) });
+}
+
+function verifyAuditRow(row, expectedPreviousHash, expectedSequence) {
+  const previousAuditHash = Buffer.from(row.previous_audit_hash).toString("hex");
+  const auditHash = Buffer.from(row.audit_hash).toString("hex");
+  const fields = {
+    previousAuditHash,
+    auditSequence: Number(row.audit_sequence),
+    chainId: row.chain_id,
+    validatorPublicKey: row.validator_public_key.trim(),
+    operationId: row.operation_id,
+    eventType: row.event_type,
+    requestDigest: Buffer.from(row.request_digest).toString("hex"),
+    fenceEpoch: Number(row.fence_epoch),
+    previousGeneration: row.previous_generation === null ? null : Number(row.previous_generation),
+    resultingGeneration: row.resulting_generation === null ? null : Number(row.resulting_generation),
+    previousJournalDigest: row.previous_journal_digest ? Buffer.from(row.previous_journal_digest).toString("hex") : null,
+    resultingJournalDigest: row.resulting_journal_digest ? Buffer.from(row.resulting_journal_digest).toString("hex") : null,
+  };
+  return Number(row.audit_sequence) === expectedSequence &&
+    previousAuditHash === expectedPreviousHash &&
+    auditEventHash(fields) === auditHash;
 }
 
 export function createPostgresWitnessAuthorityLocalStore({
@@ -146,21 +203,22 @@ export function createPostgresWitnessAuthorityLocalStore({
     );
     return result.rows[0] ?? null;
   }
-  async function appendAudit(client, input, eventType, sequence, transition = null) {
+  async function appendAudit(client, input, eventType, audit) {
     await client.query(
       `INSERT INTO witness_local_signing_audit (
          audit_sequence, chain_id, validator_public_key, operation_id, event_type,
          request_digest, fence_epoch, previous_generation, resulting_generation,
-         previous_journal_digest, resulting_journal_digest
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [sequence, input.chainId, input.validatorPublicKey, input.operationId, eventType,
+         previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [audit.auditSequence, input.chainId, input.validatorPublicKey, input.operationId, eventType,
        Buffer.from(input.requestDigest, "hex"), input.fenceEpoch,
-       transition?.previousGeneration ?? null, transition?.resultingGeneration ?? null,
-       transition?.previousJournalDigest ? Buffer.from(transition.previousJournalDigest, "hex") : null,
-       transition?.resultingJournalDigest ? Buffer.from(transition.resultingJournalDigest, "hex") : null],
+       audit.previousGeneration, audit.resultingGeneration,
+       audit.previousJournalDigest ? Buffer.from(audit.previousJournalDigest, "hex") : null,
+       audit.resultingJournalDigest ? Buffer.from(audit.resultingJournalDigest, "hex") : null,
+       Buffer.from(audit.previousAuditHash, "hex"), Buffer.from(audit.auditHash, "hex")],
     );
   }
-  function receiptPayload(identity, input, operationType, transition, resultDigest, sequence, resultCode) {
+  function receiptPayload(identity, input, operationType, transition, resultDigest, audit, resultCode) {
     return Object.freeze({
       protocol: "SNN-WITNESS-RECEIPT-v1",
       authoritySetVersion,
@@ -180,7 +238,7 @@ export function createPostgresWitnessAuthorityLocalStore({
       fenceEpoch: input.fenceEpoch,
       terminalStatus: "COMMITTED",
       resultCode,
-      auditCheckpoint: checkpoint(input.chainId, input.validatorPublicKey, sequence),
+      auditCheckpoint: `sha256:${audit.auditHash}`,
     });
   }
   async function identityInTransaction(client) {
@@ -212,11 +270,12 @@ export function createPostgresWitnessAuthorityLocalStore({
            Buffer.from(input.requestDigest, "hex"), Buffer.from(input.messageDigest, "hex"), input.fenceEpoch],
         );
         const sequence = Number(head.audit_sequence) + 1;
-        await appendAudit(client, input, "RESERVED", sequence);
+        const audit = nextAudit(head, input, "RESERVED", sequence);
+        await appendAudit(client, input, "RESERVED", audit);
         await client.query(
-          `UPDATE witness_local_journal_head SET audit_sequence=$3
+          `UPDATE witness_local_journal_head SET audit_sequence=$3, audit_hash=$4
             WHERE chain_id=$1 AND validator_public_key=$2`,
-          [input.chainId, input.validatorPublicKey, sequence],
+          [input.chainId, input.validatorPublicKey, sequence, Buffer.from(audit.auditHash, "hex")],
         );
         return view(inserted.rows[0]);
       });
@@ -249,10 +308,14 @@ export function createPostgresWitnessAuthorityLocalStore({
           previousGeneration, previousJournalDigest, resultDigest: null,
         });
         const sequence = Number(head.audit_sequence) + 1;
+        const audit = nextAudit(head, input, "INTENT_COMMITTED", sequence, {
+          previousGeneration, resultingGeneration: transition.resultingGeneration,
+          previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
+        });
         const identity = await identityInTransaction(client);
         const payload = receiptPayload(identity, input, "INTENT", {
           previousGeneration, previousJournalDigest, ...transition,
-        }, null, sequence, input.resultCode);
+        }, null, audit, input.resultCode);
         await client.query(
           `UPDATE witness_local_signing_operations SET phase='INTENT_COMMITTED',
              previous_generation=$4, resulting_generation=$5,
@@ -264,15 +327,14 @@ export function createPostgresWitnessAuthorityLocalStore({
            Buffer.from(previousJournalDigest, "hex"), Buffer.from(transition.resultingJournalDigest, "hex"),
            JSON.stringify(payload)],
         );
-        await appendAudit(client, input, "INTENT_COMMITTED", sequence, {
-          previousGeneration, resultingGeneration: transition.resultingGeneration,
-          previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
-        });
+        await appendAudit(client, input, "INTENT_COMMITTED", audit);
         await client.query(
-          `UPDATE witness_local_journal_head SET generation=$3, journal_digest=$4, audit_sequence=$5
+          `UPDATE witness_local_journal_head SET generation=$3, journal_digest=$4,
+             audit_sequence=$5, audit_hash=$6
             WHERE chain_id=$1 AND validator_public_key=$2`,
           [input.chainId, input.validatorPublicKey, transition.resultingGeneration,
-           Buffer.from(transition.resultingJournalDigest, "hex"), sequence],
+           Buffer.from(transition.resultingJournalDigest, "hex"), sequence,
+           Buffer.from(audit.auditHash, "hex")],
         );
         return Object.freeze({ phase: "INTENT_COMMITTED", receiptPayload: payload });
       });
@@ -322,10 +384,14 @@ export function createPostgresWitnessAuthorityLocalStore({
           previousGeneration, previousJournalDigest, resultDigest,
         });
         const sequence = Number(head.audit_sequence) + 1;
+        const audit = nextAudit(head, input, "RESULT_COMMITTED", sequence, {
+          previousGeneration, resultingGeneration: transition.resultingGeneration,
+          previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
+        });
         const identity = await identityInTransaction(client);
         const payload = receiptPayload(identity, input, "SIGNATURE_RESULT", {
           previousGeneration, previousJournalDigest, ...transition,
-        }, resultDigest, sequence, input.resultCode);
+        }, resultDigest, audit, input.resultCode);
         await client.query(
           `UPDATE witness_local_signing_operations SET phase='RESULT_COMMITTED',
              previous_generation=$4, resulting_generation=$5,
@@ -338,20 +404,71 @@ export function createPostgresWitnessAuthorityLocalStore({
            Buffer.from(previousJournalDigest, "hex"), Buffer.from(transition.resultingJournalDigest, "hex"),
            Buffer.from(resultDigest, "hex"), JSON.stringify(payload)],
         );
-        await appendAudit(client, input, "RESULT_COMMITTED", sequence, {
-          previousGeneration, resultingGeneration: transition.resultingGeneration,
-          previousJournalDigest, resultingJournalDigest: transition.resultingJournalDigest,
-        });
+        await appendAudit(client, input, "RESULT_COMMITTED", audit);
         await client.query(
-          `UPDATE witness_local_journal_head SET generation=$3, journal_digest=$4, audit_sequence=$5
+          `UPDATE witness_local_journal_head SET generation=$3, journal_digest=$4,
+             audit_sequence=$5, audit_hash=$6
             WHERE chain_id=$1 AND validator_public_key=$2`,
           [input.chainId, input.validatorPublicKey, transition.resultingGeneration,
-           Buffer.from(transition.resultingJournalDigest, "hex"), sequence],
+           Buffer.from(transition.resultingJournalDigest, "hex"), sequence,
+           Buffer.from(audit.auditHash, "hex")],
         );
         return Object.freeze({ phase: "RESULT_COMMITTED", receiptPayload: payload });
       });
     },
 
+    async verifyAuditChain(input) {
+      validateOperation(input);
+      const client = await pool.connect();
+      let discard = false;
+      try {
+        const primary = await client.query("SELECT pg_is_in_recovery() AS in_recovery");
+        if (primary.rows?.[0]?.in_recovery !== false) fail("WITNESS_LOCAL_PRIMARY_UNAVAILABLE");
+        const identity = await client.query(
+          `SELECT authority_id, authority_key_id, authority_set_version
+             FROM witness_local_authority_identity WHERE singleton_id=1`,
+        );
+        const configured = identity.rows?.[0];
+        if (!configured || configured.authority_id !== authorityId ||
+            configured.authority_key_id !== keyId ||
+            Number(configured.authority_set_version) !== authoritySetVersion) {
+          fail("WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH");
+        }
+        const headResult = await client.query(
+          `SELECT audit_sequence, audit_hash FROM witness_local_journal_head
+            WHERE chain_id=$1 AND validator_public_key=$2`,
+          [input.chainId, input.validatorPublicKey],
+        );
+        const head = headResult.rows?.[0];
+        if (!head) fail("WITNESS_LOCAL_AUDIT_HEAD_NOT_FOUND");
+        const auditResult = await client.query(
+          `SELECT * FROM witness_local_signing_audit
+            WHERE chain_id=$1 AND validator_public_key=$2 ORDER BY audit_sequence ASC`,
+          [input.chainId, input.validatorPublicKey],
+        );
+        let previousHash = ZERO_AUDIT_HASH;
+        let sequence = 0;
+        for (const row of auditResult.rows) {
+          sequence += 1;
+          if (!verifyAuditRow(row, previousHash, sequence)) {
+            return Object.freeze({ valid: false, verifiedEvents: sequence - 1, checkpoint: `sha256:${previousHash}` });
+          }
+          previousHash = Buffer.from(row.audit_hash).toString("hex");
+        }
+        const valid = sequence === Number(head.audit_sequence) &&
+          previousHash === Buffer.from(head.audit_hash).toString("hex");
+        return Object.freeze({
+          valid,
+          verifiedEvents: sequence,
+          checkpoint: `sha256:${previousHash}`,
+        });
+      } catch (error) {
+        if (error?.code === "57P01" || error?.code === "08006" || error?.code === "08003") discard = true;
+        throw error;
+      } finally {
+        client.release(discard ? true : undefined);
+      }
+    },
     async status(input) {
       validateOperation(input);
       // Use one pinned connection for the primary-role check and lookup. A pool

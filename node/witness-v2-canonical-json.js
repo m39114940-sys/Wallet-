@@ -34,14 +34,40 @@ function canonicalValue(value) {
     return String(value);
   }
   if (Array.isArray(value)) {
-    return "[" + value.map((item) => canonicalValue(item)).join(",") + "]";
+    if (Object.getPrototypeOf(value) !== Array.prototype ||
+        Object.getOwnPropertySymbols(value).length !== 0 ||
+        Object.keys(value).length !== value.length) {
+      throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
+    }
+    const items = [];
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(value, index)) {
+        throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) {
+        throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
+      }
+      items.push(canonicalValue(descriptor.value));
+    }
+    return "[" + items.join(",") + "]";
   }
   if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
     if (Object.getOwnPropertySymbols(value).length !== 0) {
       throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
     }
     const keys = Object.keys(value).sort();
-    for (const key of keys) assertUnicodeScalarString(key);
+    if (Object.getOwnPropertySymbols(value).length !== 0 ||
+        Object.getOwnPropertyNames(value).length !== keys.length) {
+      throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
+    }
+    for (const key of keys) {
+      assertUnicodeScalarString(key);
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) {
+        throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
+      }
+    }
     return "{" + keys.map((key) => canonicalString(key) + ":" + canonicalValue(value[key])).join(",") + "}";
   }
   throw new Error("WITNESS_V2_UNSUPPORTED_VALUE");
@@ -209,6 +235,9 @@ export function parseCanonicalWitnessV2Json(input) {
     throw new Error("WITNESS_V2_UTF8_INVALID");
   }
   const value = new StrictJsonParser(source).parse();
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+    throw new Error("WITNESS_V2_TOP_LEVEL_OBJECT_REQUIRED");
+  }
   const canonical = canonicalizeWitnessV2Value(value);
   if (!canonical.equals(bytes)) throw new Error("WITNESS_V2_NON_CANONICAL_BYTES");
   return value;

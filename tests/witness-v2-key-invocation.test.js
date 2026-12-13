@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createWitnessV2KeyInvocation } from "../node/witness-v2-key-invocation.js";
 import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
+import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority-transition-expectation.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
@@ -99,6 +100,17 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
         assert.equal(resultMessage, message);
         assert.equal(signature.length, 128);
         if (failResultAuthorization) throw new Error("result quorum unavailable");
+        const expectedResult = deriveWitnessResultReceiptExpectation({
+          operation,
+          intentExpectation: { ...intentBase, authoritySetVersion: authoritySet.version },
+          signature,
+        });
+        const receipts = [0, 1, 2].map((index) => receipt({
+          ...expectedResult,
+          authorityId: authoritySet.authorities[index].authorityId,
+          authorityKeyId: authoritySet.authorities[index].keyId,
+          auditCheckpoint: `sha256:${String(index + 5).repeat(64)}`,
+        }, index));
         return {
           authoritySetVersion: authoritySet.version,
           authorityIds: ["authority-1", "authority-2", "authority-3"],
@@ -106,6 +118,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
           threshold: 3,
           operationId: operation.operationId,
           operationType: "SIGNATURE_RESULT",
+          receipts,
         };
       },
     },

@@ -237,3 +237,34 @@ The randomness source must be finalized and independently verifiable **before** 
 A long-lived or epoch-based distributed beacon can therefore coexist with per-operation Witness committees: the beacon's output changes by round, while each signing operation derives a distinct seed from that output plus its own immutable context. The beacon committee is a randomness service, not a permanent Witness signing committee.
 
 If operational separation cannot be established, the system must document the correlated-control risk and must not claim that the randomness source prevents the selected Witness operators from biasing their own selection.
+
+## 14. Deterministic ranking profile (candidate algorithm, not activated)
+
+To make committee selection independently implementable and testable, the initial uniform-ranking candidate is:
+
+1. Freeze the eligible authority registry snapshot at finalized height H and compute its canonical digest. The snapshot must contain stable authority IDs and the membership/key status valid at H.
+2. Fix the committee profile (k and q) from the versioned security policy before the beacon output for this operation is revealed.
+3. Verify the beacon output and proof against the precommitted beacon group key, protocol version, and exact round.
+4. Construct a canonical context encoding that includes protocol domain, chain ID, Genesis hash, operation ID, request digest, consensus height/round/type, registry version/digest, profile ID, beacon ID, and round.
+5. For each eligible authority ID, calculate:
+
+   `score = SHA-256("SNN-WITNESS-COMMITTEE-SCORE-v1\n" || canonical_context || beacon_output || canonical_authority_id)`
+
+6. Sort by the 32-byte score in unsigned lexicographic byte order; break an impossible/equivalent score tie by canonical authority-ID bytes. Select the first k distinct authorities.
+7. Construct a committee certificate binding the full context, beacon proof digest, registry digest, profile, ordered member IDs, k, and q.
+
+This uses hash ranking rather than reducing a hash integer modulo registry size, avoiding modulo-reduction bias. Under the assumption that the beacon output is unpredictable and unbiased and SHA-256 behaves as a secure pseudorandom function in this domain-separated use, scores induce a deterministic pseudorandom ordering. The hash does not repair a biased or selectively withheld beacon.
+
+### Mandatory validation vectors
+
+Before implementation is accepted, publish cross-language vectors covering:
+- canonical byte encoding and rejection of non-canonical / duplicate-key encodings;
+- same context + same beacon output + same registry = byte-identical scores, order, and certificate;
+- changing any bound field changes the derived ranking input;
+- revoked, expired, not-yet-active, duplicate-ID, and duplicate-key authorities are excluded or rejected according to the registry state machine;
+- profile is fixed before reveal and cannot be downgraded after observing the output;
+- score collisions use the specified authority-ID tie-break;
+- no modulo selection or caller-supplied member ordering is accepted;
+- all implementations reject an invalid beacon proof before ranking.
+
+This algorithm remains a candidate pending primitive selection, formal review, and independent test vectors. Do not merge it into production committee selection or treat the pseudorandom ranking as a substitute for Sybil-resistant admission.

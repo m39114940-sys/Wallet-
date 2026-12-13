@@ -37,7 +37,6 @@ test("Witness v2 vector generator is deterministic", () => {
   const first = execFileSync(process.execPath, [generator], { encoding: "utf8" });
   const second = execFileSync(process.execPath, [generator], { encoding: "utf8" });
   assert.equal(first, second);
-  assert.equal(sha256(Buffer.from(first)), sha256(Buffer.from(second)));
 });
 
 test("Witness v2 ownership and provider vectors have canonical bytes and valid digests", () => {
@@ -86,24 +85,24 @@ test("Witness v2 emits four independently signed authority states with a 3-of-4 
   }
 });
 
-test("rejects three correctly signed statements carrying a stale owner epoch", () => {
+test("generates three correctly signed statements carrying a stale owner epoch", () => {
   const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
   const negative = vectors.negativeQuorums.staleOwnerEpoch;
   assert.equal(negative.statements.length, 3);
   for (const statement of negative.statements) {
     const authorityId = statement.payload.authorityId;
     verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", statement.payload, statement.signature, authorityId);
-    assert.notEqual(statement.payload.ownerEpoch, negative.expectedOwnerEpoch);
+    assert.equal(statement.payload.ownerEpoch, negative.expectedOwnerEpoch - 1);
   }
 });
 
-test("rejects three correctly signed statements carrying a stale fence epoch", () => {
+test("generates three correctly signed statements carrying a stale fence epoch", () => {
   const vectors = JSON.parse(execFileSync(process.execPath, [generator], { encoding: "utf8" }));
   const negative = vectors.negativeQuorums.staleFenceEpoch;
   assert.equal(negative.statements.length, 3);
   for (const statement of negative.statements) {
     const authorityId = statement.payload.authorityId;
     verifyVector("SNN-WITNESS-AUTHORITY-STATE-v2\\n", statement.payload, statement.signature, authorityId);
-    assert.notEqual(statement.payload.expectedFenceEpoch, negative.expectedFenceEpoch);
+    assert.equal(statement.payload.expectedFenceEpoch, negative.expectedFenceEpoch - 1);
   }
 });

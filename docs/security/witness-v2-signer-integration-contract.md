@@ -122,3 +122,14 @@ The integration is not complete until automated tests cover:
 ## Merge and activation gates
 
 This document does not authorize merging stacked security PRs or enabling production signing. Merge requires exact-head CI success, independent code review, and resolution of branch dependency order. Production activation additionally requires a concrete deployed trust anchor, provider-side idempotency/fencing, end-to-end fault-injection evidence, and an explicit owner approval.
+
+
+## Owner-approved hybrid topology update — 4 fixed + 4 per-operation network authorities
+
+The owner has approved a further target-architecture direction: every sensitive signing operation must satisfy two separate 3-of-4 quorums: three signatures from a bounded-term, identity-verified fixed independent set of four, **and** three signatures from a fresh per-operation network-selected set of four. The total is six signatures, but a pooled 6-of-8 count is not valid. The groups must be disjoint by identity and assessed for common operator/control and infrastructure failure domains.
+
+The fixed set is to be rotated gradually through multi-party governance and must not be permanent or self-appointing. Exact term length, rotation interval, governance constituencies/weights, approval threshold, identity-verification protocol, and emergency replacement rules remain open policy decisions; no values are inferred or activated here.
+
+Bitcoin is referenced only for resource-cost-based Sybil resistance in proof-of-work block production. Bitcoin does not authenticate miner identities. SmartNode's PoW/PoS consensus, the dynamic Witness admission policy, and the identity/accountability process for fixed Witness operators are separate layers. No mining rewards, stake amounts, validator weights, Genesis fields, or consensus rules are changed by this design.
+
+This topology is not implemented by the current four-authority code. The current 3-of-4 flow remains a legacy component baseline and cannot be described as satisfying the hybrid dual-quorum target.

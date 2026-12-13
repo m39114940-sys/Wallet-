@@ -22,7 +22,6 @@ const CRITICAL_KEYS = [
   "signerInstanceId", "operationType", "operationId", "requestDigest",
   "previousGeneration", "resultingGeneration", "previousJournalDigest",
   "resultingJournalDigest", "resultDigest", "fenceEpoch", "terminalStatus", "resultCode",
-  "auditCheckpoint",
 ].sort();
 
 // The receipt schema intentionally permits only strings, null, and safe integers.
@@ -163,12 +162,9 @@ export function verifyWitnessReceiptQuorum({ receipts, authoritySet, expected })
   if (!expected || typeof expected !== "object" || Array.isArray(expected)) {
     throw new TypeError("expected operation binding is required");
   }
-  // The final audit hash is produced inside each authority's local transaction.
-  // If the caller cannot know it before collection, pin it to the first signed
-  // receipt and require every other authority to present exactly the same value.
-  const expectedBinding = Object.hasOwn(expected, "auditCheckpoint")
-    ? expected
-    : { ...expected, auditCheckpoint: receipts[0]?.payload?.auditCheckpoint };
+  // auditCheckpoint is signed and validated as an authority-specific field,
+  // but deliberately excluded from cross-authority equality: each independent
+  // authority has its own database, sequence, and hash-chain history.
   const accepted = new Map();
   let binding = null;
   for (const envelope of receipts) {
@@ -178,7 +174,7 @@ export function verifyWitnessReceiptQuorum({ receipts, authoritySet, expected })
     }
     const payload = envelope.payload;
     validatePayload(payload, authoritySet);
-    assertExpected(payload, expectedBinding);
+    assertExpected(payload, expected);
     const authority = authorities.get(payload.authorityId);
     if (!authority || authority.revoked !== false || authority.keyId !== payload.authorityKeyId) {
       throw new Error("WITNESS_AUTHORITY_UNKNOWN_OR_REVOKED");

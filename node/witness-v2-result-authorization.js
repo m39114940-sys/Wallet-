@@ -168,7 +168,7 @@ export function createWitnessV2ResultAuthorization({
       if (!prior || prior.operation?.operationId !== operation.operationId ||
           prior.operation?.requestDigest !== operation.requestDigest ||
           prior.authoritySetVersion !== pinnedAuthoritySet.version ||
-          !["INTENT_QUORUM_COMMITTED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior.phase)) {
+          !["INTENT_QUORUM_COMMITTED", "KEY_INVOCATION_COMPLETED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior.phase)) {
         fail("WITNESS_V2_INTENT_CHECKPOINT_REQUIRED");
       }
       const intent = intentExpectation(operation, prior.receipts ?? prior.intentReceipts, pinnedAuthoritySet);
@@ -197,12 +197,15 @@ export function createWitnessV2ResultAuthorization({
         validateCertificate(certificate, pinnedAuthoritySet, operation, expectedReceipt);
         return Object.freeze(certificate);
       }
+      if (prior.phase === "KEY_INVOCATION_COMPLETED" && prior.signatureDigest !== resultDigest) {
+        fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
+      }
       if (prior.phase === "RESULT_SUBMITTING" && prior.resultDigest !== resultDigest) {
         fail("WITNESS_V2_RESULT_SIGNATURE_CONFLICT");
       }
-      if (prior.phase === "INTENT_QUORUM_COMMITTED") {
+      if (prior.phase !== "RESULT_SUBMITTING") {
         const saved = await persistOperationCheckpoint(Object.freeze({
-          expected: "INTENT_QUORUM_COMMITTED",
+          expected: prior.phase,
           next: Object.freeze({
             ...prior,
             phase: "RESULT_SUBMITTING",

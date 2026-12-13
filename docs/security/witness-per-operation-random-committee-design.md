@@ -11,7 +11,7 @@ The owner approved this direction:
 - Select a fresh Witness signing committee independently for each logical signing operation.
 - Select members from the network-wide registry of eligible, independently operated authorities; do not rely on four permanent Witness operators.
 - Use a verifiable cryptographic randomness source combined with canonical mathematical ranking and finalized network context.
-- Support a small committee profile of **4 members / 3 signatures** and an expanded profile of **7 members / 5 signatures**, with a versioned path to larger committees.
+- Use the owner-approved hybrid target: a fixed independent set of **4 / 3** plus a fresh network-selected set of **4 / 3** for each operation. Earlier 7 / 5 sizing remains a possible future profile only; it is not part of the currently approved hybrid target.
 - Bind the selected committee and its proof to the exact operation. Retries of one operation must reuse the same operation ID, seed, committee, and request digest.
 - Fail closed if the randomness proof, committee snapshot, or required quorum cannot be verified.
 
@@ -85,20 +85,17 @@ Do not introduce stake-weighted selection, geographic weighting, or operator sco
 
 ## 6. Committee profiles and quorum
 
-| Profile | Selected authorities | Required valid signatures | Byzantine fault target |
-|---|---:|---:|---:|
-| Small | 4 | 3 | 1 |
-| Expanded | 7 | 5 | 2 |
+The approved hybrid profile is specified in section 16: fixed group **4/3** AND per-operation network group **4/3**. These are separate authorization domains; do not pool them into a generic 6-of-8 count.
 
-The profile is selected by a versioned network security policy before the operation starts. A caller, proposer, or selected authority cannot downgrade the profile after seeing the random output.
+The previously discussed 7/5 network committee is not the current hybrid target. It may be reconsidered only as a separately versioned future profile after formal safety/liveness analysis and explicit approval. No caller, proposer, or selected authority may downgrade or change a profile after the random output is known.
 
-The threshold applies independently to both:
+The same applicable quorum rule must be enforced independently for:
 - INTENT authorization before private-key use;
 - RESULT authorization before the exact signature bytes are released.
 
-All receipts must bind the same operation, digest, committee certificate, authority-set version, and phase. Duplicate identities never count twice. Conflicting or invalid responses are fatal; an unavailable member may be treated only according to an explicit availability-error policy.
+All receipts must bind the same operation, digest, committee certificate, fixed-set version, dynamic-registry version, and phase. Duplicate identities never count twice. Conflicting or invalid responses are fatal; an unavailable member may be treated only according to an explicit availability-error policy.
 
-The fault targets above assume the corresponding BFT protocol and independently operated authorities. They are not a guarantee against correlated compromise, Sybil control, or a broken randomness beacon.
+The 3/4 thresholds are design targets, not a standalone proof of BFT safety or liveness. They do not protect against correlated compromise, Sybil control, governance capture, or a broken randomness beacon.
 
 ## 7. Anti-grinding, retry, and failure rules
 

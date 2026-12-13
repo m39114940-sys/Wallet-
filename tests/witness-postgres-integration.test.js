@@ -828,10 +828,23 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" }),
         (error) => error.code === "WITNESS_LOCAL_COMMIT_OUTCOME_UNKNOWN",
       );
-      const recoveredAfterLostAck = await ackLossStore.status(localOperation);
+      // Reconstruct the adapter as if the authority process restarted after
+      // losing the COMMIT acknowledgement. Recovery is database-backed, not
+      // dependent on the original in-memory adapter instance.
+      const restartedAfterLostAckStore = createPostgresWitnessAuthorityLocalStore({
+        pool: ackLossPool,
+        authorityId: "preflight-authority-1",
+        keyId: "preflight-key-1",
+        authoritySetVersion: 5,
+        authoritativePrimary: true,
+        verifyValidatorSignature: async ({ validatorPublicKey, message, signature }) =>
+          validatorPublicKey === localValidatorPublicKey &&
+          verify(null, Buffer.from(message, "utf8"), localValidatorKeys.publicKey, Buffer.from(signature, "hex")),
+      });
+      const recoveredAfterLostAck = await restartedAfterLostAckStore.status(localOperation);
       assert.equal(recoveredAfterLostAck.status, "FOUND");
       assert.equal(recoveredAfterLostAck.operation.phase, "INTENT_COMMITTED");
-      const localIntent = await ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
+      const localIntent = await restartedAfterLostAckStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" });
       assert.equal(localIntent.phase, "INTENT_COMMITTED");
       await assert.rejects(
         ackLossStore.commitIntent({ ...localOperation, resultCode: "DIFFERENT_INTENT_CODE" }),

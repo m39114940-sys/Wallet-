@@ -30,6 +30,26 @@ export function createPostgresWitnessAuthorityStateIssuer({
       }
       await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       began = true;
+
+      // Bind this process's configured identity and key-set version to the
+      // immutable singleton provisioned in THIS authority database. Never let
+      // constructor configuration select another authority's sequence namespace.
+      const identity = await client.query(
+        `SELECT authority_id, authority_key_id, authority_set_version
+           FROM witness_local_authority_identity
+          WHERE singleton_id = 1
+          FOR SHARE`,
+      );
+      const configuredIdentity = identity.rows?.[0];
+      if (!configuredIdentity ||
+          configuredIdentity.authority_id !== authorityId ||
+          configuredIdentity.authority_key_id !== keyId ||
+          Number(configuredIdentity.authority_set_version) !== authoritySetVersion) {
+        const error = new Error("WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH");
+        error.code = "WITNESS_AUTHORITY_DATABASE_IDENTITY_MISMATCH";
+        throw error;
+      }
+
       // The injected reader MUST lock the validator state row first, then read
       // the exact operation and append-only audit checkpoint on this client.
       const state = await readAuthoritativeState(client, request);

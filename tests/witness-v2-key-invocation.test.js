@@ -84,10 +84,32 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
   if (corruptIntent) checkpoint.receipts[0].signature = "0".repeat(128);
   let invocations = 0;
   let resultCalls = 0;
+  const providerResults = new Map();
   const keyProvider = provider ?? {
-    async invoke({ message: exactMessage }) {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce(input) {
       invocations += 1;
-      return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+      const signature = sign(null, Buffer.from(input.message, "utf8"), validator.privateKey).toString("hex");
+      const result = {
+        status: "COMPLETED",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest,
+        signature,
+      };
+      providerResults.set(input.operationId, result);
+      return result;
+    },
+    async resolveOperation(input) {
+      return providerResults.get(input.operationId) ?? {
+        status: "NOT_FOUND",
+        operationId: input.operationId,
+        requestDigest: input.requestDigest,
+        fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest,
+        signature: null,
+      };
     },
   };
   const gate = createWitnessV2KeyInvocation({
@@ -151,7 +173,17 @@ test("a completed key invocation is returned from the checkpoint without a secon
 
 test("unknown provider outcome is persisted and never blindly retried", async () => {
   let calls = 0;
-  const state = setup({ provider: { async invoke() { calls += 1; throw new Error("connection lost"); } } });
+  const state = setup({ provider: {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce() { calls += 1; throw new Error("connection lost"); },
+    async resolveOperation(input) {
+      return {
+        status: "NOT_FOUND", operationId: input.operationId,
+        requestDigest: input.requestDigest, fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest, signature: null,
+      };
+    },
+  } });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_OUTCOME_UNKNOWN");
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
@@ -171,7 +203,23 @@ test("forged INTENT evidence is rejected before the key provider is invoked", as
 });
 
 test("a provider signature for the wrong key or message is never released", async () => {
-  const state = setup({ provider: { async invoke() { return "0".repeat(128); } } });
+  const state = setup({ provider: {
+    protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+    async invokeOnce(input) {
+      return {
+        status: "COMPLETED", operationId: input.operationId,
+        requestDigest: input.requestDigest, fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest, signature: "0".repeat(128),
+      };
+    },
+    async resolveOperation(input) {
+      return {
+        status: "NOT_FOUND", operationId: input.operationId,
+        requestDigest: input.requestDigest, fenceEpoch: input.fenceEpoch,
+        messageDigest: input.messageDigest, signature: null,
+      };
+    },
+  } });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID/);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_FAILED");
 });
@@ -228,9 +276,24 @@ test("key invocation releases a signature only after a real verified RESULT quor
     authoritySet,
     resultAuthorization,
     keyProvider: {
-      async invoke({ message: exactMessage }) {
+      protocol: "SNN-KEY-PROVIDER-IDEMPOTENT-FENCE-v1",
+      async invokeOnce(input) {
         providerCalls += 1;
-        return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+        return {
+          status: "COMPLETED",
+          operationId: input.operationId,
+          requestDigest: input.requestDigest,
+          fenceEpoch: input.fenceEpoch,
+          messageDigest: input.messageDigest,
+          signature: sign(null, Buffer.from(input.message, "utf8"), validator.privateKey).toString("hex"),
+        };
+      },
+      async resolveOperation(input) {
+        return {
+          status: "NOT_FOUND", operationId: input.operationId,
+          requestDigest: input.requestDigest, fenceEpoch: input.fenceEpoch,
+          messageDigest: input.messageDigest, signature: null,
+        };
       },
     },
     loadOperationCheckpoint: load,

@@ -25,6 +25,12 @@ export function applyTransferEntry(accounts, entry, chainId) {
   }
   if (!isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");
 
+  // v = 27/28 is a pre-EIP-155 signature: it has no chain id, so it is valid on every
+  // EVM network and could be replayed here. Only chain-bound signatures are executed.
+  if (entry.v === "27" || entry.v === "28") {
+    throw new EvmError("UNPROTECTED_SIGNATURE", "transaction must be EIP-155 replay-protected");
+  }
+
   const gasLimit = BigInt(entry.gasLimit);
   if (gasLimit < INTRINSIC_GAS) throw new EvmError("GAS_TOO_LOW", "gas limit is below the transfer's intrinsic gas");
   checkGasLimit(gasLimit, TESTNET_GAS_POLICY);

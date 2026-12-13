@@ -348,3 +348,99 @@ Before registry implementation is activated, the owner/governance must approve:
 
 Until these decisions are explicit, this lifecycle is a safety-oriented specification candidate only. It does not authorize admission of new authorities or change the currently implemented four-authority runtime.
 
+
+
+## 16. Hybrid independent Witness authorization: 4 fixed + 4 network-selected
+
+**Owner-approved design direction (2026-12-13):** each sensitive signing operation is authorized by two distinct groups: four identity-verified, independently operated fixed authorities whose membership is stable only for a bounded term, plus four authorities selected afresh from the eligible network pool for that operation. This is a design direction, not an activated protocol.
+
+### 16.1 Two independent authorization domains
+
+For each operation, define:
+
+- **Fixed Independent Authority Set (F):** exactly four admitted operators with verified identity/accountability and evidence of operational independence. The set remains stable during its approved term, but is subject to staggered replacement through multi-party governance. It is not a permanent list and must not be self-perpetuating.
+- **Dynamic Network Witness Set (D):** exactly four distinct authorities selected per operation from the finalized, Sybil-resistant eligible network registry using the approved randomness and deterministic ranking process.
+
+The two sets must be disjoint by authority identity and, to the extent reasonably verifiable, by controlling operator, beneficial ownership, key custody, infrastructure account, hosting/network domain, backup domain, and administrative control. If independence cannot be established, the overlap/correlation must be treated as a security failure, not papered over by distinct public keys.
+
+### 16.2 Dual quorum — no pooled 6-of-8 shortcut
+
+The proposed authorization rule is:
+
+- at least **3 valid signatures from F (3-of-4)**; AND
+- at least **3 valid signatures from D (3-of-4)**.
+
+That is six signatures in total, but the rule is two separate quorums. A pooled 6-of-8 count is forbidden: 4 fixed + 2 dynamic, or 2 fixed + 4 dynamic, must fail. Duplicate identities, duplicate keys, cross-domain reuse, stale membership proofs, invalid signatures, and mismatched operation bindings do not count.
+
+Apply the same dual-quorum rule independently to both phases:
+1. **INTENT:** authorization before the validator private-key operation.
+2. **RESULT:** authorization of the exact resulting signature bytes before release.
+
+Every receipt binds the same operation ID, request digest, chain/Genesis domain, committee certificate, fixed-set version, dynamic-registry snapshot, beacon identifier/round, phase, and protocol version. A timeout is UNKNOWN and must be reconciled against the same operation; it must not trigger a replacement committee or a new beacon round.
+
+### 16.3 Threat-model value and limits
+
+- Compromise of all four dynamic members does not by itself satisfy the fixed 3-of-4 quorum.
+- Compromise of all four fixed members does not by itself satisfy the dynamic 3-of-4 quorum.
+- Under the simplified independent-compromise model, an attacker needs at least three members in **each** domain to authorize a malicious operation.
+- This protection collapses if the domains share a controlling operator, identity issuer, cloud account, key custodian, governance controller, or other correlated failure domain.
+- The dual quorum does not protect against a compromised signer key, a compromised coordinator, an invalid operation-binding implementation, a broken beacon, or a malicious/incorrect consensus rule unless those threats are separately addressed.
+
+The 3-of-4 thresholds are the approved design candidate for this hybrid profile, not a proof of BFT safety on their own. Formal analysis must account for intersection properties, Byzantine behavior, liveness, equivocation, partial synchrony, and correlated compromise before production activation.
+
+### 16.4 Fixed-authority identity and independence admission
+
+The fixed set is not merely four pinned public keys. Each member must pass a versioned admission process that includes, at minimum:
+
+- a documented identity/accountability verification protocol and an auditable decision;
+- proof of possession and controlled activation of dedicated Witness keys;
+- separation of Witness keys from validator consensus, mining, beacon, provider, and personal wallet keys;
+- review of beneficial control and affiliated entities to detect multiple seats under common control;
+- evidence and periodic review of infrastructure, cloud/account, network, storage, backup, and administrative separation;
+- key rotation, compromise reporting, suspension, revocation, appeal, and recovery procedures;
+- privacy-preserving public commitments rather than publishing sensitive identity documents or personal data on-chain.
+
+An identity check alone does not prove operational independence. A legal entity can control several nominal operators; IP/ASN diversity alone is not proof of separate ownership. The admission policy must assess common control and correlated failure domains.
+
+### 16.5 Bounded terms and gradual multi-party rotation
+
+The fixed set is stable only within a bounded, versioned term. It must not remain unchanged indefinitely. Rotation must be gradual and governed by multiple independent constituencies:
+
+- publish the proposed replacement, evidence, key proof, affiliations, and independence assessment before activation;
+- require approval under a separately specified multi-party governance rule; no single fixed authority, the fixed group alone, or the dynamic committee for one operation may unilaterally appoint its successor;
+- stagger seat replacement so the whole fixed set is not replaced in one transition; the recommended initial policy is at most one seat per rotation event, subject to formal liveness and capture analysis;
+- use a delayed activation height and an overlap/transition procedure that is deterministic and replayable;
+- preserve historical set versions so an in-flight operation remains bound to its original fixed-set version, except for a separately specified emergency key-revocation rule;
+- make expiry, suspension, emergency replacement, appeal, and failed-governance behavior explicit and deterministic.
+
+**Not yet specified or approved:** exact term length, rotation interval, governance constituencies and their weights, approval thresholds, identity-verification providers/protocols, evidence-retention rules, and emergency replacement authority. Do not invent these values in code or Genesis. The protocol cannot be activated until these policy inputs are approved and threat-modelled.
+
+### 16.6 What the Bitcoin analogy does — and does not — mean
+
+Bitcoin is a useful reference for one narrow property: proof-of-work makes block-production influence depend on expended computational resources rather than the number of identities, so creating many node identities alone does not create equivalent mining influence. Bitcoin does **not** verify the real-world identity of miners, and it does not use a permanent four-member identity-verified authority committee.
+
+SmartNode must therefore keep these concepts separate:
+
+- PoW contributes resource-cost-based Sybil resistance to the mining/consensus layer.
+- PoS or other validator eligibility rules govern the validator participation defined by SmartNode's approved consensus.
+- The dynamic Witness pool needs its own explicit Sybil-resistant admission/election policy. Mining hash power must not automatically be treated as proof of independent operator identity.
+- The fixed Witness set provides a separate identity/accountability and operational-independence layer.
+
+No new mining rule, validator weight, stake amount, reward, fee, Genesis parameter, or consensus behavior is selected by this design. Any coupling between mining/PoS weight and Witness eligibility requires a separate specification and owner approval.
+
+### 16.7 Required implementation migration
+
+The current four-authority 3-of-4 code cannot be made compliant by merely adding four more public keys. A coordinated migration must cover:
+
+1. versioned fixed-set registry, identity evidence commitments, key lifecycle, bounded terms, and governance transitions;
+2. network-wide eligible authority registry and Sybil admission policy;
+3. independent-set and failure-domain checks between F and D;
+4. per-operation randomness and deterministic selection of D;
+5. dual-quorum certificate format with separate F and D signer lists and thresholds;
+6. dual-quorum INTENT and RESULT receipt verification, including duplicate/cross-domain rejection;
+7. durable operation binding, anti-rollback, provider idempotency/fencing, and unknown-outcome recovery;
+8. CLI/journal integration and all production signer entry points;
+9. fault-injection tests for capture of either group, correlated control, governance capture, rotation overlap, expired/revoked members, beacon withholding, and partial outages;
+10. independent cryptographic, protocol, and operational review.
+
+Until this migration is complete, the existing 4-authority 3-of-4 runtime remains a legacy implementation baseline only. It does not implement the 4-fixed + 4-dynamic dual-quorum design and must remain behind the existing production signer fail-closed gate.

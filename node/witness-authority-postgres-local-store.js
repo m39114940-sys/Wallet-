@@ -2,7 +2,7 @@
 // This adapter has no peer/quorum dependency. Receipts are returned only after the
 // local transaction commits; callers sign the persisted payload after this method.
 // It deliberately does not replace the signer-side witness-postgres-signing-ledger.
-import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
 import { computeWitnessOperationRequestDigest } from "./witness-postgres-signing-ledger.js";
 import { computeWitnessAuthorityTransitionDigest } from "./witness-authority-transition.js";
 
@@ -73,7 +73,7 @@ function checkpoint(chainId, validatorPublicKey, sequence) {
 }
 
 export function createPostgresWitnessAuthorityLocalStore({
-  pool, authorityId, keyId, authoritySetVersion, authoritativePrimary = false,
+  pool, authorityId, keyId, authoritySetVersion, verifyValidatorSignature, authoritativePrimary = false,
 }) {
   if (!pool || typeof pool.connect !== "function" || typeof pool.query !== "function" ||
       !ID.test(authorityId ?? "") || !ID.test(keyId ?? "") ||
@@ -287,7 +287,7 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
         if (operation.phase === "RESULT_COMMITTED") {
-          if (Buffer.from(operation.result_digest).toString("hex") !== input.resultDigest) {
+          if (Buffer.from(operation.result_digest).toString("hex") !== resultDigest) {
             fail("WITNESS_LOCAL_RESULT_CONFLICT");
           }
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.result_receipt_payload });
@@ -311,7 +311,7 @@ export function createPostgresWitnessAuthorityLocalStore({
         const identity = await identityInTransaction(client);
         const payload = receiptPayload(identity, input, "SIGNATURE_RESULT", {
           previousGeneration, previousJournalDigest, ...transition,
-        }, input.resultDigest, sequence, input.resultCode);
+        }, resultDigest, sequence, input.resultCode);
         await client.query(
           `UPDATE witness_local_signing_operations SET phase='RESULT_COMMITTED',
              previous_generation=$4, resulting_generation=$5,
@@ -322,7 +322,7 @@ export function createPostgresWitnessAuthorityLocalStore({
           [input.chainId, input.validatorPublicKey, input.operationId,
            previousGeneration, transition.resultingGeneration,
            Buffer.from(previousJournalDigest, "hex"), Buffer.from(transition.resultingJournalDigest, "hex"),
-           Buffer.from(input.resultDigest, "hex"), JSON.stringify(payload)],
+           Buffer.from(resultDigest, "hex"), JSON.stringify(payload)],
         );
         await appendAudit(client, input, "RESULT_COMMITTED", sequence, {
           previousGeneration, resultingGeneration: transition.resultingGeneration,

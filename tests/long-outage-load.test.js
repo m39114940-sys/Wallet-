@@ -11,8 +11,7 @@ import { join } from "node:path";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { feeOf } from "../chain/core.js";
-import { parseAmount } from "../js/ledger.js";
+import { applyBlock, genesisState } from "../chain/core.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { fetchAccount, fetchNodeStatus, submitTransfer } from "../js/node-client.js";
 
@@ -117,23 +116,23 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   }
   await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 120_000);
 
-  // Fees are dynamic and are calculated from each block's parent utilization. Do not reuse the
-  // startup fee for every transfer: derive the exact expected balances from the finalized blocks.
+  // Independently replay the finalized canonical blocks through the protocol state transition.
+  // This keeps the expected balances aligned with all consensus rules (including fee settlement)
+  // without duplicating a partial transaction-accounting implementation in this integration test.
   const canonical = JSON.parse(readFileSync(join(dir, "v1", "chain.json"), "utf8"));
   const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
-  const expected = new Map([[alice.address, START_UNITS], [bob.address, START_UNITS]]);
+  let replayed = genesisState(genesis);
   for (let i = 1; i < canonical.blocks.length; i += 1) {
-    const block = canonical.blocks[i];
-    const fee = feeOf(canonical.blocks[i - 1], genesis);
-    for (const tx of block.txs) {
-      if (typeof tx.from !== "string" || typeof tx.to !== "string") continue;
-      const amount = parseAmount(tx.amount);
-      if (expected.has(tx.from)) expected.set(tx.from, expected.get(tx.from) - amount - fee);
-      if (expected.has(tx.to)) expected.set(tx.to, expected.get(tx.to) + amount);
-    }
+    replayed = await applyBlock(
+      replayed,
+      canonical.blocks[i],
+      canonical.blocks[i - 1],
+      genesis,
+      canonical.blocks.slice(0, i),
+    );
   }
-  const expectAlice = expected.get(alice.address);
-  const expectBob = expected.get(bob.address);
+  const expectAlice = replayed.ledger.balanceOf(alice.address);
+  const expectBob = replayed.ledger.balanceOf(bob.address);
   for (const api of live) {
     assert.equal((await fetchAccount(api, alice.address)).units, expectAlice);
     assert.equal((await fetchAccount(api, bob.address)).units, expectBob);

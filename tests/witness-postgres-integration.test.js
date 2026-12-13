@@ -230,6 +230,26 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         await runtimeClient.query("RESET ROLE");
         runtimeClient.release();
       }
+
+      // The adapter must work through a dedicated NOLOGIN role with only the
+      // column-level writes needed for reserve/intent/result transitions.
+      await pool.query("CREATE ROLE witness_local_adapter_ci NOLOGIN");
+      await pool.query("GRANT witness_local_adapter_runtime TO witness_local_adapter_ci");
+      const runtimePool = {
+        query: (...args) => pool.query(...args),
+        connect: async () => {
+          const client = await pool.connect();
+          await client.query("SET ROLE witness_local_adapter_ci");
+          const release = client.release.bind(client);
+          client.release = (error) => {
+            client.query("RESET ROLE").then(
+              () => release(error),
+              () => release(true),
+            );
+          };
+          return client;
+        },
+      };
       await pool.query(
         `INSERT INTO witness_local_journal_head (
           chain_id, validator_public_key, signer_instance_id, generation,
@@ -729,7 +749,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
         fenceEpoch: localFenceEpoch,
       });
       const localStore = createPostgresWitnessAuthorityLocalStore({
-        pool,
+        pool: runtimePool,
         authorityId: "preflight-authority-1",
         keyId: "preflight-key-1",
         authoritySetVersion: 5,
@@ -759,9 +779,9 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       // Recovery must query/retry the SAME operation ID and must not advance twice.
       let loseNextCommitAck = false;
       const ackLossPool = {
-        query: (...args) => pool.query(...args),
+        query: (...args) => runtimePool.query(...args),
         connect: async () => {
-          const client = await pool.connect();
+          const client = await runtimePool.connect();
           const originalQuery = client.query.bind(client);
           client.query = async (...args) => {
             const result = await originalQuery(...args);

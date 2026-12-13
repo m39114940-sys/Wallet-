@@ -19,7 +19,7 @@ function validateOperation(operation) {
   ].sort().join("|");
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
       Object.keys(operation).sort().join("|") !== operationKeys) {
-    fail("WITNESS_V2_OPERATION_INVALID");
+    fail("WITNESS_TRANSITION_OPERATION_INVALID");
   }
   if (!ID.test(operation.chainId ?? "") ||
       !HASH.test(operation.validatorPublicKey ?? "") ||

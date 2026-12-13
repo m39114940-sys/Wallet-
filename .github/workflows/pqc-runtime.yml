@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "scripts/pqc-runtime-probe.mjs"
+      - "scripts/pqc-algorithm-study.mjs"
+      - "docs/security/pqc-algorithm-study.md"
       - "scripts/pqc-acvp-mldsa65-sigver.mjs"
       - "scripts/pqc-acvp-mldsa65-bc.mjs"
       - "tools/pqc-bc-oracle/**"
@@ -40,6 +42,36 @@ jobs:
           package-manager-cache: false
       - name: Probe native PQC support and correctness
         run: node scripts/pqc-runtime-probe.mjs ${{ matrix.mode }}
+
+  algorithm-study:
+    # Measures every PQC signature candidate on the runner and publishes the table.
+    # Study only: nothing is activated.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.8.0"
+          package-manager-cache: false
+      - name: Measure PQC signature candidates
+        run: |
+          node scripts/pqc-algorithm-study.mjs 20 /tmp/pqc-algorithm-study.json | tee /tmp/pqc-table.txt
+          {
+            echo "## PQC signature algorithm study"
+            echo '```'
+            cat /tmp/pqc-table.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload study results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pqc-algorithm-study
+          path: /tmp/pqc-algorithm-study.json
+          if-no-files-found: error
+          retention-days: 14
 
   mldsa65-acvp:
     runs-on: ubuntu-latest

@@ -66,6 +66,19 @@ test("safely preserves special object member names without prototype mutation", 
   assert.equal({}.polluted, undefined);
 });
 
+test("requires a top-level object and rejects sparse or extended arrays", () => {
+  assert.throws(() => parse('[1,2]'),
+    (error) => error.message === "WITNESS_V2_TOP_LEVEL_OBJECT_REQUIRED");
+  const sparse = [];
+  sparse.length = 1;
+  assert.throws(() => canonicalizeWitnessV2Value(sparse),
+    (error) => error.message === "WITNESS_V2_UNSUPPORTED_VALUE");
+  const extended = [1];
+  extended.extra = true;
+  assert.throws(() => canonicalizeWitnessV2Value(extended),
+    (error) => error.message === "WITNESS_V2_UNSUPPORTED_VALUE");
+});
+
 test("rejects malformed JSON and non-byte input", () => {
   for (const input of ['{"a":}', '[1,]', '{"a":1', '"unterminated']) {
     assert.throws(() => parse(input));

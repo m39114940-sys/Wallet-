@@ -122,3 +122,31 @@ test("operation identity is bound into the ranking context", () => {
   const changed = run({ context: changedContext });
   assert.notDeepEqual(changed.rankedAuthorityIds, original.rankedAuthorityIds);
 });
+
+test("keeps the same committee for INTENT and SIGNATURE_RESULT phases", () => {
+  const intent = run({ context: { ...context, operationType: "INTENT" } });
+  const result = run({ context: { ...context, operationType: "SIGNATURE_RESULT" } });
+  assert.deepEqual(result.certificate.selectedAuthorityIds, intent.certificate.selectedAuthorityIds);
+  assert.deepEqual(result.rankedAuthorityIds, intent.rankedAuthorityIds);
+  assert.notEqual(result.certificate.operationType, intent.certificate.operationType);
+});
+
+test("rejects cross-group key ID overlap independently of authority identity", () => {
+  const overlapping = {
+    ...fixedAuthoritySet,
+    authorities: fixedAuthoritySet.authorities.map((entry, index) =>
+      index === 0 ? { ...entry, keyId: "witness-key-1" } : entry),
+  };
+  assert.throws(() => run({ fixedAuthoritySet: overlapping }),
+    /WITNESS_COMMITTEE_CROSS_GROUP_OVERLAP/);
+});
+
+test("rejects cross-group public key overlap independently of authority and key IDs", () => {
+  const overlapping = {
+    ...fixedAuthoritySet,
+    authorities: fixedAuthoritySet.authorities.map((entry, index) =>
+      index === 0 ? { ...entry, publicKey: authorities[0].publicKey } : entry),
+  };
+  assert.throws(() => run({ fixedAuthoritySet: overlapping }),
+    /WITNESS_COMMITTEE_CROSS_GROUP_OVERLAP/);
+});

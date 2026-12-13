@@ -423,7 +423,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
             fenceEpoch: expected.fenceEpoch,
             terminalStatus: expected.terminalStatus,
             resultCode: expected.resultCode,
-            auditCheckpoint: `ci-checkpoint-${authority.authorityId}`,
+            auditCheckpoint: "sha256:" + "c".repeat(64),
           };
           const bytes = Buffer.concat([domain, canonicalizeWitnessReceiptPayload(payload)]);
           return { payload, signature: sign(null, bytes, authority.privateKey).toString("hex") };

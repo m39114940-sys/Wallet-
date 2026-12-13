@@ -4,6 +4,14 @@ Status: implementation contract; not a production enablement approval.
 
 This document defines the required signer-side ordering and recovery rules for the approved four-authority Witness v2 design. It records verified repository boundaries and the implementation gates that remain. It does not claim that the signer currently enforces this flow.
 
+
+
+## Owner-approved architecture update — per-operation randomized committees
+
+The fixed four-authority configuration described below is the repository's **current implementation baseline**, not the final target topology. The owner has since approved a broader design direction: each logical signing operation selects a fresh committee from a network-wide, Sybil-resistant registry of eligible independent authorities, using a verifiable distributed randomness beacon with a VRF-based proof interface and finalized network context. The supported target profiles are 4/3 and 7/5, with future versioned expansion.
+
+This update does not make the current modules dynamic: their validation and persistence logic still assumes four pinned authorities and 3-of-4. The per-operation randomness source, threshold-beacon construction, Sybil-resistant admission policy, committee certificate, and generalized quorum integration remain unimplemented. Until those gates are completed, treat the four-authority flow in this document as a tested component baseline only; do not represent it as the approved long-term network topology or as production-ready.
+
 ## Current implementation boundary
 
 The repository currently has separate building blocks:

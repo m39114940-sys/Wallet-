@@ -5,6 +5,7 @@ import {
   deriveWitnessResultReceiptExpectation,
 } from "./witness-authority-transition-expectation.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { verifyText, sha256Hex } from "../chain/crypto.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -152,8 +153,16 @@ export function createWitnessV2ResultAuthorization({
       const operation = snapshot(input?.operation, "WITNESS_V2_OPERATION_INVALID");
       validateOperation(operation);
       const signature = input?.signature;
-      if (typeof signature !== "string" || !SIGNATURE.test(signature)) {
+      const message = input?.message;
+      if (typeof signature !== "string" || !SIGNATURE.test(signature) ||
+          typeof message !== "string") {
         fail("WITNESS_V2_SIGNATURE_INVALID");
+      }
+      if (sha256Hex(message) !== operation.messageDigest) {
+        fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");
+      }
+      if (!(await verifyText(operation.validatorPublicKey, message, signature))) {
+        fail("WITNESS_V2_VALIDATOR_SIGNATURE_INVALID");
       }
       const prior = await loadOperationCheckpoint(operation.operationId);
       if (!prior || prior.operation?.operationId !== operation.operationId ||

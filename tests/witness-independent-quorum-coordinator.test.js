@@ -70,12 +70,12 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
   return authoritySet.authorities.map((authority, index) => ({
     authorityId: authority.authorityId,
     async commitIntent() {
-      if (unavailable.includes(index)) throw new Error("authority unavailable");
+      if (unavailable.includes(index)) throw Object.assign(new Error("authority unavailable"), { code: "WITNESS_UNAVAILABLE" });
       return { receipt: makeReceipt(index, intentExpected,
         index === conflictIndex ? { resultingJournalDigest: "9".repeat(64) } : {}) };
     },
     async commitResult({ resultDigest }) {
-      if (unavailable.includes(index)) throw new Error("authority unavailable");
+      if (unavailable.includes(index)) throw Object.assign(new Error("authority unavailable"), { code: "WITNESS_UNAVAILABLE" });
       const expected = {
         ...intentExpected,
         ...resultTransition,
@@ -150,6 +150,28 @@ test("a validly signed but conflicting fourth authority receipt halts quorum", a
   assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
 });
 
+
+test("a fatal authority identity or fence error halts even when three peers return receipts", async () => {
+  const authorityClients = clients();
+  authorityClients[3].commitIntent = async () => {
+    throw Object.assign(new Error("authority database identity mismatch"), {
+      code: "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
+    });
+  };
+  const checkpoints = [];
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => checkpoints.push(checkpoint),
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(
+    coordinator.commitIntent({ operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH",
+  );
+  assert.deepEqual(checkpoints.map((entry) => entry.phase), ["INTENT_SUBMITTING"]);
+});
+
 test("authority endpoint cannot return another authority's receipt", async () => {
   const authorities = clients();
   authorities[0].commitIntent = async () => ({ receipt: makeReceipt(1, intentExpected) });
@@ -211,8 +233,8 @@ test("result quorum cannot be reached with only two authority responses", async 
   const checkpoints = [];
   const stored = new Map();
   const authorityClients = clients();
-  authorityClients[1].commitResult = async () => { throw new Error("unavailable"); };
-  authorityClients[2].commitResult = async () => { throw new Error("unavailable"); };
+  authorityClients[1].commitResult = async () => { throw Object.assign(new Error("unavailable"), { code: "WITNESS_UNAVAILABLE" }); };
+  authorityClients[2].commitResult = async () => { throw Object.assign(new Error("unavailable"), { code: "WITNESS_UNAVAILABLE" }); };
   const coordinator = createIndependentWitnessQuorumCoordinator({
     authoritySet,
     authorities: authorityClients,

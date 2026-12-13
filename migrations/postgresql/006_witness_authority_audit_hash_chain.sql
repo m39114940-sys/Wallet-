@@ -95,6 +95,39 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$$;
+$;
+
+-- Dedicated no-login role for the authority-local adapter. Deployment login
+-- principals must be granted membership explicitly; this role is not a table
+-- owner and cannot mutate identity, delete rows, truncate tables, or alter DDL.
+DO $
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'witness_local_adapter_runtime') THEN
+    CREATE ROLE witness_local_adapter_runtime NOLOGIN;
+  END IF;
+END;
+$;
+
+GRANT USAGE ON SCHEMA public TO witness_local_adapter_runtime;
+GRANT SELECT ON witness_local_authority_identity, witness_local_journal_head,
+  witness_local_signing_operations, witness_local_signing_audit
+  TO witness_local_adapter_runtime;
+GRANT INSERT (
+  chain_id, validator_public_key, operation_id, signer_instance_id,
+  operation_type, consensus_height, consensus_round, request_digest,
+  message_digest, fence_epoch, phase
+) ON witness_local_signing_operations TO witness_local_adapter_runtime;
+GRANT UPDATE (
+  phase, previous_generation, resulting_generation, previous_journal_digest,
+  resulting_journal_digest, result_digest, intent_receipt_payload,
+  result_receipt_payload, rejection_receipt_payload, rejection_code, completed_at
+) ON witness_local_signing_operations TO witness_local_adapter_runtime;
+GRANT INSERT (
+  audit_sequence, chain_id, validator_public_key, operation_id, event_type,
+  request_digest, fence_epoch, previous_generation, resulting_generation,
+  previous_journal_digest, resulting_journal_digest, previous_audit_hash, audit_hash
+) ON witness_local_signing_audit TO witness_local_adapter_runtime;
+GRANT UPDATE (generation, journal_digest, audit_sequence, audit_hash)
+  ON witness_local_journal_head TO witness_local_adapter_runtime;
 
 COMMIT;

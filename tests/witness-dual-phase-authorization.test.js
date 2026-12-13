@@ -135,3 +135,23 @@ test("rejects any cross-group key or authority overlap", () => {
     ...input, fixedAuthoritySet, networkAuthoritySet: overlapping,
   }), /WITNESS_DUAL_QUORUM_GROUP_OVERLAP/);
 });
+
+test("rejects a SIGNATURE_RESULT expectation without a signature digest", () => {
+  const input = fixture("SIGNATURE_RESULT");
+  assert.throws(() => verifyWitnessDualPhaseAuthorization({
+    ...input,
+    expectedReceipt: { ...input.expectedReceipt, resultDigest: null },
+    fixedAuthoritySet,
+    networkAuthoritySet,
+  }), /WITNESS_DUAL_PHASE_EXPECTATION_BINDING_INVALID/);
+});
+
+test("rejects an INTENT expectation that already contains a result digest", () => {
+  const input = fixture("INTENT");
+  assert.throws(() => verifyWitnessDualPhaseAuthorization({
+    ...input,
+    expectedReceipt: { ...input.expectedReceipt, resultDigest: "9".repeat(64) },
+    fixedAuthoritySet,
+    networkAuthoritySet,
+  }), /WITNESS_DUAL_PHASE_EXPECTATION_BINDING_INVALID/);
+});

@@ -1,0 +1,41 @@
+# Witness per-operation committee derivation: implementation boundary
+
+**Status:** deterministic selector prototype added; distributed beacon and production activation are NOT implemented.
+
+## What the code now does
+
+`node/witness-network-committee.js` implements the deterministic part of the approved network-selected committee flow:
+
+1. Validates the exact v1 registry-snapshot and operation-context schemas.
+2. Rejects duplicate authority IDs, key IDs, and public keys, inactive/expired entries, and non-canonical registry ordering.
+3. Recomputes the canonical registry snapshot digest and requires the operation context to bind that digest and version.
+4. Requires caller-supplied verifiers to accept both the finalized registry snapshot and the distributed-beacon proof. Missing, false, or throwing verifiers fail closed.
+5. Computes the published domain-separated score for every eligible authority and deterministically selects the four lowest scores.
+6. Rejects any selected member that overlaps the fixed four-authority group by authority ID, key ID, or public key.
+7. Returns a certificate binding the operation ID, request digest, registry version/digest, beacon ID/round/output/proof digest, selected IDs, and 4/3 profile.
+
+The test file exercises the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, and operation-context binding.
+
+## What this does NOT do
+
+- It does not implement or run a distributed randomness beacon.
+- It does not establish that the supplied beacon verifier is cryptographically sound or that the beacon resists bias, selective withholding, or rerolling.
+- It does not authenticate the finalized registry against SmartNode consensus state; that is the responsibility of the injected finalized-snapshot verifier.
+- It does not provide Sybil-resistant admission or prove real-world operator independence.
+- It does not integrate the selected committee into the existing Witness INTENT/RESULT coordinators or signer runtime.
+- It does not change the fixed 4/3 Witness modules, activate 7/5, or authorize any signing.
+- It does not establish rollback-resistant storage, provider idempotency, or leader/key fencing.
+
+The current design deliberately leaves the beacon primitive open. The existing RFC 9381 ECVRF code is not a threshold/distributed beacon and must not be treated as one. A production implementation still needs an independently reviewed beacon protocol, DKG/key lifecycle, proof verifier, anti-withholding policy, immutable beacon-round assignment, and cross-implementation vectors.
+
+## Required next integration gates
+
+1. Select and independently review the distributed beacon protocol and its fault/availability assumptions.
+2. Implement the production proof verifier and finalized-registry adapter; no test stub may be configured in signer deployments.
+3. Generalize INTENT and RESULT authorization so both fixed 3/4 and selected network 3/4 quorums are mandatory for the same operation certificate.
+4. Make the same operation ID and committee certificate durable before any authority request; exact retries must never reroll or change committees.
+5. Wire the complete dual-quorum path into `ValidatorSignerJournal.signOne()` and every signer entry point.
+6. Add four independent authority stores, operation-ledger idempotency, provider-side idempotency/fencing, and crash/rollback/leader-epoch fault injection.
+7. Demonstrate four independent operators, accounts, key custody domains, backup domains, and failure domains with deployment evidence.
+
+Until all gates pass, the existing production signer interlock must remain closed.

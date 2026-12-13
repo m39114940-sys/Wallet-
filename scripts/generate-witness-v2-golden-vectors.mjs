@@ -187,10 +187,10 @@ const statements = authorityKeys.map((authority) => {
   };
 });
 
-function makeStaleEpochQuorum(field, staleValue) {
+function makeStaleEpochQuorum(overrides) {
   return authorityKeys.slice(0, 3).map((authority) => {
     const base = statements.find(({ payload }) => payload.authorityId === authority.authorityId);
-    const payload = { ...base.payload, [field]: staleValue };
+    const payload = { ...base.payload, ...overrides };
     return {
       payload,
       canonicalPayloadHex: canonicalBytes(payload).toString("hex"),
@@ -202,11 +202,14 @@ function makeStaleEpochQuorum(field, staleValue) {
 const staleEpochQuorums = {
   staleOwnerEpoch: {
     expectedOwnerEpoch: ownership.ownerEpoch,
-    statements: makeStaleEpochQuorum("ownerEpoch", ownership.ownerEpoch - 1),
+    statements: makeStaleEpochQuorum({ ownerEpoch: ownership.ownerEpoch - 1 }),
   },
   staleFenceEpoch: {
     expectedFenceEpoch: ownership.fenceEpoch,
-    statements: makeStaleEpochQuorum("expectedFenceEpoch", ownership.fenceEpoch - 1),
+    statements: makeStaleEpochQuorum({
+      fenceEpoch: ownership.fenceEpoch - 1,
+      expectedFenceEpoch: ownership.fenceEpoch - 1,
+    }),
   },
 };
 

@@ -549,6 +549,36 @@ test("result receipt must advance exactly from the committed intent generation",
   assert.equal(resultCalls, 0);
 });
 
+test("committed RESULT recovery returns verified receipts without contacting authorities again", async () => {
+  const stored = new Map();
+  let resultCalls = 0;
+  const authorityClients = clients();
+  for (const authority of authorityClients) {
+    const original = authority.commitResult;
+    authority.commitResult = async (...args) => {
+      resultCalls += 1;
+      return original(...args);
+    };
+  }
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async (checkpoint) => stored.set(checkpoint.operationId, checkpoint),
+    loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
+  });
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = "fa".repeat(64);
+  const expectedResult = expectedResultFor(signature);
+  const first = await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  assert.equal(first.matchingReceipts, 4);
+  assert.equal(resultCalls, 4);
+  resultCalls = 0;
+  const recovered = await coordinator.commitResult({ operation, signature, expectedReceipt: expectedResult });
+  assert.equal(recovered.matchingReceipts, 4);
+  assert.equal(recovered.receipts.length, 4);
+  assert.equal(resultCalls, 0);
+});
+
 test("restart rejects tampered persisted result receipt evidence", async () => {
   const { coordinator, stored } = setup();
   await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });

@@ -24,7 +24,7 @@ const digest = (value) => {
 payload.acknowledgementDigest = digest(payload);
 const bytes = (value) => canonicalizeWitnessV2Value(value);
 const signature = (value) => sign(null,
-  Buffer.concat([Buffer.from("SNN-WITNESS-TRANSFER-ACK-v2\\n"), bytes(value)]), privateKey).toString("hex");
+  Buffer.concat([Buffer.from("SNN-WITNESS-TRANSFER-ACK-v2\n"), bytes(value)]), privateKey).toString("hex");
 const sig = signature(payload);
 const expected = {
   chainId: payload.chainId, validatorPublicKey: payload.validatorPublicKey, signerInstanceId: payload.signerInstanceId,

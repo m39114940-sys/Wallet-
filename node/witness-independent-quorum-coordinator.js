@@ -177,6 +177,11 @@ export function createIndependentWitnessQuorumCoordinator({
   const hasPinnedQuorumIds = (ids) => Array.isArray(ids) && ids.length >= 3 && ids.length <= 4 &&
     new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
 
+  async function persistDurably(checkpoint) {
+    const persisted = await persistCheckpoint(checkpoint);
+    if (persisted !== true) fail("WITNESS_CHECKPOINT_NOT_DURABLE");
+  }
+
   async function commitIntent(input) {
     assertVerifiedWitnessV2IntentAuthorization({
       authorization: input?.authorization,
@@ -216,7 +221,7 @@ export function createIndependentWitnessQuorumCoordinator({
       }
     }
     if (!intentAlreadyCommitted) {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         phase: "INTENT_SUBMITTING",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -228,7 +233,7 @@ export function createIndependentWitnessQuorumCoordinator({
       pinnedAuthoritySet, expectedReceipt,
     );
     if (!intentAlreadyCommitted) {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         phase: "INTENT_QUORUM_COMMITTED",
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
@@ -334,7 +339,7 @@ export function createIndependentWitnessQuorumCoordinator({
       });
     }
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         ...prior,
         phase: "RESULT_SUBMITTING",
         operationId: operation.operationId,
@@ -350,7 +355,7 @@ export function createIndependentWitnessQuorumCoordinator({
       pinnedAuthoritySet, expectedReceipt,
     );
     if (prior.phase !== "RESULT_QUORUM_COMMITTED") {
-      await persistCheckpoint(Object.freeze({
+      await persistDurably(Object.freeze({
         ...prior,
         phase: "RESULT_QUORUM_COMMITTED",
         operationId: operation.operationId,

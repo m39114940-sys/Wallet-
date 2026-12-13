@@ -54,6 +54,24 @@ test("verifies a canonical ownership record with the configured threshold", () =
   assert.equal(result.payload.ownerEpoch, 2);
 });
 
+test("rejects non-canonical bytes and duplicate JSON members at the raw boundary", () => {
+  const canonical = bytes(envelope());
+  assert.throws(() => verifyWitnessV2OwnershipRecord(
+    Buffer.concat([Buffer.from(" "), canonical]), policy, expected),
+  (error) => error.message === "WITNESS_V2_NON_CANONICAL_BYTES");
+
+  const duplicate = Buffer.from('{"protocol":"SNN-WITNESS-OWNERSHIP-RECORD-v2","protocol":"SNN-WITNESS-OWNERSHIP-RECORD-v2","payload":{},"signatures":[]}', "utf8");
+  assert.throws(() => verifyWitnessV2OwnershipRecord(duplicate, policy, expected),
+    (error) => error.message === "WITNESS_V2_DUPLICATE_JSON_KEY");
+});
+
+test("rejects a signature set below the pinned threshold", () => {
+  const value = envelope();
+  value.signatures = value.signatures.slice(0, 2);
+  assert.throws(() => verifyWitnessV2OwnershipRecord(bytes(value), policy, expected),
+    (error) => error.message === "WITNESS_V2_OWNERSHIP_THRESHOLD_NOT_MET");
+});
+
 test("rejects a tampered ownership signature", () => {
   const value = envelope();
   value.signatures[0].signature = (value.signatures[0].signature[0] === "0" ? "1" : "0") +

@@ -1,0 +1,65 @@
+name: Witness PostgreSQL integration
+
+on:
+  pull_request:
+    paths:
+      - "migrations/postgresql/**"
+      - "node/witness-postgres-signing-ledger.js"
+      - "node/witness-authority-receipts.js"
+      - "node/witness-authority-postgres-sequence.js"
+      - "node/witness-authority-postgres-issuer.js"
+      - "tests/witness-authority-postgres-sequence.test.js"
+      - "tests/witness-authority-postgres-issuer.test.js"
+      - "tests/witness-postgres-integration.test.js"
+      - ".github/workflows/witness-postgresql.yml"
+  push:
+    branches:
+      - "work/witness-postgres-schema-2026-12-12"
+    paths:
+      - "migrations/postgresql/**"
+      - "node/witness-postgres-signing-ledger.js"
+      - "node/witness-authority-receipts.js"
+      - "node/witness-authority-postgres-sequence.js"
+      - "node/witness-authority-postgres-issuer.js"
+      - "tests/witness-authority-postgres-sequence.test.js"
+      - "tests/witness-postgres-integration.test.js"
+      - ".github/workflows/witness-postgresql.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_DB: witness_test
+          POSTGRES_USER: witness_test
+          POSTGRES_PASSWORD: witness_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U witness_test -d witness_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      WITNESS_POSTGRES_URL: postgres://witness_test:witness_test_password@localhost:5432/witness_test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Install locked application dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated PostgreSQL test driver
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund pg@8.16.3
+      - name: Apply Witness migrations and exercise real PostgreSQL invariants
+        run: node --test tests/witness-authority-local-schema.test.js tests/witness-postgres-integration.test.js tests/witness-authority-postgres-issuer.test.js

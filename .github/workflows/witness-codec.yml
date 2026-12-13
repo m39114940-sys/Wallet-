@@ -1,0 +1,40 @@
+name: Witness codec
+
+on:
+  push:
+    branches:
+      - work/reconcile-pqc-remote-signer-2026-12-10
+    paths:
+      - "witness/**"
+      - ".github/workflows/witness-codec.yml"
+  pull_request:
+    paths:
+      - "witness/**"
+      - ".github/workflows/witness-codec.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  go-codec:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.0"
+          cache-dependency-path: witness/go.mod
+      - name: Resolve and checksum pinned Go dependencies
+        working-directory: witness
+        run: go mod tidy
+      - name: Test Witness codecs
+        working-directory: witness
+        run: go test -count=1 ./...
+      - name: Vet Witness module
+        working-directory: witness
+        run: go vet ./...
+      - name: Race-check Witness module
+        working-directory: witness
+        run: go test -race ./...

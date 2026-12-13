@@ -1,0 +1,144 @@
+// Signer-side challenge/preflight coordinator for four independent Witness authorities.
+// The caller must supply rollback-resistant high-water checkpoint callbacks.
+import { randomBytes } from "node:crypto";
+import { verifyWitnessAuthorityStateQuorum } from "./witness-authority-state.js";
+
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const OP_TYPES = new Set(["proposal", "prevote", "precommit"]);
+const UNAVAILABLE = new Set([
+  "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH",
+  "ENETUNREACH", "EAI_AGAIN", "WITNESS_UNAVAILABLE",
+  "WITNESS_PRIMARY_UNAVAILABLE", "WITNESS_SEQUENCE_PRIMARY_UNAVAILABLE",
+]);
+const REQUEST_KEYS = [
+  "chainId", "validatorPublicKey", "signerInstanceId", "consensusHeight",
+  "consensusRound", "consensusOperationType", "operationId", "requestDigest",
+];
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function deepFreeze(value, seen = new WeakSet()) {
+  if (value && typeof value === "object" && !seen.has(value)) {
+    seen.add(value);
+    for (const child of Object.values(value)) deepFreeze(child, seen);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function exactKeys(value, keys) {
+  return value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+}
+
+function validateRequest(operation) {
+  if (!exactKeys(operation, REQUEST_KEYS) ||
+      !ID.test(operation.chainId ?? "") ||
+      !HASH.test(operation.validatorPublicKey ?? "") ||
+      !ID.test(operation.signerInstanceId ?? "") ||
+      !Number.isSafeInteger(operation.consensusHeight) || operation.consensusHeight < 1 ||
+      !Number.isSafeInteger(operation.consensusRound) || operation.consensusRound < 0 ||
+      !OP_TYPES.has(operation.consensusOperationType) ||
+      !HASH.test(operation.operationId ?? "") ||
+      !HASH.test(operation.requestDigest ?? "")) {
+    fail("WITNESS_AUTHORITY_PREFLIGHT_REQUEST_INVALID");
+  }
+  return deepFreeze(structuredClone(operation));
+}
+
+function validateHighWater(value, authorityIds) {
+  const prototype = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (!exactKeys(value, authorityIds) ||
+      (prototype !== Object.prototype && prototype !== null) ||
+      authorityIds.some((id) => !Number.isSafeInteger(value[id]) || value[id] < 0)) {
+    fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
+  }
+  return Object.freeze({ ...value });
+}
+
+export function createWitnessAuthorityPreflight({
+  authoritySet,
+  clients,
+  loadHighestAcceptedSequences,
+  persistHighestAcceptedSequences,
+}) {
+  if (!authoritySet || !Array.isArray(authoritySet.authorities) ||
+      authoritySet.authorities.length !== 4 ||
+      !clients || typeof clients !== "object" || Array.isArray(clients) ||
+      (Object.getPrototypeOf(clients) !== Object.prototype && Object.getPrototypeOf(clients) !== null) ||
+      typeof loadHighestAcceptedSequences !== "function" ||
+      typeof persistHighestAcceptedSequences !== "function") {
+    throw new TypeError("four pinned authorities, four state clients, and durable sequence checkpoint callbacks are required");
+  }
+  const pinnedSet = structuredClone(authoritySet);
+  const authorityIds = pinnedSet.authorities.map((entry) => entry.authorityId).sort();
+  if (new Set(authorityIds).size !== 4 ||
+      !exactKeys(clients, authorityIds) ||
+      authorityIds.some((id) => typeof clients[id]?.state !== "function")) {
+    throw new TypeError("state clients must map exactly to four unique pinned authority IDs");
+  }
+  deepFreeze(pinnedSet);
+  const pinnedClients = Object.freeze(Object.fromEntries(authorityIds.map((id) => [
+    id, Object.freeze({ state: clients[id].state }),
+  ])));
+
+  return Object.freeze({
+    async preflight(operation) {
+      const stableOperation = validateRequest(operation);
+      const challenge = randomBytes(32).toString("hex");
+      const request = deepFreeze({ challenge, ...stableOperation });
+      const stored = await loadHighestAcceptedSequences();
+      const highestAcceptedSequences = validateHighWater(stored, authorityIds);
+
+      const responses = await Promise.allSettled(authorityIds.map((id) =>
+        pinnedClients[id].state(request),
+      ));
+      const statements = [];
+      for (let index = 0; index < responses.length; index += 1) {
+        const response = responses[index];
+        if (response.status === "fulfilled") {
+          statements.push(response.value);
+          continue;
+        }
+        if (!UNAVAILABLE.has(response.reason?.code)) {
+          fail("WITNESS_AUTHORITY_PREFLIGHT_RESPONSE_INVALID");
+        }
+      }
+
+      const quorum = verifyWitnessAuthorityStateQuorum({
+        statements,
+        authoritySet: pinnedSet,
+        expected: {
+          protocol: "SNN-WITNESS-AUTHORITY-STATE-v1",
+          authoritySetVersion: pinnedSet.version,
+          ...request,
+        },
+        highestAcceptedSequences,
+      });
+      const nextHighWater = { ...highestAcceptedSequences };
+      for (const statement of quorum.statements) {
+        nextHighWater[statement.authorityId] = statement.statementSequence;
+      }
+      let persisted;
+      try {
+        persisted = await persistHighestAcceptedSequences({
+          expected: highestAcceptedSequences,
+          next: Object.freeze({ ...nextHighWater }),
+        });
+      } catch {
+        fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
+      }
+      if (persisted !== true) fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
+
+      return Object.freeze({
+        challenge,
+        quorum,
+      });
+    },
+  });
+}

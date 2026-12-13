@@ -74,7 +74,7 @@ test("rejects untrusted, revoked, or wrong-version authorities", () => {
 });
 
 test("rejects altered signatures, bad digest, noncanonical bytes, and initial-enrollment null predecessor", () => {
-  assert.throws(() => verifyWitnessV2TransferAcknowledgement(bytes(payload), sig.replace(/^./, "0"), trust, expected),
+  assert.throws(() => verifyWitnessV2TransferAcknowledgement(bytes(payload), sig.replace(/^./, sig[0] === "0" ? "1" : "0"), trust, expected),
     (e) => e.message === "WITNESS_V2_TRANSFER_ACK_SIGNATURE_INVALID");
   const changed = clone(); changed.newOwnerId = "attacker";
   assert.throws(() => verifyWitnessV2TransferAcknowledgement(bytes(changed), sig, trust, expected),

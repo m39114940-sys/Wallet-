@@ -33,7 +33,9 @@ function canonicalAscii(value) {
   if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) {
     fail("WITNESS_COMMITTEE_NON_CANONICAL_VALUE");
   }
-  return `{${Object.keys(value).sort().map((key) =>
+  const keys = Object.keys(value);
+  if (keys.some((key) => !/^[\\x20-\\x7e]+$/.test(key))) fail("WITNESS_COMMITTEE_NON_ASCII_KEY");
+  return `{${keys.sort().map((key) =>
     `${JSON.stringify(key)}:${canonicalAscii(value[key])}`,
   ).join(",")}}`;
 }
@@ -139,7 +141,9 @@ export function deriveWitnessNetworkCommittee({
   verifyFinalizedSnapshot,
   verifyDistributedBeaconProof,
 }) {
-  if (typeof verifyFinalizedSnapshot !== "function" ||
+  if (!beaconProof || typeof beaconProof !== "object" || Array.isArray(beaconProof) ||
+      Object.getPrototypeOf(beaconProof) !== Object.prototype ||
+      typeof verifyFinalizedSnapshot !== "function" ||
       typeof verifyDistributedBeaconProof !== "function") {
     fail("WITNESS_COMMITTEE_TRUST_VERIFIERS_REQUIRED");
   }

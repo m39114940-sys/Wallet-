@@ -3,7 +3,7 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { canonicalizeWitnessV2Value, parseCanonicalWitnessV2Json } from "./witness-v2-canonical-json.js";
 
-const DOMAIN = Buffer.from("SNN-WITNESS-TRANSFER-ACK-v2\\n", "utf8");
+const DOMAIN = Buffer.from("SNN-WITNESS-TRANSFER-ACK-v2\n", "utf8");
 const PROTOCOL = "SNN-WITNESS-TRANSFER-ACK-v2";
 const FIELDS = [
   "protocol", "chainId", "validatorPublicKey", "signerInstanceId", "authoritySetVersion",
@@ -16,7 +16,7 @@ const FIELDS = [
 ];
 const HEX_32 = /^[0-9a-f]{64}$/;
 const HEX_64 = /^[0-9a-f]{128}$/;
-const ASCII_ID = /^[\\x21-\\x7e]+$/;
+const ASCII_ID = /^[\x21-\x7e]+$/;
 const fail = (code) => { throw new Error(code); };
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 const nonNegative = (n) => Number.isSafeInteger(n) && n >= 0;

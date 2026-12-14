@@ -44,3 +44,10 @@ This code is an interface/conformance adapter, not an anchor service. Its in-mem
 7. Fault-inject stale replicas, CAS races, provider crashes, anchor loss, backup restore, signer restart, key rotation, and network partitions.
 
 No production signer integration, consensus behavior, quorum, Genesis, Testnet/Mainnet, stake, rewards, fees, or economic parameters are changed by this reference adapter.
+
+
+## Required conformance tests before deployment
+
+The adapter tests include an adversarial concurrent-CAS model in which two callers race from the same expected sequence and digest. The provider contract passes only if at most one transition is acknowledged as APPLIED and the competing request receives a correctly signed CONFLICT receipt reflecting the winning state. Tests also reject accessor-backed, hidden, and symbol-keyed receipt fields before any value getter can execute.
+
+These tests validate the adapter's handling of provider responses and illustrate the atomicity contract. A local in-memory test double is not evidence that a deployed service is linearizable. The actual provider must pass the same contract suite against its real multi-replica deployment, including process restart, cross-region race, failover, restore, and administrative recovery tests, with independent audit evidence.

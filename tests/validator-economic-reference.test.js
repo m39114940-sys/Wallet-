@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   applyValidatorSlash,
   calculateEffectiveStake,
+  calculateEffectiveStakeWeights,
   distributeDutyRewards,
   releaseStakeUnbond,
   requestStakeUnbond,
@@ -33,6 +34,29 @@ test("effective stake counts only activated active unlocked positions", () => {
     position({ positionId: "bond-exit", validatorId: "validator-4", status: "UNBONDING", unbondRequestEpoch: 8, releaseEpoch: 12 }),
   ], 8);
   assert.deepEqual(result, [{ validatorId: "validator-1", effectiveStakeUnits: "1500000" }]);
+});
+
+test("effective stake applies the existing maxShareBps cap deterministically", () => {
+  const positions = [
+    position({ positionId: "bond-heavy", validatorId: "validator-a", amountUnits: "8000000" }),
+    position({ positionId: "bond-b", validatorId: "validator-b", amountUnits: "1000000" }),
+    position({ positionId: "bond-c", validatorId: "validator-c", amountUnits: "1000000" }),
+  ];
+  const result = calculateEffectiveStakeWeights(positions, 8, 4000);
+  const total = result.reduce((sum, item) => sum + BigInt(item.weightUnits), 0n);
+  for (const item of result) {
+    assert.ok(BigInt(item.weightUnits) * 10_000n <= total * 4_000n);
+  }
+  assert.deepEqual(result, calculateEffectiveStakeWeights(positions.slice().reverse(), 8, 4000));
+});
+
+test("stake weight cap rejects impossible validator counts and invalid policy", () => {
+  assert.throws(() => calculateEffectiveStakeWeights([
+    position({ validatorId: "validator-a" }),
+    position({ positionId: "bond-b", validatorId: "validator-b" }),
+  ], 8, 4000), /VALIDATOR_STAKE_WEIGHT_CAP_INFEASIBLE/);
+  assert.throws(() => calculateEffectiveStakeWeights([position()], 8, 0),
+    /VALIDATOR_STAKE_WEIGHT_CAP_INVALID/);
 });
 
 test("duplicate stake position IDs are rejected", () => {

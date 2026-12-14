@@ -93,3 +93,13 @@ test("rejects malformed CAS input before calling the anchor", async () => {
     nextDigest: one, operationId: op, fenceEpoch: 4 }), { code: "WITNESS_ANCHOR_CAS_INPUT_INVALID" });
   assert.equal(calls, 0);
 });
+
+test("rejects sequence overflow before calling the external anchor", async () => {
+  let calls = 0;
+  const anchor = { async read() { return readReceipt(0, zero); }, async compareAndSwap() { calls += 1; } };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await assert.rejects(client.compareAndSwap({ expectedSequence: Number.MAX_SAFE_INTEGER,
+    expectedDigest: zero, nextDigest: one, operationId: op, fenceEpoch: 4 }),
+    { code: "WITNESS_ANCHOR_CAS_INPUT_INVALID" });
+  assert.equal(calls, 0);
+});

@@ -258,17 +258,17 @@ export function createIndependentWitnessQuorumCoordinator({
       input, ["operation", "signature"], ["authorization", "expectedReceipt"], "WITNESS_QUORUM_INPUT_INVALID",
     );
     const signature = request.signature;
+    const operation = snapshotObject(request.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const signatureDigest = typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature)
       ? createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex")
       : null;
     assertVerifiedWitnessV2ResultAuthorization({
       authorization: request.authorization,
-      operation: request.operation,
+      operation,
       signatureDigest,
       expectedReceipt: request.expectedReceipt,
       authoritySetVersion: pinnedAuthoritySet.version,
     });
-    const operation = snapshotObject(request.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");

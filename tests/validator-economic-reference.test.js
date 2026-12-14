@@ -242,5 +242,5 @@ test("invalid fee policy and malformed unit amounts fail closed", () => {
   assert.throws(() => splitFeeUnits("-1", {
     validatorMiner: 8500, treasury: 1000, burn: 500,
   }), /VALIDATOR_ECONOMICS_UNITS_INVALID/);
-  assert.equal(ValidatorEconomicsError.prototype.name, "ValidatorEconomicsError");
+  assert.equal(new ValidatorEconomicsError("fixture").name, "ValidatorEconomicsError");
 });

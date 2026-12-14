@@ -31,7 +31,7 @@ function validateUnits(value, field) {
 function validateRecord(record) {
   const keys = [
     "validatorId", "operatorId", "status", "trustTier", "policyVersion",
-    "activeBondUnits", "pendingCaseCount", "lastTransitionEpoch",
+    "activeBondUnits", "pendingCaseCount", "pendingCaseIds", "settledCaseIds", "lastTransitionEpoch",
     "exitReleaseEpoch", "reasonCode",
   ];
   if (!record || typeof record !== "object" || Array.isArray(record) ||
@@ -41,6 +41,14 @@ function validateRecord(record) {
       !["CANDIDATE", "PROBATIONARY", "TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR", "EXITED", "REVOKED"].includes(record.trustTier) ||
       !Number.isSafeInteger(record.policyVersion) || record.policyVersion < 1 ||
       !Number.isSafeInteger(record.pendingCaseCount) || record.pendingCaseCount < 0 ||
+      !Array.isArray(record.pendingCaseIds) ||
+      record.pendingCaseIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(record.pendingCaseIds).size !== record.pendingCaseIds.length ||
+      !Array.isArray(record.settledCaseIds) ||
+      record.settledCaseIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(record.settledCaseIds).size !== record.settledCaseIds.length ||
+      record.pendingCaseCount !== record.pendingCaseIds.length ||
+      record.pendingCaseIds.some((id) => record.settledCaseIds.includes(id)) ||
       (record.exitReleaseEpoch !== null &&
         (!Number.isSafeInteger(record.exitReleaseEpoch) || record.exitReleaseEpoch < 0)) ||
       (record.reasonCode !== null && (typeof record.reasonCode !== "string" || record.reasonCode.length > 128))) {
@@ -184,6 +192,29 @@ export function jailValidatorForProvenFault({
     trustTier: "PROBATIONARY",
     pendingCaseCount: record.pendingCaseCount + 1,
     reasonCode: "PROVEN_PROTOCOL_FAULT:" + caseId + ":" + evidenceDigest,
+  }, currentEpoch);
+}
+
+export function settleValidatorJailCase({
+  record,
+  caseId,
+  caseOutcome,
+  slashSettlementComplete,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (record.status !== "JAILED" || !ID.test(caseId ?? "") ||
+      !record.pendingCaseIds.includes(caseId) ||
+      !["OVERTURNED", "UPHELD_AND_SETTLED"].includes(caseOutcome) ||
+      slashSettlementComplete !== true) {
+    fail("VALIDATOR_JAIL_CASE_SETTLEMENT_INVALID");
+  }
+  const pendingCaseIds = record.pendingCaseIds.filter((id) => id !== caseId);
+  return next(record, {
+    pendingCaseIds: Object.freeze(pendingCaseIds),
+    settledCaseIds: Object.freeze([...record.settledCaseIds, caseId]),
+    pendingCaseCount: pendingCaseIds.length,
   }, currentEpoch);
 }
 

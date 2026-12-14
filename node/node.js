@@ -8,6 +8,8 @@
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
+import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
+import { MiningJobRegistry } from "./mining-job-contract.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
@@ -121,6 +123,8 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
+    this.miningSubmissionStore = null;
+    this.miningJobRegistry = null;
     this.closing = false;
     this.closed = false;
     this.miningAbortController = new AbortController();
@@ -334,6 +338,8 @@ export class ChainNode {
     } catch (error) {
       this.initialized = false;
       this.consensusSafety = null;
+      this.miningJobRegistry = null;
+      this.miningSubmissionStore = null;
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
@@ -400,6 +406,8 @@ export class ChainNode {
       shutdownErrors.push(error);
     }
     this.initialized = false;
+    this.miningJobRegistry = null;
+    this.miningSubmissionStore = null;
     this.closed = true;
     if (shutdownErrors.length > 0) {
       throw new AggregateError(shutdownErrors, "تعذر إغلاق جميع موارد العقدة بأمان.");

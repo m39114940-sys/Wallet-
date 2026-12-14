@@ -60,7 +60,17 @@ function validateOperation(input, identity) {
 }
 
 function validateStatusRecord(record, operation) {
-  const status = record?.status;
+  // Inspect the own data descriptor before reading status. Accessing record.status
+  // first would execute an attacker-controlled getter before schema validation.
+  if (!record || typeof record !== "object" || Array.isArray(record) ||
+      Object.getPrototypeOf(record) !== Object.prototype) {
+    fail("WITNESS_V2_KEY_STATUS_INVALID");
+  }
+  const statusDescriptor = Object.getOwnPropertyDescriptor(record, "status");
+  if (!statusDescriptor || !statusDescriptor.enumerable || !("value" in statusDescriptor)) {
+    fail("WITNESS_V2_KEY_STATUS_INVALID");
+  }
+  const status = statusDescriptor.value;
   exactPlainRecord(
     record,
     status === "SIGNED" ? SIGNED_KEYS : STATUS_KEYS,

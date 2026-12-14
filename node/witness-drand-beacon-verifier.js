@@ -95,16 +95,17 @@ export function createDrandChainedBeaconVerifier({
         for (const beacon of proof.beacons) {
           if (!plain(beacon) ||
               Object.keys(beacon).sort().join("|") !== "previousSignature|round|signature" ||
-              !Number.isSafeInteger(beacon.round) ||
-              beacon.round !== previousRound + 1 ||
+              !/^(0|[1-9][0-9]*)$/.test(beacon.round ?? "")) return false;
+          const round = Number(beacon.round);
+          if (!Number.isSafeInteger(round) || round !== previousRound + 1 ||
               beacon.previousSignature !== previousSignature ||
               !verifyRound({
                 previousSignature,
                 signature: beacon.signature,
-                round: beacon.round,
+                round,
                 publicKey,
               })) return false;
-          previousRound = beacon.round;
+          previousRound = round;
           previousSignature = beacon.signature;
         }
         return sha256(Buffer.from(previousSignature, "hex")) === beaconOutput;

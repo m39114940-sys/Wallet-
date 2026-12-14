@@ -85,7 +85,7 @@ export async function mineCandidateWithProvider({
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_MINING_JOB_TTL_MS) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_TIMEOUT_INVALID", "External mining timeout is outside the bounded job lifetime.");
   }
-  if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean")) {
+  if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean" ||\n      typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_SIGNAL_INVALID", "External mining cancellation signal is invalid.");
   }
 

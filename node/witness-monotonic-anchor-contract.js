@@ -37,12 +37,20 @@ function unsignedPayload(record) {
 
 async function verifyReceipt(record, keys, identity) {
   exactRecord(record, keys, "WITNESS_ANCHOR_RECEIPT_INVALID");
+  const isCas = keys === CAS_KEYS;
+  const casFieldsInvalid = isCas && (
+    !Number.isSafeInteger(record.previousSequence) || record.previousSequence < 0 ||
+    !HASH.test(record.previousDigest ?? "") ||
+    !HASH.test(record.operationId ?? "") ||
+    !Number.isSafeInteger(record.fenceEpoch) || record.fenceEpoch < 1 ||
+    !["APPLIED", "CONFLICT"].includes(record.status)
+  );
   if (record.anchorId !== identity.anchorId ||
       record.chainId !== identity.chainId ||
       record.keyId !== identity.keyId ||
       record.namespace !== identity.namespace ||
       !Number.isSafeInteger(record.sequence) || record.sequence < 0 ||
-      !HASH.test(record.stateDigest ?? "") ||
+      !HASH.test(record.stateDigest ?? "") || casFieldsInvalid ||
       !/^[0-9a-f]{128}$/.test(record.signature ?? "") ||
       !(await verifyText(identity.receiptPublicKey, unsignedPayload(record), record.signature))) {
     fail("WITNESS_ANCHOR_RECEIPT_INVALID");

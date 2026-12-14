@@ -612,8 +612,7 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (!row) {
           await client.query("COMMIT");
           began = false;
-          return Object.freeze({ status: "NOT_FOUND", auditCheckpoint: audit.checkpoint,
-            verifiedAuditEvents: audit.verifiedEvents });
+          return Object.freeze({ status: "NOT_FOUND" });
         }
         assertSame(row, input);
         assertOperationAudit(row, audit.rows);

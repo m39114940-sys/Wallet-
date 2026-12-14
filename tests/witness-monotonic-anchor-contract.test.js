@@ -30,7 +30,9 @@ function casReceipt({ sequence, stateDigest, previousSequence, previousDigest, o
 test("accepts authenticated read and a correctly bound monotonic CAS receipt", async () => {
   let current = readReceipt(0, zero);
   const anchor = {
-    async read() { return current; },
+    // The read API always returns the read-receipt schema, even when the last
+    // state transition was acknowledged by a richer CAS receipt.
+    async read() { return readReceipt(current.sequence, current.stateDigest); },
     async compareAndSwap(input) {
       assert.equal(input.expectedSequence, 0);
       assert.equal(input.expectedDigest, zero);

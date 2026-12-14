@@ -70,9 +70,10 @@ function validateInput({ members, randomness, snapshotHash, committeeSize }) {
     }));
   }
 
+  const compareAscii = (left, right) => left < right ? -1 : left > right ? 1 : 0;
   normalized.sort((a, b) =>
-    a.operatorGroupCommitment.localeCompare(b.operatorGroupCommitment) ||
-    a.validatorId.localeCompare(b.validatorId));
+    compareAscii(a.operatorGroupCommitment, b.operatorGroupCommitment) ||
+    compareAscii(a.validatorId, b.validatorId));
 
   const groups = new Map();
   for (const member of normalized) {

@@ -332,11 +332,11 @@ export function createPostgresWitnessAuthorityLocalStore({
       return withTransaction(async (client) => {
         const head = await lockHead(client, input); // universal lock order: head -> operation -> audit
         const existing = await lockOperation(client, input);
-        const audit = await verifyAuditChainOnClient(client, input, head);
-        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         if (existing) {
           assertSame(existing, input);
-          assertOperationAudit(existing, audit.rows);
+          assertOperationAudit(existing, auditCheck.rows);
           return view(existing);
         }
         const inserted = await client.query(
@@ -371,9 +371,9 @@ export function createPostgresWitnessAuthorityLocalStore({
         const operation = await lockOperation(client, input);
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
-        const audit = await verifyAuditChainOnClient(client, input, head);
-        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
-        assertOperationAudit(operation, audit.rows);
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        assertOperationAudit(operation, auditCheck.rows);
         if (operation.phase === "INTENT_COMMITTED" || operation.phase === "RESULT_COMMITTED") {
           if (operation.intent_receipt_payload?.resultCode !== input.resultCode) {
             fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
@@ -449,9 +449,9 @@ export function createPostgresWitnessAuthorityLocalStore({
         const operation = await lockOperation(client, input);
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
-        const audit = await verifyAuditChainOnClient(client, input, head);
-        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
-        assertOperationAudit(operation, audit.rows);
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        assertOperationAudit(operation, auditCheck.rows);
         if (operation.phase === "RESULT_COMMITTED") {
           if (Buffer.from(operation.result_digest).toString("hex") !== resultDigest) {
             fail("WITNESS_LOCAL_RESULT_CONFLICT");

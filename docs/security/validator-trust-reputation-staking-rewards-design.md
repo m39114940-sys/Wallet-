@@ -268,9 +268,12 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | SNN stake map and double-sign evidence | Existing prototype behavior; legacy 5% slash and jail |
 | Operator trust list for peer admission | Exists; it is not validator reputation |
 | Validator reputation score and trust tiers | Deterministic reference calculator + unit tests only; no finalized evidence ingestion or consensus integration |
+| Validator admission, probation, restriction, jail, exit | Lifecycle reference transitions + tests; no registry/state-root integration |
 | Stake positions / unbonding / slash accounting | Deterministic reference transitions + unit tests; no on-chain ledger or delegation integration |
 | Slash appeal and independent review | Reference appeal state machine + deadline, quorum, conflict, and hold tests; reviewer proof verification and governance integration remain external |
+| Slash appeal and independent review | Reference appeal state machine + deadline, quorum, conflict, and hold tests; reviewer proof verification and governance integration remain external |
 | Fee split and duty-based reward allocation | Deterministic reference calculator + unit tests; no on-chain issuance or reward claims |
+| Reward maturity and idempotent claim ledger | Reference claim transition + replay/maturity tests; no atomic balance integration |
 | Reward maturity and idempotent claim ledger | Reference claim transition + replay/maturity tests; no atomic balance integration |
 | Security reserve and fee contribution | Proposal only |
 | Dual fixed/network quorum primitives | Separate security PR; not wired into production signer |
@@ -278,5 +281,7 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | Mainnet economic parameters | Intentionally absent |
 
 **Reference implementation note:** reward claims remain pending until finality, evidence-window closure, release epoch, and related-evidence holds all pass. Appeal review keeps signing suspended; an overturned case does not itself re-admit a validator. The appeal calculator only checks the shape and uniqueness of reviewer independence proof hashes; production consensus must verify those proofs against the canonical operator registry and conflict-of-interest policy. Reward claim settlement must atomically update the paid-claim ledger and account balance in one state transition.
+
+**Reference implementation note:** admission, probation, restriction, jail, and exit calculators require finalized evidence inputs; their boolean/proof fields are not self-authenticating. Appeal review keeps signing suspended, and an overturned case does not itself re-admit a validator. Reward claims remain pending until finality, evidence-window closure, maturity, and related-evidence holds all pass. Claim settlement must atomically update the paid-claim ledger and account balance in one consensus transition. The appeal calculator only checks the shape and uniqueness of reviewer independence proof hashes; production consensus must verify them against the canonical operator registry and conflict-of-interest policy.
 
 **Safety conclusion:** this is a design baseline for review and implementation. It is not a claim that reputation, staking, rewards, or production slashing are active. Do not fund validators, promise Mainnet rewards, or enable real-value staking until deterministic modules, economic simulations, security review, and multi-operator acceptance tests pass.

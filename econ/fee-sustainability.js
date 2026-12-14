@@ -137,6 +137,7 @@ export function simulateFeeSustainability({ initialReserveUnits, policy, periods
     subsidies: 0n,
     unfundedSubsidies: 0n,
     validatorIncome: 0n,
+    netRewards: 0n,
   };
   let periodsBelowReserveFloor = 0;
 
@@ -167,6 +168,8 @@ export function simulateFeeSustainability({ initialReserveUnits, policy, periods
     totals.subsidies += BigInt(settled.validatorSubsidyUnits);
     totals.unfundedSubsidies += BigInt(settled.unfundedSubsidyUnits);
     totals.validatorIncome += BigInt(settled.validatorTotalIncomeUnits);
+    totals.netRewards += BigInt(settled.validatorTotalIncomeUnits) -
+      BigInt(settled.validatorFeeUnits);
     if (!settled.reserveFloorPreserved) periodsBelowReserveFloor += 1;
   }
 
@@ -186,8 +189,8 @@ export function simulateFeeSustainability({ initialReserveUnits, policy, periods
     totalValidatorIncomeUnits: totals.validatorIncome.toString(),
     periodsBelowReserveFloor,
     feeAccountingBalanced: totals.validatorFees + totals.reserveFees + totals.burned === totals.fees,
-    rewardAccountingBalanced: totals.grossRewards + totals.subsidies ===
-      (totals.grossRewards - totals.rewardContributions + totals.subsidies) + totals.rewardContributions,
+    rewardAccountingBalanced: totals.netRewards + totals.rewardContributions ===
+      totals.grossRewards + totals.subsidies,
     finalReserveFloorPreserved: reserve >= finalPolicy.reserveFloor,
   });
 }

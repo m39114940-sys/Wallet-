@@ -5,6 +5,7 @@ import { signText, sha256Hex } from "../chain/crypto.js";
 import {
   applyBlock,
   applyUserTx,
+  cloneState,
   attachStateRoot,
   buildBlock,
   createGenesisConfig,
@@ -82,12 +83,12 @@ test("registration rejects a forged validator signature or operator signature", 
   const valid = await registrationTx(s.config, s.validators[0], operator);
   const badValidator = { ...valid, signatureValidator: "0".repeat(128) };
   await assert.rejects(
-    applyUserTx(await import("../chain/core.js").then((m) => m.cloneState(s.state)), badValidator, s.config, 0n, 1),
+    applyUserTx(await cloneState(s.state), badValidator, s.config, 0n, 1),
     (error) => error.code === "VALIDATOR_REGISTRATION_PROOF_INVALID",
   );
   const badOperator = { ...valid, signatureOperator: "0".repeat(128) };
   await assert.rejects(
-    applyUserTx(await import("../chain/core.js").then((m) => m.cloneState(s.state)), badOperator, s.config, 0n, 1),
+    applyUserTx(await cloneState(s.state), badOperator, s.config, 0n, 1),
     (error) => error.code === "VALIDATOR_REGISTRATION_PROOF_INVALID",
   );
 });
@@ -97,7 +98,7 @@ test("one operator key cannot be bound to two validators", async () => {
   const operator = await generateValidatorKey();
   const first = await registrationTx(s.config, s.validators[0], operator, "claim-a");
   const second = await registrationTx(s.config, s.validators[1], operator, "claim-b");
-  const shadow = await import("../chain/core.js").then((m) => m.cloneState(s.state));
+  const shadow = await cloneState(s.state);
   await applyUserTx(shadow, first, s.config, 0n, 1);
   await assert.rejects(
     applyUserTx(shadow, second, s.config, 0n, 1),
@@ -110,7 +111,7 @@ test("registration proof is chain-bound and cannot be replayed on another chain"
   const operator = await generateValidatorKey();
   const tx = await registrationTx(s.config, s.validators[0], operator);
   await assert.rejects(
-    applyUserTx(await import("../chain/core.js").then((m) => m.cloneState(s.state)), {
+    applyUserTx(await cloneState(s.state), {
       ...tx,
       chainId: "snn-another-chain",
     }, s.config, 0n, 1),
@@ -123,7 +124,7 @@ test("registration is rejected outside V3 and rejects caller-supplied verificati
   const operator = await generateValidatorKey();
   const tx = await registrationTx(s.config, s.validators[0], operator);
   await assert.rejects(
-    applyUserTx(await import("../chain/core.js").then((m) => m.cloneState(s.state)), tx, s.config, 0n, 1),
+    applyUserTx(await cloneState(s.state), tx, s.config, 0n, 1),
     (error) => error.code === "VALIDATOR_REGISTRATION_REQUIRES_V3",
   );
   assert.throws(
@@ -136,7 +137,7 @@ test("a validator can enroll only once; replaying the same proof is rejected", a
   const s = await setup();
   const operator = await generateValidatorKey();
   const tx = await registrationTx(s.config, s.validators[0], operator);
-  const shadow = await import("../chain/core.js").then((m) => m.cloneState(s.state));
+  const shadow = await cloneState(s.state);
   await applyUserTx(shadow, tx, s.config, 0n, 1);
   await assert.rejects(
     applyUserTx(shadow, tx, s.config, 0n, 1),

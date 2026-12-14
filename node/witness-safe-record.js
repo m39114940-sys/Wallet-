@@ -8,9 +8,7 @@ function fail(code) {
 }
 
 export function readOwnDataProperty(record, key, code = "WITNESS_UNTRUSTED_RECORD_INVALID") {
-  if (!record || typeof record !== "object" || Array.isArray(record) ||
-      Object.getPrototypeOf(record) !== Object.prototype ||
-      Object.getOwnPropertySymbols(record).length !== 0) fail(code);
+  if (!record || typeof record !== "object" || Array.isArray(record)) fail(code);
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
   if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) fail(code);
   return descriptor.value;

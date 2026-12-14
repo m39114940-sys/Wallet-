@@ -44,7 +44,10 @@ function assertExpectedBinding(operation, expected) {
 
 function digestReceipts(receipts) {
   const sorted = receipts.slice().sort((left, right) =>
-    left.payload.authorityId.localeCompare(right.payload.authorityId),
+    Buffer.compare(
+      Buffer.from(left.payload.authorityId, "utf8"),
+      Buffer.from(right.payload.authorityId, "utf8"),
+    ),
   );
   const hash = createHash("sha256");
   hash.update("SNN-WITNESS-DUAL-PHASE-RECEIPTS-v1\n", "utf8");

@@ -755,3 +755,40 @@ test("coordinator rejects accessor-backed checkpoint records without executing g
   assert.equal(executed, 0);
   assert.equal(persisted, 0);
 });
+
+
+test("coordinator rejects accessor-backed RESULT checkpoint records without executing getters", async () => {
+  const signature = validSignature();
+  const cleanPrior = {
+    phase: "INTENT_QUORUM_COMMITTED",
+    operationId: operation.operationId,
+    requestDigest: operation.requestDigest,
+    authoritySetVersion: authoritySet.version,
+    operation,
+    authorityIds: ["authority-1", "authority-2", "authority-3"],
+    intentReceipts: [0, 1, 2].map((index) => makeReceipt(index, intentExpected)),
+  };
+  let executed = 0;
+  const hostilePrior = { ...cleanPrior };
+  Object.defineProperty(hostilePrior, "phase", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("result checkpoint getter executed"); },
+  });
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => hostilePrior,
+  });
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async () => cleanPrior,
+    persistOperationCheckpoint: async () => true,
+  });
+  await assert.rejects(
+    gate.authorizeResult({ operation, message, signature }),
+    (error) => error.code === "WITNESS_CHECKPOINT_INVALID",
+  );
+  assert.equal(executed, 0);
+});

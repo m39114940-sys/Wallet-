@@ -6,6 +6,7 @@ import {
   completeValidatorExit,
   jailValidatorForProvenFault,
   releaseJailedValidator,
+  settleValidatorJailCase,
   requestValidatorExit,
   restrictValidatorForOperationalFailure,
   revokeValidator,
@@ -19,6 +20,8 @@ const record = (overrides = {}) => ({
   policyVersion: 1,
   activeBondUnits: "0",
   pendingCaseCount: 0,
+  pendingCaseIds: [],
+  settledCaseIds: [],
   lastTransitionEpoch: 1,
   exitReleaseEpoch: null,
   reasonCode: null,
@@ -150,7 +153,9 @@ test("jailed validator returns only to probation after case settlement and secur
     status: "JAILED",
     trustTier: "PROBATIONARY",
     activeBondUnits: "950000",
-    pendingCaseCount: 0,
+    pendingCaseCount: 1,
+    pendingCaseIds: ["case-1"],
+    settledCaseIds: [],
     reasonCode: "PROVEN_PROTOCOL_FAULT:case-1:" + "b".repeat(64),
   });
   assert.throws(() => releaseJailedValidator({
@@ -161,8 +166,25 @@ test("jailed validator returns only to probation after case settlement and secur
     securityReviewPassed: true,
     currentEpoch: 8,
   }), /VALIDATOR_JAIL_RELEASE_GATES_NOT_MET/);
-  const released = releaseJailedValidator({
+  const settled = settleValidatorJailCase({
     record: jailed,
+    caseId: "case-1",
+    caseOutcome: "UPHELD_AND_SETTLED",
+    slashSettlementComplete: true,
+    currentEpoch: 7,
+  });
+  assert.equal(settled.pendingCaseCount, 0);
+  assert.deepEqual(settled.pendingCaseIds, []);
+  assert.deepEqual(settled.settledCaseIds, ["case-1"]);
+  assert.throws(() => settleValidatorJailCase({
+    record: settled,
+    caseId: "case-1",
+    caseOutcome: "UPHELD_AND_SETTLED",
+    slashSettlementComplete: true,
+    currentEpoch: 8,
+  }), /VALIDATOR_JAIL_CASE_SETTLEMENT_INVALID/);
+  const released = releaseJailedValidator({
+    record: settled,
     caseOutcome: "UPHELD_AND_SETTLED",
     slashSettlementComplete: true,
     signerFencingVerified: true,

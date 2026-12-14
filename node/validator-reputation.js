@@ -146,7 +146,8 @@ export function calculateValidatorReputation({ policy, metrics, gates }) {
     correctness: ratioBps(values.validDuties, values.submittedDuties),
     availability: ratioBps(values.timelyDuties, values.assignedDuties),
     security: ratioBps(values.passedSecurityChecks, values.securityChecks),
-    incidentHandling: ratioBps(values.timelyIncidentResponses, values.incidents),
+    // No finalized incidents is neutral, not a zero score for a validator that had nothing to handle.
+    incidentHandling: values.incidents === 0 ? BPS : ratioBps(values.timelyIncidentResponses, values.incidents),
     tenure: ratioBps(
       Math.min(values.tenureEpochs, policy.maximumTenureEpochs),
       policy.maximumTenureEpochs,

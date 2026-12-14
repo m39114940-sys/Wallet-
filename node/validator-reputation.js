@@ -163,10 +163,8 @@ export function calculateValidatorReputation({ policy, metrics, gates }) {
   }
 
   const rawScore = weightedScore(components, policy.weightsBps);
-  const penalty = Math.min(
-    BPS,
-    values.provenSafetyViolations * policy.violationPenaltyBps,
-  );
+  const penaltyProduct = BigInt(values.provenSafetyViolations) * BigInt(policy.violationPenaltyBps);
+  const penalty = Number(penaltyProduct > 10_000n ? 10_000n : penaltyProduct);
   const scoreBps = Math.max(0, rawScore - penalty);
   const noProvenSafetyViolation = values.provenSafetyViolations === 0;
   const baseSecurityGates = gates.signerFencingVerified && gates.securityReviewPassed;

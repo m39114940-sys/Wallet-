@@ -186,7 +186,7 @@ export function createIndependentWitnessQuorumCoordinator({
 
   async function commitIntent(input) {
     const request = readOwnDataProperties(
-      input, ["authorization", "operation", "expectedReceipt"], [], "WITNESS_QUORUM_INPUT_INVALID",
+      input, ["operation"], ["authorization", "expectedReceipt"], "WITNESS_QUORUM_INPUT_INVALID",
     );
     const operation = snapshotObject(request.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     assertVerifiedWitnessV2IntentAuthorization({
@@ -255,7 +255,7 @@ export function createIndependentWitnessQuorumCoordinator({
 
   async function commitResult(input) {
     const request = readOwnDataProperties(
-      input, ["authorization", "operation", "signature", "expectedReceipt"], [], "WITNESS_QUORUM_INPUT_INVALID",
+      input, ["operation", "signature"], ["authorization", "expectedReceipt"], "WITNESS_QUORUM_INPUT_INVALID",
     );
     const signature = request.signature;
     const signatureDigest = typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature)

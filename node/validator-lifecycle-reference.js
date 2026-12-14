@@ -327,6 +327,7 @@ export function revokeValidator({
   return next(record, {
     status: "REVOKED",
     trustTier: "REVOKED",
+    exitReleaseEpoch: null,
     reasonCode: "GOVERNANCE_REVOCATION",
   }, currentEpoch);
 }

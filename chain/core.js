@@ -5,7 +5,7 @@
 // State: { ledger, stakes: Map<publicKey, bigint>, jailed: Set<publicKey> }
 // Stakes and weights are integers (micro-SNN units), so slashing and quorum use exact arithmetic.
 
-import { validateWork, mine, nextTarget, PowError } from "./pow.js";
+import { validateWork, mine, mineAsync, nextTarget, PowError } from "./pow.js";
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, parseAmount, formatAmount } from "../js/ledger.js";
 import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf } from "./weights.js";
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
@@ -705,6 +705,25 @@ export function withWork(block, config, parent, chain = null, maxAttempts = 1_00
     { chainId: config.chainId, height: block.height, parentHash: block.prevHash, merkleRoot: block.merkleRoot, timestamp: block.timestamp, target, nonce: 0 },
     maxAttempts,
   );
+  const out = { ...block, work: { nonce: found.nonce, target: target.toString(16) } };
+  out.hash = blockHashOf(out);
+  return out;
+}
+
+// Async counterpart used by live nodes: cooperative mining avoids blocking consensus,
+// peer networking, and request handling while keeping the exact same block-work preimage.
+export async function withWorkAsync(block, config, parent, chain = null, options = {}) {
+  const target = expectedTarget(config, parent, chain, block.height);
+  let found;
+  try {
+    found = await mineAsync(
+      { chainId: config.chainId, height: block.height, parentHash: block.prevHash, merkleRoot: block.merkleRoot, timestamp: block.timestamp, target, nonce: 0 },
+      options,
+    );
+  } catch (err) {
+    if (err instanceof PowError) throw new ChainError(err.code, err.message);
+    throw err;
+  }
   const out = { ...block, work: { nonce: found.nonce, target: target.toString(16) } };
   out.hash = blockHashOf(out);
   return out;

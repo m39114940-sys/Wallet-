@@ -96,3 +96,18 @@ test("median time past is the middle timestamp", () => {
   assert.equal(medianTimePast([5, 1, 9, 3, 7]), 5);
   assert.throws(() => medianTimePast([]), { code: "POW_BAD_WINDOW" });
 });
+
+test("retarget rejects malformed target bounds and non-BigInt arithmetic inputs", () => {
+  assert.throws(() => nextTarget({
+    previousTarget: 0n, actualSeconds: 600n, expectedSeconds: 600n, minTarget: MIN, maxTarget: MAX,
+  }), { code: "POW_BAD_WINDOW" });
+  assert.throws(() => nextTarget({
+    previousTarget: EASY, actualSeconds: 600, expectedSeconds: 600n, minTarget: MIN, maxTarget: MAX,
+  }), { code: "POW_BAD_WINDOW" });
+  assert.throws(() => nextTarget({
+    previousTarget: EASY, actualSeconds: 600n, expectedSeconds: 600n, minTarget: MAX, maxTarget: MIN,
+  }), { code: "POW_BAD_WINDOW" });
+  assert.throws(() => nextTarget({
+    previousTarget: EASY, actualSeconds: 600n, expectedSeconds: 600n, minTarget: MIN, maxTarget: 1n << 256n,
+  }), { code: "POW_BAD_WINDOW" });
+});

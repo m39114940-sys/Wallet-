@@ -276,7 +276,10 @@ export function createIndependentWitnessQuorumCoordinator({
     const resultDigest = createHash("sha256")
       .update(Buffer.from(signature, "hex"))
       .digest("hex");
-    const prior = await loadCheckpoint(operation.operationId);
+    const loadedPrior = await loadCheckpoint(operation.operationId);
+    const prior = loadedPrior === null || loadedPrior === undefined
+      ? loadedPrior
+      : snapshotObject(loadedPrior, "WITNESS_CHECKPOINT_INVALID");
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const allowedPrior = prior && (
       prior.phase === "INTENT_QUORUM_COMMITTED" ||

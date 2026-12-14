@@ -66,11 +66,18 @@ export function createWitnessV2IntentAuthorization({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
-  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
-      !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
+  const pinnedAuthoritySet = clonePlainData(authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
+  let preflightCall;
+  let commitIntentCall;
+  try {
+    preflightCall = readDataMethod(preflight, "preflight");
+    commitIntentCall = readDataMethod(quorumCoordinator, "commitIntent");
+  } catch {
+    throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
+  }
+  if (!Number.isSafeInteger(pinnedAuthoritySet.version) ||
+      !Array.isArray(pinnedAuthoritySet.authorities) || pinnedAuthoritySet.authorities.length !== 4 ||
       !Array.isArray(authorities) || authorities.length !== 4 ||
-      typeof preflight?.preflight !== "function" ||
-      typeof quorumCoordinator?.commitIntent !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
     throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
@@ -78,7 +85,6 @@ export function createWitnessV2IntentAuthorization({
 
   // Pin a defensive snapshot: caller mutation after construction must not rotate the
   // authority-set version or IDs underneath an in-flight authorization.
-  const pinnedAuthoritySet = clonePlainData(authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
   const pinnedIds = pinnedAuthoritySet.authorities.map((entry) => entry.authorityId).sort();
   if (pinnedIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(pinnedIds).size !== 4) {
@@ -97,9 +103,7 @@ export function createWitnessV2IntentAuthorization({
   }
   if (clientsById.size !== 4) throw new TypeError("all four pinned authorities are required");
   const clients = Object.freeze(pinnedIds.map((id) => clientsById.get(id)));
-  const preflightCall = readDataMethod(preflight, "preflight");
-  const commitIntentCall = readDataMethod(quorumCoordinator, "commitIntent");
-
+  
   return Object.freeze({
     async authorizeIntent(input) {
       const request = readOwnDataProperties(

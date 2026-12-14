@@ -20,7 +20,7 @@ const TRANSITION_KEYS = [
   "transitionCertificateFinalized",
   "nextAuthoritySetVersion",
 ];
-const OPERATION_KEYS = ["status", "authoritySetVersion"];
+const OPERATION_KEYS = ["unresolvedCount", "authoritySetVersion"];
 const INPUT_KEYS = ["activeAuthority", "standbyAuthority", "transition", "operation"];
 const FAILURE_REASONS = new Set([
   "UNAVAILABLE",
@@ -94,24 +94,21 @@ function validateInput(input) {
     fail("COMMUNITY_SUCCESSION_TRANSITION_INVALID");
   }
   if (!exactRecord(operation, OPERATION_KEYS) ||
-      !["NONE", "IN_FLIGHT", "TERMINAL"].includes(operation.status) ||
-      (operation.authoritySetVersion !== null &&
-        !safeInteger(operation.authoritySetVersion, 1))) {
+      !safeInteger(operation.unresolvedCount, 0) ||
+      !safeInteger(operation.authoritySetVersion, 1)) {
     fail("COMMUNITY_SUCCESSION_OPERATION_INVALID");
   }
 
   if (transition.targetEpoch !== active.epoch + 1 ||
       !Number.isSafeInteger(active.epoch + 1) ||
+      transition.currentEpoch < active.epoch ||
+      transition.currentEpoch > transition.targetEpoch ||
       standby.electedForEpoch !== active.epoch ||
       transition.nextAuthoritySetVersion !== active.authoritySetVersion + 1 ||
       !Number.isSafeInteger(active.authoritySetVersion + 1)) {
     fail("COMMUNITY_SUCCESSION_EPOCH_OR_VERSION_BINDING_INVALID");
   }
-  if (operation.status === "NONE" && operation.authoritySetVersion !== null) {
-    fail("COMMUNITY_SUCCESSION_OPERATION_INVALID");
-  }
-  if (operation.status !== "NONE" &&
-      operation.authoritySetVersion !== active.authoritySetVersion) {
+  if (operation.authoritySetVersion !== active.authoritySetVersion) {
     fail("COMMUNITY_SUCCESSION_OPERATION_SET_MISMATCH");
   }
   if (transition.failureReason === "NONE" &&
@@ -138,7 +135,7 @@ export function evaluateCommunityAuthoritySuccession(input) {
     });
   }
 
-  if (operation.status === "IN_FLIGHT") {
+  if (operation.unresolvedCount > 0) {
     return Object.freeze({
       status: "SUCCESSION_BLOCKED_IN_FLIGHT",
       activeAuthorityId: active.authorityId,

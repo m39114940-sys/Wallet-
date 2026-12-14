@@ -52,6 +52,17 @@ test("calculates a deterministic score and independent-operator tier", () => {
   assert.equal(result.policyVersion, 1);
 });
 
+test("zero finalized incidents are neutral rather than a reputation penalty", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, incidents: 0, timelyIncidentResponses: 0 },
+    gates,
+  });
+  assert.equal(result.components.incidentHandling, 10_000);
+  assert.equal(result.scoreBps, 9815);
+  assert.equal(result.trustTier, "INDEPENDENT_OPERATOR");
+});
+
 test("insufficient assigned duties never produce a perfect or eligible score", () => {
   const result = calculateValidatorReputation({
     policy,

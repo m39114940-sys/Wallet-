@@ -934,6 +934,29 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       }
       const tamperedAudit = await ackLossStore.verifyAuditChain(localOperation);
       assert.equal(tamperedAudit.valid, false);
+      // An exact RESULT retry is still an authority transition read: it must
+      // re-validate the complete audit chain before replaying its saved receipt.
+      await assert.rejects(
+        ackLossStore.commitResult({
+          ...localOperation,
+          message: localMessage,
+          signature: localSignature,
+          resultCode: "SIGNATURE_OK",
+        }),
+        (error) => error.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+      );
+      await assert.rejects(
+        ackLossStore.reserve(localOperation),
+        (error) => error.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+      );
+      await assert.rejects(
+        ackLossStore.commitIntent({ ...localOperation, resultCode: "INTENT_OK" }),
+        (error) => error.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+      );
+      await assert.rejects(
+        ackLossStore.status(localOperation),
+        (error) => error.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+      );
     } finally {
       await pool.end();
     }

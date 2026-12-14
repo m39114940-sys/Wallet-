@@ -40,7 +40,7 @@ function snapshot(value, code) {
   try {
     const copy = clonePlainData(value, { code });
     if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
-        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
+        (Object.getPrototypeOf(copy) !== Object.prototype && Object.getPrototypeOf(copy) !== null)) fail(code);
     return copy;
   } catch {
     fail(code);

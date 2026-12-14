@@ -11,13 +11,22 @@ const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 // Only this module can mint the capability accepted by the quorum coordinator.
 const VERIFIED_INTENT_AUTHORIZATIONS = new WeakSet();
 
-export function assertVerifiedWitnessV2IntentAuthorization({ authorization, operation, expectedReceipt, authoritySetVersion }) {
+export function assertVerifiedWitnessV2IntentAuthorization(input) {
+  const request = readOwnDataProperties(
+    input,
+    ["authorization", "operation", "expectedReceipt", "authoritySetVersion"],
+    [],
+    "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  const authorization = request.authorization;
+  const operationId = readOwnDataProperty(request.operation, "operationId", "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
+  const requestDigest = readOwnDataProperty(request.operation, "requestDigest", "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
   if (!authorization || typeof authorization !== "object" ||
       !VERIFIED_INTENT_AUTHORIZATIONS.has(authorization) ||
-      authorization.operationId !== operation?.operationId ||
-      authorization.requestDigest !== operation?.requestDigest ||
-      authorization.authoritySetVersion !== authoritySetVersion ||
-      authorization.expectedReceipt !== expectedReceipt) {
+      authorization.operationId !== operationId ||
+      authorization.requestDigest !== requestDigest ||
+      authorization.authoritySetVersion !== request.authoritySetVersion ||
+      authorization.expectedReceipt !== request.expectedReceipt) {
     fail("WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
   }
 }

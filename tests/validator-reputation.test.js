@@ -75,6 +75,17 @@ test("reputation cannot override a proven safety violation", () => {
   assert.equal(result.trustTier, "PROBATIONARY");
 });
 
+test("extreme safety violation counters clamp penalties with exact integer math", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, provenSafetyViolations: Number.MAX_SAFE_INTEGER },
+    gates,
+  });
+  assert.equal(result.violationPenaltyBps, 10_000);
+  assert.equal(result.scoreBps, 0);
+  assert.equal(result.eligibleForCommittee, false);
+});
+
 test("a high score cannot bypass signer fencing or security review", () => {
   const noFence = calculateValidatorReputation({
     policy,

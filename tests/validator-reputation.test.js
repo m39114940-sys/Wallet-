@@ -1,0 +1,145 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  calculateValidatorReputation,
+  ValidatorReputationError,
+} from "../node/validator-reputation.js";
+
+const policy = {
+  version: 1,
+  minimumAssignedDuties: 10,
+  maximumTenureEpochs: 100,
+  violationPenaltyBps: 2500,
+  weightsBps: {
+    participation: 2500,
+    correctness: 3000,
+    availability: 1500,
+    security: 1500,
+    incidentHandling: 1000,
+    tenure: 500,
+  },
+  thresholdsBps: {
+    trusted: 7000,
+    senior: 8500,
+    independentOperator: 9500,
+  },
+};
+const metrics = {
+  assignedDuties: 100,
+  submittedDuties: 100,
+  validDuties: 98,
+  timelyDuties: 95,
+  securityChecks: 20,
+  passedSecurityChecks: 20,
+  incidents: 4,
+  timelyIncidentResponses: 4,
+  tenureEpochs: 100,
+  provenSafetyViolations: 0,
+};
+const gates = {
+  signerFencingVerified: true,
+  securityReviewPassed: true,
+  operatorIndependenceVerified: true,
+};
+
+test("calculates a deterministic score and independent-operator tier", () => {
+  const result = calculateValidatorReputation({ policy, metrics, gates });
+  assert.equal(result.status, "SCORED");
+  assert.equal(result.scoreBps, 9815);
+  assert.equal(result.trustTier, "INDEPENDENT_OPERATOR");
+  assert.equal(result.eligibleForCommittee, true);
+  assert.equal(result.policyVersion, 1);
+});
+
+test("insufficient assigned duties never produce a perfect or eligible score", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, assignedDuties: 9, submittedDuties: 9, validDuties: 9, timelyDuties: 9 },
+    gates,
+  });
+  assert.equal(result.status, "INSUFFICIENT_EVIDENCE");
+  assert.equal(result.scoreBps, null);
+  assert.equal(result.trustTier, "PROBATIONARY");
+  assert.equal(result.eligibleForCommittee, false);
+});
+
+test("reputation cannot override a proven safety violation", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, provenSafetyViolations: 1 },
+    gates,
+  });
+  assert.equal(result.status, "SAFETY_VIOLATION");
+  assert.equal(result.scoreBps, 7315);
+  assert.equal(result.eligibleForCommittee, false);
+  assert.equal(result.trustTier, "PROBATIONARY");
+});
+
+test("a high score cannot bypass signer fencing or security review", () => {
+  const noFence = calculateValidatorReputation({
+    policy,
+    metrics,
+    gates: { ...gates, signerFencingVerified: false },
+  });
+  const noReview = calculateValidatorReputation({
+    policy,
+    metrics,
+    gates: { ...gates, securityReviewPassed: false },
+  });
+  assert.equal(noFence.scoreBps, 9815);
+  assert.equal(noFence.eligibleForCommittee, false);
+  assert.equal(noReview.eligibleForCommittee, false);
+});
+
+test("independent-operator tier requires verified independent control", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics,
+    gates: { ...gates, operatorIndependenceVerified: false },
+  });
+  assert.equal(result.scoreBps, 9815);
+  assert.equal(result.trustTier, "SENIOR");
+});
+
+test("stake and reputation are not mixed by the calculator", () => {
+  const result = calculateValidatorReputation({ policy, metrics, gates });
+  assert.equal(Object.hasOwn(result, "stake"), false);
+  assert.equal(Object.hasOwn(result, "votingPower"), false);
+  assert.equal(Object.hasOwn(result, "reward"), false);
+});
+
+test("rejects malformed counters and inconsistent duty totals", () => {
+  assert.throws(() => calculateValidatorReputation({
+    policy, metrics: { ...metrics, timelyDuties: 99 }, gates,
+  }), (error) => error instanceof ValidatorReputationError &&
+    error.code === "VALIDATOR_REPUTATION_COUNTER_RELATION_INVALID");
+  assert.throws(() => calculateValidatorReputation({
+    policy, metrics: { ...metrics, assignedDuties: Number.MAX_SAFE_INTEGER + 1 }, gates,
+  }), /VALIDATOR_REPUTATION_COUNTER_INVALID/);
+});
+
+test("rejects weights that do not sum to exactly 10,000 basis points", () => {
+  assert.throws(() => calculateValidatorReputation({
+    policy: { ...policy, weightsBps: { ...policy.weightsBps, tenure: 499 } },
+    metrics,
+    gates,
+  }), /VALIDATOR_REPUTATION_WEIGHTS_NOT_10000_BPS/);
+});
+
+test("rejects unordered or out-of-range trust tier thresholds", () => {
+  assert.throws(() => calculateValidatorReputation({
+    policy: { ...policy, thresholdsBps: { trusted: 9000, senior: 8500, independentOperator: 9500 } },
+    metrics,
+    gates,
+  }), /VALIDATOR_REPUTATION_TIER_THRESHOLD_INVALID/);
+});
+
+test("rounding is deterministic integer arithmetic", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, validDuties: 97, timelyDuties: 94, tenureEpochs: 99 },
+    gates,
+  });
+  assert.equal(Number.isInteger(result.scoreBps), true);
+  assert.equal(result.scoreBps, 9740);
+});

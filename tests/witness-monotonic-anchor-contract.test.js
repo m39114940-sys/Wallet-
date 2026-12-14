@@ -103,3 +103,18 @@ test("rejects sequence overflow before calling the external anchor", async () =>
     { code: "WITNESS_ANCHOR_CAS_INPUT_INVALID" });
   assert.equal(calls, 0);
 });
+
+test("rejects signed CAS receipts with malformed predecessor metadata", async () => {
+  const anchor = {
+    async read() { return readReceipt(0, zero); },
+    async compareAndSwap() {
+      return signed({ anchorId: identity.anchorId, chainId: identity.chainId, keyId: identity.keyId,
+        namespace: identity.namespace, sequence: 1, stateDigest: one,
+        previousSequence: -1, previousDigest: "bad", operationId: op,
+        fenceEpoch: 4, status: "APPLIED" });
+    },
+  };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await assert.rejects(client.compareAndSwap({ expectedSequence: 0, expectedDigest: zero,
+    nextDigest: one, operationId: op, fenceEpoch: 4 }), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
+});

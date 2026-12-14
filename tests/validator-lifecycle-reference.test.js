@@ -59,97 +59,103 @@ test("candidate admission requires every security and bond gate", () => {
   }), /VALIDATOR_ADMISSION_EVIDENCE_INCOMPLETE/);
 });
 
-test("probation cannot activate without finalized duties, reputation, and bond", () => {
+const reputationPolicy = {
+  version: 1,
+  minimumAssignedDuties: 10,
+  minimumSecurityChecks: 5,
+  maximumTenureEpochs: 100,
+  violationPenaltyBps: 2500,
+  weightsBps: {
+    participation: 2500, correctness: 3000, availability: 1500,
+    security: 1500, incidentHandling: 1000, tenure: 500,
+  },
+  thresholdsBps: { trusted: 7000, senior: 8500, independentOperator: 9500 },
+};
+const reputationMetrics = {
+  assignedDuties: 100, submittedDuties: 100, validDuties: 98,
+  timelyDuties: 95, securityChecks: 20, passedSecurityChecks: 20,
+  incidents: 4, timelyIncidentResponses: 4, tenureEpochs: 100,
+  provenSafetyViolations: 0,
+};
+const activationEvidence = (independent = false, overrides = {}) => ({
+  reputationPolicy,
+  reputationMetrics,
+  reputationGates: {
+    signerFencingVerified: true,
+    securityReviewPassed: true,
+    operatorIndependenceVerified: independent,
+  },
+  operatorConcentrationPassed: true,
+  independentControlVerified: independent,
+  independentInfrastructureVerified: independent,
+  independentBackupVerified: independent,
+  conflictDisclosureVerified: independent,
+  recoveryExercisePassed: independent,
+  ...overrides,
+});
+
+test("probation cannot activate with insufficient calculated reputation evidence or bond", () => {
   const probation = admitValidatorCandidate({
-    record: record(),
-    evidence: admissionEvidence,
-    currentEpoch: 2,
-    minimumBondUnits: "500000",
+    record: record(), evidence: admissionEvidence, currentEpoch: 2, minimumBondUnits: "500000",
   });
   assert.throws(() => activateProbationaryValidator({
     record: probation,
     evidence: {
-      finalizedAssignedDuties: 9,
-      reputationEligible: true,
-      trustTier: "TRUSTED",
-      signerFencingVerified: true,
-      securityReviewPassed: true,
-      operatorConcentrationPassed: true,
-      independentControlVerified: false,
-      independentInfrastructureVerified: false,
-      independentBackupVerified: false,
-      conflictDisclosureVerified: false,
-      recoveryExercisePassed: false,
+      ...activationEvidence(),
+      reputationMetrics: {
+        ...reputationMetrics,
+        assignedDuties: 9, submittedDuties: 9, validDuties: 9, timelyDuties: 9,
+      },
     },
     currentEpoch: 10,
     minimumBondUnits: "500000",
-    minimumAssignedDuties: 10,
+  }), /VALIDATOR_ACTIVATION_REQUIREMENTS_NOT_MET/);
+  assert.throws(() => activateProbationaryValidator({
+    record: probation,
+    evidence: activationEvidence(),
+    currentEpoch: 10,
+    minimumBondUnits: "2000000",
   }), /VALIDATOR_ACTIVATION_REQUIREMENTS_NOT_MET/);
 });
 
-test("probation activates only with trusted tier and all live gates", () => {
+test("probation tier is derived from the reputation calculator, not caller-supplied labels", () => {
   const probation = admitValidatorCandidate({
-    record: record(),
-    evidence: admissionEvidence,
-    currentEpoch: 2,
-    minimumBondUnits: "500000",
+    record: record(), evidence: admissionEvidence, currentEpoch: 2, minimumBondUnits: "500000",
   });
   const active = activateProbationaryValidator({
     record: probation,
-    evidence: {
-      finalizedAssignedDuties: 20,
-      reputationEligible: true,
-      trustTier: "SENIOR",
-      signerFencingVerified: true,
-      securityReviewPassed: true,
-      operatorConcentrationPassed: true,
-      independentControlVerified: false,
-      independentInfrastructureVerified: false,
-      independentBackupVerified: false,
-      conflictDisclosureVerified: false,
-      recoveryExercisePassed: false,
-    },
+    evidence: activationEvidence(false),
     currentEpoch: 20,
     minimumBondUnits: "500000",
-    minimumAssignedDuties: 10,
   });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.trustTier, "SENIOR");
-});
-
-test("independent operator tier requires separate control, infrastructure, backup and recovery evidence", () => {
-  const probation = admitValidatorCandidate({
-    record: record(),
-    evidence: admissionEvidence,
-    currentEpoch: 2,
-    minimumBondUnits: "500000",
-  });
-  const base = {
-    finalizedAssignedDuties: 30,
-    reputationEligible: true,
-    trustTier: "INDEPENDENT_OPERATOR",
-    signerFencingVerified: true,
-    securityReviewPassed: true,
-    operatorConcentrationPassed: true,
-    independentControlVerified: true,
-    independentInfrastructureVerified: true,
-    independentBackupVerified: true,
-    conflictDisclosureVerified: true,
-    recoveryExercisePassed: true,
-  };
   assert.throws(() => activateProbationaryValidator({
     record: probation,
-    evidence: { ...base, independentInfrastructureVerified: false },
+    evidence: {
+      ...activationEvidence(false),
+      reputationPolicy: { ...reputationPolicy, version: 2 },
+    },
+    currentEpoch: 20,
+    minimumBondUnits: "500000",
+  }), /VALIDATOR_ACTIVATION_EVIDENCE_INVALID/);
+});
+
+test("independent operator tier requires reputation score and all independent proof gates", () => {
+  const probation = admitValidatorCandidate({
+    record: record(), evidence: admissionEvidence, currentEpoch: 2, minimumBondUnits: "500000",
+  });
+  assert.throws(() => activateProbationaryValidator({
+    record: probation,
+    evidence: activationEvidence(true, { independentInfrastructureVerified: false }),
     currentEpoch: 30,
     minimumBondUnits: "500000",
-    minimumAssignedDuties: 10,
   }), /VALIDATOR_ACTIVATION_EVIDENCE_INVALID/);
   const active = activateProbationaryValidator({
     record: probation,
-    evidence: base,
+    evidence: activationEvidence(true),
     currentEpoch: 30,
     minimumBondUnits: "500000",
-    minimumAssignedDuties: 10,
   });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.trustTier, "INDEPENDENT_OPERATOR");

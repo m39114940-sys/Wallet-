@@ -44,7 +44,7 @@ function validatePolicy(policy) {
       !Number.isSafeInteger(policy.minimumTrustScoreBps) ||
       policy.minimumTrustScoreBps < 0 || policy.minimumTrustScoreBps > 10_000 ||
       typeof policy.minimumLockedStakeUnits !== "string" ||
-      !UNITS.test(policy.minimumLockedStakeUnits) ||
+      !UNITS.test(policy.minimumLockedStakeUnits) || BigInt(policy.minimumLockedStakeUnits) === 0n ||
       typeof policy.requireVerifiedOperatorGroup !== "boolean") {
     fail("COMMUNITY_AUTHORITY_POLICY_INVALID");
   }
@@ -162,9 +162,12 @@ export function selectCommunityAuthorityV1({
       reason = "OPERATOR_ENROLLMENT_MISSING";
     } else if (excludedOperators.has(record.operatorCommitment)) {
       reason = "OPERATOR_ALREADY_HOLDS_FIXED_AUTHORITY";
-    } else if (policy.requireVerifiedOperatorGroup &&
-        record.operatorGroupCommitment === ZERO_COMMITMENT_V3) {
-      reason = "OPERATOR_GROUP_INDEPENDENCE_UNKNOWN";
+    } else if (policy.requireVerifiedOperatorGroup) {
+      // A nonzero commitment is not, by itself, a verified independence proof.
+      // This module has no proof-verification path, so strict mode always fails closed.
+      reason = record.operatorGroupCommitment === ZERO_COMMITMENT_V3
+        ? "OPERATOR_GROUP_INDEPENDENCE_UNKNOWN"
+        : "OPERATOR_GROUP_PROOF_NOT_VERIFIABLE";
     } else if (record.operatorGroupCommitment !== ZERO_COMMITMENT_V3 &&
         excludedGroups.has(record.operatorGroupCommitment)) {
       reason = "OPERATOR_GROUP_ALREADY_HOLDS_FIXED_AUTHORITY";
@@ -178,9 +181,7 @@ export function selectCommunityAuthorityV1({
     eligible.push(Object.freeze({
       validatorPublicKey,
       trustScoreBps: record.trustScoreBps,
-      operatorGroupStatus: record.operatorGroupCommitment === ZERO_COMMITMENT_V3
-        ? "UNKNOWN"
-        : "COMMITMENT_PRESENT_REQUIRES_EXTERNAL_VERIFICATION",
+      operatorGroupStatus: "UNKNOWN",
       tieBreakHash: tieBreakHash({ chainId, registryRoot, validatorPublicKey, record }),
     }));
   }
@@ -220,9 +221,7 @@ export function selectCommunityAuthorityV1({
     eligible: Object.freeze(eligible),
     rejected: Object.freeze(rejected),
     tieBreakMode: "DETERMINISTIC_HASH_NOT_RANDOM",
-    operatorIndependenceGuarantee: selected?.operatorGroupStatus === "UNKNOWN"
-      ? "UNKNOWN"
-      : "NOT_PROVEN_BY_THIS_MODULE",
+    operatorIndependenceGuarantee: "UNKNOWN",
     selectionDigest: hash(canonicalJson(selectionPayload)),
   });
 }

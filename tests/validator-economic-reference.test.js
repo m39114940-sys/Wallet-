@@ -60,7 +60,7 @@ test("unbond release is blocked by pending evidence or a safety halt", () => {
   });
   assert.equal(evidenceHold.blocked, true);
   assert.equal(evidenceHold.releasedUnits, "0");
-  assert.equal(safetyHold.blocked, true);
+  assert.equal(safetyHold.blocked, true);\n  const lockedPosition = Object.freeze({ ...pending, slashLocked: true });\n  const lockedHold = releaseStakeUnbond(lockedPosition, {\n    currentEpoch: 20, pendingEvidence: false, safetyHalt: false,\n  });\n  assert.equal(lockedHold.blocked, true);
 });
 
 test("unbond release waits for maturity and returns exact integer units", () => {
@@ -107,9 +107,9 @@ test("fee split preserves every micro-unit with configurable policy", () => {
   const result = splitFeeUnits("101", {
     validatorMiner: 8500, treasury: 1000, burn: 500,
   });
-  assert.equal(result.validatorMinerUnits, "87");
+  assert.equal(result.validatorMinerUnits, "86");
   assert.equal(result.treasuryUnits, "10");
-  assert.equal(result.burnUnits, "4");
+  assert.equal(result.burnUnits, "5");
   assert.equal(result.totalUnits, "101");
 });
 

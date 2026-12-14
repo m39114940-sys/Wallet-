@@ -8,10 +8,10 @@
 - Mining can be cancelled through an AbortSignal; cancellation is checked before the first hash and between chunks.
 - Search bounds are checked as safe integers, including the final nonce, so the search cannot silently cross JavaScript's exact-integer boundary.
 - The async miner uses the same domain-separated double-SHA-256 header preimage as the synchronous reference miner. It does not alter block hashes, targets, consensus votes, or Genesis.
-- Retarget arithmetic now rejects non-BigInt values, zero/negative/out-of-range targets, and inverted target bounds before arithmetic.
+- Retarget arithmetic now rejects non-BigInt values, zero/negative/out-of-range targets, and inverted target bounds before arithmetic.\n- A strict external-miner job contract now binds chain ID, height, parent hash, Merkle root, timestamp, locally derived target, expiry, and a domain-separated job ID.\n- Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID for receiver-side deduplication. Hostile accessors, symbol fields, unknown fields, stale jobs, expired jobs, cross-chain reuse, and target downgrades are rejected.
 - Hybrid node block assembly uses the cooperative async sealing path. Testnet remains on its existing non-PoW path.
 
-## Security properties and limits
+## External miner job contract\n\nThe new \\`node/mining-job-contract.js\\` module is a pure reference verifier, not a live P2P service. The local node must derive \\`expectedTarget\\` from its validated ancestor history before issuing a job. The job fixes the block timestamp and transaction/evidence Merkle root; an external miner returns only \\`{ jobId, nonce }\\`. The receiver must rebuild the candidate block locally and run the normal full block and consensus validation.\n\nThe deterministic \\`submissionId\\` allows a future receiver to deduplicate repeated submissions, but this PR does not include a persistent replay cache, rate limiter, authenticated P2P message, job broadcast, or external-miner listener. A repeated valid solution for the same job is therefore not made single-use by this helper alone.\n\n## Security properties and limits
 
 - The target remains derived from the parent chain and configured Genesis values; a miner cannot choose an easier target.
 - Work remains bound to chain ID, height, parent hash, Merkle root, timestamp, target, and nonce.

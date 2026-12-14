@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyStakeSlash,
+  applyValidatorSlash,
   calculateEffectiveStake,
   distributeDutyRewards,
   releaseStakeUnbond,
@@ -81,31 +81,96 @@ test("unbond release waits for maturity and returns exact integer units", () => 
   assert.equal(released.position.status, "RELEASED");
 });
 
-test("slashing is deterministic, integer-only, and idempotent per evidence ID", () => {
-  const first = applyStakeSlash(position(), { evidenceId: "double-sign-42", slashBps: 500 });
+test("validator-wide slashing is integer-only and idempotent per evidence ID", () => {
+  const first = applyValidatorSlash([position()], {
+    validatorId: "validator-1",
+    evidenceId: "double-sign-42",
+    slashBps: 500,
+    appliedEvidenceIds: [],
+  });
   assert.equal(first.burnedUnits, "50000");
-  assert.equal(first.position.amountUnits, "950000");
-  const retry = applyStakeSlash(first.position, { evidenceId: "double-sign-42", slashBps: 500 });
+  assert.equal(first.positions[0].amountUnits, "950000");
+  const retry = applyValidatorSlash(first.positions, {
+    validatorId: "validator-1",
+    evidenceId: "double-sign-42",
+    slashBps: 500,
+    appliedEvidenceIds: first.appliedEvidenceIds,
+  });
   assert.equal(retry.idempotent, true);
   assert.equal(retry.burnedUnits, "0");
-  assert.equal(retry.position.amountUnits, "950000");
+  assert.equal(retry.positions[0].amountUnits, "950000");
 });
 
-test("a full slash moves the bond to terminal SLASHED state", () => {
-  const result = applyStakeSlash(position(), { evidenceId: "proven-equivocation", slashBps: 10000 });
-  assert.equal(result.burnedUnits, "1000000");
-  assert.equal(result.position.amountUnits, "0");
-  assert.equal(result.position.status, "SLASHED");
+test("splitting stake across positions cannot reduce the aggregate slash", () => {
+  const result = applyValidatorSlash([
+    position({ positionId: "bond-b", amountUnits: "500000" }),
+    position({ positionId: "bond-a", amountUnits: "500000" }),
+  ], {
+    validatorId: "validator-1",
+    evidenceId: "same-offense",
+    slashBps: 500,
+    appliedEvidenceIds: [],
+  });
+  assert.equal(result.burnedUnits, "50000");
+  assert.deepEqual(result.positions.map((item) => item.amountUnits), ["475000", "475000"]);
 });
 
-test("released stake cannot be slashed after custody has returned", () => {
+test("validator-level evidence ledger prevents replay against later deposits", () => {
+  const result = applyValidatorSlash([position()], {
+    validatorId: "validator-1",
+    evidenceId: "one-offense",
+    slashBps: 500,
+    appliedEvidenceIds: [],
+  });
+  const laterDeposit = position({ positionId: "later-bond", amountUnits: "2000000" });
+  const retry = applyValidatorSlash([laterDeposit], {
+    validatorId: "validator-1",
+    evidenceId: "one-offense",
+    slashBps: 500,
+    appliedEvidenceIds: result.appliedEvidenceIds,
+  });
+  assert.equal(retry.idempotent, true);
+  assert.equal(retry.burnedUnits, "0");
+  assert.equal(retry.positions[0].amountUnits, "2000000");
+});
+
+test("a full validator slash moves every bond to terminal SLASHED state", () => {
+  const result = applyValidatorSlash([
+    position(),
+    position({ positionId: "bond-2", amountUnits: "500000" }),
+  ], {
+    validatorId: "validator-1",
+    evidenceId: "proven-equivocation",
+    slashBps: 10000,
+    appliedEvidenceIds: [],
+  });
+  assert.equal(result.burnedUnits, "1500000");
+  assert.deepEqual(result.positions.map((item) => item.status), ["SLASHED", "SLASHED"]);
+});
+
+test("released stake is excluded and cannot be slashed", () => {
   const pending = requestStakeUnbond(position(), { currentEpoch: 10, unbondingEpochs: 1 }).position;
   const released = releaseStakeUnbond(pending, {
     currentEpoch: 11, pendingEvidence: false, safetyHalt: false,
   }).position;
-  assert.throws(() => applyStakeSlash(released, {
-    evidenceId: "late-evidence", slashBps: 1000,
-  }), /VALIDATOR_SLASH_AFTER_RELEASE/);
+  assert.throws(() => applyValidatorSlash([released], {
+    validatorId: "validator-1",
+    evidenceId: "late-evidence",
+    slashBps: 1000,
+    appliedEvidenceIds: [],
+  }), /VALIDATOR_SLASH_NO_SLASHABLE_STAKE/);
+});
+
+test("partial per-position evidence state fails closed", () => {
+  assert.throws(() => applyValidatorSlash([
+    position({ slashEvidenceIds: ["same-offense"] }),
+    position({ positionId: "bond-2", amountUnits: "500000" }),
+  ], {
+    validatorId: "validator-1",
+    evidenceId: "same-offense",
+    slashBps: 500,
+    appliedEvidenceIds: [],
+  }), /VALIDATOR_SLASH_PARTIAL_EVIDENCE_STATE/);
 });
 
 test("fee split preserves every micro-unit with configurable policy", () => {

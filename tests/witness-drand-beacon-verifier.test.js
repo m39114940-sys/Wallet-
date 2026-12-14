@@ -8,7 +8,7 @@ const bls = bls12_381.longSignatures;
 const chainHash = "1".repeat(64);
 const beaconId = "drand-chain-test";
 const { secretKey, publicKey } = bls.keygen();
-const publicKeyHex = Buffer.from(publicKey).toString("hex");
+const publicKeyHex = Buffer.from(publicKey.toBytes()).toString("hex");
 const anchorSignature = "ab".repeat(96);
 const context = {
   schema: "SNN-WITNESS-OPERATION-CONTEXT-v1",
@@ -34,7 +34,7 @@ function signBeacon(round, previousSignature) {
     .update(Buffer.concat([Buffer.from(previousSignature, "hex"), roundBytes]))
     .digest();
   const messagePoint = bls.hash(digest, "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_");
-  return Buffer.from(bls.sign(messagePoint, secretKey)).toString("hex");
+  return Buffer.from(bls.sign(messagePoint, secretKey).toBytes()).toString("hex");
 }
 
 function fixture() {

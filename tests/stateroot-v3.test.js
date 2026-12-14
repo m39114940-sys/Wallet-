@@ -144,7 +144,7 @@ test("V3 genesis and block execution commit double-sign slashing into validator 
   assert.equal(record.status, "jailed");
   assert.equal(record.slashedTotal, BigInt(DEFAULT_STAKE) * 5n / 100n);
   assert.notEqual(record.evidenceRoot, ZERO_COMMITMENT_V3);
-  assert.equal(next.stakes.get(culprit.publicKey), DEFAULT_STAKE - DEFAULT_STAKE * 5n / 100n);
+  assert.equal(next.stakes.get(culprit.publicKey), BigInt(DEFAULT_STAKE) - BigInt(DEFAULT_STAKE) * 5n / 100n);
   assert.equal(worked.stateRoot, stateRootOf(next, config));
   assert.equal(stateRootOf(state0, config), stateRootOf(genesisState(config), config));
 });

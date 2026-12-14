@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mine, mineAsync } from "../chain/pow.js";
+import { blockHashOf, buildBlock, checkBlockWork, withWorkAsync } from "../chain/core.js";
 
 const header = {
   chainId: "snn-mining-async-test",
@@ -56,4 +57,27 @@ test("cooperative miner rejects an already-aborted signal before hashing", async
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(mineAsync(header, { signal: controller.signal }), { code: "POW_ABORTED" });
+});
+
+test("async block sealing produces a canonical block that independent validation accepts", async () => {
+  const config = {
+    chainId: "snn-async-sealing-test",
+    powTarget: (1n << 250n).toString(16),
+    powRetargetWindow: 0,
+  };
+  const parent = {
+    height: 0,
+    timestamp: 1_700_000_000_000,
+    hash: "00".repeat(32),
+  };
+  const candidate = buildBlock({
+    height: 1,
+    timestamp: parent.timestamp + 1_000,
+    prevHash: parent.hash,
+    txs: [],
+    evidence: [],
+  });
+  const sealed = await withWorkAsync(candidate, config, parent, [], { maxAttempts: 100_000, chunkSize: 16 });
+  assert.equal(sealed.hash, blockHashOf(sealed));
+  assert.equal(checkBlockWork(sealed, config, parent, []), undefined);
 });

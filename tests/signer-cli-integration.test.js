@@ -248,6 +248,8 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
     "--anti-rollback-witness-endpoint", `https://localhost:${witnessPort}`,
     "--anti-rollback-witness-fingerprint", "f".repeat(64),
     "--anti-rollback-witness-identity", witnessClientIdentityPath,
+    // This integration fixture exercises only the controlled legacy startup path.
+    "--allow-legacy-witness-v1",
   ];
   const env = {
     ...process.env,

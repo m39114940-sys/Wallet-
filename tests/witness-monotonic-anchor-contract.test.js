@@ -216,3 +216,54 @@ test("rejects receipt objects with accessors, hidden fields, or symbol keys", as
   });
   await assert.rejects(clientC.read(), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
 });
+
+
+test("rejects a signed conflict receipt not bound to the attempted predecessor", async () => {
+  const anchor = {
+    async read() { return readReceipt(0, zero); },
+    async compareAndSwap() {
+      return casReceipt({
+        sequence: 2,
+        stateDigest: two,
+        previousSequence: 1,
+        previousDigest: one,
+        operationId: op,
+        fenceEpoch: 4,
+        status: "CONFLICT",
+      });
+    },
+  };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await assert.rejects(client.compareAndSwap({
+    expectedSequence: 0,
+    expectedDigest: zero,
+    nextDigest: one,
+    operationId: op,
+    fenceEpoch: 4,
+  }), { code: "WITNESS_ANCHOR_CAS_RECEIPT_INVALID" });
+});
+
+test("rejects a conflict receipt that claims the expected state is still current", async () => {
+  const anchor = {
+    async read() { return readReceipt(0, zero); },
+    async compareAndSwap() {
+      return casReceipt({
+        sequence: 0,
+        stateDigest: zero,
+        previousSequence: 0,
+        previousDigest: zero,
+        operationId: op,
+        fenceEpoch: 4,
+        status: "CONFLICT",
+      });
+    },
+  };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await assert.rejects(client.compareAndSwap({
+    expectedSequence: 0,
+    expectedDigest: zero,
+    nextDigest: one,
+    operationId: op,
+    fenceEpoch: 4,
+  }), { code: "WITNESS_ANCHOR_CAS_RECEIPT_INVALID" });
+});

@@ -17,7 +17,6 @@ import {
 } from "../chain/core.js";
 import {
   operatorCommitmentV3,
-  operatorGroupCommitmentV3,
   validatorRegistrationMessageV3,
 } from "../chain/validator-registration-v3.js";
 
@@ -71,7 +70,7 @@ test("V3 operator registration requires and verifies signatures from both valida
   const next = await applyBlock(s.state, block, s.genesis, s.config);
   const record = next.validatorRegistry.get(s.validators[0].publicKey);
   assert.equal(record.operatorCommitment, operatorCommitmentV3(operator.publicKey));
-  assert.equal(record.operatorGroupCommitment, operatorGroupCommitmentV3(operator.publicKey));
+  assert.equal(record.operatorGroupCommitment, "0".repeat(64)); // no trusted group attestation exists yet.
   assert.equal(record.identityCommitment, tx.identityCommitment);
   assert.equal(record.status, "active");
   assert.equal(record.trustScoreBps, 0); // key enrollment alone never grants reputation or committee weight.

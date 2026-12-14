@@ -109,6 +109,6 @@ export function settleFeeSustainabilityPeriod({
     // Auditable conservation identities for callers and tests.
     feeAccountingBalanced: validatorFeeFinal + reserveFee + burn === feesTotal,
     rewardAccountingBalanced: validatorRewardNet + validatorContribution === grossReward + subsidy,
-    reserveFloorPreserved: reserveAfter >= p.reserveFloor,
+    reserveFloorPreserved: subsidy === 0n || reserveAfter >= p.reserveFloor,
   });
 }

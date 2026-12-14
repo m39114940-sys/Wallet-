@@ -308,6 +308,8 @@ export class ChainNode {
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
     try {
+      this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
+      this.miningJobRegistry = new MiningJobRegistry({ submissionStore: this.miningSubmissionStore });
       const chainPath = join(this.dataDir, "chain.json");
       if (this.storage === "log") await this.recoverBlockLog();
       if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {

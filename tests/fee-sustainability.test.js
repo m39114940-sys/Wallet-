@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  FeeSustainabilityError,
+  settleFeeSustainabilityPeriod,
+} from "../econ/fee-sustainability.js";
+
+const policy = {
+  validatorFeeBps: 7000,
+  reserveFeeBps: 2000,
+  burnFeeBps: 1000,
+  validatorRewardContributionBps: 500,
+  reserveFloorUnits: "1000000",
+};
+
+const settle = (overrides = {}) => settleFeeSustainabilityPeriod({
+  txCount: 1,
+  feePerTxUnits: "1",
+  priorReserveUnits: "2000000",
+  grossValidatorRewardUnits: "10000000",
+  requestedSubsidyUnits: "10000000",
+  policy,
+  ...overrides,
+});
+
+test("tiny-value transaction never requires a fee proportional to validator reward", () => {
+  const result = settle();
+  assert.equal(result.feesTotalUnits, "1");
+  assert.equal(result.validatorFeeUnits, "1"); // all integer dust goes to validator share
+  assert.equal(result.reserveFeeUnits, "0");
+  assert.equal(result.burnedUnits, "0");
+  assert.equal(result.feeAccountingBalanced, true);
+});
+
+test("validator reward contribution and reserve subsidy are fully accounted", () => {
+  const result = settle();
+  assert.equal(result.validatorReserveContributionUnits, "500000");
+  assert.equal(result.validatorSubsidyUnits, "1500000");
+  assert.equal(result.reserveAfterUnits, "1000000");
+  assert.equal(result.validatorTotalIncomeUnits, "11000001");
+  assert.equal(result.rewardAccountingBalanced, true);
+  assert.equal(result.reserveFloorPreserved, true);
+});
+
+test("underfunded reserve cannot pay subsidy or cross the reserve floor", () => {
+  const result = settle({ priorReserveUnits: "0" });
+  assert.equal(result.validatorSubsidyUnits, "0");
+  assert.equal(result.unfundedSubsidyUnits, "10000000");
+  assert.equal(result.reserveAfterUnits, "500000");
+  assert.equal(result.reserveFloorPreserved, true);
+});
+
+test("requested subsidy is capped by spendable reserve", () => {
+  const result = settle({ requestedSubsidyUnits: "250000" });
+  assert.equal(result.validatorSubsidyUnits, "250000");
+  assert.equal(result.reserveAfterUnits, "2250000");
+  assert.equal(result.unfundedSubsidyUnits, "0");
+});
+
+test("zero transactions do not create fee income or burn", () => {
+  const result = settle({ txCount: 0 });
+  assert.equal(result.feesTotalUnits, "0");
+  assert.equal(result.validatorFeeUnits, "0");
+  assert.equal(result.reserveFeeUnits, "0");
+  assert.equal(result.burnedUnits, "0");
+});
+
+test("invalid split and non-canonical units fail closed", () => {
+  assert.throws(
+    () => settle({ policy: { ...policy, burnFeeBps: 999 } }),
+    (error) => error instanceof FeeSustainabilityError &&
+      error.code === "FEE_SUSTAINABILITY_FEE_SPLIT_NOT_10000_BPS",
+  );
+  assert.throws(
+    () => settle({ priorReserveUnits: "01" }),
+    (error) => error instanceof FeeSustainabilityError &&
+      error.code === "FEE_SUSTAINABILITY_AMOUNT_INVALID:priorReserveUnits",
+  );
+});
+
+test("fee multiplication uses integer arithmetic for large volumes", () => {
+  const result = settle({ txCount: 1_000_000, feePerTxUnits: "7" });
+  assert.equal(result.feesTotalUnits, "7000000");
+  assert.equal(
+    BigInt(result.validatorFeeUnits) + BigInt(result.reserveFeeUnits) + BigInt(result.burnedUnits),
+    7000000n,
+  );
+});

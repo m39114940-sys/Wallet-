@@ -1,0 +1,286 @@
+// Deterministic reference validator admission and lifecycle transitions.
+// Consensus integration must verify all supplied evidence and commit the resulting
+// record atomically with the validator registry, stake ledger, and state root.
+
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const HASH = /^[0-9a-f]{64}$/;
+const UNITS = /^(0|[1-9][0-9]*)$/;
+const TERMINAL = new Set(["EXITED", "REVOKED"]);
+
+export class ValidatorLifecycleError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "ValidatorLifecycleError";
+    this.code = code;
+  }
+}
+
+function fail(code) {
+  throw new ValidatorLifecycleError(code);
+}
+
+function validateEpoch(value, field) {
+  if (!Number.isSafeInteger(value) || value < 0) fail("VALIDATOR_LIFECYCLE_EPOCH_INVALID:" + field);
+}
+
+function validateUnits(value, field) {
+  if (typeof value !== "string" || !UNITS.test(value)) fail("VALIDATOR_LIFECYCLE_UNITS_INVALID:" + field);
+  return BigInt(value);
+}
+
+function validateRecord(record) {
+  const keys = [
+    "validatorId", "operatorId", "status", "trustTier", "policyVersion",
+    "activeBondUnits", "pendingCaseCount", "lastTransitionEpoch",
+    "exitReleaseEpoch", "reasonCode",
+  ];
+  if (!record || typeof record !== "object" || Array.isArray(record) ||
+      Object.keys(record).sort().join("|") !== keys.slice().sort().join("|") ||
+      !ID.test(record.validatorId ?? "") || !ID.test(record.operatorId ?? "") ||
+      !["CANDIDATE", "PROBATION", "ACTIVE", "RESTRICTED", "JAILED", "EXITING", "EXITED", "REVOKED"].includes(record.status) ||
+      !["CANDIDATE", "PROBATIONARY", "TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR", "EXITED", "REVOKED"].includes(record.trustTier) ||
+      !Number.isSafeInteger(record.policyVersion) || record.policyVersion < 1 ||
+      !Number.isSafeInteger(record.pendingCaseCount) || record.pendingCaseCount < 0 ||
+      (record.exitReleaseEpoch !== null &&
+        (!Number.isSafeInteger(record.exitReleaseEpoch) || record.exitReleaseEpoch < 0)) ||
+      (record.reasonCode !== null && (typeof record.reasonCode !== "string" || record.reasonCode.length > 128))) {
+    fail("VALIDATOR_LIFECYCLE_RECORD_INVALID");
+  }
+  validateUnits(record.activeBondUnits, "activeBondUnits");
+  validateEpoch(record.lastTransitionEpoch, "lastTransitionEpoch");
+  if (record.status === "EXITING" && record.exitReleaseEpoch === null) {
+    fail("VALIDATOR_LIFECYCLE_RECORD_STATE_INVALID");
+  }
+  if (record.status !== "EXITING" && record.exitReleaseEpoch !== null) {
+    fail("VALIDATOR_LIFECYCLE_RECORD_STATE_INVALID");
+  }
+}
+
+function next(record, patch, currentEpoch) {
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (currentEpoch < record.lastTransitionEpoch) fail("VALIDATOR_LIFECYCLE_EPOCH_REGRESSION");
+  return Object.freeze({
+    ...record,
+    ...patch,
+    lastTransitionEpoch: currentEpoch,
+  });
+}
+
+export function admitValidatorCandidate({
+  record,
+  evidence,
+  currentEpoch,
+  minimumBondUnits,
+}) {
+  validateRecord(record);
+  const minimum = validateUnits(minimumBondUnits, "minimumBondUnits");
+  validateEpoch(currentEpoch, "currentEpoch");
+  const evidenceKeys = [
+    "proofOfPossessionVerified", "chainBindingVerified",
+    "signerFencingVerified", "securityReviewPassed",
+    "protocolChecksPassed", "operatorIndependencePassed",
+    "bondFinalized", "operatorConcentrationPassed",
+  ];
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
+      Object.keys(evidence).sort().join("|") !== evidenceKeys.slice().sort().join("|") ||
+      evidenceKeys.some((key) => evidence[key] !== true)) {
+    fail("VALIDATOR_ADMISSION_EVIDENCE_INCOMPLETE");
+  }
+  if (record.status !== "CANDIDATE" || record.pendingCaseCount !== 0 ||
+      record.activeBondUnits !== "0" || record.exitReleaseEpoch !== null) {
+    fail("VALIDATOR_ADMISSION_STATE_INVALID");
+  }
+  if (validateUnits(evidence.bondUnits, "bondUnits") < minimum) {
+    fail("VALIDATOR_ADMISSION_BOND_TOO_LOW");
+  }
+  return next(record, {
+    status: "PROBATION",
+    trustTier: "PROBATIONARY",
+    activeBondUnits: evidence.bondUnits,
+    reasonCode: null,
+  }, currentEpoch);
+}
+
+export function activateProbationaryValidator({
+  record,
+  evidence,
+  currentEpoch,
+  minimumBondUnits,
+  minimumAssignedDuties,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  const minimum = validateUnits(minimumBondUnits, "minimumBondUnits");
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
+      Object.keys(evidence).sort().join("|") !== [
+        "finalizedAssignedDuties", "reputationEligible", "trustTier",
+        "signerFencingVerified", "securityReviewPassed", "operatorConcentrationPassed",
+      ].sort().join("|") ||
+      !Number.isSafeInteger(evidence.finalizedAssignedDuties) ||
+      !Number.isSafeInteger(minimumAssignedDuties) || minimumAssignedDuties < 1 ||
+      typeof evidence.reputationEligible !== "boolean" ||
+      !["TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR"].includes(evidence.trustTier) ||
+      evidence.signerFencingVerified !== true ||
+      evidence.securityReviewPassed !== true ||
+      evidence.operatorConcentrationPassed !== true) {
+    fail("VALIDATOR_ACTIVATION_EVIDENCE_INVALID");
+  }
+  if (record.status !== "PROBATION" || record.pendingCaseCount !== 0 ||
+      currentEpoch < record.lastTransitionEpoch) {
+    fail("VALIDATOR_ACTIVATION_STATE_INVALID");
+  }
+  if (evidence.finalizedAssignedDuties < minimumAssignedDuties ||
+      evidence.reputationEligible !== true ||
+      validateUnits(record.activeBondUnits, "activeBondUnits") < minimum) {
+    fail("VALIDATOR_ACTIVATION_REQUIREMENTS_NOT_MET");
+  }
+  return next(record, {
+    status: "ACTIVE",
+    trustTier: evidence.trustTier,
+    reasonCode: null,
+  }, currentEpoch);
+}
+
+export function restrictValidatorForOperationalFailure({
+  record,
+  evidenceDigest,
+  finalizedMissedDuties,
+  restrictionThreshold,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (record.status !== "ACTIVE" || !HASH.test(evidenceDigest ?? "") ||
+      !Number.isSafeInteger(finalizedMissedDuties) || finalizedMissedDuties < 0 ||
+      !Number.isSafeInteger(restrictionThreshold) || restrictionThreshold < 1) {
+    fail("VALIDATOR_RESTRICTION_EVIDENCE_INVALID");
+  }
+  if (finalizedMissedDuties < restrictionThreshold) {
+    fail("VALIDATOR_RESTRICTION_THRESHOLD_NOT_MET");
+  }
+  return next(record, {
+    status: "RESTRICTED",
+    trustTier: "PROBATIONARY",
+    reasonCode: "FINALIZED_OPERATIONAL_FAILURE:" + evidenceDigest,
+  }, currentEpoch);
+}
+
+export function jailValidatorForProvenFault({
+  record,
+  caseId,
+  evidenceDigest,
+  slashableFaultVerified,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (!["PROBATION", "ACTIVE", "RESTRICTED"].includes(record.status) ||
+      !ID.test(caseId ?? "") || !HASH.test(evidenceDigest ?? "") ||
+      slashableFaultVerified !== true) {
+    fail("VALIDATOR_JAIL_EVIDENCE_INVALID");
+  }
+  return next(record, {
+    status: "JAILED",
+    trustTier: "PROBATIONARY",
+    pendingCaseCount: record.pendingCaseCount + 1,
+    reasonCode: "PROVEN_PROTOCOL_FAULT:" + caseId + ":" + evidenceDigest,
+  }, currentEpoch);
+}
+
+export function releaseJailedValidator({
+  record,
+  caseOutcome,
+  slashSettlementComplete,
+  signerFencingVerified,
+  securityReviewPassed,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (record.status !== "JAILED" || record.pendingCaseCount !== 0 ||
+      !["OVERTURNED", "UPHELD_AND_SETTLED"].includes(caseOutcome) ||
+      slashSettlementComplete !== true ||
+      signerFencingVerified !== true ||
+      securityReviewPassed !== true) {
+    fail("VALIDATOR_JAIL_RELEASE_GATES_NOT_MET");
+  }
+  return next(record, {
+    status: "PROBATION",
+    trustTier: "PROBATIONARY",
+    reasonCode: null,
+  }, currentEpoch);
+}
+
+export function requestValidatorExit({
+  record,
+  currentEpoch,
+  unbondingEpochs,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (!["ACTIVE", "PROBATION", "RESTRICTED"].includes(record.status) ||
+      record.pendingCaseCount !== 0 ||
+      !Number.isSafeInteger(unbondingEpochs) || unbondingEpochs < 1 ||
+      currentEpoch > Number.MAX_SAFE_INTEGER - unbondingEpochs) {
+    fail("VALIDATOR_EXIT_NOT_ALLOWED");
+  }
+  return next(record, {
+    status: "EXITING",
+    exitReleaseEpoch: currentEpoch + unbondingEpochs,
+    reasonCode: "VOLUNTARY_EXIT",
+  }, currentEpoch);
+}
+
+export function completeValidatorExit({
+  record,
+  currentEpoch,
+  pendingEvidence,
+  safetyHalt,
+  allAssignedDutiesSettled,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (record.status !== "EXITING" || record.exitReleaseEpoch === null ||
+      typeof pendingEvidence !== "boolean" ||
+      typeof safetyHalt !== "boolean" ||
+      typeof allAssignedDutiesSettled !== "boolean") {
+    fail("VALIDATOR_EXIT_COMPLETION_INPUT_INVALID");
+  }
+  if (pendingEvidence || safetyHalt || !allAssignedDutiesSettled ||
+      record.pendingCaseCount !== 0 || currentEpoch < record.exitReleaseEpoch) {
+    return Object.freeze({
+      status: "EXIT_BLOCKED",
+      record: Object.freeze({ ...record }),
+      releasedBondUnits: "0",
+    });
+  }
+  const releasedBondUnits = record.activeBondUnits;
+  return Object.freeze({
+    status: "EXITED",
+    record: next(record, {
+      status: "EXITED",
+      trustTier: "EXITED",
+      activeBondUnits: "0",
+      exitReleaseEpoch: null,
+      reasonCode: null,
+    }, currentEpoch),
+    releasedBondUnits,
+  });
+}
+
+export function revokeValidator({
+  record,
+  governanceCertificateVerified,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (TERMINAL.has(record.status) || governanceCertificateVerified !== true) {
+    fail("VALIDATOR_REVOCATION_NOT_AUTHORIZED");
+  }
+  return next(record, {
+    status: "REVOKED",
+    trustTier: "REVOKED",
+    reasonCode: "GOVERNANCE_REVOCATION",
+  }, currentEpoch);
+}

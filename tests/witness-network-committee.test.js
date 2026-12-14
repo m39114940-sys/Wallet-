@@ -150,3 +150,17 @@ test("rejects cross-group public key overlap independently of authority and key 
   assert.throws(() => run({ fixedAuthoritySet: overlapping }),
     /WITNESS_COMMITTEE_CROSS_GROUP_OVERLAP/);
 });
+
+test("accepts canonical string-encoded drand rounds in the signed proof digest", () => {
+  const proof = {
+    chainHash: "7".repeat(64),
+    beaconId: context.beaconId,
+    beacons: [{
+      round: context.beaconRound,
+      previousSignature: "8".repeat(192),
+      signature: "9".repeat(192),
+    }],
+  };
+  const result = run({ beaconProof: proof });
+  assert.match(result.certificate.beaconProofDigest, /^[0-9a-f]{64}$/);
+});

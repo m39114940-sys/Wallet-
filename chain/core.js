@@ -137,7 +137,7 @@ export function normalizeEvidence(ev) {
   const ok =
     EVIDENCE_TYPES.includes(type) &&
     typeof validator === "string" && HEX_64.test(validator) &&
-    Number.isSafeInteger(height) && height >= 1 &&
+    Number.isSafeInteger(height) && height >= 0 &&
     Number.isSafeInteger(round) && round >= 0 &&
     validTarget(blockA) && validTarget(blockB) &&
     typeof signatureA === "string" && /^[0-9a-f]{128}$/.test(signatureA) &&

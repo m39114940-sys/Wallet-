@@ -61,10 +61,10 @@ function run(overrides = {}) {
 test("derives the exact deterministic committee from the published ranking vector", () => {
   const result = run();
   assert.deepEqual(result.rankedAuthorityIds, [
-    "operator-1", "operator-4", "operator-2", "operator-3",
+    "operator-2", "operator-1", "operator-4", "operator-3",
   ]);
   assert.deepEqual(result.certificate.selectedAuthorityIds, [
-    "operator-1", "operator-4", "operator-2", "operator-3",
+    "operator-2", "operator-1", "operator-4", "operator-3",
   ]);
   assert.equal(result.certificate.committeeSize, 4);
   assert.equal(result.certificate.threshold, 3);

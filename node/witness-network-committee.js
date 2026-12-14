@@ -156,7 +156,7 @@ export function deriveWitnessNetworkCommittee({
       context?.registryVersion !== snapshotMeta.version) {
     fail("WITNESS_COMMITTEE_REGISTRY_DIGEST_MISMATCH");
   }
-  validateContext(context, snapshotMeta.digest, snapshotMeta.version);
+  const contextBytes = validateContext(context, snapshotMeta.digest, snapshotMeta.version);
   // INTENT and SIGNATURE_RESULT are phases of one signing operation. The
   // selected committee must not change merely because the operation advances
   // from pre-sign authorization to post-sign result authorization.

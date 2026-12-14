@@ -73,18 +73,10 @@ function validateStatusRecord(record, operation) {
     fail("WITNESS_V2_KEY_STATUS_INVALID");
   }
   if (status !== "SIGNED") return Object.freeze({ ...record });
-  if (!SIGNATURE.test(record.signature ?? "") ||
-      !(awaitVerifyTextPlaceholder(record))) {
-    // Signature verification is performed by the async caller below.
-    fail("WITNESS_V2_KEY_SIGNATURE_INVALID");
-  }
+  if (!SIGNATURE.test(record.signature ?? "")) fail("WITNESS_V2_KEY_SIGNATURE_INVALID");
   return record;
 }
 
-// Keep the shape check synchronous; cryptographic verification is awaited separately.
-function awaitVerifyTextPlaceholder(record) {
-  return typeof record.signature === "string" && SIGNATURE.test(record.signature);
-}
 
 async function validateSignedRecord(record, operation) {
   const validated = validateStatusRecord(record, operation);

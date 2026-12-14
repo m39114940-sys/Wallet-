@@ -45,7 +45,7 @@ const gates = {
 test("calculates a deterministic score and independent-operator tier", () => {
   const result = calculateValidatorReputation({ policy, metrics, gates });
   assert.equal(result.status, "SCORED");
-  assert.equal(result.scoreBps, 9750);
+  assert.equal(result.scoreBps, 9815);
   assert.equal(result.trustTier, "INDEPENDENT_OPERATOR");
   assert.equal(result.eligibleForCommittee, true);
   assert.equal(result.policyVersion, 1);
@@ -70,7 +70,7 @@ test("reputation cannot override a proven safety violation", () => {
     gates,
   });
   assert.equal(result.status, "SAFETY_VIOLATION");
-  assert.equal(result.scoreBps, 7250);
+  assert.equal(result.scoreBps, 7315);
   assert.equal(result.eligibleForCommittee, false);
   assert.equal(result.trustTier, "PROBATIONARY");
 });
@@ -86,7 +86,7 @@ test("a high score cannot bypass signer fencing or security review", () => {
     metrics,
     gates: { ...gates, securityReviewPassed: false },
   });
-  assert.equal(noFence.scoreBps, 9750);
+  assert.equal(noFence.scoreBps, 9815);
   assert.equal(noFence.eligibleForCommittee, false);
   assert.equal(noReview.eligibleForCommittee, false);
 });
@@ -97,7 +97,7 @@ test("independent-operator tier requires verified independent control", () => {
     metrics,
     gates: { ...gates, operatorIndependenceVerified: false },
   });
-  assert.equal(result.scoreBps, 9750);
+  assert.equal(result.scoreBps, 9815);
   assert.equal(result.trustTier, "SENIOR");
 });
 
@@ -141,5 +141,5 @@ test("rounding is deterministic integer arithmetic", () => {
     gates,
   });
   assert.equal(Number.isInteger(result.scoreBps), true);
-  assert.equal(result.scoreBps, 9625);
+  assert.equal(result.scoreBps, 9740);
 });

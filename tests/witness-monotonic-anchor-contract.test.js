@@ -133,3 +133,86 @@ test("rejects CAS receipts whose predecessor sequence contradicts the resulting 
   await assert.rejects(client.compareAndSwap({ expectedSequence: 0, expectedDigest: zero,
     nextDigest: one, operationId: op, fenceEpoch: 4 }), { code: "WITNESS_ANCHOR_CAS_RECEIPT_INVALID" });
 });
+
+
+test("concurrent CAS requests from the same checkpoint cannot both be applied", async () => {
+  let currentSequence = 0;
+  let currentDigest = zero;
+  const anchor = {
+    async read() { return readReceipt(currentSequence, currentDigest); },
+    async compareAndSwap(input) {
+      // Model the provider's required atomic compare-and-swap boundary:
+      // the state comparison and update occur without an await between them.
+      if (input.expectedSequence === currentSequence && input.expectedDigest === currentDigest) {
+        const previousSequence = currentSequence;
+        const previousDigest = currentDigest;
+        currentSequence = input.nextSequence;
+        currentDigest = input.nextDigest;
+        return casReceipt({
+          sequence: currentSequence,
+          stateDigest: currentDigest,
+          previousSequence,
+          previousDigest,
+          operationId: input.operationId,
+          fenceEpoch: input.fenceEpoch,
+          status: "APPLIED",
+        });
+      }
+      return casReceipt({
+        sequence: currentSequence,
+        stateDigest: currentDigest,
+        previousSequence: input.expectedSequence,
+        previousDigest: input.expectedDigest,
+        operationId: input.operationId,
+        fenceEpoch: input.fenceEpoch,
+        status: "CONFLICT",
+      });
+    },
+  };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await client.read();
+  const outcomes = await Promise.all([
+    client.compareAndSwap({
+      expectedSequence: 0, expectedDigest: zero, nextDigest: one,
+      operationId: op, fenceEpoch: 4,
+    }),
+    client.compareAndSwap({
+      expectedSequence: 0, expectedDigest: zero, nextDigest: two,
+      operationId: "c".repeat(64), fenceEpoch: 4,
+    }),
+  ]);
+  assert.equal(outcomes.filter((item) => item.status === "APPLIED").length, 1);
+  assert.equal(outcomes.filter((item) => item.status === "CONFLICT").length, 1);
+  assert.equal(currentSequence, 1);
+  assert.ok([one, two].includes(currentDigest));
+  assert.equal((await client.read()).stateDigest, currentDigest);
+});
+
+test("rejects receipt objects with accessors, hidden fields, or symbol keys", async () => {
+  const accessorReceipt = readReceipt(0, zero);
+  Object.defineProperty(accessorReceipt, "sequence", {
+    enumerable: true,
+    get() { throw new Error("receipt accessor must never execute"); },
+  });
+  const clientA = createWitnessMonotonicAnchor({
+    anchor: { async read() { return accessorReceipt; }, async compareAndSwap() {} },
+    ...identity,
+  });
+  await assert.rejects(clientA.read(), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
+
+  const hiddenReceipt = readReceipt(0, zero);
+  Object.defineProperty(hiddenReceipt, "hidden", { enumerable: false, value: true });
+  const clientB = createWitnessMonotonicAnchor({
+    anchor: { async read() { return hiddenReceipt; }, async compareAndSwap() {} },
+    ...identity,
+  });
+  await assert.rejects(clientB.read(), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
+
+  const symbolReceipt = readReceipt(0, zero);
+  symbolReceipt[Symbol("untrusted")] = true;
+  const clientC = createWitnessMonotonicAnchor({
+    anchor: { async read() { return symbolReceipt; }, async compareAndSwap() {} },
+    ...identity,
+  });
+  await assert.rejects(clientC.read(), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
+});

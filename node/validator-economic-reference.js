@@ -25,7 +25,7 @@ function units(value, field, allowZero = true) {
   return BigInt(value);
 }
 
-function epoch(value, field) {
+function compareIds(left, right) {\n  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));\n}\n\nfunction epoch(value, field) {
   if (!Number.isSafeInteger(value) || value < 0) {
     fail("VALIDATOR_ECONOMICS_EPOCH_INVALID:" + field);
   }
@@ -86,7 +86,7 @@ export function calculateEffectiveStake(positions, currentEpoch) {
     totals.set(position.validatorId, (totals.get(position.validatorId) ?? 0n) + amount);
   }
   return Object.freeze([...totals.entries()]
-    .sort(([left], [right]) => left.localeCompare(right, "en"))
+    .sort(([left], [right]) => compareIds(left, right))
     .map(([validatorId, amount]) => Object.freeze({
       validatorId,
       effectiveStakeUnits: amount.toString(),
@@ -130,7 +130,7 @@ export function releaseStakeUnbond(position, {
   if (position.status !== "UNBONDING" || amount === 0n || position.releaseEpoch === null) {
     fail("VALIDATOR_STAKE_RELEASE_NOT_PENDING");
   }
-  if (pendingEvidence || safetyHalt) {
+  if (pendingEvidence || position.slashLocked || safetyHalt) {
     return Object.freeze({ position: Object.freeze({ ...position }), releasedUnits: "0", blocked: true });
   }
   if (currentEpoch < position.releaseEpoch) {
@@ -163,7 +163,7 @@ export function applyStakeSlash(position, {
       idempotent: true,
     });
   }
-  const burned = (amount * BigInt(slashBps)) / 10_000n;
+  if (amount === 0n) fail("VALIDATOR_SLASH_POSITION_EMPTY");\n  const burned = (amount * BigInt(slashBps)) / 10_000n;
   const remaining = amount - burned;
   const next = Object.freeze({
     ...position,

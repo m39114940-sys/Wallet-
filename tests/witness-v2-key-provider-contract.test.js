@@ -105,3 +105,27 @@ test("rejects hidden/accessor fields in provider responses", async () => {
   });
   await assert.rejects(adapter.signOnce(operation), { code: "WITNESS_V2_KEY_STATUS_INVALID" });
 });
+
+test("rejects signature bytes that do not verify for the pinned key and message", async () => {
+  const adapter = createWitnessV2KeyProvider({
+    ...identity,
+    provider: {
+      publicKey: identity.validatorPublicKey,
+      async signOnce() {
+        return {
+          chainId: operation.chainId,
+          validatorPublicKey: operation.validatorPublicKey,
+          signerInstanceId: operation.signerInstanceId,
+          operationId: operation.operationId,
+          fenceEpoch: operation.fenceEpoch,
+          keyId: operation.keyId,
+          messageDigest: operation.messageDigest,
+          status: "SIGNED",
+          signature: "0".repeat(128),
+        };
+      },
+      async getOperationStatus() { return {}; },
+    },
+  });
+  await assert.rejects(adapter.signOnce(operation), { code: "WITNESS_V2_KEY_SIGNATURE_INVALID" });
+});

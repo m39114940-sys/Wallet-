@@ -79,7 +79,7 @@ export function createWitnessMonotonicAnchor({ anchor, anchorId, chainId, keyId,
     },
 
     async compareAndSwap({ expectedSequence, expectedDigest, nextDigest, operationId, fenceEpoch }) {
-      if (!Number.isSafeInteger(expectedSequence) || expectedSequence < 0 ||
+      if (!Number.isSafeInteger(expectedSequence) || expectedSequence < 0 || expectedSequence >= Number.MAX_SAFE_INTEGER ||
           !HASH.test(expectedDigest ?? "") || !HASH.test(nextDigest ?? "") ||
           !HASH.test(operationId ?? "") || !Number.isSafeInteger(fenceEpoch) || fenceEpoch < 1) {
         fail("WITNESS_ANCHOR_CAS_INPUT_INVALID");

@@ -133,14 +133,27 @@ export function activateProbationaryValidator({
       Object.keys(evidence).sort().join("|") !== [
         "finalizedAssignedDuties", "reputationEligible", "trustTier",
         "signerFencingVerified", "securityReviewPassed", "operatorConcentrationPassed",
+        "independentControlVerified", "independentInfrastructureVerified",
+        "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
       ].sort().join("|") ||
       !Number.isSafeInteger(evidence.finalizedAssignedDuties) ||
       !Number.isSafeInteger(minimumAssignedDuties) || minimumAssignedDuties < 1 ||
       typeof evidence.reputationEligible !== "boolean" ||
       !["TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR"].includes(evidence.trustTier) ||
+      [
+        "signerFencingVerified", "securityReviewPassed", "operatorConcentrationPassed",
+        "independentControlVerified", "independentInfrastructureVerified",
+        "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
+      ].some((key) => typeof evidence[key] !== "boolean") ||
       evidence.signerFencingVerified !== true ||
       evidence.securityReviewPassed !== true ||
-      evidence.operatorConcentrationPassed !== true) {
+      evidence.operatorConcentrationPassed !== true ||
+      (evidence.trustTier === "INDEPENDENT_OPERATOR" &&
+        evidence.independentControlVerified === true &&
+        evidence.independentInfrastructureVerified === true &&
+        evidence.independentBackupVerified === true &&
+        evidence.conflictDisclosureVerified === true &&
+        evidence.recoveryExercisePassed === true) === false) {
     fail("VALIDATOR_ACTIVATION_EVIDENCE_INVALID");
   }
   if (record.status !== "PROBATION" || record.pendingCaseCount !== 0 ||

@@ -8,7 +8,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const PUBLIC_KEY = /^[0-9a-f]{96}$/;
 const SIGNATURE = /^[0-9a-f]{192}$/;
 const DRAND_DST = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_";
-const MAX_CHAIN_STEPS = 256;
+const MAX_CHAIN_STEPS = 64;
 
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");

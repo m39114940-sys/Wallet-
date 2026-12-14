@@ -179,7 +179,7 @@ test("rejects accessor-backed authority reservation receipts before preflight", 
   const state = setup({ accessorReservation: true });
   await assert.rejects(
     state.gate.authorizeIntent({ operation }),
-    (error) => error.code === "WITNESS_V2_RESERVATION_INVALID",
+    (error) => error.code === "WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED",
   );
   assert.equal(state.events.filter((event) => event === "preflight").length, 0);
   assert.equal(state.coordinatorCalls, 0);

@@ -101,6 +101,15 @@ test("validator-wide slashing is integer-only and idempotent per evidence ID", (
   assert.equal(retry.positions[0].amountUnits, "950000");
 });
 
+test("validator-wide slashing validates every position before sorting", () => {
+  assert.throws(() => applyValidatorSlash([null], {
+    validatorId: "validator-1",
+    evidenceId: "bad-input",
+    slashBps: 500,
+    appliedEvidenceIds: [],
+  }), /VALIDATOR_STAKE_POSITION_INVALID/);
+});
+
 test("splitting stake across positions cannot reduce the aggregate slash", () => {
   const result = applyValidatorSlash([
     position({ positionId: "bond-b", amountUnits: "500000" }),

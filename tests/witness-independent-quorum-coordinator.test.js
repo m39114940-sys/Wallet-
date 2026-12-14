@@ -692,3 +692,66 @@ test("direct coordinator callers cannot forge or bypass verified v2 intent autho
   );
   assert.equal(checkpoints.length, 0);
 });
+
+
+test("coordinator rejects accessor-backed authority methods without executing getters", () => {
+  const authorityClients = clients();
+  let executed = 0;
+  Object.defineProperty(authorityClients[0], "commitIntent", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("authority method getter executed"); },
+  });
+  assert.throws(() => createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => null,
+  }), { code: "WITNESS_PROVIDER_METHOD_INVALID" });
+  assert.equal(executed, 0);
+});
+
+test("coordinator rejects accessor-backed authority receipts without executing getters", async () => {
+  const authorityClients = clients();
+  let executed = 0;
+  authorityClients[0].commitIntent = async () => {
+    const receipt = makeReceipt(0, intentExpected);
+    Object.defineProperty(receipt.payload, "resultingGeneration", {
+      enumerable: true,
+      get() { executed += 1; throw new Error("receipt getter executed"); },
+    });
+    return { receipt };
+  };
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_AUTHORITY_RESPONSE_INVALID",
+  );
+  assert.equal(executed, 0);
+});
+
+test("coordinator rejects accessor-backed checkpoint records without executing getters", async () => {
+  let executed = 0;
+  let persisted = 0;
+  const hostileCheckpoint = { operationId: operation.operationId };
+  Object.defineProperty(hostileCheckpoint, "phase", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("checkpoint getter executed"); },
+  });
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async () => { persisted += 1; return true; },
+    loadCheckpoint: async () => hostileCheckpoint,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_CHECKPOINT_INVALID",
+  );
+  assert.equal(executed, 0);
+  assert.equal(persisted, 0);
+});

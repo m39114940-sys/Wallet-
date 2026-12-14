@@ -31,6 +31,21 @@ function exactRecord(value, keys, code) {
   return value;
 }
 
+function readAnchorMethod(anchor, name) {
+  let current = anchor;
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, name);
+    if (descriptor) {
+      if (!("value" in descriptor) || typeof descriptor.value !== "function") {
+        throw new TypeError("anchor methods must be data properties");
+      }
+      return descriptor.value;
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  throw new TypeError("an authenticated monotonic anchor with read and compareAndSwap is required");
+}
+
 function unsignedPayload(record) {
   const { signature, ...payload } = record;
   return DOMAIN + "|" + canonicalJson(payload);
@@ -63,12 +78,11 @@ export function createWitnessMonotonicAnchor({ anchor, anchorId, chainId, keyId,
   const identity = Object.freeze({ anchorId, chainId, keyId, namespace, receiptPublicKey });
   if (!ID.test(anchorId ?? "") || !ID.test(chainId ?? "") || !ID.test(keyId ?? "") ||
       !NAMESPACE.test(namespace ?? "") || !/^[0-9a-f]{64}$/.test(receiptPublicKey ?? "") ||
-      !anchor || typeof anchor !== "object" ||
-      typeof anchor.read !== "function" || typeof anchor.compareAndSwap !== "function") {
+      !anchor || typeof anchor !== "object" || Array.isArray(anchor)) {
     throw new TypeError("an authenticated monotonic anchor with read and compareAndSwap is required");
   }
-  const read = anchor.read;
-  const compareAndSwap = anchor.compareAndSwap;
+  const read = readAnchorMethod(anchor, "read");
+  const compareAndSwap = readAnchorMethod(anchor, "compareAndSwap");
   let highestObserved = null;
 
   function observe(record) {

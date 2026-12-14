@@ -2,7 +2,6 @@
 // The provider receives only an immutable work commitment and returns { nonce }; it never receives
 // validator keys, candidate transactions, or authority to submit/sign a proposal.
 import { expectedTarget } from "../chain/core.js";
-import { mine } from "../chain/pow.js";
 import { createMiningJob, MAX_MINING_JOB_TTL_MS } from "./mining-job-contract.js";
 import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 
@@ -36,6 +35,7 @@ function validateNonceResult(value) {
 function requestWithDeadline(provider, job, signal, timeoutMs) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    const controller = new AbortController();
     const finish = (callback, value) => {
       if (settled) return;
       settled = true;
@@ -43,25 +43,30 @@ function requestWithDeadline(provider, job, signal, timeoutMs) {
       signal?.removeEventListener("abort", onAbort);
       callback(value);
     };
-    const onAbort = () => finish(
-      reject,
-      new ExternalMiningProviderError("MINING_PROVIDER_ABORTED", "External mining was cancelled because the proposer or node stopped."),
-    );
-    const timer = setTimeout(() => finish(
-      reject,
-      new ExternalMiningProviderError("MINING_PROVIDER_TIMEOUT", "External mining provider did not return a solution before the job deadline."),
-    ), timeoutMs);
+    const onAbort = () => {
+      controller.abort();
+      finish(
+        reject,
+        new ExternalMiningProviderError("MINING_PROVIDER_ABORTED", "External mining was cancelled because the proposer or node stopped."),
+      );
+    };
+    const timer = setTimeout(() => {
+      controller.abort();
+      finish(
+        reject,
+        new ExternalMiningProviderError("MINING_PROVIDER_TIMEOUT", "External mining provider did not return a solution before the job deadline."),
+      );
+    }, timeoutMs);
     if (signal?.aborted) {
       onAbort();
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
     Promise.resolve()
-      .then(() => provider(job, { signal }))
+      .then(() => provider(job, { signal: controller.signal }))
       .then((result) => finish(resolve, result), (error) => finish(reject, error));
   });
 }
-
 export async function mineCandidateWithProvider({
   provider,
   registry,
@@ -108,19 +113,3 @@ export async function mineCandidateWithProvider({
   return attachAcceptedMiningWork(block, accepted, target, config.chainId);
 }
 
-// Useful for deterministic provider adapters and tests; never called by the node itself.
-export function localMiningProvider(job, { signal } = {}) {
-  if (signal?.aborted) {
-    return Promise.reject(new ExternalMiningProviderError("MINING_PROVIDER_ABORTED", "Mining was cancelled."));
-  }
-  const target = BigInt("0x" + job.target);
-  const result = mine({
-    chainId: job.chainId,
-    height: job.height,
-    parentHash: job.parentHash,
-    merkleRoot: job.merkleRoot,
-    timestamp: job.timestamp,
-    target,
-  });
-  return Promise.resolve({ nonce: result.nonce });
-}

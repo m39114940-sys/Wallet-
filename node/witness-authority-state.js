@@ -3,6 +3,7 @@
 // in rollback-resistant signer storage and implement the authority endpoint separately.
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
+import { clonePlainData, readOwnDataProperties } from "./witness-safe-record.js";
 
 const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8");
 const HASH = /^[0-9a-f]{64}$/;
@@ -90,9 +91,17 @@ function validatePayload(payload, authoritySet) {
   }
 }
 
-export function verifyWitnessAuthorityStateStatement({
-  statement, authoritySet, expected, highestAcceptedSequence,
-}) {
+export function verifyWitnessAuthorityStateStatement(input) {
+  const request = readOwnDataProperties(
+    input,
+    ["statement", "authoritySet", "expected", "highestAcceptedSequence"],
+    [],
+    "WITNESS_AUTHORITY_STATE_INPUT_INVALID",
+  );
+  const statement = clonePlainData(request.statement, { code: "WITNESS_AUTHORITY_STATE_ENVELOPE_INVALID" });
+  const authoritySet = clonePlainData(request.authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
+  const expected = clonePlainData(request.expected, { code: "WITNESS_AUTHORITY_STATE_EXPECTATION_INVALID" });
+  const highestAcceptedSequence = request.highestAcceptedSequence;
   const authorities = validateAuthoritySet(authoritySet);
   if (!exactKeys(statement, ["payload", "signature"]) ||
       typeof statement.signature !== "string" || !SIGNATURE.test(statement.signature)) {
@@ -144,9 +153,20 @@ export function verifyWitnessAuthorityStateStatement({
   });
 }
 
-export function verifyWitnessAuthorityStateQuorum({
-  statements, authoritySet, expected, highestAcceptedSequences = {},
-}) {
+export function verifyWitnessAuthorityStateQuorum(input) {
+  const request = readOwnDataProperties(
+    input,
+    ["statements", "authoritySet", "expected"],
+    ["highestAcceptedSequences"],
+    "WITNESS_AUTHORITY_STATE_INPUT_INVALID",
+  );
+  const statements = clonePlainData(request.statements, { code: "WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED" });
+  const authoritySet = clonePlainData(request.authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
+  const expected = clonePlainData(request.expected, { code: "WITNESS_AUTHORITY_STATE_EXPECTATION_INVALID" });
+  const highestAcceptedSequences = clonePlainData(
+    request.highestAcceptedSequences ?? {},
+    { code: "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID" },
+  );
   if (!Array.isArray(statements) || statements.length < 3 || statements.length > 4) {
     fail("WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
   }

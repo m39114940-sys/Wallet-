@@ -2,6 +2,7 @@
 // The caller must supply rollback-resistant high-water checkpoint callbacks.
 import { randomBytes } from "node:crypto";
 import { verifyWitnessAuthorityStateQuorum } from "./witness-authority-state.js";
+import { clonePlainData, readOwnDataProperty, readDataMethod } from "./witness-safe-record.js";
 
 const VERIFIED_PREFLIGHT_QUORUMS = new WeakSet();
 
@@ -40,11 +41,19 @@ function deepFreeze(value, seen = new WeakSet()) {
 }
 
 function exactKeys(value, keys) {
-  return value && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.some((key) => typeof key !== "string")) return false;
+  const actual = ownKeys.slice().sort();
+  if (actual.join("|") !== [...keys].sort().join("|")) return false;
+  return actual.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return descriptor?.enumerable === true && "value" in descriptor;
+  });
 }
 
-function validateRequest(operation) {
+function validateRequest(input) {
+  const operation = clonePlainData(input, { code: "WITNESS_AUTHORITY_PREFLIGHT_REQUEST_INVALID" });
   if (!exactKeys(operation, REQUEST_KEYS) ||
       !ID.test(operation.chainId ?? "") ||
       !HASH.test(operation.validatorPublicKey ?? "") ||
@@ -56,17 +65,18 @@ function validateRequest(operation) {
       !HASH.test(operation.requestDigest ?? "")) {
     fail("WITNESS_AUTHORITY_PREFLIGHT_REQUEST_INVALID");
   }
-  return deepFreeze(structuredClone(operation));
+  return operation;
 }
 
-function validateHighWater(value, authorityIds) {
+function validateHighWater(input, authorityIds) {
+  const value = clonePlainData(input, { code: "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID" });
   const prototype = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
   if (!exactKeys(value, authorityIds) ||
       (prototype !== Object.prototype && prototype !== null) ||
       authorityIds.some((id) => !Number.isSafeInteger(value[id]) || value[id] < 0)) {
     fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
   }
-  return Object.freeze({ ...value });
+  return value;
 }
 
 export function createWitnessAuthorityPreflight({
@@ -75,25 +85,26 @@ export function createWitnessAuthorityPreflight({
   loadHighestAcceptedSequences,
   persistHighestAcceptedSequences,
 }) {
-  if (!authoritySet || !Array.isArray(authoritySet.authorities) ||
-      authoritySet.authorities.length !== 4 ||
+  const pinnedSet = clonePlainData(authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
+  if (!Array.isArray(pinnedSet.authorities) || pinnedSet.authorities.length !== 4 ||
       !clients || typeof clients !== "object" || Array.isArray(clients) ||
       (Object.getPrototypeOf(clients) !== Object.prototype && Object.getPrototypeOf(clients) !== null) ||
       typeof loadHighestAcceptedSequences !== "function" ||
       typeof persistHighestAcceptedSequences !== "function") {
     throw new TypeError("four pinned authorities, four state clients, and durable sequence checkpoint callbacks are required");
   }
-  const pinnedSet = structuredClone(authoritySet);
+  if (!Number.isSafeInteger(pinnedSet.version) || pinnedSet.version < 1) {
+    throw new TypeError("authority set version must be a positive safe integer");
+  }
   const authorityIds = pinnedSet.authorities.map((entry) => entry.authorityId).sort();
-  if (new Set(authorityIds).size !== 4 ||
-      !exactKeys(clients, authorityIds) ||
-      authorityIds.some((id) => typeof clients[id]?.state !== "function")) {
+  if (authorityIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(authorityIds).size !== 4 || !exactKeys(clients, authorityIds)) {
     throw new TypeError("state clients must map exactly to four unique pinned authority IDs");
   }
-  deepFreeze(pinnedSet);
-  const pinnedClients = Object.freeze(Object.fromEntries(authorityIds.map((id) => [
-    id, Object.freeze({ state: clients[id].state }),
-  ])));
+  const pinnedClients = Object.freeze(Object.fromEntries(authorityIds.map((id) => {
+    const client = readOwnDataProperty(clients, id, "WITNESS_AUTHORITY_STATE_CLIENT_INVALID");
+    return [id, Object.freeze({ state: readDataMethod(client, "state") })];
+  })));
 
   return Object.freeze({
     async preflight(operation) {
@@ -110,7 +121,7 @@ export function createWitnessAuthorityPreflight({
       for (let index = 0; index < responses.length; index += 1) {
         const response = responses[index];
         if (response.status === "fulfilled") {
-          statements.push(response.value);
+          statements.push(clonePlainData(response.value, { code: "WITNESS_AUTHORITY_PREFLIGHT_RESPONSE_INVALID" }));
           continue;
         }
         if (!UNAVAILABLE.has(response.reason?.code)) {

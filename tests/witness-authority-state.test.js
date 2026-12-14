@@ -173,3 +173,58 @@ test("rejects invalid durable sequence high-water marks", () => {
     highestAcceptedSequences: { "authority-1": -1, "authority-2": 0, "authority-3": 0 },
   }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
 });
+
+
+test("state verifier rejects accessor-backed signed payloads without executing getters", () => {
+  let executed = 0;
+  const hostile = makeStatement();
+  Object.defineProperty(hostile.payload, "generation", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("payload getter executed"); },
+  });
+  assert.throws(() => verifyWitnessAuthorityStateStatement({
+    statement: hostile, authoritySet, expected, highestAcceptedSequence: 0,
+  }), (error) => error.code === "WITNESS_AUTHORITY_STATE_ENVELOPE_INVALID");
+  assert.equal(executed, 0);
+});
+
+test("state verifier rejects accessor-backed verifier request and authority-set records", () => {
+  let requestGetter = 0;
+  const hostileRequest = {
+    statement: makeStatement(), authoritySet, expected, highestAcceptedSequence: 0,
+  };
+  Object.defineProperty(hostileRequest, "expected", {
+    enumerable: true,
+    get() { requestGetter += 1; return expected; },
+  });
+  assert.throws(() => verifyWitnessAuthorityStateStatement(hostileRequest),
+    (error) => error.code === "WITNESS_AUTHORITY_STATE_INPUT_INVALID");
+  assert.equal(requestGetter, 0);
+
+  let keyGetter = 0;
+  const hostileSet = structuredClone(authoritySet);
+  Object.defineProperty(hostileSet.authorities[0], "publicKey", {
+    enumerable: true,
+    get() { keyGetter += 1; return authoritySet.authorities[0].publicKey; },
+  });
+  assert.throws(() => verifyWitnessAuthorityStateStatement({
+    statement: makeStatement(), authoritySet: hostileSet, expected, highestAcceptedSequence: 0,
+  }), (error) => error.code === "WITNESS_AUTHORITY_SET_INVALID");
+  assert.equal(keyGetter, 0);
+});
+
+test("state quorum rejects accessor-backed sequence map and statements before reading them", () => {
+  let executed = 0;
+  const highWater = {
+    "authority-1": 0, "authority-2": 0, "authority-3": 0,
+  };
+  Object.defineProperty(highWater, "authority-1", {
+    enumerable: true,
+    get() { executed += 1; return 0; },
+  });
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(0), makeStatement(1), makeStatement(2)],
+    authoritySet, expected, highestAcceptedSequences: highWater,
+  }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+  assert.equal(executed, 0);
+});

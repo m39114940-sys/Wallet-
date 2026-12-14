@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority-transition-expectation.js";
-import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
+import { createWitnessV2ResultAuthorization, assertVerifiedWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const validator = generateKeyPairSync("ed25519");
@@ -172,4 +172,39 @@ test("result expectation binds the exact signature bytes", () => {
   });
   assert.equal(expected.resultDigest,
     createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex"));
+});
+
+
+test("result gate rejects accessor-backed operation fields without executing getters", async () => {
+  const state = setup();
+  let executed = 0;
+  const hostile = { ...operation };
+  Object.defineProperty(hostile, "chainId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operation getter executed"); },
+  });
+  await assert.rejects(
+    state.gate.authorizeResult({ operation: hostile, message, signature }),
+    (error) => error.code === "WITNESS_V2_OPERATION_INVALID",
+  );
+  assert.equal(executed, 0);
+  assert.equal(state.getCommits(), 0);
+});
+
+
+test("exported RESULT capability verifier does not execute hostile operation getters", () => {
+  let executed = 0;
+  const hostileOperation = {};
+  Object.defineProperty(hostileOperation, "operationId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operationId getter executed"); },
+  });
+  assert.throws(() => assertVerifiedWitnessV2ResultAuthorization({
+    authorization: {},
+    operation: hostileOperation,
+    signatureDigest: "a".repeat(64),
+    expectedReceipt: {},
+    authoritySetVersion: 4,
+  }), (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
+  assert.equal(executed, 0);
 });

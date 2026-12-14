@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+import { createWitnessV2IntentAuthorization, assertVerifiedWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
 
 const authoritySet = {
   version: 2,
@@ -19,7 +19,7 @@ const operation = {
   fenceEpoch: 3,
 };
 
-function setup({ failReserve = -1, badReservation = -1, checkpointResult = true } = {}) {
+function setup({ failReserve = -1, badReservation = -1, checkpointResult = true, accessorReservation = false } = {}) {
   const events = [];
   let coordinatorCalls = 0;
   const authorities = authoritySet.authorities.map(({ authorityId }, index) => ({
@@ -28,11 +28,18 @@ function setup({ failReserve = -1, badReservation = -1, checkpointResult = true 
       events.push(`reserve:${index + 1}`);
       assert.deepEqual(received, operation);
       if (index === failReserve) throw Object.assign(new Error("offline"), { code: "ETIMEDOUT" });
-      return {
+      const reservation = {
         ...operation,
         ...(index === badReservation ? { requestDigest: "c".repeat(64) } : {}),
         phase: "RESERVED",
       };
+      if (accessorReservation && index === 0) {
+        Object.defineProperty(reservation, "phase", {
+          enumerable: true,
+          get() { throw new Error("reservation getter must not execute"); },
+        });
+      }
+      return reservation;
     },
   }));
   const gate = createWitnessV2IntentAuthorization({
@@ -149,4 +156,48 @@ test("pins the authority-set version against caller mutation after construction"
   mutableSet.authorities[0].authorityId = "attacker-controlled-id";
   await assert.rejects(gate.authorizeIntent({ operation }), /stop after reservation/);
   assert.equal(checkpoints[0].next.authoritySetVersion, 7);
+});
+
+
+test("rejects accessor-backed operation input without executing the getter or persisting", async () => {
+  const state = setup();
+  let executed = 0;
+  const hostile = { ...operation };
+  Object.defineProperty(hostile, "chainId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operation getter executed"); },
+  });
+  await assert.rejects(
+    state.gate.authorizeIntent({ operation: hostile }),
+    (error) => error.code === "WITNESS_V2_OPERATION_INVALID",
+  );
+  assert.equal(executed, 0);
+  assert.deepEqual(state.events, []);
+});
+
+test("rejects accessor-backed authority reservation receipts before preflight", async () => {
+  const state = setup({ accessorReservation: true });
+  await assert.rejects(
+    state.gate.authorizeIntent({ operation }),
+    (error) => error.code === "WITNESS_V2_ALL_AUTHORITY_RESERVATION_REQUIRED",
+  );
+  assert.equal(state.events.filter((event) => event === "preflight").length, 0);
+  assert.equal(state.coordinatorCalls, 0);
+});
+
+
+test("exported INTENT capability verifier does not execute hostile operation getters", () => {
+  let executed = 0;
+  const hostileOperation = {};
+  Object.defineProperty(hostileOperation, "operationId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operationId getter executed"); },
+  });
+  assert.throws(() => assertVerifiedWitnessV2IntentAuthorization({
+    authorization: {},
+    operation: hostileOperation,
+    expectedReceipt: {},
+    authoritySetVersion: 2,
+  }), (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
+  assert.equal(executed, 0);
 });

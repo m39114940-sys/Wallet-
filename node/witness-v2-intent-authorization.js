@@ -3,6 +3,7 @@
 // rollback-resistant checkpoint backend or make the downstream coordinator production-ready.
 import { deriveWitnessIntentReceiptExpectation } from "./witness-authority-transition-expectation.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { clonePlainData, readOwnDataProperties, readOwnDataProperty, readDataMethod } from "./witness-safe-record.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -10,13 +11,22 @@ const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 // Only this module can mint the capability accepted by the quorum coordinator.
 const VERIFIED_INTENT_AUTHORIZATIONS = new WeakSet();
 
-export function assertVerifiedWitnessV2IntentAuthorization({ authorization, operation, expectedReceipt, authoritySetVersion }) {
+export function assertVerifiedWitnessV2IntentAuthorization(input) {
+  const request = readOwnDataProperties(
+    input,
+    ["authorization", "operation", "expectedReceipt", "authoritySetVersion"],
+    [],
+    "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
+  );
+  const authorization = request.authorization;
+  const operationId = readOwnDataProperty(request.operation, "operationId", "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
+  const requestDigest = readOwnDataProperty(request.operation, "requestDigest", "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
   if (!authorization || typeof authorization !== "object" ||
       !VERIFIED_INTENT_AUTHORIZATIONS.has(authorization) ||
-      authorization.operationId !== operation?.operationId ||
-      authorization.requestDigest !== operation?.requestDigest ||
-      authorization.authoritySetVersion !== authoritySetVersion ||
-      authorization.expectedReceipt !== expectedReceipt) {
+      authorization.operationId !== operationId ||
+      authorization.requestDigest !== requestDigest ||
+      authorization.authoritySetVersion !== request.authoritySetVersion ||
+      authorization.expectedReceipt !== request.expectedReceipt) {
     fail("WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
   }
 }
@@ -52,8 +62,9 @@ function validateOperation(operation) {
 }
 
 function snapshotOperation(operation) {
-  validateOperation(operation);
-  return Object.freeze(structuredClone(operation));
+  const copy = clonePlainData(operation, { code: "WITNESS_V2_OPERATION_INVALID" });
+  validateOperation(copy);
+  return copy;
 }
 
 export function createWitnessV2IntentAuthorization({
@@ -64,11 +75,18 @@ export function createWitnessV2IntentAuthorization({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
-  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
-      !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
+  const pinnedAuthoritySet = clonePlainData(authoritySet, { code: "WITNESS_AUTHORITY_SET_INVALID" });
+  let preflightCall;
+  let commitIntentCall;
+  try {
+    preflightCall = readDataMethod(preflight, "preflight");
+    commitIntentCall = readDataMethod(quorumCoordinator, "commitIntent");
+  } catch {
+    throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
+  }
+  if (!Number.isSafeInteger(pinnedAuthoritySet.version) ||
+      !Array.isArray(pinnedAuthoritySet.authorities) || pinnedAuthoritySet.authorities.length !== 4 ||
       !Array.isArray(authorities) || authorities.length !== 4 ||
-      typeof preflight?.preflight !== "function" ||
-      typeof quorumCoordinator?.commitIntent !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
     throw new TypeError("four pinned authorities, preflight, quorum coordinator and durable checkpoint read/write callbacks are required");
@@ -76,12 +94,6 @@ export function createWitnessV2IntentAuthorization({
 
   // Pin a defensive snapshot: caller mutation after construction must not rotate the
   // authority-set version or IDs underneath an in-flight authorization.
-  const pinnedAuthoritySet = Object.freeze({
-    version: authoritySet.version,
-    authorities: Object.freeze(authoritySet.authorities.map((entry) =>
-      Object.freeze({ ...entry }),
-    )),
-  });
   const pinnedIds = pinnedAuthoritySet.authorities.map((entry) => entry.authorityId).sort();
   if (pinnedIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(pinnedIds).size !== 4) {
@@ -89,22 +101,24 @@ export function createWitnessV2IntentAuthorization({
   }
   const clientsById = new Map();
   for (const authority of authorities) {
-    if (!authority || !pinnedIds.includes(authority.authorityId) ||
-        clientsById.has(authority.authorityId) ||
-        typeof authority.reserve !== "function") {
+    const authorityId = readOwnDataProperty(authority, "authorityId", "WITNESS_AUTHORITY_CLIENT_INVALID");
+    if (!pinnedIds.includes(authorityId) || clientsById.has(authorityId)) {
       throw new TypeError("each pinned authority must expose one unique reserve client");
     }
-    clientsById.set(authority.authorityId, Object.freeze({
-      authorityId: authority.authorityId,
-      reserve: authority.reserve,
+    clientsById.set(authorityId, Object.freeze({
+      authorityId,
+      reserve: readDataMethod(authority, "reserve"),
     }));
   }
   if (clientsById.size !== 4) throw new TypeError("all four pinned authorities are required");
   const clients = Object.freeze(pinnedIds.map((id) => clientsById.get(id)));
-
+  
   return Object.freeze({
     async authorizeIntent(input) {
-      const operation = snapshotOperation(input?.operation);
+      const request = readOwnDataProperties(
+        input, ["operation"], ["expectedReceipt"], "WITNESS_V2_INTENT_REQUEST_INVALID",
+      );
+      const operation = snapshotOperation(request.operation);
 
       // Persist the stable operation identity before any network side effect.
       // The callback must be backed by a separately operated monotonic trust
@@ -123,8 +137,8 @@ export function createWitnessV2IntentAuthorization({
       }));
       if (createdCheckpoint !== true) fail("WITNESS_V2_OPERATION_CHECKPOINT_NOT_DURABLE");
 
-      const reservations = await Promise.allSettled(clients.map((authority) =>
-        authority.reserve(operation),
+      const reservations = await Promise.allSettled(clients.map(async (authority) =>
+        clonePlainData(await authority.reserve(operation), { code: "WITNESS_V2_RESERVATION_INVALID" }),
       ));
       const reservationFailure = reservations.find((result) => {
         if (result.status !== "fulfilled") return true;
@@ -155,8 +169,8 @@ export function createWitnessV2IntentAuthorization({
         operationId: operation.operationId,
         requestDigest: operation.requestDigest,
       });
-      const result = await preflight.preflight(preflightOperation);
-      const verifiedQuorum = result?.quorum;
+      const result = await preflightCall(preflightOperation);
+      const verifiedQuorum = readOwnDataProperty(result, "quorum", "WITNESS_V2_PREFLIGHT_RESULT_INVALID");
       // deriveWitnessIntentReceiptExpectation accepts only the exact quorum
       // object marked by the cryptographic preflight verifier after its
       // high-water checkpoint callback succeeds.
@@ -172,11 +186,11 @@ export function createWitnessV2IntentAuthorization({
         expectedReceipt,
       });
       VERIFIED_INTENT_AUTHORIZATIONS.add(authorization);
-      const certificate = await quorumCoordinator.commitIntent({
+      const certificate = clonePlainData(await commitIntentCall({
         operation,
         expectedReceipt,
         authorization,
-      });
+      }), { code: "WITNESS_V2_INTENT_CERTIFICATE_INVALID" });
       if (!certificate || certificate.threshold !== 3 ||
           !Number.isSafeInteger(certificate.matchingReceipts) ||
           certificate.matchingReceipts < 3 || certificate.matchingReceipts > 4 ||

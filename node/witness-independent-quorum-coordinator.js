@@ -2,6 +2,7 @@
 // Each authority commits its own durable transition before returning its own signed receipt.
 // This module does not provide authority storage, HTTPS transport, or production key custody.
 import { createHash } from "node:crypto";
+import { clonePlainData, readOwnDataProperties, readOwnDataProperty, readDataMethod } from "./witness-safe-record.js";
 import { canonicalizeWitnessReceiptPayload, verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 import { assertVerifiedWitnessV2IntentAuthorization } from "./witness-v2-intent-authorization.js";
@@ -82,9 +83,9 @@ function validateOperation(operation) {
 
 function snapshotObject(value, code) {
   try {
-    const copy = structuredClone(value);
+    const copy = clonePlainData(value, { code });
     if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
-        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
+        (Object.getPrototypeOf(copy) !== Object.prototype && Object.getPrototypeOf(copy) !== null)) fail(code);
     return copy;
   } catch {
     fail(code);
@@ -102,7 +103,8 @@ function freezeReceipt(receipt) {
 }
 
 function assertAuthorityResponse(authority, response, operationType) {
-  const receipt = response?.receipt;
+  const safeResponse = snapshotObject(response, "WITNESS_AUTHORITY_RESPONSE_INVALID");
+  const receipt = safeResponse.receipt;
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) ||
       receipt.payload?.authorityId !== authority.authorityId ||
       receipt.payload?.operationType !== operationType) {
@@ -163,17 +165,16 @@ export function createIndependentWitnessQuorumCoordinator({
 }) {
   // Snapshot the trust roots and client functions at construction. Later mutation
   // of caller-owned objects must not silently rotate authority keys or endpoints.
-  const pinnedAuthoritySet = Object.freeze({
-    version: authoritySet?.version,
-    authorities: Object.freeze((authoritySet?.authorities ?? [])
-      .map((entry) => Object.freeze({ ...entry }))),
-  });
-  validateAuthoritySet(pinnedAuthoritySet, authorities);
+  const pinnedAuthoritySet = snapshotObject(authoritySet, "WITNESS_AUTHORITY_SET_INVALID");
+  const clients = Object.freeze(authorities.map((authority) => Object.freeze({
+    authorityId: readOwnDataProperty(authority, "authorityId", "WITNESS_AUTHORITY_CLIENT_INVALID"),
+    commitIntent: readDataMethod(authority, "commitIntent"),
+    commitResult: readDataMethod(authority, "commitResult"),
+  })));
+  validateAuthoritySet(pinnedAuthoritySet, clients);
   if (typeof persistCheckpoint !== "function" || typeof loadCheckpoint !== "function") {
     throw new TypeError("durable signer checkpoint read/write callbacks are required");
   }
-  const clients = Object.freeze(authorities.map((authority) =>
-    Object.freeze({ ...authority })));
   const pinnedAuthorityIds = new Set(pinnedAuthoritySet.authorities.map((entry) => entry.authorityId));
   const hasPinnedQuorumIds = (ids) => Array.isArray(ids) && ids.length >= 3 && ids.length <= 4 &&
     new Set(ids).size === ids.length && ids.every((id) => pinnedAuthorityIds.has(id));
@@ -184,14 +185,17 @@ export function createIndependentWitnessQuorumCoordinator({
   }
 
   async function commitIntent(input) {
+    const request = readOwnDataProperties(
+      input, ["operation"], ["authorization", "expectedReceipt"], "WITNESS_QUORUM_INPUT_INVALID",
+    );
+    const operation = snapshotObject(request.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     assertVerifiedWitnessV2IntentAuthorization({
-      authorization: input?.authorization,
-      operation: input?.operation,
-      expectedReceipt: input?.expectedReceipt,
+      authorization: request.authorization,
+      operation,
+      expectedReceipt: request.expectedReceipt,
       authoritySetVersion: pinnedAuthoritySet.version,
     });
-    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
-    const expectedReceipt = snapshotObject(input?.expectedReceipt, "WITNESS_INTENT_EXPECTATION_INVALID");
+    const expectedReceipt = snapshotObject(request.expectedReceipt, "WITNESS_INTENT_EXPECTATION_INVALID");
     validateOperation(operation);
     if (!expectedReceipt || expectedReceipt.operationType !== "INTENT" ||
         expectedReceipt.operationId !== operation.operationId ||
@@ -203,7 +207,10 @@ export function createIndependentWitnessQuorumCoordinator({
         expectedReceipt.terminalStatus !== "COMMITTED") {
       fail("WITNESS_INTENT_EXPECTATION_INVALID");
     }
-    const prior = await loadCheckpoint(operation.operationId);
+    const loadedPrior = await loadCheckpoint(operation.operationId);
+    const prior = loadedPrior === null || loadedPrior === undefined
+      ? loadedPrior
+      : snapshotObject(loadedPrior, "WITNESS_CHECKPOINT_INVALID");
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const intentAlreadyCommitted = prior &&
       ["INTENT_QUORUM_COMMITTED", "RESULT_SUBMITTING", "RESULT_QUORUM_COMMITTED"].includes(prior.phase);
@@ -247,18 +254,21 @@ export function createIndependentWitnessQuorumCoordinator({
   }
 
   async function commitResult(input) {
-    const signature = input?.signature;
+    const request = readOwnDataProperties(
+      input, ["operation", "signature"], ["authorization", "expectedReceipt"], "WITNESS_QUORUM_INPUT_INVALID",
+    );
+    const signature = request.signature;
+    const operation = snapshotObject(request.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     const signatureDigest = typeof signature === "string" && /^[0-9a-f]{128}$/.test(signature)
       ? createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex")
       : null;
     assertVerifiedWitnessV2ResultAuthorization({
-      authorization: input?.authorization,
-      operation: input?.operation,
+      authorization: request.authorization,
+      operation,
       signatureDigest,
-      expectedReceipt: input?.expectedReceipt,
+      expectedReceipt: request.expectedReceipt,
       authoritySetVersion: pinnedAuthoritySet.version,
     });
-    const operation = snapshotObject(input?.operation, "WITNESS_QUORUM_OPERATION_INVALID");
     validateOperation(operation);
     if (typeof signature !== "string" || !/^[0-9a-f]{128}$/.test(signature)) {
       fail("WITNESS_SIGNATURE_INVALID");
@@ -266,7 +276,10 @@ export function createIndependentWitnessQuorumCoordinator({
     const resultDigest = createHash("sha256")
       .update(Buffer.from(signature, "hex"))
       .digest("hex");
-    const prior = await loadCheckpoint(operation.operationId);
+    const loadedPrior = await loadCheckpoint(operation.operationId);
+    const prior = loadedPrior === null || loadedPrior === undefined
+      ? loadedPrior
+      : snapshotObject(loadedPrior, "WITNESS_CHECKPOINT_INVALID");
     validateCheckpointBinding(prior, operation, pinnedAuthoritySet.version);
     const allowedPrior = prior && (
       prior.phase === "INTENT_QUORUM_COMMITTED" ||
@@ -316,10 +329,10 @@ export function createIndependentWitnessQuorumCoordinator({
       },
       signature,
     });
-    if (input?.expectedReceipt !== undefined) {
+    if (request.expectedReceipt !== undefined) {
       let supplied;
       try {
-        supplied = snapshotObject(input.expectedReceipt, "WITNESS_RESULT_EXPECTATION_INVALID");
+        supplied = snapshotObject(request.expectedReceipt, "WITNESS_RESULT_EXPECTATION_INVALID");
         if (!canonicalizeWitnessReceiptPayload(supplied).equals(
           canonicalizeWitnessReceiptPayload(expectedReceipt))) {
           fail("WITNESS_RESULT_EXPECTATION_INVALID");

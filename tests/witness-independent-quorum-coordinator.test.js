@@ -176,13 +176,18 @@ async function authorizedCommitResult(coordinator, checkpointStore, signature) {
   const prior = checkpointStore.get(operation.operationId);
   if (prior) {
     const signatureDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-    operationCheckpoints.set(operation.operationId, {
+    const resumedCheckpoint = {
       ...prior,
       operation,
       signature,
       signatureDigest,
-      resultDigest: prior.phase === "RESULT_QUORUM_COMMITTED" ? signatureDigest : prior.resultDigest,
-    });
+    };
+    // Persist only fields that exist in the durable JSON checkpoint. An explicit
+    // undefined is not a valid serialized value and must be rejected by snapshots.
+    if (prior.phase === "RESULT_QUORUM_COMMITTED") {
+      resumedCheckpoint.resultDigest = signatureDigest;
+    }
+    operationCheckpoints.set(operation.operationId, resumedCheckpoint);
   }
   const gate = createWitnessV2ResultAuthorization({
     authoritySet,
@@ -691,4 +696,136 @@ test("direct coordinator callers cannot forge or bypass verified v2 intent autho
     (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED",
   );
   assert.equal(checkpoints.length, 0);
+});
+
+
+test("coordinator rejects accessor-backed authority methods without executing getters", () => {
+  const authorityClients = clients();
+  let executed = 0;
+  Object.defineProperty(authorityClients[0], "commitIntent", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("authority method getter executed"); },
+  });
+  assert.throws(() => createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => null,
+  }), { code: "WITNESS_PROVIDER_METHOD_INVALID" });
+  assert.equal(executed, 0);
+});
+
+test("coordinator rejects accessor-backed authority receipts without executing getters", async () => {
+  const authorityClients = clients();
+  let executed = 0;
+  authorityClients[0].commitIntent = async () => {
+    const receipt = makeReceipt(0, intentExpected);
+    Object.defineProperty(receipt.payload, "resultingGeneration", {
+      enumerable: true,
+      get() { executed += 1; throw new Error("receipt getter executed"); },
+    });
+    return { receipt };
+  };
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: authorityClients,
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => null,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_AUTHORITY_RESPONSE_INVALID",
+  );
+  assert.equal(executed, 0);
+});
+
+test("coordinator rejects accessor-backed checkpoint records without executing getters", async () => {
+  let executed = 0;
+  let persisted = 0;
+  const hostileCheckpoint = { operationId: operation.operationId };
+  Object.defineProperty(hostileCheckpoint, "phase", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("checkpoint getter executed"); },
+  });
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async () => { persisted += 1; return true; },
+    loadCheckpoint: async () => hostileCheckpoint,
+  });
+  await assert.rejects(
+    authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding }),
+    (error) => error.code === "WITNESS_CHECKPOINT_INVALID",
+  );
+  assert.equal(executed, 0);
+  assert.equal(persisted, 0);
+});
+
+
+test("coordinator rejects accessor-backed RESULT checkpoint records without executing getters", async () => {
+  const signature = validSignature();
+  const cleanPrior = {
+    phase: "INTENT_QUORUM_COMMITTED",
+    operationId: operation.operationId,
+    requestDigest: operation.requestDigest,
+    authoritySetVersion: authoritySet.version,
+    operation,
+    authorityIds: ["authority-1", "authority-2", "authority-3"],
+    intentReceipts: [0, 1, 2].map((index) => makeReceipt(index, intentExpected)),
+  };
+  let executed = 0;
+  const hostilePrior = { ...cleanPrior };
+  Object.defineProperty(hostilePrior, "phase", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("result checkpoint getter executed"); },
+  });
+  const coordinator = createIndependentWitnessQuorumCoordinator({
+    authoritySet,
+    authorities: clients(),
+    persistCheckpoint: async () => true,
+    loadCheckpoint: async () => hostilePrior,
+  });
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: coordinator,
+    loadOperationCheckpoint: async () => cleanPrior,
+    persistOperationCheckpoint: async () => true,
+  });
+  await assert.rejects(
+    gate.authorizeResult({ operation, message, signature }),
+    (error) => error.code === "WITNESS_CHECKPOINT_INVALID",
+  );
+  assert.equal(executed, 0);
+});
+
+
+test("coordinator snapshots RESULT operation before checking its authorization capability", async () => {
+  const { coordinator, stored } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
+  let executed = 0;
+  const wrappedCoordinator = {
+    async commitResult(input) {
+      const hostileOperation = { ...input.operation };
+      Object.defineProperty(hostileOperation, "chainId", {
+        enumerable: true,
+        get() { executed += 1; throw new Error("coordinator operation getter executed"); },
+      });
+      return coordinator.commitResult({ ...input, operation: hostileOperation });
+    },
+  };
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: wrappedCoordinator,
+    loadOperationCheckpoint: async () => ({
+      ...stored.get(operation.operationId),
+      operation,
+    }),
+    persistOperationCheckpoint: async () => true,
+  });
+  await assert.rejects(
+    gate.authorizeResult({ operation, message, signature }),
+    (error) => error.code === "WITNESS_QUORUM_OPERATION_INVALID",
+  );
+  assert.equal(executed, 0);
 });

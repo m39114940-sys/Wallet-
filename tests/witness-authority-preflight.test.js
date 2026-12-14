@@ -222,3 +222,104 @@ test("concurrent preflights cannot both proceed from the same stale signer check
   const rejected = results.find((entry) => entry.status === "rejected");
   assert.equal(rejected.reason.code, "WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");
 });
+
+
+test("preflight rejects accessor-backed operation fields without executing getters", async () => {
+  let executed = 0;
+  const hostile = { ...operation };
+  Object.defineProperty(hostile, "chainId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operation getter executed"); },
+  });
+  const store = storage();
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: clientsFor((index, request) => statement(index, request, 1)),
+    loadHighestAcceptedSequences: store.read,
+    persistHighestAcceptedSequences: store.write,
+  });
+  await assert.rejects(coordinator.preflight(hostile),
+    (error) => error.code === "WITNESS_AUTHORITY_PREFLIGHT_REQUEST_INVALID");
+  assert.equal(executed, 0);
+  assert.deepEqual(await store.read(), Object.fromEntries(authorityIds.map((id) => [id, 0])));
+});
+
+test("preflight rejects accessor-backed authority state responses without executing getters", async () => {
+  let executed = 0;
+  const store = storage();
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: clientsFor((index, request) => {
+      const response = statement(index, request, 1);
+      if (index === 0) {
+        Object.defineProperty(response.payload, "generation", {
+          enumerable: true,
+          get() { executed += 1; throw new Error("response getter executed"); },
+        });
+      }
+      return response;
+    }),
+    loadHighestAcceptedSequences: store.read,
+    persistHighestAcceptedSequences: store.write,
+  });
+  await assert.rejects(coordinator.preflight(operation),
+    (error) => error.code === "WITNESS_AUTHORITY_PREFLIGHT_RESPONSE_INVALID");
+  assert.equal(executed, 0);
+  assert.deepEqual(await store.read(), Object.fromEntries(authorityIds.map((id) => [id, 0])));
+});
+
+test("preflight rejects accessor-backed authority client methods without executing getters", () => {
+  let executed = 0;
+  const clients = clientsFor((index, request) => statement(index, request, 1));
+  Object.defineProperty(clients["authority-1"], "state", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("client getter executed"); },
+  });
+  assert.throws(() => createWitnessAuthorityPreflight({
+    authoritySet,
+    clients,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  }), (error) => error.code === "WITNESS_PROVIDER_METHOD_INVALID");
+  assert.equal(executed, 0);
+});
+
+test("preflight rejects accessor-backed high-water checkpoint data without executing getters", async () => {
+  let executed = 0;
+  const hostile = Object.fromEntries(authorityIds.map((id) => [id, 0]));
+  Object.defineProperty(hostile, "authority-1", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("checkpoint getter executed"); },
+  });
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: clientsFor((index, request) => statement(index, request, 1)),
+    loadHighestAcceptedSequences: async () => hostile,
+    persistHighestAcceptedSequences: async () => true,
+  });
+  await assert.rejects(coordinator.preflight(operation),
+    (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+  assert.equal(executed, 0);
+});
+
+
+test("preflight rejects hidden and symbol-keyed client-map entries", () => {
+  const base = clientsFor((index, request) => statement(index, request, 1));
+  const hidden = { ...base };
+  Object.defineProperty(hidden, "ignored", { value: true, enumerable: false });
+  assert.throws(() => createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: hidden,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  }), TypeError);
+
+  const symbol = { ...base };
+  symbol[Symbol("authority")] = base["authority-1"];
+  assert.throws(() => createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: symbol,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  }), TypeError);
+});

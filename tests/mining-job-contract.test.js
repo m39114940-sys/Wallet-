@@ -4,6 +4,7 @@ import { mine } from "../chain/pow.js";
 import {
   createMiningJob,
   verifyMiningSubmission,
+  miningSubmissionId,
   MAX_MINING_JOB_TTL_MS,
 } from "../node/mining-job-contract.js";
 
@@ -162,14 +163,8 @@ test("job creation rejects excessive lifetime and a candidate that does not exte
 
 test("submission deduplication ID is deterministic and binds the nonce", () => {
   const data = fixture();
-  const first = verifyMiningSubmission(data);
-  const second = verifyMiningSubmission(data);
-  assert.equal(first.submissionId, second.submissionId);
-  assert.notEqual(
-    first.submissionId,
-    verifyMiningSubmission({
-      ...data,
-      submission: { ...data.submission, nonce: data.submission.nonce + 1 },
-    }).submissionId,
-  );
+  const first = miningSubmissionId(data.job.jobId, 17);
+  assert.equal(first, miningSubmissionId(data.job.jobId, 17));
+  assert.notEqual(first, miningSubmissionId(data.job.jobId, 18));
+  assert.throws(() => miningSubmissionId(data.job.jobId, -1), { code: "MINING_SUBMISSION_INVALID" });
 });

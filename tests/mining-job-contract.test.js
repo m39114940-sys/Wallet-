@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mine } from "../chain/pow.js";
+import { mine, workHash } from "../chain/pow.js";
 import {
   createMiningJob,
   verifyMiningSubmission,
@@ -233,4 +233,41 @@ test("bounded mining registry rejects capacity exhaustion and prunes stale jobs"
 test("mining registry enforces a bounded configured capacity", () => {
   assert.throws(() => new MiningJobRegistry({ maxJobs: 0 }), { code: "MINING_REGISTRY_LIMIT_INVALID" });
   assert.throws(() => new MiningJobRegistry({ maxJobs: 4097 }), { code: "MINING_REGISTRY_LIMIT_INVALID" });
+});
+
+test("invalid proof does not consume an otherwise active mining job", () => {
+  const data = fixture();
+  const registry = new MiningJobRegistry({ maxJobs: 2 });
+  registry.register(data.job, { now });
+  let badNonce = 0;
+  const header = {
+    chainId: config.chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target,
+    nonce: badNonce,
+  };
+  while (workHash(header) <= target) {
+    badNonce += 1;
+    header.nonce = badNonce;
+  }
+  assert.throws(() => registry.accept({
+    jobId: data.job.jobId,
+    nonce: badNonce,
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+    now: now + 1,
+  }), { code: "POW_INVALID" });
+  assert.equal(registry.jobs.size, 1);
+  assert.equal(registry.accept({
+    jobId: data.job.jobId,
+    nonce: data.submission.nonce,
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+    now: now + 1,
+  }).jobId, data.job.jobId);
 });

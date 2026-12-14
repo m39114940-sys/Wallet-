@@ -5,6 +5,7 @@ import {
   createMiningJob,
   verifyMiningSubmission,
   miningSubmissionId,
+  MiningJobRegistry,
   MAX_MINING_JOB_TTL_MS,
 } from "../node/mining-job-contract.js";
 
@@ -182,4 +183,54 @@ test("job creation rejects unsafe heights and negative local clock values", () =
     config, parent, block, expectedTarget: target,
     now: -1, expiresAt,
   }), { code: "MINING_JOB_EXPIRY_INVALID" });
+});
+
+test("bounded mining registry accepts one valid solution per active job", () => {
+  const data = fixture();
+  const registry = new MiningJobRegistry({ maxJobs: 2 });
+  registry.register(data.job, { now });
+  const accepted = registry.accept({
+    jobId: data.job.jobId,
+    nonce: data.submission.nonce,
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+    now: now + 1,
+  });
+  assert.equal(accepted.jobId, data.job.jobId);
+  assert.equal(registry.jobs.size, 0);
+  assert.throws(() => registry.accept({
+    jobId: data.job.jobId,
+    nonce: data.submission.nonce,
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+    now: now + 2,
+  }), { code: "MINING_JOB_ALREADY_CONSUMED" });
+  assert.throws(() => registry.register(data.job, { now: now + 2 }), { code: "MINING_JOB_DUPLICATE" });
+});
+
+test("bounded mining registry rejects capacity exhaustion and prunes stale jobs", () => {
+  const data = fixture();
+  const registry = new MiningJobRegistry({ maxJobs: 1 });
+  registry.register(data.job, { now });
+  const secondJob = createMiningJob({
+    config,
+    parent,
+    block: { ...block, timestamp: block.timestamp + 1 },
+    expectedTarget: target,
+    now,
+    expiresAt,
+  });
+  assert.throws(() => registry.register(secondJob, { now: now + 1 }), { code: "MINING_REGISTRY_FULL" });
+  assert.equal(registry.prune({
+    now: now + 2,
+    currentTip: { ...parent, height: parent.height + 1, hash: "77".repeat(32) },
+  }), 1);
+  assert.equal(registry.jobs.size, 0);
+});
+
+test("mining registry enforces a bounded configured capacity", () => {
+  assert.throws(() => new MiningJobRegistry({ maxJobs: 0 }), { code: "MINING_REGISTRY_LIMIT_INVALID" });
+  assert.throws(() => new MiningJobRegistry({ maxJobs: 4097 }), { code: "MINING_REGISTRY_LIMIT_INVALID" });
 });

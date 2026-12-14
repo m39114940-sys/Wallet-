@@ -7,13 +7,13 @@ const identity = {
   chainId: "snn-test",
   validatorPublicKey: "a".repeat(64),
   signerInstanceId: "signer-1",
+  keyId: "validator-key-1",
 };
 const message = "SNN-VOTE-v1|snn-test|prevote|1|0|NIL";
 const operation = {
   ...identity,
   operationId: "b".repeat(64),
   fenceEpoch: 7,
-  keyId: "validator-key-1",
   message,
   messageDigest: createHash("sha256").update(message).digest("hex"),
 };
@@ -39,6 +39,7 @@ test("rejects mismatched chain, signer, digest, and stale fence before provider 
   await assert.rejects(adapter.signOnce({ ...operation, signerInstanceId: "other" }), { code: "WITNESS_V2_KEY_OPERATION_INVALID" });
   await assert.rejects(adapter.signOnce({ ...operation, messageDigest: "c".repeat(64) }), { code: "WITNESS_V2_KEY_OPERATION_INVALID" });
   await assert.rejects(adapter.signOnce({ ...operation, fenceEpoch: 0 }), { code: "WITNESS_V2_KEY_OPERATION_INVALID" });
+  await assert.rejects(adapter.signOnce({ ...operation, keyId: "other-key" }), { code: "WITNESS_V2_KEY_OPERATION_INVALID" });
   assert.equal(calls, 0);
 });
 

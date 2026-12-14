@@ -169,8 +169,17 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/,
       );
 
+      // Commit an exact validator signature and prove the result receipt is
+      // replayable while the audit chain is intact.
+      const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+      const resultInput = { ...operation, message, signature, resultCode: "SIGNATURE_OK" };
+      const resultCommitted = await stores[0].commitResult(resultInput);
+      assert.equal(resultCommitted.phase, "RESULT_COMMITTED");
+      const resultRetry = await stores[0].commitResult(resultInput);
+      assert.deepEqual(resultRetry.receiptPayload, resultCommitted.receiptPayload);
+
       // Simulate an administrator-level historical audit edit. Status and
-      // idempotent intent retries must not trust the still-present operation row.
+      // idempotent intent/result retries must not trust the still-present operation row.
       await pools[0].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
       try {
         await pools[0].query(

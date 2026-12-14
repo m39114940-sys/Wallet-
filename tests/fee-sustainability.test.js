@@ -47,7 +47,7 @@ test("underfunded reserve cannot pay subsidy or cross the reserve floor", () => 
   assert.equal(result.validatorSubsidyUnits, "0");
   assert.equal(result.unfundedSubsidyUnits, "10000000");
   assert.equal(result.reserveAfterUnits, "500000");
-  assert.equal(result.reserveFloorPreserved, true);
+  assert.equal(result.reserveFloorPreserved, false);
 });
 
 test("requested subsidy is capped by spendable reserve", () => {

@@ -12,6 +12,7 @@ import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { compositeStateRootV3, createValidatorRegistryV3, appendValidatorEvidenceRootV3 } from "./stateroot-v3.js";
+import { normalizeValidatorRegistrationV3, applyValidatorRegistrationV3 } from "./validator-registration-v3.js";
 import { EvmAccounts } from "../evm/state.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { EVM_CHAIN_IDS } from "../evm/params.js";
@@ -45,7 +46,9 @@ export class ChainError extends Error {
 // Only these fields exist in a transaction. Amounts are rewritten to one canonical decimal form,
 // so "2.5" and "2.50" cannot produce two different transaction ids for the same transfer.
 export const WITHDRAWAL_TYPE = "treasury-withdraw";
+export const VALIDATOR_REGISTRATION_TYPE = "validator-register";
 export const isWithdrawal = (tx) => tx !== null && typeof tx === "object" && tx.type === WITHDRAWAL_TYPE;
+export const isValidatorRegistration = (tx) => tx !== null && typeof tx === "object" && tx.type === VALIDATOR_REGISTRATION_TYPE;
 
 // Treasury withdrawal: carries the proposal and its signer approvals. Verified in applyTreasuryWithdrawal.
 function normalizeWithdrawal(tx) {
@@ -73,6 +76,10 @@ function normalizeWithdrawal(tx) {
 export function normalizeTx(tx) {
   if (tx === null || typeof tx !== "object") throw new ChainError("BAD_TX", "المعاملة غير صالحة.");
   if (isWithdrawal(tx)) return normalizeWithdrawal(tx);
+  if (isValidatorRegistration(tx)) {
+    try { return normalizeValidatorRegistrationV3(tx); }
+    catch (err) { throw new ChainError(err.code ?? "BAD_TX", err.message); }
+  }
   if (typeof tx.chainId !== "string" || tx.chainId.length === 0) throw new ChainError("BAD_TX", "معرّف شبكة المعاملة مطلوب.");
   return {
     chainId: tx.chainId,
@@ -458,6 +465,10 @@ export function feeOf(parent, config) {
 export async function applyUserTx(state, tx, config, fee, height) {
   if (state.ledger.chainId !== config.chainId) throw new ChainError("STATE_CHAIN_MISMATCH", "هوية دفتر الحالة لا تطابق شبكة التأسيس.");
   if (isWithdrawal(tx)) return applyTreasuryWithdrawal(state, tx, config, height);
+  if (isValidatorRegistration(tx)) {
+    try { return await applyValidatorRegistrationV3(state, tx, config.chainId); }
+    catch (err) { throw new ChainError(err.code ?? "BAD_VALIDATOR_REGISTRATION", err.message); }
+  }
   if (tx.chainId !== config.chainId) throw new ChainError("TX_CHAIN_MISMATCH", "المعاملة موقّعة لشبكة مختلفة.");
   if (config.economics !== undefined) {
     // Only the available part of a balance can be spent: balance minus what is still locked at this height.
@@ -497,8 +508,8 @@ async function settleEconomics(next, block, parent, state, config, fee) {
   const e = config.economics;
   const params = economicsParamsOf(e);
   try {
-    // Withdrawals pay no user fee, so only transfers count toward the fee pool.
-    const feePayers = block.txs.filter((t) => !isWithdrawal(t)).length;
+    // Withdrawals and V3 operator-registration proofs are protocol actions, not fee-paying transfers.
+    const feePayers = block.txs.filter((t) => !isWithdrawal(t) && !isValidatorRegistration(t)).length;
     const feesTotal = fee * BigInt(feePayers);
     const split = splitFee(feesTotal, params.feeSplitBps);
     // Validator share, then issuance. Both go to the parent's certificate signers. Without signers, the treasury gets them.

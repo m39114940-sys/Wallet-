@@ -6,7 +6,7 @@ import {
 } from "./witness-authority-transition-expectation.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 import { verifyText, sha256Hex } from "../chain/crypto.js";
-import { clonePlainData, readOwnDataProperties, readDataMethod } from "./witness-safe-record.js";
+import { clonePlainData, readOwnDataProperties, readOwnDataProperty, readDataMethod } from "./witness-safe-record.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;

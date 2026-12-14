@@ -267,3 +267,45 @@ test("rejects a conflict receipt that claims the expected state is still current
     fenceEpoch: 4,
   }), { code: "WITNESS_ANCHOR_CAS_RECEIPT_INVALID" });
 });
+
+
+test("rejects accessor-backed anchor methods without executing getters", () => {
+  let readGetterExecuted = false;
+  const anchor = {
+    async compareAndSwap() {},
+    get read() {
+      readGetterExecuted = true;
+      throw new Error("untrusted anchor getter executed");
+    },
+  };
+  assert.throws(
+    () => createWitnessMonotonicAnchor({ anchor, ...identity }),
+    /anchor methods must be data properties/,
+  );
+  assert.equal(readGetterExecuted, false);
+});
+
+test("supports class-based anchor providers with prototype data methods", async () => {
+  class Anchor {
+    async read() { return readReceipt(0, zero); }
+    async compareAndSwap(input) {
+      return casReceipt({
+        sequence: 1,
+        stateDigest: one,
+        previousSequence: input.expectedSequence,
+        previousDigest: input.expectedDigest,
+        operationId: input.operationId,
+        fenceEpoch: input.fenceEpoch,
+      });
+    }
+  }
+  const client = createWitnessMonotonicAnchor({ anchor: new Anchor(), ...identity });
+  assert.equal((await client.read()).sequence, 0);
+  assert.equal((await client.compareAndSwap({
+    expectedSequence: 0,
+    expectedDigest: zero,
+    nextDigest: one,
+    operationId: op,
+    fenceEpoch: 4,
+  })).status, "APPLIED");
+});

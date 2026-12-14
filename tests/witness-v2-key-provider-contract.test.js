@@ -163,3 +163,36 @@ test("rejects an accessor-backed status without executing the getter", async () 
   await assert.rejects(adapter.signOnce(operation), { code: "WITNESS_V2_KEY_STATUS_INVALID" });
   assert.equal(getterExecuted, false);
 });
+
+
+test("rejects accessor-backed provider identity and methods without executing getters", () => {
+  let publicKeyGetter = false;
+  const publicKeyProvider = {
+    get publicKey() { publicKeyGetter = true; return identity.validatorPublicKey; },
+    async signOnce() {},
+    async getOperationStatus() {},
+  };
+  assert.throws(() => createWitnessV2KeyProvider({ ...identity, provider: publicKeyProvider }), /pinned publicKey/);
+  assert.equal(publicKeyGetter, false);
+
+  let methodGetter = false;
+  const methodProvider = { publicKey: identity.validatorPublicKey };
+  Object.defineProperty(methodProvider, "signOnce", {
+    enumerable: true,
+    get() { methodGetter = true; return async () => ({}); },
+  });
+  methodProvider.getOperationStatus = async () => ({});
+  assert.throws(() => createWitnessV2KeyProvider({ ...identity, provider: methodProvider }), /methods must be data properties/);
+  assert.equal(methodGetter, false);
+});
+
+test("supports class-based providers with prototype data methods", async () => {
+  class Provider {
+    constructor() { this.publicKey = identity.validatorPublicKey; }
+    async signOnce() { return { status: "NOT_FOUND", ...operation }; }
+    async getOperationStatus() { return { status: "NOT_FOUND", ...operation }; }
+  }
+  const adapter = createWitnessV2KeyProvider({ ...identity, provider: new Provider() });
+  const result = await adapter.getOperationStatus(operation);
+  assert.equal(result.status, "NOT_FOUND");
+});

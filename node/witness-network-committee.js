@@ -222,7 +222,7 @@ export function deriveWitnessNetworkCommittee({
     threshold: 3,
   });
   const networkAuthoritySet = Object.freeze({
-    version: Number(registryVersion),
+    version: Number(snapshotMeta.version),
     authorities: Object.freeze(selected.map((authority) => Object.freeze({
       authorityId: authority.authorityId,
       keyId: authority.keyId,

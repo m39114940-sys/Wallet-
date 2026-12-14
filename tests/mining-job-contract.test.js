@@ -54,6 +54,7 @@ function fixture(overrides = {}) {
 
 test("a valid external miner nonce is verified against the immutable job and local target", () => {
   const result = verifyMiningSubmission(fixture());
+  assert.equal(result.submissionId.length, 64);
   assert.equal(result.chainId, config.chainId);
   assert.equal(result.height, block.height);
   assert.equal(result.parentHash, parent.hash);
@@ -157,4 +158,18 @@ test("job creation rejects excessive lifetime and a candidate that does not exte
     config, parent, block: { ...block, prevHash: "66".repeat(32) },
     expectedTarget: target, now, expiresAt,
   }), { code: "MINING_JOB_BLOCK_INVALID" });
+});
+
+test("submission deduplication ID is deterministic and binds the nonce", () => {
+  const data = fixture();
+  const first = verifyMiningSubmission(data);
+  const second = verifyMiningSubmission(data);
+  assert.equal(first.submissionId, second.submissionId);
+  assert.notEqual(
+    first.submissionId,
+    verifyMiningSubmission({
+      ...data,
+      submission: { ...data.submission, nonce: data.submission.nonce + 1 },
+    }).submissionId,
+  );
 });

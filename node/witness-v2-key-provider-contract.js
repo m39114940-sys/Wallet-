@@ -12,7 +12,7 @@ const OPERATION_KEYS = [
 ];
 const STATUS_KEYS = [
   "chainId", "fenceEpoch", "keyId", "messageDigest",
-  "operationId", "status", "validatorPublicKey",
+  "operationId", "signerInstanceId", "status", "validatorPublicKey",
 ];
 const SIGNED_KEYS = [...STATUS_KEYS, "signature"];
 
@@ -66,7 +66,7 @@ function validateStatusRecord(record, operation) {
     status === "SIGNED" ? SIGNED_KEYS : STATUS_KEYS,
     "WITNESS_V2_KEY_STATUS_INVALID",
   );
-  for (const key of ["chainId", "validatorPublicKey", "operationId", "fenceEpoch", "keyId", "messageDigest"]) {
+  for (const key of ["chainId", "validatorPublicKey", "signerInstanceId", "operationId", "fenceEpoch", "keyId", "messageDigest"]) {
     if (record[key] !== operation[key]) fail("WITNESS_V2_KEY_STATUS_BINDING_MISMATCH");
   }
   if (!["NOT_FOUND", "PENDING", "SIGNED"].includes(status)) {

@@ -106,3 +106,24 @@ test("rejects malformed keys, contexts, envelopes, and oversized plaintext", () 
     envelope: { ...encrypt(), unexpected: true }, key, keyId, context,
   }), /VALIDATOR_DATA_ENVELOPE_CONTEXT_MISMATCH/);
 });
+
+test("rejects oversized encoded ciphertext before decoding", () => {
+  const envelope = encrypt();
+  const oversizedCiphertext = {
+    ...envelope,
+    ciphertext: "A".repeat(1_398_103),
+  };
+  assert.throws(() => decryptValidatorData({
+    envelope: oversizedCiphertext, key, keyId, context,
+  }), /VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID/);
+});
+
+test("rejects oversized fixed-size nonce and authentication tag before decoding", () => {
+  const envelope = encrypt();
+  assert.throws(() => decryptValidatorData({
+    envelope: { ...envelope, nonce: "A".repeat(17) }, key, keyId, context,
+  }), /VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID/);
+  assert.throws(() => decryptValidatorData({
+    envelope: { ...envelope, authTag: "A".repeat(23) }, key, keyId, context,
+  }), /VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID/);
+});

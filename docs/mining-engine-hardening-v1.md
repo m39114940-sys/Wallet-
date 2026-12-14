@@ -10,7 +10,7 @@
 - The async miner uses the same domain-separated double-SHA-256 header preimage as the synchronous reference miner. It does not alter block hashes, targets, consensus votes, or Genesis.
 - Retarget arithmetic rejects non-BigInt values, zero/negative/out-of-range targets, and inverted target bounds before arithmetic.
 - A strict external-miner job contract binds chain ID, height, parent hash, Merkle root, timestamp, locally derived target, expiry, and a domain-separated job ID.
-- Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID for receiver-side deduplication.
+- Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID.\n- A bounded process-local registry supports expiry/stale-tip pruning, capacity limits, and one accepted solution per active job.
 - Hostile accessors, symbol fields, unknown fields, stale jobs, expired jobs, cross-chain reuse, and target downgrades are rejected.
 - Hybrid node block assembly uses the cooperative async sealing path. Testnet remains on its existing non-PoW path.
 
@@ -18,7 +18,7 @@
 
 The new node/mining-job-contract.js module is a pure reference verifier, not a live P2P service. The local node must derive expectedTarget from its validated ancestor history before issuing a job. The job fixes the block timestamp and transaction/evidence Merkle root; an external miner returns only { jobId, nonce }. The receiver must rebuild the candidate block locally and run the normal full block and consensus validation.
 
-The deterministic submissionId allows a future receiver to deduplicate repeated submissions, but this change does not include a persistent replay cache, rate limiter, authenticated P2P message, job broadcast, or external-miner listener. A repeated valid solution for the same job is therefore not made single-use by this helper alone.
+The MiningJobRegistry provides only process-local, bounded single-use acceptance. Its consumed-job record is lost on process restart and is not shared across multiple node instances. It is not a persistent anti-replay guarantee. This change still does not include a durable replay cache, rate limiter, authenticated P2P message, job broadcast, or external-miner listener.
 
 ## Security properties and limits
 
@@ -35,7 +35,7 @@ The deterministic submissionId allows a future receiver to deduplicate repeated 
 
 1. Integrate job creation with the local block builder so transaction/evidence commitments and expected target come from validated node state.
 2. Define a bounded authenticated P2P job/submission message with per-peer quotas, request correlation, expiry, and backpressure.
-3. Add a bounded persistent or consensus-safe deduplication policy for submission IDs; this helper only derives the ID.
+3. Replace the process-local registry with a bounded persistent or consensus-safe deduplication policy for submission IDs before production use.
 4. Reject stale jobs after parent/height changes and reject replay across chains, job IDs, and epochs.
 5. Rebuild the candidate locally, then pass it through full block validation and unchanged proposer/validator consensus.
 6. Benchmark CPU, memory, event-loop delay, network propagation, and abuse resistance under realistic difficulty before setting Mainnet parameters.

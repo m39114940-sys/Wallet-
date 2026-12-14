@@ -55,7 +55,9 @@ function validatePolicy(policy) {
 /**
  * Settle one finalized accounting period.
  *
- * Inputs are canonical decimal micro-SNN strings. grossValidatorRewardUnits is an
+ * feesTotalUnits is the aggregate of actual finalized transaction fees for the period,
+ * not a txCount multiplied by a presumed flat fee. Inputs are canonical decimal micro-SNN strings.
+ * grossValidatorRewardUnits is an
  * already-authorized reward budget, not a mint instruction. The configured contribution
  * is withheld into the reserve; it is not charged to users a second time.
  *
@@ -63,21 +65,18 @@ function validatePolicy(policy) {
  * Thus no period can spend the protected floor or create an unfunded validator payout.
  */
 export function settleFeeSustainabilityPeriod({
-  txCount,
-  feePerTxUnits,
+  feesTotalUnits,
   priorReserveUnits,
   grossValidatorRewardUnits,
   requestedSubsidyUnits,
   policy,
 }) {
-  if (!Number.isSafeInteger(txCount) || txCount < 0) fail("FEE_SUSTAINABILITY_TX_COUNT_INVALID");
   const p = validatePolicy(policy);
-  const feePerTx = amount(feePerTxUnits, "feePerTxUnits");
+  const feesTotal = amount(feesTotalUnits, "feesTotalUnits");
   const priorReserve = amount(priorReserveUnits, "priorReserveUnits");
   const grossReward = amount(grossValidatorRewardUnits, "grossValidatorRewardUnits");
   const requestedSubsidy = amount(requestedSubsidyUnits, "requestedSubsidyUnits");
 
-  const feesTotal = BigInt(txCount) * feePerTx;
   const validatorFee = (feesTotal * p.validatorFeeBps) / BPS;
   const reserveFee = (feesTotal * p.reserveFeeBps) / BPS;
   const burn = (feesTotal * p.burnFeeBps) / BPS;

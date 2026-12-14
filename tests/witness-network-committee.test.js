@@ -69,6 +69,10 @@ test("derives the exact deterministic committee from the published ranking vecto
   assert.equal(result.certificate.committeeSize, 4);
   assert.equal(result.certificate.threshold, 3);
   assert.equal(result.certificate.registrySnapshotDigest, registryDigest);
+  assert.equal(result.networkAuthoritySet.version, 12);
+  assert.deepEqual(Object.keys(result.networkAuthoritySet.authorities[0]).sort(),
+    ["authorityId", "keyId", "publicKey", "revoked"]);
+  assert.equal(result.networkAuthoritySet.authorities[0].revoked, false);
 });
 
 test("requires both finalized-snapshot and distributed-beacon proof verifiers", () => {

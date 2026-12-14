@@ -265,6 +265,16 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         () => stores[0].status(operation),
         (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
       );
+      const missingOperation = {
+        ...operation,
+        operationId: randomBytes(32).toString("hex"),
+      };
+      missingOperation.requestDigest = computeWitnessOperationRequestDigest(missingOperation);
+      await assert.rejects(
+        () => stores[0].status(missingOperation),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+        "a missing operation must not bypass a corrupted authority audit chain",
+      );
       await assert.rejects(
         () => stores[0].commitIntent({ ...operation, resultCode: "INTENT_OK" }),
         (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",

@@ -31,7 +31,7 @@ function validateUnits(value, field) {
 function validateRecord(record) {
   const keys = [
     "validatorId", "operatorId", "status", "trustTier", "policyVersion",
-    "activeBondUnits", "pendingCaseCount", "pendingCaseIds", "settledCaseIds", "lastTransitionEpoch",
+    "activeBondUnits", "pendingCaseCount", "pendingCaseIds", "settledCaseIds", "settledCaseOutcomes", "lastTransitionEpoch",
     "exitReleaseEpoch", "reasonCode",
   ];
   if (!record || typeof record !== "object" || Array.isArray(record) ||
@@ -47,6 +47,14 @@ function validateRecord(record) {
       !Array.isArray(record.settledCaseIds) ||
       record.settledCaseIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(record.settledCaseIds).size !== record.settledCaseIds.length ||
+      !Array.isArray(record.settledCaseOutcomes) ||
+      record.settledCaseOutcomes.some((item) => !item || typeof item !== "object" ||
+        Array.isArray(item) || Object.keys(item).sort().join("|") !== "caseId|outcome" ||
+        !ID.test(item.caseId ?? "") ||
+        !["OVERTURNED", "UPHELD_AND_SETTLED"].includes(item.outcome) ||
+        !record.settledCaseIds.includes(item.caseId)) ||
+      new Set(record.settledCaseOutcomes.map((item) => item.caseId)).size !== record.settledCaseOutcomes.length ||
+      record.settledCaseOutcomes.length !== record.settledCaseIds.length ||
       record.pendingCaseCount !== record.pendingCaseIds.length ||
       record.pendingCaseIds.some((id) => record.settledCaseIds.includes(id)) ||
       (record.exitReleaseEpoch !== null &&
@@ -219,14 +227,16 @@ export function settleValidatorJailCase({
   return next(record, {
     pendingCaseIds: Object.freeze(pendingCaseIds),
     settledCaseIds: Object.freeze([...record.settledCaseIds, caseId]),
+    settledCaseOutcomes: Object.freeze([
+      ...record.settledCaseOutcomes,
+      Object.freeze({ caseId, outcome: caseOutcome }),
+    ]),
     pendingCaseCount: pendingCaseIds.length,
   }, currentEpoch);
 }
 
 export function releaseJailedValidator({
   record,
-  caseOutcome,
-  slashSettlementComplete,
   signerFencingVerified,
   securityReviewPassed,
   currentEpoch,
@@ -234,8 +244,8 @@ export function releaseJailedValidator({
   validateRecord(record);
   validateEpoch(currentEpoch, "currentEpoch");
   if (record.status !== "JAILED" || record.pendingCaseCount !== 0 ||
-      !["OVERTURNED", "UPHELD_AND_SETTLED"].includes(caseOutcome) ||
-      slashSettlementComplete !== true ||
+      record.settledCaseIds.length === 0 ||
+      record.settledCaseOutcomes.length !== record.settledCaseIds.length ||
       signerFencingVerified !== true ||
       securityReviewPassed !== true) {
     fail("VALIDATOR_JAIL_RELEASE_GATES_NOT_MET");

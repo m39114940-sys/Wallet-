@@ -268,8 +268,8 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | SNN stake map and double-sign evidence | Existing prototype behavior; legacy 5% slash and jail |
 | Operator trust list for peer admission | Exists; it is not validator reputation |
 | Validator reputation score and trust tiers | Deterministic reference calculator + unit tests only; no finalized evidence ingestion or consensus integration |
-| Complete bond positions / delegation / unbond queue | Not implemented |
-| Duty-based validator rewards | Not implemented |
+| Stake positions / unbonding / slash accounting | Deterministic reference transitions + unit tests; no on-chain ledger or delegation integration |
+| Fee split and duty-based reward allocation | Deterministic reference calculator + unit tests; no on-chain issuance or reward claims |
 | Security reserve and fee contribution | Proposal only |
 | Dual fixed/network quorum primitives | Separate security PR; not wired into production signer |
 | Durable replicated validator registry | Not production-ready; Witness runtime disabled by default |

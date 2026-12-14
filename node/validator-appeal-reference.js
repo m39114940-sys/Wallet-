@@ -113,7 +113,7 @@ export function resolveValidatorAppeal({
       decisionThresholdBps < 5001 || decisionThresholdBps > 10_000) {
     fail("VALIDATOR_APPEAL_THRESHOLD_INVALID");
   }
-  if (!Array.isArray(reviewerPanel) || reviewerPanel.length < 3 ||
+  if (!Array.isArray(reviewerPanel) || reviewerPanel.length < 3 || reviewerPanel.length > 32 ||
       !Array.isArray(votes) || votes.length === 0) {
     fail("VALIDATOR_APPEAL_PANEL_INVALID");
   }
@@ -152,7 +152,7 @@ export function resolveValidatorAppeal({
     else overturn += 1;
   }
 
-  const requiredVotes = Math.ceil((reviewerPanel.length * decisionThresholdBps) / 10_000);
+  const requiredVotes = Math.floor((reviewerPanel.length * decisionThresholdBps + 9_999) / 10_000);
   if (votes.length < requiredVotes) {
     return Object.freeze({
       status: "REVIEW_INCOMPLETE",
@@ -165,7 +165,7 @@ export function resolveValidatorAppeal({
       validatorSigningAllowed: false,
     });
   }
-  if (uphold / reviewerPanel.length * 10_000 >= decisionThresholdBps) {
+  if (BigInt(uphold) * 10_000n >= BigInt(reviewerPanel.length) * BigInt(decisionThresholdBps)) {
     const nextCase = Object.freeze({ ...caseRecord, status: "SLASH_CONFIRMED" });
     return Object.freeze({
       status: "UPHELD",
@@ -180,7 +180,7 @@ export function resolveValidatorAppeal({
       validatorSigningAllowed: false,
     });
   }
-  if (overturn / reviewerPanel.length * 10_000 >= decisionThresholdBps) {
+  if (BigInt(overturn) * 10_000n >= BigInt(reviewerPanel.length) * BigInt(decisionThresholdBps)) {
     const nextCase = Object.freeze({ ...caseRecord, status: "SLASH_CANCELLED" });
     return Object.freeze({
       status: "OVERTURNED",

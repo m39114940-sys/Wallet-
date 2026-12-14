@@ -61,17 +61,6 @@ export function createDrandChainedBeaconVerifier({
       typeof getFinalizedBeaconAnchor !== "function") {
     throw new TypeError("pinned drand chain parameters and finalized-consensus callbacks are required");
   }
-  // Validate the pinned BLS public key once at construction.
-  try {
-    bls12_381.longSignatures.verify(
-      Buffer.alloc(96),
-      bls12_381.longSignatures.hash(Buffer.from("SNN-DRAND-PUBLIC-KEY-CHECK", "utf8"), DRAND_DST),
-      Buffer.from(publicKey, "hex"),
-    );
-  } catch {
-    throw new TypeError("drand BLS public key encoding is invalid");
-  }
-
   return Object.freeze({
     async verify({ context, beaconOutput, proof }) {
       try {

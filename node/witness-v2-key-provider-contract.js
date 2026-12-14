@@ -39,7 +39,7 @@ function validateOperation(input, identity) {
   if (!ID.test(input.chainId ?? "") || input.chainId !== identity.chainId ||
       !HASH.test(input.validatorPublicKey ?? "") || input.validatorPublicKey !== identity.validatorPublicKey ||
       !ID.test(input.signerInstanceId ?? "") || input.signerInstanceId !== identity.signerInstanceId ||
-      !ID.test(input.keyId ?? "") ||
+      !ID.test(input.keyId ?? "") || input.keyId !== identity.keyId ||
       !HASH.test(input.operationId ?? "") ||
       !Number.isSafeInteger(input.fenceEpoch) || input.fenceEpoch < 1 ||
       typeof input.message !== "string" || input.message.length === 0 ||
@@ -87,10 +87,10 @@ async function validateSignedRecord(record, operation) {
   return Object.freeze({ ...validated });
 }
 
-export function createWitnessV2KeyProvider({ provider, chainId, validatorPublicKey, signerInstanceId }) {
-  const identity = Object.freeze({ chainId, validatorPublicKey, signerInstanceId });
+export function createWitnessV2KeyProvider({ provider, chainId, validatorPublicKey, signerInstanceId, keyId }) {
+  const identity = Object.freeze({ chainId, validatorPublicKey, signerInstanceId, keyId });
   if (!ID.test(chainId ?? "") || !HASH.test(validatorPublicKey ?? "") ||
-      !ID.test(signerInstanceId ?? "") || !provider ||
+      !ID.test(signerInstanceId ?? "") || !ID.test(keyId ?? "") || !provider ||
       typeof provider !== "object" ||
       typeof provider.signOnce !== "function" ||
       typeof provider.getOperationStatus !== "function" ||

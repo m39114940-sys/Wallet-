@@ -215,23 +215,36 @@ export function recoverRestrictedValidator({
 }) {
   validateRecord(record);
   validateEpoch(currentEpoch, "currentEpoch");
+  const evidenceKeys = [
+    "finalizedSuccessfulDuties", "reputationPolicy", "reputationMetrics",
+    "reputationGates", "operatorConcentrationPassed",
+  ];
   if (record.status !== "RESTRICTED" || record.pendingCaseCount !== 0 ||
       !evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
-      Object.keys(evidence).sort().join("|") !== [
-        "finalizedSuccessfulDuties", "reputationEligible",
-        "signerFencingVerified", "securityReviewPassed",
-        "operatorConcentrationPassed",
-      ].sort().join("|") ||
+      Object.keys(evidence).sort().join("|") !== evidenceKeys.slice().sort().join("|") ||
       !Number.isSafeInteger(evidence.finalizedSuccessfulDuties) ||
       !Number.isSafeInteger(minimumRecoveryDuties) || minimumRecoveryDuties < 1 ||
-      typeof evidence.reputationEligible !== "boolean" ||
-      evidence.signerFencingVerified !== true ||
-      evidence.securityReviewPassed !== true ||
-      evidence.operatorConcentrationPassed !== true) {
+      typeof evidence.operatorConcentrationPassed !== "boolean" ||
+      !evidence.reputationPolicy || evidence.reputationPolicy.version !== record.policyVersion) {
     fail("VALIDATOR_RECOVERY_EVIDENCE_INVALID");
   }
   if (evidence.finalizedSuccessfulDuties < minimumRecoveryDuties ||
-      evidence.reputationEligible !== true) {
+      evidence.operatorConcentrationPassed !== true) {
+    fail("VALIDATOR_RECOVERY_REQUIREMENTS_NOT_MET");
+  }
+
+  let reputation;
+  try {
+    reputation = calculateValidatorReputation({
+      policy: evidence.reputationPolicy,
+      metrics: evidence.reputationMetrics,
+      gates: evidence.reputationGates,
+    });
+  } catch {
+    fail("VALIDATOR_RECOVERY_REPUTATION_INVALID");
+  }
+  if (reputation.policyVersion !== record.policyVersion ||
+      reputation.eligibleForCommittee !== true) {
     fail("VALIDATOR_RECOVERY_REQUIREMENTS_NOT_MET");
   }
   return next(record, {

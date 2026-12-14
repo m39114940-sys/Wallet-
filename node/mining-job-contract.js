@@ -203,14 +203,20 @@ export function verifyMiningSubmission({
 }
 
 
-// Bounded process-local reference registry. Production receivers still need a durable,
-// independently coordinated replay store before accepting miner submissions across restarts.
+// Bounded in-memory job registry. An optional durable store prevents a consumed job
+// from being accepted again after this process restarts. The store is node-local; a
+// multi-node deployment still needs a consensus-backed or otherwise atomic shared barrier.
 export class MiningJobRegistry {
-  constructor({ maxJobs = 256 } = {}) {
+  constructor({ maxJobs = 256, submissionStore = null } = {}) {
     if (!Number.isSafeInteger(maxJobs) || maxJobs < 1 || maxJobs > 4096) {
       fail("MINING_REGISTRY_LIMIT_INVALID", "Mining registry capacity is outside the allowed bounds.");
     }
+    if (submissionStore !== null &&
+        (typeof submissionStore.has !== "function" || typeof submissionStore.consume !== "function")) {
+      fail("MINING_REGISTRY_STORE_INVALID", "Durable submission store does not implement the required contract.");
+    }
     this.maxJobs = maxJobs;
+    this.submissionStore = submissionStore;
     this.jobs = new Map();
     this.consumed = new Map();
   }
@@ -253,7 +259,7 @@ export class MiningJobRegistry {
       fail("MINING_JOB_ID_INVALID", "Mining job commitment does not match its fields.");
     }
     this.prune({ now });
-    if (this.jobs.has(job.jobId) || this.consumed.has(job.jobId)) {
+    if (this.jobs.has(job.jobId) || this.consumed.has(job.jobId) || this.submissionStore?.has(job.jobId)) {
       fail("MINING_JOB_DUPLICATE", "Mining job is already registered or consumed.");
     }
     if (this.jobs.size >= this.maxJobs) {
@@ -269,7 +275,7 @@ export class MiningJobRegistry {
       fail("MINING_SUBMISSION_INVALID", "Mining submission job ID is invalid.");
     }
     this.prune({ now, currentTip });
-    if (this.consumed.has(jobId)) {
+    if (this.consumed.has(jobId) || this.submissionStore?.has(jobId)) {
       fail("MINING_JOB_ALREADY_CONSUMED", "A valid solution has already been accepted for this job.");
     }
     const job = this.jobs.get(jobId);
@@ -282,6 +288,11 @@ export class MiningJobRegistry {
       expectedTarget,
       now,
     });
+    // Persist before acknowledging or mutating the in-memory registry. If the
+    // append/fsync fails, the caller receives an error and the job remains active.
+    if (this.submissionStore && !this.submissionStore.consume(jobId, result.submissionId, job.expiresAt)) {
+      fail("MINING_JOB_ALREADY_CONSUMED", "A valid solution has already been accepted for this job.");
+    }
     this.jobs.delete(jobId);
     this.consumed.set(jobId, job.expiresAt);
     while (this.consumed.size > this.maxJobs) {

@@ -92,7 +92,7 @@ export function admitValidatorCandidate({
   ];
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
       Object.keys(evidence).sort().join("|") !== evidenceKeys.slice().sort().join("|") ||
-      evidenceKeys.some((key) => evidence[key] !== true)) {
+      evidenceKeys.filter((key) => key !== "bondUnits").some((key) => evidence[key] !== true)) {
     fail("VALIDATOR_ADMISSION_EVIDENCE_INCOMPLETE");
   }
   if (record.status !== "CANDIDATE" || record.pendingCaseCount !== 0 ||

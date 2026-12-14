@@ -183,6 +183,40 @@ export function restrictValidatorForOperationalFailure({
   }, currentEpoch);
 }
 
+export function recoverRestrictedValidator({
+  record,
+  evidence,
+  minimumRecoveryDuties,
+  currentEpoch,
+}) {
+  validateRecord(record);
+  validateEpoch(currentEpoch, "currentEpoch");
+  if (record.status !== "RESTRICTED" || record.pendingCaseCount !== 0 ||
+      !evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
+      Object.keys(evidence).sort().join("|") !== [
+        "finalizedSuccessfulDuties", "reputationEligible",
+        "signerFencingVerified", "securityReviewPassed",
+        "operatorConcentrationPassed",
+      ].sort().join("|") ||
+      !Number.isSafeInteger(evidence.finalizedSuccessfulDuties) ||
+      !Number.isSafeInteger(minimumRecoveryDuties) || minimumRecoveryDuties < 1 ||
+      typeof evidence.reputationEligible !== "boolean" ||
+      evidence.signerFencingVerified !== true ||
+      evidence.securityReviewPassed !== true ||
+      evidence.operatorConcentrationPassed !== true) {
+    fail("VALIDATOR_RECOVERY_EVIDENCE_INVALID");
+  }
+  if (evidence.finalizedSuccessfulDuties < minimumRecoveryDuties ||
+      evidence.reputationEligible !== true) {
+    fail("VALIDATOR_RECOVERY_REQUIREMENTS_NOT_MET");
+  }
+  return next(record, {
+    status: "PROBATION",
+    trustTier: "PROBATIONARY",
+    reasonCode: null,
+  }, currentEpoch);
+}
+
 export function jailValidatorForProvenFault({
   record,
   caseId,

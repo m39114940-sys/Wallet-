@@ -74,6 +74,15 @@ test("rejects unknown operator group commitments instead of assuming independenc
   );
 });
 
+test("accepts a valid all-zero beacon output and snapshot digest", () => {
+  const result = selectValidatorCommittee({
+    ...base,
+    randomness: "0".repeat(64),
+    snapshotHash: "0".repeat(64),
+  });
+  assert.equal(result.selected.length, 3);
+});
+
 test("rejects malformed randomness and non-canonical member schemas", () => {
   assert.throws(
     () => selectValidatorCommittee({ ...base, randomness: "not-random" }),
@@ -84,6 +93,19 @@ test("rejects malformed randomness and non-canonical member schemas", () => {
       ...base,
       members: [{ ...members[0], claimedScore: 10_000 }, ...members.slice(1)],
     }),
+    /COMMITTEE_SELECTION_MEMBER_INVALID/
+  );
+  const hidden = {};
+  Object.defineProperty(hidden, "validatorId", { value: "validator-hidden", enumerable: false });
+  Object.defineProperty(hidden, "operatorGroupCommitment", { value: hash(8), enumerable: true });
+  assert.throws(
+    () => selectValidatorCommittee({ ...base, members: [hidden, ...members.slice(1)] }),
+    /COMMITTEE_SELECTION_MEMBER_INVALID/
+  );
+  const accessor = { operatorGroupCommitment: hash(8) };
+  Object.defineProperty(accessor, "validatorId", { enumerable: true, get: () => "validator-getter" });
+  assert.throws(
+    () => selectValidatorCommittee({ ...base, members: [accessor, ...members.slice(1)] }),
     /COMMITTEE_SELECTION_MEMBER_INVALID/
   );
 });

@@ -166,7 +166,7 @@ test("multi-period simulation preserves exact accounting beyond JavaScript safe 
     }],
   });
   assert.equal(result.totalFeesUnits, huge);
-  assert.equal(result.totalValidatorFeeUnits, "6305039478325695100");
+  assert.equal(result.totalValidatorFeeUnits, "6305039478318695100");
   assert.equal(result.totalReserveFeeUnits, "1801439850948198600");
   assert.equal(result.totalBurnedUnits, "900719925474099300");
   assert.equal(result.totalValidatorReserveContributionUnits, "450359962737049650");

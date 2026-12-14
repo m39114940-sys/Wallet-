@@ -762,7 +762,7 @@ export class ChainNode {
         // External miners are an optional work source. A timeout, unavailable transport, or
         // invalid response must never bypass local PoW validation or halt a validator forever.
         if (this.miningAbortController.signal.aborted) throw error;
-        this.log(`external mining unavailable; falling back to local PoW: ${error.message}`);
+        this.log("external mining provider failed; falling back to local PoW");
       }
     }
     return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal });

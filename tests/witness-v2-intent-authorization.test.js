@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
+import { createWitnessV2IntentAuthorization, assertVerifiedWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
 
 const authoritySet = {
   version: 2,
@@ -183,4 +183,21 @@ test("rejects accessor-backed authority reservation receipts before preflight", 
   );
   assert.equal(state.events.filter((event) => event === "preflight").length, 0);
   assert.equal(state.coordinatorCalls, 0);
+});
+
+
+test("exported INTENT capability verifier does not execute hostile operation getters", () => {
+  let executed = 0;
+  const hostileOperation = {};
+  Object.defineProperty(hostileOperation, "operationId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operationId getter executed"); },
+  });
+  assert.throws(() => assertVerifiedWitnessV2IntentAuthorization({
+    authorization: {},
+    operation: hostileOperation,
+    expectedReceipt: {},
+    authoritySetVersion: 2,
+  }), (error) => error.code === "WITNESS_V2_INTENT_AUTHORIZATION_REQUIRED");
+  assert.equal(executed, 0);
 });

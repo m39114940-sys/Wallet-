@@ -75,7 +75,7 @@ test("reads exact own data properties without executing accessors", () => {
 
 test("resolves class methods without invoking accessor-backed methods", () => {
   class Provider {
-    async invoke() { return "ok"; }
+    invoke() { return "ok"; }
   }
   assert.equal(readDataMethod(new Provider(), "invoke")(), "ok");
 

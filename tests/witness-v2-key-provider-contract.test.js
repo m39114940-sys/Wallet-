@@ -130,3 +130,36 @@ test("rejects signature bytes that do not verify for the pinned key and message"
   });
   await assert.rejects(adapter.signOnce(operation), { code: "WITNESS_V2_KEY_SIGNATURE_INVALID" });
 });
+
+
+test("rejects an accessor-backed status without executing the getter", async () => {
+  let getterExecuted = false;
+  const adapter = createWitnessV2KeyProvider({
+    ...identity,
+    provider: {
+      publicKey: identity.validatorPublicKey,
+      async signOnce() {
+        const response = {
+          chainId: operation.chainId,
+          validatorPublicKey: operation.validatorPublicKey,
+          signerInstanceId: operation.signerInstanceId,
+          operationId: operation.operationId,
+          fenceEpoch: operation.fenceEpoch,
+          keyId: operation.keyId,
+          messageDigest: operation.messageDigest,
+        };
+        Object.defineProperty(response, "status", {
+          enumerable: true,
+          get() {
+            getterExecuted = true;
+            throw new Error("untrusted status getter executed");
+          },
+        });
+        return response;
+      },
+      async getOperationStatus() { return {}; },
+    },
+  });
+  await assert.rejects(adapter.signOnce(operation), { code: "WITNESS_V2_KEY_STATUS_INVALID" });
+  assert.equal(getterExecuted, false);
+});

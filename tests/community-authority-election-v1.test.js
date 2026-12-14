@@ -144,6 +144,12 @@ test("unknown operator group is never described as independent and can be policy
   });
   assert.equal(strict.status, "NO_ELIGIBLE_CANDIDATE");
   assert.equal(strict.rejected[0].reason, "OPERATOR_GROUP_INDEPENDENCE_UNKNOWN");
+
+  const claimedGroup = select([
+    [A, { record: record({ operator: "1", identity: "a", score: 9_000, group: "f".repeat(64) }) }],
+  ], { policy: { ...policy, requireVerifiedOperatorGroup: true } });
+  assert.equal(claimedGroup.status, "NO_ELIGIBLE_CANDIDATE");
+  assert.equal(claimedGroup.rejected[0].reason, "OPERATOR_GROUP_PROOF_NOT_VERIFIABLE");
 });
 
 test("duplicate operator commitments and duplicate identity claims fail closed", () => {
@@ -176,6 +182,8 @@ test("zero enrollment commitments and insufficient stake cannot win", () => {
 test("malformed policy, chain, epoch and snapshot fail closed", () => {
   const entries = [[A, { record: record({ operator: "1", identity: "a", score: 9_000 }) }]];
   assert.throws(() => select(entries, { policy: { ...policy, minimumTrustScoreBps: 10_001 } }),
+    { code: "COMMUNITY_AUTHORITY_POLICY_INVALID" });
+  assert.throws(() => select(entries, { policy: { ...policy, minimumLockedStakeUnits: "0" } }),
     { code: "COMMUNITY_AUTHORITY_POLICY_INVALID" });
   assert.throws(() => selectCommunityAuthorityV1({
     chainId: "", epoch: 1, policy, ...snapshot(entries),

@@ -59,6 +59,7 @@ function validatePolicy(policy) {
   if (!exactKeys(policy, [
     "version",
     "minimumAssignedDuties",
+    "minimumSecurityChecks",
     "maximumTenureEpochs",
     "violationPenaltyBps",
     "weightsBps",
@@ -66,6 +67,7 @@ function validatePolicy(policy) {
   ]) ||
       !Number.isSafeInteger(policy.version) || policy.version < 1 ||
       !Number.isSafeInteger(policy.minimumAssignedDuties) || policy.minimumAssignedDuties < 1 ||
+      !Number.isSafeInteger(policy.minimumSecurityChecks) || policy.minimumSecurityChecks < 1 ||
       !Number.isSafeInteger(policy.maximumTenureEpochs) || policy.maximumTenureEpochs < 1 ||
       !Number.isSafeInteger(policy.violationPenaltyBps) ||
       policy.violationPenaltyBps < 0 || policy.violationPenaltyBps > BPS ||
@@ -137,7 +139,8 @@ export function calculateValidatorReputation({ policy, metrics, gates }) {
     fail("VALIDATOR_REPUTATION_GATES_INVALID");
   }
 
-  const enoughEvidence = values.assignedDuties >= policy.minimumAssignedDuties;
+  const enoughEvidence = values.assignedDuties >= policy.minimumAssignedDuties &&
+    values.securityChecks >= policy.minimumSecurityChecks;
   const components = Object.freeze({
     participation: ratioBps(values.validDuties, values.assignedDuties),
     correctness: ratioBps(values.validDuties, values.submittedDuties),
@@ -159,6 +162,7 @@ export function calculateValidatorReputation({ policy, metrics, gates }) {
       eligibleForCommittee: false,
       policyVersion: policy.version,
       assignedDuties: values.assignedDuties,
+      securityChecks: values.securityChecks,
     });
   }
 

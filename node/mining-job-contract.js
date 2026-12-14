@@ -76,6 +76,14 @@ function jobDigest(fields) {
   return sha256Hex(DOMAIN + ":" + canonicalJson(fields));
 }
 
+export function miningSubmissionId(jobId, nonce) {
+  if (typeof jobId !== "string" || !HASH.test(jobId) ||
+      !Number.isSafeInteger(nonce) || nonce < 0) {
+    fail("MINING_SUBMISSION_INVALID", "Cannot derive an ID from an invalid mining submission.");
+  }
+  return sha256Hex("snn-mining-submission-v1:" + jobId + ":" + String(nonce));
+}
+
 function expectedJobFields(job) {
   return {
     version: job.version,
@@ -183,6 +191,7 @@ export function verifyMiningSubmission({
   }
 
   return Object.freeze({
+    submissionId: miningSubmissionId(job.jobId, submission.nonce),
     jobId: job.jobId,
     chainId: job.chainId,
     height: job.height,

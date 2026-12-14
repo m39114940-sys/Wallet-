@@ -75,6 +75,11 @@ test("probation cannot activate without finalized duties, reputation, and bond",
       signerFencingVerified: true,
       securityReviewPassed: true,
       operatorConcentrationPassed: true,
+      independentControlVerified: false,
+      independentInfrastructureVerified: false,
+      independentBackupVerified: false,
+      conflictDisclosureVerified: false,
+      recoveryExercisePassed: false,
     },
     currentEpoch: 10,
     minimumBondUnits: "500000",
@@ -98,6 +103,11 @@ test("probation activates only with trusted tier and all live gates", () => {
       signerFencingVerified: true,
       securityReviewPassed: true,
       operatorConcentrationPassed: true,
+      independentControlVerified: false,
+      independentInfrastructureVerified: false,
+      independentBackupVerified: false,
+      conflictDisclosureVerified: false,
+      recoveryExercisePassed: false,
     },
     currentEpoch: 20,
     minimumBondUnits: "500000",
@@ -105,6 +115,44 @@ test("probation activates only with trusted tier and all live gates", () => {
   });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.trustTier, "SENIOR");
+});
+
+test("independent operator tier requires separate control, infrastructure, backup and recovery evidence", () => {
+  const probation = admitValidatorCandidate({
+    record: record(),
+    evidence: admissionEvidence,
+    currentEpoch: 2,
+    minimumBondUnits: "500000",
+  });
+  const base = {
+    finalizedAssignedDuties: 30,
+    reputationEligible: true,
+    trustTier: "INDEPENDENT_OPERATOR",
+    signerFencingVerified: true,
+    securityReviewPassed: true,
+    operatorConcentrationPassed: true,
+    independentControlVerified: true,
+    independentInfrastructureVerified: true,
+    independentBackupVerified: true,
+    conflictDisclosureVerified: true,
+    recoveryExercisePassed: true,
+  };
+  assert.throws(() => activateProbationaryValidator({
+    record: probation,
+    evidence: { ...base, independentInfrastructureVerified: false },
+    currentEpoch: 30,
+    minimumBondUnits: "500000",
+    minimumAssignedDuties: 10,
+  }), /VALIDATOR_ACTIVATION_EVIDENCE_INVALID/);
+  const active = activateProbationaryValidator({
+    record: probation,
+    evidence: base,
+    currentEpoch: 30,
+    minimumBondUnits: "500000",
+    minimumAssignedDuties: 10,
+  });
+  assert.equal(active.status, "ACTIVE");
+  assert.equal(active.trustTier, "INDEPENDENT_OPERATOR");
 });
 
 test("operational failure restricts duties but does not slash stake", () => {

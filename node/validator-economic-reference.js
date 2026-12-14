@@ -25,7 +25,11 @@ function units(value, field, allowZero = true) {
   return BigInt(value);
 }
 
-function compareIds(left, right) {\n  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));\n}\n\nfunction epoch(value, field) {
+function compareIds(left, right) {
+  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
+}
+
+function epoch(value, field) {
   if (!Number.isSafeInteger(value) || value < 0) {
     fail("VALIDATOR_ECONOMICS_EPOCH_INVALID:" + field);
   }
@@ -163,7 +167,8 @@ export function applyStakeSlash(position, {
       idempotent: true,
     });
   }
-  if (amount === 0n) fail("VALIDATOR_SLASH_POSITION_EMPTY");\n  const burned = (amount * BigInt(slashBps)) / 10_000n;
+  if (amount === 0n) fail("VALIDATOR_SLASH_POSITION_EMPTY");
+  const burned = (amount * BigInt(slashBps)) / 10_000n;
   const remaining = amount - burned;
   const next = Object.freeze({
     ...position,

@@ -129,7 +129,13 @@ export function normalizeEvidence(ev) {
   ].sort().join("|");
   if (ev === null || typeof ev !== "object" || Array.isArray(ev) ||
       Object.getPrototypeOf(ev) !== Object.prototype ||
-      Object.keys(ev).sort().join("|") !== expectedKeys) {
+      Reflect.ownKeys(ev).some((key) => typeof key !== "string") ||
+      Reflect.ownKeys(ev).sort().join("|") !== expectedKeys ||
+      Reflect.ownKeys(ev).some((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(ev, key);
+        return !descriptor || !Object.hasOwn(descriptor, "value") ||
+          descriptor.enumerable !== true;
+      })) {
     throw new ChainError("BAD_EVIDENCE", "دليل التوقيع المزدوج غير صالح.");
   }
   const { type, validator, height, round, blockA, signatureA, blockB, signatureB } = ev;

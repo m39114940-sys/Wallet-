@@ -164,15 +164,20 @@ export function applyValidatorSlash(positions, {
       !Number.isSafeInteger(slashBps) || slashBps < 1 || slashBps > BPS) {
     fail("VALIDATOR_SLASH_POLICY_OR_EVIDENCE_INVALID");
   }
-  const ordered = positions.slice().sort((left, right) =>
-    compareIds(left.positionId ?? "", right.positionId ?? ""));
+  const validated = positions.map((position) => {
+    const amount = validatePosition(position);
+    return { position, amount };
+  });
+  validated.sort((left, right) =>
+    compareIds(left.position.positionId, right.position.positionId));
   const seen = new Set();
-  for (const position of ordered) {
-    validatePosition(position);
+  for (const item of validated) {
+    const position = item.position;
     if (position.validatorId !== validatorId) fail("VALIDATOR_SLASH_MIXED_VALIDATORS");
     if (seen.has(position.positionId)) fail("VALIDATOR_STAKE_POSITION_ID_DUPLICATE");
     seen.add(position.positionId);
   }
+  const ordered = validated.map((item) => item.position);
 
   if (appliedEvidenceIds.includes(evidenceId)) {
     return Object.freeze({

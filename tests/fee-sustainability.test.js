@@ -32,6 +32,20 @@ test("tiny-value transaction never requires a fee proportional to validator rewa
   assert.equal(result.feeAccountingBalanced, true);
 });
 
+test("0.0001 SNN fee splits into validator income, reserve funding, and burn", () => {
+  const result = settle({
+    feePerTxUnits: "100",
+    priorReserveUnits: "0",
+    grossValidatorRewardUnits: "0",
+    requestedSubsidyUnits: "0",
+  });
+  assert.equal(result.feesTotalUnits, "100");
+  assert.equal(result.validatorFeeUnits, "70");
+  assert.equal(result.reserveFeeUnits, "20");
+  assert.equal(result.burnedUnits, "10");
+  assert.equal(result.feeAccountingBalanced, true);
+});
+
 test("validator reward contribution and reserve subsidy are fully accounted", () => {
   const result = settle();
   assert.equal(result.validatorReserveContributionUnits, "500000");

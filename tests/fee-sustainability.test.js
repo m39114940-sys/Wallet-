@@ -14,8 +14,7 @@ const policy = {
 };
 
 const settle = (overrides = {}) => settleFeeSustainabilityPeriod({
-  txCount: 1,
-  feePerTxUnits: "1",
+  feesTotalUnits: "1",
   priorReserveUnits: "2000000",
   grossValidatorRewardUnits: "10000000",
   requestedSubsidyUnits: "10000000",
@@ -34,7 +33,7 @@ test("tiny-value transaction never requires a fee proportional to validator rewa
 
 test("0.0001 SNN fee splits into validator income, reserve funding, and burn", () => {
   const result = settle({
-    feePerTxUnits: "100",
+    feesTotalUnits: "100",
     priorReserveUnits: "0",
     grossValidatorRewardUnits: "0",
     requestedSubsidyUnits: "0",
@@ -72,7 +71,7 @@ test("requested subsidy is capped by spendable reserve", () => {
 });
 
 test("zero transactions do not create fee income or burn", () => {
-  const result = settle({ txCount: 0 });
+  const result = settle({ feesTotalUnits: "0" });
   assert.equal(result.feesTotalUnits, "0");
   assert.equal(result.validatorFeeUnits, "0");
   assert.equal(result.reserveFeeUnits, "0");
@@ -93,7 +92,7 @@ test("invalid split and non-canonical units fail closed", () => {
 });
 
 test("fee multiplication uses integer arithmetic for large volumes", () => {
-  const result = settle({ txCount: 1_000_000, feePerTxUnits: "7" });
+  const result = settle({ feesTotalUnits: "7000000" });
   assert.equal(result.feesTotalUnits, "7000000");
   assert.equal(
     BigInt(result.validatorFeeUnits) + BigInt(result.reserveFeeUnits) + BigInt(result.burnedUnits),

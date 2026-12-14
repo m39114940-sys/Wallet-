@@ -287,7 +287,7 @@ export class ChainNode {
   }
 
   stop() {
-    this.miningAbortController.abort();
+    this.miningAbortController?.abort();
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
     if (this.syncTimer) clearInterval(this.syncTimer);

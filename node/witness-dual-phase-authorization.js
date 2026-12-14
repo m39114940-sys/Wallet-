@@ -2,6 +2,7 @@
 // This verifies receipts only; it does not collect receipts or activate signer runtime.
 import { createHash } from "node:crypto";
 import { verifyWitnessDualQuorum } from "./witness-dual-quorum.js";
+import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -41,6 +42,19 @@ function assertExpectedBinding(operation, expected) {
   }
 }
 
+function digestReceipts(receipts) {
+  const sorted = receipts.slice().sort((left, right) =>
+    left.payload.authorityId.localeCompare(right.payload.authorityId),
+  );
+  const hash = createHash("sha256");
+  hash.update("SNN-WITNESS-DUAL-PHASE-RECEIPTS-v1\\n", "utf8");
+  for (const receipt of sorted) {
+    hash.update(canonicalizeWitnessReceiptPayload(receipt.payload));
+    hash.update(Buffer.from(receipt.signature, "hex"));
+  }
+  return hash.digest("hex");
+}
+
 export function verifyWitnessDualPhaseAuthorization({
   operation,
   expectedReceipt,
@@ -62,6 +76,8 @@ export function verifyWitnessDualPhaseAuthorization({
     networkReceipts,
     expected: expectedReceipt,
   });
+  const fixedReceiptsDigest = digestReceipts(fixedReceipts);
+  const networkReceiptsDigest = digestReceipts(networkReceipts);
   const receiptBinding = createHash("sha256").update(JSON.stringify([
     "SNN-WITNESS-DUAL-PHASE-CERTIFICATE-v1",
     operation.chainId,
@@ -71,10 +87,12 @@ export function verifyWitnessDualPhaseAuthorization({
     operation.requestDigest,
     operation.fenceEpoch,
     operation.phase,
+    expectedReceipt.resultDigest,
+    expectedReceipt.resultCode,
     quorum.fixedAuthoritySetVersion,
     quorum.networkAuthoritySetVersion,
-    quorum.fixedAuthorityIds,
-    quorum.networkAuthorityIds,
+    fixedReceiptsDigest,
+    networkReceiptsDigest,
   ]), "utf8").digest("hex");
   return Object.freeze({
     protocol: "SNN-WITNESS-DUAL-PHASE-4-3-4-3-v1",

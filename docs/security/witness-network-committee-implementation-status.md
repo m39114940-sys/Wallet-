@@ -12,7 +12,7 @@
 4. Requires caller-supplied verifiers to accept both the finalized registry snapshot and the distributed-beacon proof. Missing, false, or throwing verifiers fail closed.
 5. Computes the published domain-separated score for every eligible authority and deterministically selects the four lowest scores.
 6. Rejects any selected member that overlaps the fixed four-authority group by authority ID, key ID, or public key.
-7. Returns a certificate binding the operation ID, request digest, registry version/digest, beacon ID/round/output/proof digest, selected IDs, and 4/3 profile.
+7. Returns a certificate binding the operation ID, request digest, registry version/digest, beacon ID/round/output/proof digest, selected IDs, and 4/3 profile, plus a normalized `networkAuthoritySet` compatible with the existing signed-receipt verifier.
 
 The selector tests exercise the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, operation-context binding, and stable committee membership across INTENT and SIGNATURE_RESULT phases. The same network committee is now derived for both phases so a phase transition cannot silently rotate the network quorum. `node/witness-drand-beacon-verifier.js` now verifies the `pedersen-bls-chained` BLS12-381/G2 signature chain against a pinned public key, requires a contiguous proof from a finalized SmartNode beacon anchor, checks the consensus-assigned round, and derives randomness as SHA-256 of the final signature. It fails closed on missing, stale, malformed, substituted, or gapped proofs; it never selects a replacement round.
 

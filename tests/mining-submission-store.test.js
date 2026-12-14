@@ -105,3 +105,17 @@ test("durable store rejects malformed identifiers and corrupted journal data", (
   });
 });
 
+
+test("durable store requires the active exclusive lock and stops after lock release", () => {
+  withDirectory((dir) => {
+    assert.throws(() => new DurableMiningSubmissionStore(dir), {
+      code: "MINING_STORE_INVALID",
+    });
+    const lock = lockDirectory(dir);
+    const store = openStore(dir, lock);
+    lock.release();
+    assert.throws(() => store.has("aa".repeat(32)), {
+      code: "MINING_STORE_INVALID",
+    });
+  });
+});

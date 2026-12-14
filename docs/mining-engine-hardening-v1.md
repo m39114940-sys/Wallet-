@@ -19,7 +19,7 @@
 - This change does not prevent hash-power concentration, Sybil identities, pool concentration, or selfish-mining strategies.
 - Cooperative yielding protects node responsiveness; it does not make CPU mining fast or energy efficient.
 - The current proposer still assembles and mines its own block. A permissionless external miner job/submission protocol is not implemented here.
-- Mining cancellation is exposed at the engine API; live node assembly currently uses the default bounded search and does not yet connect cancellation to round changes or shutdown.
+- Live node assembly passes a node-lifecycle AbortSignal to the cooperative miner. Stopping or closing the node cancels the active search; a later restart creates a fresh signal. Round-change cancellation and stale-job replacement remain unimplemented.
 - No reward, issuance, fee, stake, Genesis, Testnet, Mainnet, quorum, or validator policy is changed.
 
 ## Required next stages before independent mining

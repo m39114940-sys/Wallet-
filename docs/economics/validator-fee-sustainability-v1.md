@@ -16,7 +16,7 @@ The protocol separates: (1) transaction fee income, a small deterministic fee pe
 
 All values are integer micro-SNN (1 SNN = 1,000,000 units); no floating point is allowed.
 
-- fees = finalizedUserTxCount × feePerTx
+- fees = sum of the actual finalized fee charged by each included transaction (feesTotalUnits)
 - validatorFee = floor(fees × validatorFeeBps / 10000)
 - reserveFee = floor(fees × reserveFeeBps / 10000)
 - burn = floor(fees × burnFeeBps / 10000)

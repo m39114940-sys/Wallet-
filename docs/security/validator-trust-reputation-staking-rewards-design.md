@@ -268,7 +268,7 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | SNN stake map and double-sign evidence | Existing prototype behavior; legacy 5% slash and jail |
 | Operator trust list for peer admission | Exists; it is not validator reputation |
 | Validator reputation score and trust tiers | Deterministic reference calculator + unit tests only; no finalized evidence ingestion or consensus integration |
-| Validator admission, probation, restriction, jail, exit | Lifecycle reference transitions + tests, including independent-operator evidence gates; no registry/state-root integration |
+| Validator admission, probation, restriction, jail, exit | Activation derives the trust tier from the reputation calculator and rejects mismatched policy versions; lifecycle reference only, no registry/state-root integration |
 | Stake positions / unbonding / slash accounting | Deterministic reference transitions + unit tests; no on-chain ledger or delegation integration |
 | Slash appeal and independent review | Reference appeal state machine + deadline, quorum, conflict, and hold tests; reviewer proof verification and governance integration remain external |
 | Fee split and duty-based reward allocation | Deterministic reference calculator + unit tests; no on-chain issuance or reward claims |
@@ -278,6 +278,13 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | Durable replicated validator registry | Not production-ready; Witness runtime disabled by default |
 | Mainnet economic parameters | Intentionally absent |
 
-**Reference implementation note:** admission, probation, restriction, jail, and exit calculators consume externally verified evidence; their booleans/proof hashes are not self-authenticating. Appeal review keeps signing suspended, and an overturned case does not automatically re-admit a validator. Reward claims remain pending until finality, evidence-window closure, maturity, and related-slash holds pass. Production settlement must atomically update the paid-claim ledger and account balance in one consensus transition.
+**Reference implementation note:** probation activation calculates reputation internally from the supplied policy, metrics, and gates; caller-supplied trust-tier labels are no longer accepted. The evidence inputs still require independent consensus verification and canonical finalized-record derivation. Restriction recovery and other lifecycle gates still consume externally verified evidence; their booleans/proof hashes are not self-authenticating. Appeal review keeps signing suspended, and an overturned case does not automatically re-admit a validator. Reward claims remain pending until finality, evidence-window closure, maturity, and related-slash holds pass. Production settlement must atomically update the paid-claim ledger and account balance in one consensus transition.
 
 **Safety conclusion:** this is a design baseline for review and implementation. It is not a claim that reputation, staking, rewards, or production slashing are active. Do not fund validators, promise Mainnet rewards, or enable real-value staking until deterministic modules, economic simulations, security review, and multi-operator acceptance tests pass.
+
+
+## 15. Validator data encryption reference
+
+Sensitive operator/validator metadata now has a standalone AES-256-GCM encryption utility in `node/validator-data-encryption.js`. It uses fresh 96-bit nonces, 128-bit authentication tags, strict versioned envelopes, a 1 MiB plaintext cap, and authenticated context binding to chain ID, validator ID, record type, schema version, and external key ID. Tests cover round-trip, nonce uniqueness, wrong-key/context rejection, and ciphertext/tag tampering.
+
+The utility receives a 32-byte key from its caller and never stores or derives it. Production deployment must use KMS/HSM-backed key custody, access controls, key rotation, encrypted backups, restore drills, and audit logs. It is not yet integrated into a production database/registry, and it does not encrypt or custody validator signing keys. See `docs/security/validator-data-encryption.md` for the key-custody contract and remaining integration gates.

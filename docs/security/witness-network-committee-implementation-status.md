@@ -21,7 +21,7 @@ The selector tests exercise the published ranking vector, proof rejection, stale
 - It does not operate its own distributed randomness beacon. The current verifier consumes a pinned external drand chain; production must select and governance-pin the chain hash, public key, scheme, and consensus round mapping. A drand outage or withheld round halts committee selection; the protocol must not reroll. The verifier's anchor and expected-round callbacks must read finalized SmartNode consensus state, not user input or a mutable external API.
 - It does not establish that the supplied beacon verifier is cryptographically sound or that the beacon resists bias, selective withholding, or rerolling.
 - It does not authenticate the finalized registry against SmartNode consensus state; that is the responsibility of the injected finalized-snapshot verifier.
-- It does not provide Sybil-resistant admission or prove real-world operator independence.
+- It does not provide Sybil-resistant admission or prove real-world operator independence. The four-PostgreSQL-container CI harness exercises separate database instances, but all containers run under one GitHub Actions runner; this is not evidence of four independent operators, cloud accounts, hosts, networks, KMS/HSMs, or backup administrators.
 - `node/witness-dual-phase-authorization.js` verifies fixed 3/4 AND network 3/4 receipt sets independently for either INTENT or SIGNATURE_RESULT, bound to the same operation ID, request digest, and fencing epoch. It rejects pooled 6-of-8 and cross-group overlap. This is a verifier primitive only; it does not collect receipts or integrate the selected committee into the existing Witness INTENT/RESULT coordinators or signer runtime.
 - It does not change the fixed 4/3 Witness modules, activate 7/5, or authorize any signing.
 - The isolated v2 key-invocation gate now requires the explicit fenced/idempotent provider API, resolves a lost response only by querying the same operation ID, and refuses to retry on NOT_FOUND/unknown results or stale fence metadata. Unit tests cover lost-response recovery and stale/invalid provider results. This remains an interface contract and test harness; it does not prove a deployed KMS/HSM enforces idempotency or fencing.
@@ -34,11 +34,12 @@ The current implementation uses a pinned drand `pedersen-bls-chained` chain as t
 1. Select and independently review the distributed beacon protocol and its fault/availability assumptions.
 2. Implement the production proof verifier and finalized-registry adapter; no test stub may be configured in signer deployments.
 3. Generalize INTENT and RESULT authorization so both fixed 3/4 and selected network 3/4 quorums are mandatory for the same operation certificate.
-4. Make the same operation ID and committee certificate durable before any authority request; exact retries must never reroll or change committees.
+4. Derive the operation ID and consensus slot from canonical finalized consensus data, reserve it before exposing beacon output, and prevent operation-ID grinding or alternate IDs for the same consensus tuple. Make the same committee certificate durable before any authority request; exact retries must never reroll or change committees.
 5. Wire the complete dual-quorum path into `ValidatorSignerJournal.signOne()` and every signer entry point.
 6. Add four independent authority stores, operation-ledger idempotency, production provider-side idempotency/fencing, and crash/rollback/leader-epoch fault injection.
 7. Demonstrate four independent operators, accounts, key custody domains, backup domains, and failure domains with deployment evidence.
 8. Extend the existing INTENT, key-invocation, RESULT and coordinator gates to carry both authority sets and the exact committee certificate; verify both phase quorums before/after key invocation.
 9. Migrate `ValidatorSignerJournal.signOne()` and every signer entry point only after the previous gates pass; keep legacy signing interlocked until then.
+10. Run a deployment exercise with four separately administered operators on independent hosts/cloud accounts, networks, PostgreSQL clusters, key-custody services, backup/restore paths, and security principals; inject full-host loss, shared-provider outage, collusion, and old-leader recovery.
 
 Until all gates pass, the existing production signer interlock must remain closed.

@@ -8,6 +8,11 @@ import { TextDecoder } from "node:util";
 const ALGORITHM = "aes-256-gcm";
 const VERSION = 1;
 const MAX_PLAINTEXT_BYTES = 1_048_576;
+// Bound encoded input before Buffer.from() so an untrusted envelope cannot
+// force an arbitrarily large allocation before the decoded-size check.
+const MAX_CIPHERTEXT_BASE64URL_CHARS = Math.ceil(MAX_PLAINTEXT_BYTES * 4 / 3);
+const NONCE_BASE64URL_CHARS = 16; // 12 bytes, unpadded base64url.
+const AUTH_TAG_BASE64URL_CHARS = 22; // 16 bytes, unpadded base64url.
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const BASE64URL = /^[A-Za-z0-9_-]*$/;
 const ENVELOPE_KEYS = [
@@ -56,9 +61,15 @@ function aadFor(context, keyId) {
   ]), "utf8");
 }
 
-function decodeCanonicalBase64Url(value, field) {
+function decodeCanonicalBase64Url(value, field, maxEncodedLength, exactEncodedLength = null) {
   if (typeof value !== "string" || !BASE64URL.test(value)) {
     fail("VALIDATOR_DATA_ENVELOPE_FIELD_INVALID:" + field);
+  }
+  // Check encoded length before decoding to prevent attacker-controlled
+  // allocations. Fixed-size GCM fields are rejected before decoding as well.
+  if (value.length > maxEncodedLength ||
+      (exactEncodedLength !== null && value.length !== exactEncodedLength)) {
+    fail("VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID");
   }
   const decoded = Buffer.from(value, "base64url");
   if (decoded.toString("base64url") !== value) {
@@ -78,9 +89,15 @@ function validateEnvelope(envelope, context, keyId) {
       envelope.schemaVersion !== context.schemaVersion) {
     fail("VALIDATOR_DATA_ENVELOPE_CONTEXT_MISMATCH");
   }
-  const nonce = decodeCanonicalBase64Url(envelope.nonce, "nonce");
-  const ciphertext = decodeCanonicalBase64Url(envelope.ciphertext, "ciphertext");
-  const authTag = decodeCanonicalBase64Url(envelope.authTag, "authTag");
+  const nonce = decodeCanonicalBase64Url(
+    envelope.nonce, "nonce", NONCE_BASE64URL_CHARS, NONCE_BASE64URL_CHARS,
+  );
+  const ciphertext = decodeCanonicalBase64Url(
+    envelope.ciphertext, "ciphertext", MAX_CIPHERTEXT_BASE64URL_CHARS,
+  );
+  const authTag = decodeCanonicalBase64Url(
+    envelope.authTag, "authTag", AUTH_TAG_BASE64URL_CHARS, AUTH_TAG_BASE64URL_CHARS,
+  );
   if (nonce.length !== 12 || authTag.length !== 16 ||
       ciphertext.length > MAX_PLAINTEXT_BYTES) {
     fail("VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID");

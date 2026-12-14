@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   FeeSustainabilityError,
   settleFeeSustainabilityPeriod,
+  simulateFeeSustainability,
 } from "../econ/fee-sustainability.js";
 
 const policy = {
@@ -97,5 +98,57 @@ test("fee multiplication uses integer arithmetic for large volumes", () => {
   assert.equal(
     BigInt(result.validatorFeeUnits) + BigInt(result.reserveFeeUnits) + BigInt(result.burnedUnits),
     7000000n,
+  );
+});
+
+
+test("multi-period simulation carries reserve forward and reports unfunded rewards", () => {
+  const result = simulateFeeSustainability({
+    initialReserveUnits: "0",
+    policy,
+    periods: [
+      { feesTotalUnits: "100", grossValidatorRewardUnits: "0", requestedSubsidyUnits: "0" },
+      { feesTotalUnits: "0", grossValidatorRewardUnits: "10000000", requestedSubsidyUnits: "1000000" },
+      { feesTotalUnits: "3000000", grossValidatorRewardUnits: "0", requestedSubsidyUnits: "50000" },
+    ],
+  });
+  assert.equal(result.periodCount, 3);
+  assert.equal(result.initialReserveUnits, "0");
+  assert.equal(result.totalFeesUnits, "3000100");
+  assert.equal(result.totalValidatorFeeUnits, "2100070");
+  assert.equal(result.totalReserveFeeUnits, "600020");
+  assert.equal(result.totalBurnedUnits, "300010");
+  assert.equal(result.totalValidatorReserveContributionUnits, "500000");
+  assert.equal(result.totalValidatorSubsidyUnits, "50000");
+  assert.equal(result.totalUnfundedSubsidyUnits, "1000000");
+  assert.equal(result.finalReserveUnits, "1050020");
+  assert.equal(result.periodsBelowReserveFloor, 2);
+  assert.equal(result.feeAccountingBalanced, true);
+  assert.equal(result.rewardAccountingBalanced, true);
+  assert.equal(result.finalReserveFloorPreserved, true);
+});
+
+test("multi-period simulation rejects sparse, oversized, or malformed period input", () => {
+  const sparse = new Array(2);
+  assert.throws(
+    () => simulateFeeSustainability({ initialReserveUnits: "0", policy, periods: sparse }),
+    (error) => error instanceof FeeSustainabilityError &&
+      error.code === "FEE_SUSTAINABILITY_PERIODS_INVALID",
+  );
+  assert.throws(
+    () => simulateFeeSustainability({ initialReserveUnits: "0", policy, periods: new Array(10001).fill({
+      feesTotalUnits: "0", grossValidatorRewardUnits: "0", requestedSubsidyUnits: "0",
+    }) }),
+    (error) => error instanceof FeeSustainabilityError &&
+      error.code === "FEE_SUSTAINABILITY_PERIODS_INVALID",
+  );
+  assert.throws(
+    () => simulateFeeSustainability({
+      initialReserveUnits: "0",
+      policy,
+      periods: [{ feesTotalUnits: "0", grossValidatorRewardUnits: "0", requestedSubsidyUnits: "0", callerSaysFinalized: true }],
+    }),
+    (error) => error instanceof FeeSustainabilityError &&
+      error.code === "FEE_SUSTAINABILITY_PERIOD_SCHEMA_INVALID:0",
   );
 });

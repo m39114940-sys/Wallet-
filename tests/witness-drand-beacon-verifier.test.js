@@ -46,8 +46,8 @@ function fixture() {
       chainHash,
       beaconId,
       beacons: [
-        { round: 101, previousSignature: anchorSignature, signature: first },
-        { round: 102, previousSignature: first, signature: second },
+        { round: "101", previousSignature: anchorSignature, signature: first },
+        { round: "102", previousSignature: first, signature: second },
       ],
     },
   };
@@ -91,7 +91,7 @@ test("rejects a gap or reordered round in the beacon chain", async () => {
   const gap = {
     ...input,
     proof: { ...input.proof, beacons: input.proof.beacons.map((beacon, index) =>
-      index === 0 ? { ...beacon, round: 102 } : beacon) },
+      index === 0 ? { ...beacon, round: "102" } : beacon) },
   };
   assert.equal(await verifier().verify({ context, ...gap }), false);
 });

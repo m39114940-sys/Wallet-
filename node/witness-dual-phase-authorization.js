@@ -110,6 +110,8 @@ export function verifyWitnessDualPhaseAuthorization({
     fixedThreshold: 3,
     networkThreshold: 3,
     totalMatchingReceipts: quorum.totalMatchingReceipts,
+    fixedReceiptsDigest,
+    networkReceiptsDigest,
     receiptBinding,
   });
 }

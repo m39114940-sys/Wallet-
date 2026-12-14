@@ -117,6 +117,20 @@ test("one operator key cannot be bound to two validators", async () => {
   );
 });
 
+test("one identity claim cannot be rebound to a second validator key", async () => {
+  const s = await setup();
+  const operatorA = await generateValidatorKey();
+  const operatorB = await generateValidatorKey();
+  const first = await registrationTx(s.config, s.validators[0], operatorA, "same-claimed-identity");
+  const second = await registrationTx(s.config, s.validators[1], operatorB, "same-claimed-identity");
+  const shadow = await cloneState(s.state);
+  await applyUserTx(shadow, first, s.config, 0n, 1);
+  await assert.rejects(
+    applyUserTx(shadow, second, s.config, 0n, 1),
+    (error) => error.code === "VALIDATOR_IDENTITY_CLAIM_ALREADY_BOUND",
+  );
+});
+
 test("registration proof is chain-bound and cannot be replayed on another chain", async () => {
   const s = await setup();
   const operator = await generateValidatorKey();

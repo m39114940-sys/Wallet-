@@ -123,6 +123,7 @@ export class ChainNode {
     this.storageLock = new StorageLock(this.dataDir);
     this.closing = false;
     this.closed = false;
+    this.miningAbortController = new AbortController();
     // A node may start serving or signing only after init() has fully succeeded.
     this.initialized = false;
     this.activeSyncs = new Set();
@@ -257,6 +258,7 @@ export class ChainNode {
     this.assertStorageHealthy();
     if (this.validator && !this.consensusSafety) throw new Error("لا يمكن تشغيل مدقق دون سجل أمان الإجماع الدائم.");
     if (this.timer || this.dialTimer || this.syncTimer) return;
+    if (this.miningAbortController.signal.aborted) this.miningAbortController = new AbortController();
     this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
     this.syncTimer = setInterval(() => {
       if (this.syncRunning || this.closing || this.closed) return;
@@ -285,6 +287,7 @@ export class ChainNode {
   }
 
   stop() {
+    this.miningAbortController.abort();
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
     if (this.syncTimer) clearInterval(this.syncTimer);
@@ -728,7 +731,9 @@ export class ChainNode {
       ? await attachStateRoot(this.state, block, this.tip, this.genesis, this.blocks)
       : block;
     // Under hybrid rules every block carries proof of work. Mining happens here, on the node that proposes.
-    return this.genesis.rules === RULES_HYBRID ? withWorkAsync(sealed, this.genesis, this.tip, this.blocks) : sealed;
+    return this.genesis.rules === RULES_HYBRID
+      ? withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal })
+      : sealed;
   }
 
   // Receipt for an EVM transaction hash that is in a committed block, or null.

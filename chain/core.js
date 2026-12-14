@@ -124,19 +124,30 @@ export const proposalMessage = (chainId, height, round, polkaRound, blockHash) =
 // Two different votes of one type from one validator, for the same height and round.
 // A prevote pair and a precommit pair are both punished the same way.
 export function normalizeEvidence(ev) {
-  if (ev === null || typeof ev !== "object") throw new ChainError("BAD_EVIDENCE", "دليل التوقيع المزدوج غير صالح.");
+  const expectedKeys = [
+    "type", "validator", "height", "round", "blockA", "signatureA", "blockB", "signatureB",
+  ].sort().join("|");
+  if (ev === null || typeof ev !== "object" || Array.isArray(ev) ||
+      Object.getPrototypeOf(ev) !== Object.prototype ||
+      Reflect.ownKeys(ev).some((key) => typeof key !== "string") ||
+      Reflect.ownKeys(ev).sort().join("|") !== expectedKeys ||
+      Reflect.ownKeys(ev).some((key) => {
+        const descriptor = Object.getOwnPropertyDescriptor(ev, key);
+        return !descriptor || !Object.hasOwn(descriptor, "value") ||
+          descriptor.enumerable !== true;
+      })) {
+    throw new ChainError("BAD_EVIDENCE", "دليل التوقيع المزدوج غير صالح.");
+  }
   const { type, validator, height, round, blockA, signatureA, blockB, signatureB } = ev;
+  const validTarget = (value) => value === NIL || (typeof value === "string" && HEX_64.test(value));
   const ok =
     EVIDENCE_TYPES.includes(type) &&
-    typeof validator === "string" &&
-    Number.isInteger(height) &&
-    height >= 0 &&
-    Number.isInteger(round) &&
-    round >= 0 &&
-    typeof blockA === "string" &&
-    typeof blockB === "string" &&
-    typeof signatureA === "string" &&
-    typeof signatureB === "string";
+    typeof validator === "string" && HEX_64.test(validator) &&
+    Number.isSafeInteger(height) && height >= 0 &&
+    Number.isSafeInteger(round) && round >= 0 &&
+    validTarget(blockA) && validTarget(blockB) &&
+    typeof signatureA === "string" && /^[0-9a-f]{128}$/.test(signatureA) &&
+    typeof signatureB === "string" && /^[0-9a-f]{128}$/.test(signatureB);
   if (!ok) throw new ChainError("BAD_EVIDENCE", "شكل دليل التوقيع المزدوج غير صالح.");
   return { type, validator, height, round, blockA, signatureA, blockB, signatureB };
 }

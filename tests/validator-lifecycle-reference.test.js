@@ -6,6 +6,7 @@ import {
   completeValidatorExit,
   jailValidatorForProvenFault,
   releaseJailedValidator,
+  recoverRestrictedValidator,
   settleValidatorJailCase,
   requestValidatorExit,
   restrictValidatorForOperationalFailure,
@@ -122,6 +123,47 @@ test("operational failure restricts duties but does not slash stake", () => {
   assert.equal(restricted.status, "RESTRICTED");
   assert.equal(restricted.activeBondUnits, "1000000");
   assert.equal(restricted.reasonCode.startsWith("FINALIZED_OPERATIONAL_FAILURE:"), true);
+});
+
+test("restricted validator recovers only through fresh finalized duties and security gates", () => {
+  const restricted = restrictValidatorForOperationalFailure({
+    record: record({
+      status: "ACTIVE",
+      trustTier: "TRUSTED",
+      activeBondUnits: "1000000",
+    }),
+    evidenceDigest: "d".repeat(64),
+    finalizedMissedDuties: 5,
+    restrictionThreshold: 5,
+    currentEpoch: 4,
+  });
+  assert.throws(() => recoverRestrictedValidator({
+    record: restricted,
+    evidence: {
+      finalizedSuccessfulDuties: 10,
+      reputationEligible: true,
+      signerFencingVerified: false,
+      securityReviewPassed: true,
+      operatorConcentrationPassed: true,
+    },
+    minimumRecoveryDuties: 10,
+    currentEpoch: 5,
+  }), /VALIDATOR_RECOVERY_EVIDENCE_INVALID/);
+  const recovered = recoverRestrictedValidator({
+    record: restricted,
+    evidence: {
+      finalizedSuccessfulDuties: 10,
+      reputationEligible: true,
+      signerFencingVerified: true,
+      securityReviewPassed: true,
+      operatorConcentrationPassed: true,
+    },
+    minimumRecoveryDuties: 10,
+    currentEpoch: 5,
+  });
+  assert.equal(recovered.status, "PROBATION");
+  assert.equal(recovered.trustTier, "PROBATIONARY");
+  assert.equal(recovered.activeBondUnits, "1000000");
 });
 
 test("only proven protocol faults can jail and suspension cannot auto-expire", () => {

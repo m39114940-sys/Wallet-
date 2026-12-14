@@ -22,6 +22,7 @@ const record = (overrides = {}) => ({
   pendingCaseCount: 0,
   pendingCaseIds: [],
   settledCaseIds: [],
+  settledCaseOutcomes: [],
   lastTransitionEpoch: 1,
   exitReleaseEpoch: null,
   reasonCode: null,
@@ -156,12 +157,11 @@ test("jailed validator returns only to probation after case settlement and secur
     pendingCaseCount: 1,
     pendingCaseIds: ["case-1"],
     settledCaseIds: [],
+    settledCaseOutcomes: [],
     reasonCode: "PROVEN_PROTOCOL_FAULT:case-1:" + "b".repeat(64),
   });
   assert.throws(() => releaseJailedValidator({
     record: jailed,
-    caseOutcome: "OVERTURNED",
-    slashSettlementComplete: true,
     signerFencingVerified: false,
     securityReviewPassed: true,
     currentEpoch: 8,
@@ -185,8 +185,6 @@ test("jailed validator returns only to probation after case settlement and secur
   }), /VALIDATOR_JAIL_CASE_SETTLEMENT_INVALID/);
   const released = releaseJailedValidator({
     record: settled,
-    caseOutcome: "UPHELD_AND_SETTLED",
-    slashSettlementComplete: true,
     signerFencingVerified: true,
     securityReviewPassed: true,
     currentEpoch: 8,

@@ -189,8 +189,8 @@ test("rejects accessor-backed provider identity and methods without executing ge
 test("supports class-based providers with prototype data methods", async () => {
   class Provider {
     constructor() { this.publicKey = identity.validatorPublicKey; }
-    async signOnce() { return { status: "NOT_FOUND", ...operation }; }
-    async getOperationStatus() { return { status: "NOT_FOUND", ...operation }; }
+    async signOnce() { return { chainId: operation.chainId, validatorPublicKey: operation.validatorPublicKey, signerInstanceId: operation.signerInstanceId, operationId: operation.operationId, fenceEpoch: operation.fenceEpoch, keyId: operation.keyId, messageDigest: operation.messageDigest, status: "NOT_FOUND" }; }
+    async getOperationStatus() { return { chainId: operation.chainId, validatorPublicKey: operation.validatorPublicKey, signerInstanceId: operation.signerInstanceId, operationId: operation.operationId, fenceEpoch: operation.fenceEpoch, keyId: operation.keyId, messageDigest: operation.messageDigest, status: "NOT_FOUND" }; }
   }
   const adapter = createWitnessV2KeyProvider({ ...identity, provider: new Provider() });
   const result = await adapter.getOperationStatus(operation);

@@ -85,7 +85,7 @@ export async function mineAsync(header, {
   if (!Number.isSafeInteger(startNonce) || startNonce < 0 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
       !Number.isSafeInteger(chunkSize) || chunkSize < 1 ||
-      startNonce + maxAttempts - 1 > Number.MAX_SAFE_INTEGER) {
+      maxAttempts - 1 > Number.MAX_SAFE_INTEGER - startNonce) {
     throw new PowError("POW_BAD_LIMIT", "حدود البحث عن nonce غير صالحة.");
   }
   if (typeof header?.target !== "bigint" || header.target < 1n || header.target >= TWO_256) {

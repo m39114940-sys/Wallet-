@@ -792,3 +792,35 @@ test("coordinator rejects accessor-backed RESULT checkpoint records without exec
   );
   assert.equal(executed, 0);
 });
+
+
+test("coordinator snapshots RESULT operation before checking its authorization capability", async () => {
+  const { coordinator, stored } = setup();
+  await authorizedCommitIntent(coordinator, { operation, expectedReceipt: intentBinding });
+  const signature = validSignature();
+  let executed = 0;
+  const wrappedCoordinator = {
+    async commitResult(input) {
+      const hostileOperation = { ...input.operation };
+      Object.defineProperty(hostileOperation, "chainId", {
+        enumerable: true,
+        get() { executed += 1; throw new Error("coordinator operation getter executed"); },
+      });
+      return coordinator.commitResult({ ...input, operation: hostileOperation });
+    },
+  };
+  const gate = createWitnessV2ResultAuthorization({
+    authoritySet,
+    quorumCoordinator: wrappedCoordinator,
+    loadOperationCheckpoint: async () => ({
+      ...stored.get(operation.operationId),
+      operation,
+    }),
+    persistOperationCheckpoint: async () => true,
+  });
+  await assert.rejects(
+    gate.authorizeResult({ operation, message, signature }),
+    (error) => error.code === "WITNESS_QUORUM_OPERATION_INVALID",
+  );
+  assert.equal(executed, 0);
+});

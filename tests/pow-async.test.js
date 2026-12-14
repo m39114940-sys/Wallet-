@@ -26,7 +26,7 @@ test("cooperative miner yields between bounded CPU chunks", async () => {
     resolve();
   }));
   await assert.rejects(
-    mineAsync({ ...header, target: 1n }, { maxAttempts: 20_000, chunkSize: 1 }),
+    mineAsync({ ...header, target: 1n }, { maxAttempts: 20_000, chunkSize: 128 }),
     { code: "POW_NOT_FOUND" },
   );
   await timer;

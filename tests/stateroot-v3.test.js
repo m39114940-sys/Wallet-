@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Ledger } from "../js/ledger.js";
-import { EvmAccounts } from "../evm/state.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
 import { signText } from "../chain/crypto.js";
 import {
@@ -143,7 +142,7 @@ test("V3 genesis and block execution commit double-sign slashing into validator 
 
   const record = next.validatorRegistry.get(culprit.publicKey);
   assert.equal(record.status, "jailed");
-  assert.equal(record.slashedTotal, DEFAULT_STAKE * 5n / 100n);
+  assert.equal(record.slashedTotal, BigInt(DEFAULT_STAKE) * 5n / 100n);
   assert.notEqual(record.evidenceRoot, ZERO_COMMITMENT_V3);
   assert.equal(next.stakes.get(culprit.publicKey), DEFAULT_STAKE - DEFAULT_STAKE * 5n / 100n);
   assert.equal(worked.stateRoot, stateRootOf(next, config));

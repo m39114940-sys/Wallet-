@@ -118,3 +118,16 @@ test("rejects signed CAS receipts with malformed predecessor metadata", async ()
   await assert.rejects(client.compareAndSwap({ expectedSequence: 0, expectedDigest: zero,
     nextDigest: one, operationId: op, fenceEpoch: 4 }), { code: "WITNESS_ANCHOR_RECEIPT_INVALID" });
 });
+
+test("rejects CAS receipts whose predecessor sequence contradicts the resulting state", async () => {
+  const anchor = {
+    async read() { return readReceipt(0, zero); },
+    async compareAndSwap() {
+      return casReceipt({ sequence: 1, stateDigest: one, previousSequence: 1,
+        previousDigest: zero, operationId: op, fenceEpoch: 4 });
+    },
+  };
+  const client = createWitnessMonotonicAnchor({ anchor, ...identity });
+  await assert.rejects(client.compareAndSwap({ expectedSequence: 0, expectedDigest: zero,
+    nextDigest: one, operationId: op, fenceEpoch: 4 }), { code: "WITNESS_ANCHOR_CAS_RECEIPT_INVALID" });
+});

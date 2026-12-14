@@ -240,6 +240,26 @@ test("exit cannot start while a slash case remains pending", () => {
   }), /VALIDATOR_EXIT_NOT_ALLOWED/);
 });
 
+test("governance revocation clears exit schedule but does not release bonded funds", () => {
+  const exiting = requestValidatorExit({
+    record: record({
+      status: "ACTIVE",
+      trustTier: "TRUSTED",
+      activeBondUnits: "1000000",
+    }),
+    currentEpoch: 10,
+    unbondingEpochs: 5,
+  });
+  const revoked = revokeValidator({
+    record: exiting,
+    governanceCertificateVerified: true,
+    currentEpoch: 11,
+  });
+  assert.equal(revoked.status, "REVOKED");
+  assert.equal(revoked.exitReleaseEpoch, null);
+  assert.equal(revoked.activeBondUnits, "1000000");
+});
+
 test("governance revocation is explicit and terminal", () => {
   const revoked = revokeValidator({
     record: record({

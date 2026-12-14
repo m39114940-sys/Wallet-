@@ -55,6 +55,10 @@ function validateSnapshot(snapshot) {
     fail("WITNESS_COMMITTEE_REGISTRY_SNAPSHOT_INVALID");
   }
   const height = BigInt(snapshot.finalizedHeight);
+  const registryVersion = BigInt(snapshot.version);
+  if (registryVersion < 1n || registryVersion > BigInt(Number.MAX_SAFE_INTEGER)) {
+    fail("WITNESS_COMMITTEE_REGISTRY_VERSION_INVALID");
+  }
   const ids = new Set();
   const keyIds = new Set();
   const publicKeys = new Set();
@@ -217,9 +221,19 @@ export function deriveWitnessNetworkCommittee({
     committeeSize: 4,
     threshold: 3,
   });
+  const networkAuthoritySet = Object.freeze({
+    version: Number(registryVersion),
+    authorities: Object.freeze(selected.map((authority) => Object.freeze({
+      authorityId: authority.authorityId,
+      keyId: authority.keyId,
+      publicKey: authority.publicKey,
+      revoked: false,
+    }))),
+  });
   return Object.freeze({
     certificate,
     authorities: Object.freeze(selected),
+    networkAuthoritySet,
     rankedAuthorityIds: Object.freeze(scored.map(({ authority }) => authority.authorityId)),
   });
 }

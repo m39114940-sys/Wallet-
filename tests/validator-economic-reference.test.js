@@ -60,7 +60,12 @@ test("unbond release is blocked by pending evidence or a safety halt", () => {
   });
   assert.equal(evidenceHold.blocked, true);
   assert.equal(evidenceHold.releasedUnits, "0");
-  assert.equal(safetyHold.blocked, true);\n  const lockedPosition = Object.freeze({ ...pending, slashLocked: true });\n  const lockedHold = releaseStakeUnbond(lockedPosition, {\n    currentEpoch: 20, pendingEvidence: false, safetyHalt: false,\n  });\n  assert.equal(lockedHold.blocked, true);
+  assert.equal(safetyHold.blocked, true);
+  const lockedPosition = Object.freeze({ ...pending, slashLocked: true });
+  const lockedHold = releaseStakeUnbond(lockedPosition, {
+    currentEpoch: 20, pendingEvidence: false, safetyHalt: false,
+  });
+  assert.equal(lockedHold.blocked, true);
 });
 
 test("unbond release waits for maturity and returns exact integer units", () => {

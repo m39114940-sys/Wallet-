@@ -168,3 +168,18 @@ test("submission deduplication ID is deterministic and binds the nonce", () => {
   assert.notEqual(first, miningSubmissionId(data.job.jobId, 18));
   assert.throws(() => miningSubmissionId(data.job.jobId, -1), { code: "MINING_SUBMISSION_INVALID" });
 });
+
+test("job creation rejects unsafe heights and negative local clock values", () => {
+  assert.throws(() => createMiningJob({
+    config,
+    parent: { ...parent, height: Number.MAX_SAFE_INTEGER },
+    block: { ...block, height: Number.MAX_SAFE_INTEGER + 1 },
+    expectedTarget: target,
+    now,
+    expiresAt,
+  }), { code: "MINING_JOB_PARENT_INVALID" });
+  assert.throws(() => createMiningJob({
+    config, parent, block, expectedTarget: target,
+    now: -1, expiresAt,
+  }), { code: "MINING_JOB_EXPIRY_INVALID" });
+});

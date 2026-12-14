@@ -83,3 +83,14 @@ Controls: separate reserve account from validator payout, treasury, and fee coll
 - Current consensus quorum is strictly greater than two-thirds of total voting weight. Do not replace it with a 3/4 or other threshold without a versioned governance decision.
 - A four-fixed plus four-community design cannot be claimed resistant to collusion until operator independence, committee assignment, common-mode failure, and Byzantine combinations are verified in adversarial tests.
 - Caller-supplied booleans are not cryptographic evidence. Finalized evidence and governance certificates must be verified in the state transition before affecting reputation, eligibility, appeals, or payouts.
+
+## Bounded multi-period scenario simulation
+
+The reference module also exports `simulateFeeSustainability()`. It replays up to 10,000 caller-supplied periods using exact integer units and carries the reserve balance from one period to the next. Each period must contain only:
+- `feesTotalUnits`: aggregate fees actually finalized for that period;
+- `grossValidatorRewardUnits`: an already-authorized gross reward budget;
+- `requestedSubsidyUnits`: a requested amount, which is capped by spendable reserve.
+
+The simulator reports cumulative fee allocation, burn, gross rewards, reserve contributions, paid and unfunded subsidy requests, validator income, reserve-floor breaches, and conservation checks. It rejects sparse arrays, unknown fields, non-canonical amounts, and more than 10,000 periods.
+
+This is scenario arithmetic, not a forecast: it does not generate transaction counts, assume a fixed fee per transaction, estimate operating costs, infer an SNN price, create a reward budget, or guarantee validator profitability. The initial reserve and every period's finalized fees and authorized reward budget must be supplied explicitly. It still cannot mint, transfer, or modify consensus state.

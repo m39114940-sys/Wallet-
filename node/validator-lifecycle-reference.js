@@ -192,7 +192,7 @@ export function jailValidatorForProvenFault({
 }) {
   validateRecord(record);
   validateEpoch(currentEpoch, "currentEpoch");
-  if (!["PROBATION", "ACTIVE", "RESTRICTED"].includes(record.status) ||
+  if (!["PROBATION", "ACTIVE", "RESTRICTED", "JAILED"].includes(record.status) ||
       !ID.test(caseId ?? "") || !HASH.test(evidenceDigest ?? "") ||
       record.pendingCaseIds.includes(caseId) || record.settledCaseIds.includes(caseId) ||
       record.pendingCaseCount === Number.MAX_SAFE_INTEGER ||

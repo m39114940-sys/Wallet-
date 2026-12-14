@@ -745,7 +745,7 @@ export class ChainNode {
     const sealed = hasStateRoot(this.genesis)
       ? await attachStateRoot(this.state, block, this.tip, this.genesis, this.blocks)
       : block;
-    // Under hybrid rules every block carries proof of work. Mining happens here, on the node that proposes.
+    // Under hybrid rules every block carries proof of work. An optional external provider may solve the\n    // proposer-owned candidate; otherwise the node uses its cooperative local miner.
     if (this.genesis.rules !== RULES_HYBRID) return sealed;
     if (this.externalMiningProvider) {
       try {

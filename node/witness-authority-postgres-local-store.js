@@ -598,6 +598,11 @@ export function createPostgresWitnessAuthorityLocalStore({
             Number(configured.authority_set_version) !== authoritySetVersion) {
           fail("WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH");
         }
+        // Verify the complete authority-local history before returning either
+        // FOUND or NOT_FOUND. Otherwise a deleted operation row could bypass
+        // audit validation and make a tampered history look like a safe miss.
+        const audit = await verifyAuditChainOnClient(client, input);
+        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         const result = await client.query(
           `SELECT * FROM witness_local_signing_operations
             WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
@@ -607,11 +612,10 @@ export function createPostgresWitnessAuthorityLocalStore({
         if (!row) {
           await client.query("COMMIT");
           began = false;
-          return Object.freeze({ status: "NOT_FOUND" });
+          return Object.freeze({ status: "NOT_FOUND", auditCheckpoint: audit.checkpoint,
+            verifiedAuditEvents: audit.verifiedEvents });
         }
         assertSame(row, input);
-        const audit = await verifyAuditChainOnClient(client, input);
-        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         assertOperationAudit(row, audit.rows);
         await client.query("COMMIT");
         began = false;

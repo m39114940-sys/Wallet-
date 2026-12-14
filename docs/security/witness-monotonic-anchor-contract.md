@@ -54,3 +54,8 @@ These tests validate the adapter's handling of provider responses and illustrate
 
 
 A `CONFLICT` receipt must echo the exact attempted `previousSequence` and `previousDigest`, and report a current sequence strictly greater than the attempted sequence. A conflict that claims the attempted checkpoint is still current, or that binds a different predecessor, is invalid. This prevents a correctly signed but unrelated/stale conflict response from being accepted as the result of this CAS request.
+
+
+## Anchor object initialization hardening
+
+The adapter resolves `read` and `compareAndSwap` through own/prototype data-property descriptors. Accessor-backed methods are rejected without executing their getters. This supports ordinary class-based provider implementations while avoiding arbitrary getter execution during adapter construction. It does not make a JavaScript Proxy trustworthy or establish the external provider's atomicity and durability.

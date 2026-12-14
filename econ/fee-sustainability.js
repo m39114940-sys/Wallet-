@@ -1,0 +1,114 @@
+// Deterministic, integer-only sustainability accounting for validator compensation.
+// Reference module: it does not mint, transfer, or mutate consensus state.
+// A production caller must supply finalized transaction counts/rewards and atomically
+// commit the returned reserve balance, fee split, burn, and validator payouts.
+
+const BPS = 10_000n;
+const UNITS = /^(0|[1-9][0-9]*)$/;
+
+export class FeeSustainabilityError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "FeeSustainabilityError";
+    this.code = code;
+  }
+}
+
+function fail(code) {
+  throw new FeeSustainabilityError(code);
+}
+
+function amount(value, field) {
+  if (typeof value !== "string" || !UNITS.test(value)) fail("FEE_SUSTAINABILITY_AMOUNT_INVALID:" + field);
+  return BigInt(value);
+}
+
+function bps(value, field) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 10_000) {
+    fail("FEE_SUSTAINABILITY_BPS_INVALID:" + field);
+  }
+  return BigInt(value);
+}
+
+function validatePolicy(policy) {
+  const keys = ["validatorFeeBps", "reserveFeeBps", "burnFeeBps", "validatorRewardContributionBps", "reserveFloorUnits"];
+  if (!policy || typeof policy !== "object" || Array.isArray(policy) ||
+      Object.keys(policy).sort().join("|") !== keys.slice().sort().join("|")) {
+    fail("FEE_SUSTAINABILITY_POLICY_SCHEMA_INVALID");
+  }
+  const validatorFeeBps = bps(policy.validatorFeeBps, "validatorFeeBps");
+  const reserveFeeBps = bps(policy.reserveFeeBps, "reserveFeeBps");
+  const burnFeeBps = bps(policy.burnFeeBps, "burnFeeBps");
+  const validatorRewardContributionBps = bps(policy.validatorRewardContributionBps, "validatorRewardContributionBps");
+  if (validatorFeeBps + reserveFeeBps + burnFeeBps !== BPS) {
+    fail("FEE_SUSTAINABILITY_FEE_SPLIT_NOT_10000_BPS");
+  }
+  return {
+    validatorFeeBps,
+    reserveFeeBps,
+    burnFeeBps,
+    validatorRewardContributionBps,
+    reserveFloor: amount(policy.reserveFloorUnits, "reserveFloorUnits"),
+  };
+}
+
+/**
+ * Settle one finalized accounting period.
+ *
+ * Inputs are canonical decimal micro-SNN strings. grossValidatorRewardUnits is an
+ * already-authorized reward budget, not a mint instruction. The configured contribution
+ * is withheld into the reserve; it is not charged to users a second time.
+ *
+ * Any requested reserve subsidy is capped by the balance above reserveFloorUnits.
+ * Thus no period can spend the protected floor or create an unfunded validator payout.
+ */
+export function settleFeeSustainabilityPeriod({
+  txCount,
+  feePerTxUnits,
+  priorReserveUnits,
+  grossValidatorRewardUnits,
+  requestedSubsidyUnits,
+  policy,
+}) {
+  if (!Number.isSafeInteger(txCount) || txCount < 0) fail("FEE_SUSTAINABILITY_TX_COUNT_INVALID");
+  const p = validatePolicy(policy);
+  const feePerTx = amount(feePerTxUnits, "feePerTxUnits");
+  const priorReserve = amount(priorReserveUnits, "priorReserveUnits");
+  const grossReward = amount(grossValidatorRewardUnits, "grossValidatorRewardUnits");
+  const requestedSubsidy = amount(requestedSubsidyUnits, "requestedSubsidyUnits");
+
+  const feesTotal = BigInt(txCount) * feePerTx;
+  const validatorFee = (feesTotal * p.validatorFeeBps) / BPS;
+  const reserveFee = (feesTotal * p.reserveFeeBps) / BPS;
+  const burn = (feesTotal * p.burnFeeBps) / BPS;
+  // Assign integer-division dust to validators; no fee unit disappears.
+  const validatorFeeFinal = validatorFee + feesTotal - validatorFee - reserveFee - burn;
+
+  const validatorContribution = (grossReward * p.validatorRewardContributionBps) / BPS;
+  const reserveBeforeSubsidy = priorReserve + reserveFee + validatorContribution;
+  const spendableReserve = reserveBeforeSubsidy > p.reserveFloor
+    ? reserveBeforeSubsidy - p.reserveFloor
+    : 0n;
+  const subsidy = requestedSubsidy < spendableReserve ? requestedSubsidy : spendableReserve;
+  const reserveAfter = reserveBeforeSubsidy - subsidy;
+  const validatorRewardNet = grossReward - validatorContribution + subsidy;
+
+  return Object.freeze({
+    feesTotalUnits: feesTotal.toString(),
+    validatorFeeUnits: validatorFeeFinal.toString(),
+    reserveFeeUnits: reserveFee.toString(),
+    burnedUnits: burn.toString(),
+    grossValidatorRewardUnits: grossReward.toString(),
+    validatorReserveContributionUnits: validatorContribution.toString(),
+    validatorSubsidyUnits: subsidy.toString(),
+    validatorTotalIncomeUnits: (validatorFeeFinal + validatorRewardNet).toString(),
+    reserveBeforeSubsidyUnits: reserveBeforeSubsidy.toString(),
+    reserveAfterUnits: reserveAfter.toString(),
+    reserveFloorUnits: p.reserveFloor.toString(),
+    unfundedSubsidyUnits: (requestedSubsidy - subsidy).toString(),
+    // Auditable conservation identities for callers and tests.
+    feeAccountingBalanced: validatorFeeFinal + reserveFee + burn === feesTotal,
+    rewardAccountingBalanced: validatorRewardNet + validatorContribution === grossReward + subsidy,
+    reserveFloorPreserved: reserveAfter >= p.reserveFloor,
+  });
+}

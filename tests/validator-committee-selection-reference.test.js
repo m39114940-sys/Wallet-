@@ -28,6 +28,19 @@ test("selects exactly one validator from each selected operator group", () => {
   assert.match(result.transcript, /^[0-9a-f]{64}$/);
 });
 
+test("matches the published deterministic committee transcript vector", () => {
+  const result = selectValidatorCommittee(base);
+  assert.deepEqual(result.selected.map((item) => item.validatorId), [
+    "validator-c",
+    "validator-b",
+    "validator-a",
+  ]);
+  assert.equal(
+    result.transcript,
+    "61254e7117421d0e254063dfc3dfcec8507c04bbc290eeb2a9c399a2dfaa594e"
+  );
+});
+
 test("selection is independent of caller member ordering", () => {
   const forward = selectValidatorCommittee(base);
   const reversed = selectValidatorCommittee({ ...base, members: members.slice().reverse() });

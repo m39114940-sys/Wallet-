@@ -56,6 +56,19 @@ test("rejects unknown fields and non-plain evidence containers", () => {
   rejectsEvidence(Object.create({ ...VALID }));
 });
 
+test("rejects hidden, symbol, and accessor evidence properties", () => {
+  const hidden = { ...VALID };
+  Object.defineProperty(hidden, "extra", { value: "ignored", enumerable: false });
+  rejectsEvidence(hidden);
+
+  const symbolKey = { ...VALID, [Symbol("extra")]: "ignored" };
+  rejectsEvidence(symbolKey);
+
+  const accessor = { ...VALID };
+  Object.defineProperty(accessor, "height", { get() { throw new Error("getter executed"); }, enumerable: true });
+  rejectsEvidence(accessor);
+});
+
 test("rejects unsupported evidence types", () => {
   rejectsEvidence({ ...VALID, type: "proposal" });
 });

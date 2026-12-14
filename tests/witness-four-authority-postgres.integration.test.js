@@ -178,6 +178,76 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
       const resultRetry = await stores[0].commitResult(resultInput);
       assert.deepEqual(resultRetry.receiptPayload, resultCommitted.receiptPayload);
 
+      // A corrupted history must block a new result transition, not only
+      // status reads and idempotent result-receipt replay.
+      await pools[1].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pools[1].query(
+          `UPDATE witness_local_signing_audit SET result_code='TAMPERED'
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+              AND event_type='RESERVED'`,
+          [chainId, validatorPublicKey, operationId],
+        );
+      } finally {
+        await pools[1].query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      await assert.rejects(
+        () => stores[1].commitResult(resultInput),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+        "a new result receipt must not be issued over corrupted history",
+      );
+
+      // A corrupted history must also block a fresh INTENT transition.
+      const followupMessage = `SNN-WITNESS-v1|prevote|45|0|${"a".repeat(64)}`;
+      const followupOperation = {
+        ...operation,
+        operationId: randomBytes(32).toString("hex"),
+        consensusHeight: 45,
+        messageDigest: createHash("sha256").update(followupMessage, "utf8").digest("hex"),
+      };
+      followupOperation.requestDigest = computeWitnessOperationRequestDigest(followupOperation);
+      await stores[2].reserve(followupOperation);
+      await pools[2].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pools[2].query(
+          `UPDATE witness_local_signing_audit SET result_code='TAMPERED'
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+              AND event_type='RESERVED'`,
+          [chainId, validatorPublicKey, followupOperation.operationId],
+        );
+      } finally {
+        await pools[2].query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      await assert.rejects(
+        () => stores[2].commitIntent({ ...followupOperation, resultCode: "INTENT_OK" }),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+        "an intent receipt must not be issued over corrupted history",
+      );
+
+      // A corrupted history must prevent appending another reservation too.
+      await pools[3].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");
+      try {
+        await pools[3].query(
+          `UPDATE witness_local_signing_audit SET result_code='TAMPERED'
+            WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3
+              AND event_type='RESERVED'`,
+          [chainId, validatorPublicKey, operationId],
+        );
+      } finally {
+        await pools[3].query("ALTER TABLE witness_local_signing_audit ENABLE TRIGGER USER");
+      }
+      const reserveAfterTamper = {
+        ...followupOperation,
+        operationId: randomBytes(32).toString("hex"),
+        consensusHeight: 46,
+      };
+      reserveAfterTamper.requestDigest = computeWitnessOperationRequestDigest(reserveAfterTamper);
+      await assert.rejects(
+        () => stores[3].reserve(reserveAfterTamper),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+        "a new reservation must not extend a corrupted audit chain",
+      );
+
       // Simulate an administrator-level historical audit edit. Status and
       // idempotent intent/result retries must not trust the still-present operation row.
       await pools[0].query("ALTER TABLE witness_local_signing_audit DISABLE TRIGGER USER");

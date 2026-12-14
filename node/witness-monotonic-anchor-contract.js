@@ -5,6 +5,7 @@ import { canonicalJson, verifyText } from "../chain/crypto.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const NAMESPACE = /^[A-Za-z0-9._:/-]{1,128}$/;
 const READ_KEYS = ["anchorId", "chainId", "keyId", "namespace", "sequence", "stateDigest", "signature"];
 const CAS_KEYS = [
   "anchorId", "chainId", "keyId", "namespace", "sequence", "stateDigest",
@@ -61,7 +62,7 @@ async function verifyReceipt(record, keys, identity) {
 export function createWitnessMonotonicAnchor({ anchor, anchorId, chainId, keyId, namespace, receiptPublicKey }) {
   const identity = Object.freeze({ anchorId, chainId, keyId, namespace, receiptPublicKey });
   if (!ID.test(anchorId ?? "") || !ID.test(chainId ?? "") || !ID.test(keyId ?? "") ||
-      !ID.test(namespace ?? "") || !/^[0-9a-f]{64}$/.test(receiptPublicKey ?? "") ||
+      !NAMESPACE.test(namespace ?? "") || !/^[0-9a-f]{64}$/.test(receiptPublicKey ?? "") ||
       !anchor || typeof anchor !== "object" ||
       typeof anchor.read !== "function" || typeof anchor.compareAndSwap !== "function") {
     throw new TypeError("an authenticated monotonic anchor with read and compareAndSwap is required");

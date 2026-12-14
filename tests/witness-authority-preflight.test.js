@@ -301,3 +301,25 @@ test("preflight rejects accessor-backed high-water checkpoint data without execu
     (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
   assert.equal(executed, 0);
 });
+
+
+test("preflight rejects hidden and symbol-keyed client-map entries", () => {
+  const base = clientsFor((index, request) => statement(index, request, 1));
+  const hidden = { ...base };
+  Object.defineProperty(hidden, "ignored", { value: true, enumerable: false });
+  assert.throws(() => createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: hidden,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  }), TypeError);
+
+  const symbol = { ...base };
+  symbol[Symbol("authority")] = base["authority-1"];
+  assert.throws(() => createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: symbol,
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 0])),
+    persistHighestAcceptedSequences: async () => true,
+  }), TypeError);
+});

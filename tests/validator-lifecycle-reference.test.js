@@ -183,11 +183,27 @@ test("jailed validator returns only to probation after case settlement and secur
     slashSettlementComplete: true,
     currentEpoch: 8,
   }), /VALIDATOR_JAIL_CASE_SETTLEMENT_INVALID/);
-  const released = releaseJailedValidator({
+  const secondCase = jailValidatorForProvenFault({
     record: settled,
+    caseId: "case-2",
+    evidenceDigest: "c".repeat(64),
+    slashableFaultVerified: true,
+    currentEpoch: 8,
+  });
+  assert.equal(secondCase.pendingCaseCount, 1);
+  const allSettled = settleValidatorJailCase({
+    record: secondCase,
+    caseId: "case-2",
+    caseOutcome: "OVERTURNED",
+    slashSettlementComplete: true,
+    currentEpoch: 9,
+  });
+  assert.equal(allSettled.pendingCaseCount, 0);
+  const released = releaseJailedValidator({
+    record: allSettled,
     signerFencingVerified: true,
     securityReviewPassed: true,
-    currentEpoch: 8,
+    currentEpoch: 10,
   });
   assert.equal(released.status, "PROBATION");
   assert.equal(released.trustTier, "PROBATIONARY");

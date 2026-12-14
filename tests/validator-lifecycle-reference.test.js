@@ -1,0 +1,239 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  activateProbationaryValidator,
+  admitValidatorCandidate,
+  completeValidatorExit,
+  jailValidatorForProvenFault,
+  releaseJailedValidator,
+  requestValidatorExit,
+  restrictValidatorForOperationalFailure,
+  revokeValidator,
+} from "../node/validator-lifecycle-reference.js";
+
+const record = (overrides = {}) => ({
+  validatorId: "validator-1",
+  operatorId: "operator-1",
+  status: "CANDIDATE",
+  trustTier: "CANDIDATE",
+  policyVersion: 1,
+  activeBondUnits: "0",
+  pendingCaseCount: 0,
+  lastTransitionEpoch: 1,
+  exitReleaseEpoch: null,
+  reasonCode: null,
+  ...overrides,
+});
+const admissionEvidence = {
+  proofOfPossessionVerified: true,
+  chainBindingVerified: true,
+  signerFencingVerified: true,
+  securityReviewPassed: true,
+  protocolChecksPassed: true,
+  operatorIndependencePassed: true,
+  bondFinalized: true,
+  operatorConcentrationPassed: true,
+  bondUnits: "1000000",
+};
+
+test("candidate admission requires every security and bond gate", () => {
+  const admitted = admitValidatorCandidate({
+    record: record(),
+    evidence: admissionEvidence,
+    currentEpoch: 2,
+    minimumBondUnits: "500000",
+  });
+  assert.equal(admitted.status, "PROBATION");
+  assert.equal(admitted.trustTier, "PROBATIONARY");
+  assert.equal(admitted.activeBondUnits, "1000000");
+  assert.throws(() => admitValidatorCandidate({
+    record: record(),
+    evidence: { ...admissionEvidence, signerFencingVerified: false },
+    currentEpoch: 2,
+    minimumBondUnits: "500000",
+  }), /VALIDATOR_ADMISSION_EVIDENCE_INCOMPLETE/);
+});
+
+test("probation cannot activate without finalized duties, reputation, and bond", () => {
+  const probation = admitValidatorCandidate({
+    record: record(),
+    evidence: admissionEvidence,
+    currentEpoch: 2,
+    minimumBondUnits: "500000",
+  });
+  assert.throws(() => activateProbationaryValidator({
+    record: probation,
+    evidence: {
+      finalizedAssignedDuties: 9,
+      reputationEligible: true,
+      trustTier: "TRUSTED",
+      signerFencingVerified: true,
+      securityReviewPassed: true,
+      operatorConcentrationPassed: true,
+    },
+    currentEpoch: 10,
+    minimumBondUnits: "500000",
+    minimumAssignedDuties: 10,
+  }), /VALIDATOR_ACTIVATION_REQUIREMENTS_NOT_MET/);
+});
+
+test("probation activates only with trusted tier and all live gates", () => {
+  const probation = admitValidatorCandidate({
+    record: record(),
+    evidence: admissionEvidence,
+    currentEpoch: 2,
+    minimumBondUnits: "500000",
+  });
+  const active = activateProbationaryValidator({
+    record: probation,
+    evidence: {
+      finalizedAssignedDuties: 20,
+      reputationEligible: true,
+      trustTier: "SENIOR",
+      signerFencingVerified: true,
+      securityReviewPassed: true,
+      operatorConcentrationPassed: true,
+    },
+    currentEpoch: 20,
+    minimumBondUnits: "500000",
+    minimumAssignedDuties: 10,
+  });
+  assert.equal(active.status, "ACTIVE");
+  assert.equal(active.trustTier, "SENIOR");
+});
+
+test("operational failure restricts duties but does not slash stake", () => {
+  const active = record({
+    status: "ACTIVE",
+    trustTier: "TRUSTED",
+    activeBondUnits: "1000000",
+  });
+  const restricted = restrictValidatorForOperationalFailure({
+    record: active,
+    evidenceDigest: "a".repeat(64),
+    finalizedMissedDuties: 5,
+    restrictionThreshold: 5,
+    currentEpoch: 4,
+  });
+  assert.equal(restricted.status, "RESTRICTED");
+  assert.equal(restricted.activeBondUnits, "1000000");
+  assert.equal(restricted.reasonCode.startsWith("FINALIZED_OPERATIONAL_FAILURE:"), true);
+});
+
+test("only proven protocol faults can jail and suspension cannot auto-expire", () => {
+  const active = record({
+    status: "ACTIVE",
+    trustTier: "TRUSTED",
+    activeBondUnits: "1000000",
+  });
+  assert.throws(() => jailValidatorForProvenFault({
+    record: active,
+    caseId: "case-1",
+    evidenceDigest: "b".repeat(64),
+    slashableFaultVerified: false,
+    currentEpoch: 4,
+  }), /VALIDATOR_JAIL_EVIDENCE_INVALID/);
+  const jailed = jailValidatorForProvenFault({
+    record: active,
+    caseId: "case-1",
+    evidenceDigest: "b".repeat(64),
+    slashableFaultVerified: true,
+    currentEpoch: 4,
+  });
+  assert.equal(jailed.status, "JAILED");
+  assert.equal(jailed.pendingCaseCount, 1);
+  assert.equal(jailed.activeBondUnits, "1000000");
+});
+
+test("jailed validator returns only to probation after case settlement and security review", () => {
+  const jailed = record({
+    status: "JAILED",
+    trustTier: "PROBATIONARY",
+    activeBondUnits: "950000",
+    pendingCaseCount: 0,
+    reasonCode: "PROVEN_PROTOCOL_FAULT:case-1:" + "b".repeat(64),
+  });
+  assert.throws(() => releaseJailedValidator({
+    record: jailed,
+    caseOutcome: "OVERTURNED",
+    slashSettlementComplete: true,
+    signerFencingVerified: false,
+    securityReviewPassed: true,
+    currentEpoch: 8,
+  }), /VALIDATOR_JAIL_RELEASE_GATES_NOT_MET/);
+  const released = releaseJailedValidator({
+    record: jailed,
+    caseOutcome: "UPHELD_AND_SETTLED",
+    slashSettlementComplete: true,
+    signerFencingVerified: true,
+    securityReviewPassed: true,
+    currentEpoch: 8,
+  });
+  assert.equal(released.status, "PROBATION");
+  assert.equal(released.trustTier, "PROBATIONARY");
+});
+
+test("exit blocks new duties and waits for unbonding and all pending evidence", () => {
+  const active = record({
+    status: "ACTIVE",
+    trustTier: "TRUSTED",
+    activeBondUnits: "1000000",
+  });
+  const exiting = requestValidatorExit({
+    record: active,
+    currentEpoch: 10,
+    unbondingEpochs: 5,
+  });
+  assert.equal(exiting.status, "EXITING");
+  assert.equal(exiting.exitReleaseEpoch, 15);
+  const blocked = completeValidatorExit({
+    record: exiting,
+    currentEpoch: 20,
+    pendingEvidence: true,
+    safetyHalt: false,
+    allAssignedDutiesSettled: true,
+  });
+  assert.equal(blocked.status, "EXIT_BLOCKED");
+  assert.equal(blocked.releasedBondUnits, "0");
+  const complete = completeValidatorExit({
+    record: exiting,
+    currentEpoch: 15,
+    pendingEvidence: false,
+    safetyHalt: false,
+    allAssignedDutiesSettled: true,
+  });
+  assert.equal(complete.status, "EXITED");
+  assert.equal(complete.releasedBondUnits, "1000000");
+  assert.equal(complete.record.activeBondUnits, "0");
+});
+
+test("exit cannot start while a slash case remains pending", () => {
+  assert.throws(() => requestValidatorExit({
+    record: record({
+      status: "JAILED",
+      trustTier: "PROBATIONARY",
+      activeBondUnits: "1000000",
+      pendingCaseCount: 1,
+    }),
+    currentEpoch: 10,
+    unbondingEpochs: 5,
+  }), /VALIDATOR_EXIT_NOT_ALLOWED/);
+});
+
+test("governance revocation is explicit and terminal", () => {
+  const revoked = revokeValidator({
+    record: record({
+      status: "ACTIVE",
+      trustTier: "TRUSTED",
+      activeBondUnits: "1000000",
+    }),
+    governanceCertificateVerified: true,
+    currentEpoch: 30,
+  });
+  assert.equal(revoked.status, "REVOKED");
+  assert.throws(() => revokeValidator({
+    record: revoked,
+    governanceCertificateVerified: true,
+    currentEpoch: 31,
+  }), /VALIDATOR_REVOCATION_NOT_AUTHORIZED/);
+});

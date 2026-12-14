@@ -34,7 +34,7 @@ The reference helper returns one of four outcomes:
 | Outcome | Meaning |
 |---|---|
 | `ACTIVE_UNCHANGED` | No finalized failure transition is being requested. |
-| `SUCCESSION_BLOCKED_IN_FLIGHT` | An operation is unresolved; the old authority set remains bound to it. |
+| `SUCCESSION_BLOCKED_IN_FLIGHT` | At least one operation is unresolved; all such operations remain bound to the old authority set. |
 | `SUCCESSION_PENDING` | One or more epoch, evidence, certificate, rank, key, or recovery gates are missing. |
 | `SUCCESSION_ACTIVATED` | Every modeled gate is present; the standby becomes active in the next authority-set version and the old authority is read-only. |
 
@@ -61,7 +61,7 @@ It also does not implement:
 Before activation:
 - bind the election transcript and standby order to the finalized candidate snapshot and randomness beacon;
 - verify the failure evidence and transition certificate cryptographically and through consensus state;
-- ensure the operation journal has no unresolved operation under the old set;
+- ensure the operation journal proves that zero operations remain unresolved under the old set;
 - verify standby key possession and independent durable recovery;
 - atomically commit the new authority-set version and activation epoch;
 - test partitions, old backups, delayed messages, conflicting transition certificates, primary/standby collusion, and key compromise;

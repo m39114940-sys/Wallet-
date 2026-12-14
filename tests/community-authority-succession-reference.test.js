@@ -28,8 +28,8 @@ const base = {
     nextAuthoritySetVersion: 5,
   },
   operation: {
-    status: "NONE",
-    authoritySetVersion: null,
+    unresolvedCount: 0,
+    authoritySetVersion: 4,
   },
 };
 
@@ -73,7 +73,7 @@ test("an in-flight operation remains bound to the old authority set", () => {
   const result = evaluateCommunityAuthoritySuccession({
     ...base,
     operation: {
-      status: "IN_FLIGHT",
+      unresolvedCount: 1,
       authoritySetVersion: 4,
     },
   });
@@ -146,7 +146,7 @@ test("rejects operations from a different authority-set version", () => {
   assert.throws(() => evaluateCommunityAuthoritySuccession({
     ...base,
     operation: {
-      status: "TERMINAL",
+      unresolvedCount: 0,
       authoritySetVersion: 3,
     },
   }), /COMMUNITY_SUCCESSION_OPERATION_SET_MISMATCH/);
@@ -168,11 +168,11 @@ test("rejects malformed, hidden, symbol, and accessor input properties", () => {
 
   let getterCalls = 0;
   const accessor = { ...base.operation };
-  Object.defineProperty(accessor, "status", {
+  Object.defineProperty(accessor, "unresolvedCount", {
     enumerable: true,
     get() {
       getterCalls += 1;
-      return "NONE";
+      return 0;
     },
   });
   assert.throws(() => evaluateCommunityAuthoritySuccession({
@@ -206,4 +206,17 @@ test("rejects invalid authority identity, epoch, and failure reason", () => {
       epoch: Number.MAX_SAFE_INTEGER,
     },
   }), /COMMUNITY_SUCCESSION_EPOCH_OR_VERSION_BINDING_INVALID/);
+});
+
+
+test("blocks succession when any unresolved operation remains under the old authority set", () => {
+  const result = evaluateCommunityAuthoritySuccession({
+    ...base,
+    operation: {
+      unresolvedCount: 7,
+      authoritySetVersion: 4,
+    },
+  });
+  assert.equal(result.status, "SUCCESSION_BLOCKED_IN_FLIGHT");
+  assert.equal(result.authoritySetVersion, 4);
 });

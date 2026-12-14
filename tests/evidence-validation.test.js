@@ -28,8 +28,9 @@ test("accepts NIL as a canonical vote target", () => {
   assert.equal(normalizeEvidence({ ...VALID, blockA: "nil" }).blockA, "nil");
 });
 
-test("rejects height zero and unsafe integer heights", () => {
-  rejectsEvidence({ ...VALID, height: 0 });
+test("accepts consensus height zero and rejects unsafe or negative heights", () => {
+  assert.equal(normalizeEvidence({ ...VALID, height: 0 }).height, 0);
+  rejectsEvidence({ ...VALID, height: -1 });
   rejectsEvidence({ ...VALID, height: Number.MAX_SAFE_INTEGER + 1 });
 });
 

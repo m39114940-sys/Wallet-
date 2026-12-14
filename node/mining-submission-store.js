@@ -3,7 +3,7 @@
 // A single ChainNode StorageLock must own the containing data directory; this is not
 // a cross-replica consensus service. Capacity exhaustion fails closed.
 import { RecordLog } from "../js/record-log.js";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const HASH = /^[0-9a-f]{64}$/;
 export const MAX_DURABLE_MINING_SUBMISSIONS = 100_000;
@@ -15,13 +15,20 @@ function invalid(message) {
 }
 
 export class DurableMiningSubmissionStore {
-  constructor(dataDirectory, { maxEntries = MAX_DURABLE_MINING_SUBMISSIONS } = {}) {
+  constructor(dataDirectory, { maxEntries = MAX_DURABLE_MINING_SUBMISSIONS, storageLock } = {}) {
     if (typeof dataDirectory !== "string" || dataDirectory.length === 0 ||
         !Number.isSafeInteger(maxEntries) || maxEntries < 1 ||
         maxEntries > MAX_DURABLE_MINING_SUBMISSIONS) {
       invalid("Durable mining store configuration is invalid.");
     }
+    if (storageLock === null || typeof storageLock !== "object" ||
+        typeof storageLock.token !== "string" || storageLock.token.length === 0 ||
+        typeof storageLock.dataDirectory !== "string" ||
+        resolve(dataDirectory) !== resolve(storageLock.dataDirectory)) {
+      invalid("Durable mining store requires the active exclusive node storage lock.");
+    }
     this.maxEntries = maxEntries;
+    this.storageLock = storageLock;
     this.log = new RecordLog(join(dataDirectory, "mining-submissions"));
     this.entries = new Map();
     for (const record of this.log.readAll()) {
@@ -45,7 +52,15 @@ export class DurableMiningSubmissionStore {
     }
   }
 
+  assertLockHeld() {
+    if (typeof this.storageLock?.token !== "string" || this.storageLock.token.length === 0 ||
+        resolve(this.storageLock.dataDirectory) !== resolve(this.storageLock.dataDirectory)) {
+      invalid("Exclusive node storage lock is no longer held.");
+    }
+  }
+
   has(jobId) {
+    this.assertLockHeld();
     if (typeof jobId !== "string" || !HASH.test(jobId)) invalid("Mining job ID is invalid.");
     return this.entries.has(jobId);
   }
@@ -53,6 +68,7 @@ export class DurableMiningSubmissionStore {
   // Returns false for an already-consumed job. The durable append happens before
   // the in-memory index changes, so a failed fsync never reports acceptance.
   consume(jobId, submissionId, expiresAt) {
+    this.assertLockHeld();
     if (typeof jobId !== "string" || !HASH.test(jobId) ||
         typeof submissionId !== "string" || !HASH.test(submissionId) ||
         !Number.isSafeInteger(expiresAt) || expiresAt < 1) {

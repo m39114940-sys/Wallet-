@@ -149,11 +149,10 @@ export function activateProbationaryValidator({
       evidence.securityReviewPassed !== true ||
       evidence.operatorConcentrationPassed !== true ||
       (evidence.trustTier === "INDEPENDENT_OPERATOR" &&
-        evidence.independentControlVerified === true &&
-        evidence.independentInfrastructureVerified === true &&
-        evidence.independentBackupVerified === true &&
-        evidence.conflictDisclosureVerified === true &&
-        evidence.recoveryExercisePassed === true) === false) {
+        [
+          "independentControlVerified", "independentInfrastructureVerified",
+          "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
+        ].some((key) => evidence[key] !== true))) {
     fail("VALIDATOR_ACTIVATION_EVIDENCE_INVALID");
   }
   if (record.status !== "PROBATION" || record.pendingCaseCount !== 0 ||

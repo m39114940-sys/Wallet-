@@ -73,6 +73,8 @@ test("V3 operator registration requires and verifies signatures from both valida
   assert.equal(record.operatorCommitment, operatorCommitmentV3(operator.publicKey));
   assert.equal(record.operatorGroupCommitment, operatorGroupCommitmentV3(operator.publicKey));
   assert.equal(record.identityCommitment, tx.identityCommitment);
+  assert.equal(record.status, "active");
+  assert.equal(record.trustScoreBps, 0); // key enrollment alone never grants reputation or committee weight.
   assert.notEqual(stateRootOf(next, s.config), stateRootOf(s.state, s.config));
   assert.equal(block.stateRoot, stateRootOf(next, s.config));
 });

@@ -41,8 +41,15 @@ function deepFreeze(value, seen = new WeakSet()) {
 }
 
 function exactKeys(value, keys) {
-  return value && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.some((key) => typeof key !== "string")) return false;
+  const actual = ownKeys.slice().sort();
+  if (actual.join("|") !== [...keys].sort().join("|")) return false;
+  return actual.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return descriptor?.enumerable === true && "value" in descriptor;
+  });
 }
 
 function validateRequest(input) {
@@ -86,8 +93,12 @@ export function createWitnessAuthorityPreflight({
       typeof persistHighestAcceptedSequences !== "function") {
     throw new TypeError("four pinned authorities, four state clients, and durable sequence checkpoint callbacks are required");
   }
+  if (!Number.isSafeInteger(pinnedSet.version) || pinnedSet.version < 1) {
+    throw new TypeError("authority set version must be a positive safe integer");
+  }
   const authorityIds = pinnedSet.authorities.map((entry) => entry.authorityId).sort();
-  if (new Set(authorityIds).size !== 4 || !exactKeys(clients, authorityIds)) {
+  if (authorityIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(authorityIds).size !== 4 || !exactKeys(clients, authorityIds)) {
     throw new TypeError("state clients must map exactly to four unique pinned authority IDs");
   }
   const pinnedClients = Object.freeze(Object.fromEntries(authorityIds.map((id) => {

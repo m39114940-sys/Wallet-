@@ -199,6 +199,11 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
         () => stores[0].commitIntent({ ...operation, resultCode: "INTENT_OK" }),
         (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
       );
+      await assert.rejects(
+        () => stores[0].commitResult(resultInput),
+        (error) => error?.code === "WITNESS_LOCAL_AUDIT_CHAIN_INVALID",
+        "a stored result receipt must not be replayed after its audit history is altered",
+      );
     } finally {
       await Promise.all(pools.map((pool) => pool.end()));
     }

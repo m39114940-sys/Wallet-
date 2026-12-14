@@ -20,13 +20,6 @@ export function operatorCommitmentV3(operatorPublicKey) {
   return sha256Hex(`SNN-OPERATOR-KEY-V3|${operatorPublicKey}`);
 }
 
-export function operatorGroupCommitmentV3(operatorPublicKey) {
-  if (typeof operatorPublicKey !== "string" || !HEX_64.test(operatorPublicKey)) {
-    fail("BAD_VALIDATOR_OPERATOR_KEY", "مفتاح المشغل غير صالح.");
-  }
-  return sha256Hex(`SNN-OPERATOR-GROUP-V3|${operatorPublicKey}`);
-}
-
 export function normalizeValidatorRegistrationV3(tx) {
   const keys = ["type", "chainId", "validator", "operatorPublicKey", "identityCommitment", "signatureValidator", "signatureOperator"];
   if (!tx || typeof tx !== "object" || Array.isArray(tx) ||
@@ -61,7 +54,7 @@ export function validatorRegistrationMessageV3(tx) {
     validator: normalized.validator,
     operatorPublicKey: normalized.operatorPublicKey,
     operatorCommitment: operatorCommitmentV3(normalized.operatorPublicKey),
-    operatorGroupCommitment: operatorGroupCommitmentV3(normalized.operatorPublicKey),
+    operatorKeyFingerprint: operatorCommitmentV3(normalized.operatorPublicKey),
     identityCommitment: normalized.identityCommitment,
   });
 }
@@ -86,11 +79,9 @@ export async function applyValidatorRegistrationV3(state, txRaw, chainId) {
     fail("VALIDATOR_REGISTRATION_ALREADY_ENROLLED", "تم تسجيل هوية المشغل لهذا المدقق مسبقاً.");
   }
   const operatorCommitment = operatorCommitmentV3(tx.operatorPublicKey);
-  const operatorGroupCommitment = operatorGroupCommitmentV3(tx.operatorPublicKey);
   for (const [validator, other] of state.validatorRegistry) {
     if (validator === tx.validator) continue;
-    if (other.operatorCommitment === operatorCommitment ||
-        other.operatorGroupCommitment === operatorGroupCommitment) {
+    if (other.operatorCommitment === operatorCommitment) {
       fail("VALIDATOR_OPERATOR_KEY_ALREADY_BOUND", "مفتاح المشغل مرتبط بمدقق آخر.");
     }
     // Prevent reuse of the same self-asserted identity claim across validator keys.
@@ -109,7 +100,9 @@ export async function applyValidatorRegistrationV3(state, txRaw, chainId) {
     ...record,
     operatorCommitment,
     identityCommitment: tx.identityCommitment,
-    operatorGroupCommitment,
+    // Independence/group membership remains unverified until a separately attested,
+    // consensus-verified group proof is implemented. Zero means unknown, never independent.
+    operatorGroupCommitment: ZERO_REGISTRATION_COMMITMENT_V3,
   });
   return state.validatorRegistry.get(tx.validator);
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mine, mineAsync } from "../chain/pow.js";
-import { blockHashOf, buildBlock, checkBlockWork, withWorkAsync } from "../chain/core.js";
+import { blockHashOf, buildBlock, checkBlockWork, expectedTarget, withWorkAsync } from "../chain/core.js";
 
 const header = {
   chainId: "snn-mining-async-test",
@@ -80,4 +80,22 @@ test("async block sealing produces a canonical block that independent validation
   const sealed = await withWorkAsync(candidate, config, parent, [], { maxAttempts: 100_000, chunkSize: 16 });
   assert.equal(sealed.hash, blockHashOf(sealed));
   assert.equal(checkBlockWork(sealed, config, parent, []), undefined);
+});
+
+test("retarget derives its input only from the ancestor window", () => {
+  const target = 1n << 250n;
+  const config = {
+    chainId: "snn-retarget-history-test",
+    powTarget: target.toString(16),
+    powRetargetWindow: 2,
+    powBlockTimeMs: 1_000,
+  };
+  const genesis = { height: 0, timestamp: 1_700_000_000_000 };
+  const parent = {
+    height: 1,
+    timestamp: 1_700_000_001_000,
+    work: { target: target.toString(16) },
+  };
+  assert.equal(expectedTarget(config, parent, [genesis, parent], 2), target / 2n);
+  assert.throws(() => expectedTarget(config, parent, [], 2), { code: "BAD_HISTORY" });
 });

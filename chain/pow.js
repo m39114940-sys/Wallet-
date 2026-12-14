@@ -111,7 +111,13 @@ export async function mineAsync(header, {
 // Next target from the time the last window took. Faster than expected raises difficulty (lower target).
 // The change per window is clamped to [1/MAX, MAX] and the result stays within [minTarget, maxTarget].
 export function nextTarget({ previousTarget, actualSeconds, expectedSeconds, minTarget, maxTarget }) {
-  if (actualSeconds <= 0n || expectedSeconds <= 0n) throw new PowError("POW_BAD_WINDOW", "زمن النافذة غير صالح.");
+  if ([previousTarget, actualSeconds, expectedSeconds, minTarget, maxTarget].some((value) => typeof value !== "bigint") ||
+      previousTarget < 1n || previousTarget >= TWO_256 ||
+      minTarget < 1n || minTarget >= TWO_256 ||
+      maxTarget < minTarget || maxTarget >= TWO_256 ||
+      actualSeconds <= 0n || expectedSeconds <= 0n) {
+    throw new PowError("POW_BAD_WINDOW", "مدخلات نافذة تعديل الصعوبة أو حدود الهدف غير صالحة.");
+  }
   let actual = actualSeconds;
   const lower = expectedSeconds / MAX_RETARGET_FACTOR;
   const upper = expectedSeconds * MAX_RETARGET_FACTOR;

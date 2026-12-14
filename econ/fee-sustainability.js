@@ -111,3 +111,83 @@ export function settleFeeSustainabilityPeriod({
     reserveFloorPreserved: reserveAfter >= p.reserveFloor,
   });
 }
+
+
+/**
+ * Replay a bounded sequence of already-finalized accounting periods.
+ *
+ * This is a scenario-analysis helper only: it does not infer transaction volume,
+ * create reward budgets, issue tokens, or authorize subsidies. Each period must
+ * provide actual aggregate fees and an already-authorized gross reward budget.
+ * Reserve state is carried forward deterministically from one period to the next.
+ */
+export function simulateFeeSustainability({ initialReserveUnits, policy, periods }) {
+  if (!Array.isArray(periods) || periods.length > 10_000) {
+    fail("FEE_SUSTAINABILITY_PERIODS_INVALID");
+  }
+  const initialReserve = amount(initialReserveUnits, "initialReserveUnits");
+  let reserve = initialReserve;
+  const totals = {
+    fees: 0n,
+    validatorFees: 0n,
+    reserveFees: 0n,
+    burned: 0n,
+    grossRewards: 0n,
+    rewardContributions: 0n,
+    subsidies: 0n,
+    unfundedSubsidies: 0n,
+    validatorIncome: 0n,
+  };
+  let periodsBelowReserveFloor = 0;
+
+  for (let index = 0; index < periods.length; index += 1) {
+    if (!Object.hasOwn(periods, index)) fail("FEE_SUSTAINABILITY_PERIODS_INVALID");
+    const period = periods[index];
+    const expectedKeys = [
+      "feesTotalUnits",
+      "grossValidatorRewardUnits",
+      "requestedSubsidyUnits",
+    ];
+    if (!period || typeof period !== "object" || Array.isArray(period) ||
+        Object.keys(period).sort().join("|") !== expectedKeys.slice().sort().join("|")) {
+      fail("FEE_SUSTAINABILITY_PERIOD_SCHEMA_INVALID:" + index);
+    }
+    const settled = settleFeeSustainabilityPeriod({
+      ...period,
+      priorReserveUnits: reserve.toString(),
+      policy,
+    });
+    reserve = BigInt(settled.reserveAfterUnits);
+    totals.fees += BigInt(settled.feesTotalUnits);
+    totals.validatorFees += BigInt(settled.validatorFeeUnits);
+    totals.reserveFees += BigInt(settled.reserveFeeUnits);
+    totals.burned += BigInt(settled.burnedUnits);
+    totals.grossRewards += BigInt(settled.grossValidatorRewardUnits);
+    totals.rewardContributions += BigInt(settled.validatorReserveContributionUnits);
+    totals.subsidies += BigInt(settled.validatorSubsidyUnits);
+    totals.unfundedSubsidies += BigInt(settled.unfundedSubsidyUnits);
+    totals.validatorIncome += BigInt(settled.validatorTotalIncomeUnits);
+    if (!settled.reserveFloorPreserved) periodsBelowReserveFloor += 1;
+  }
+
+  const finalPolicy = validatePolicy(policy);
+  return Object.freeze({
+    periodCount: periods.length,
+    initialReserveUnits: initialReserve.toString(),
+    finalReserveUnits: reserve.toString(),
+    totalFeesUnits: totals.fees.toString(),
+    totalValidatorFeeUnits: totals.validatorFees.toString(),
+    totalReserveFeeUnits: totals.reserveFees.toString(),
+    totalBurnedUnits: totals.burned.toString(),
+    totalGrossValidatorRewardUnits: totals.grossRewards.toString(),
+    totalValidatorReserveContributionUnits: totals.rewardContributions.toString(),
+    totalValidatorSubsidyUnits: totals.subsidies.toString(),
+    totalUnfundedSubsidyUnits: totals.unfundedSubsidies.toString(),
+    totalValidatorIncomeUnits: totals.validatorIncome.toString(),
+    periodsBelowReserveFloor,
+    feeAccountingBalanced: totals.validatorFees + totals.reserveFees + totals.burned === totals.fees,
+    rewardAccountingBalanced: totals.grossRewards + totals.subsidies ===
+      (totals.grossRewards - totals.rewardContributions + totals.subsidies) + totals.rewardContributions,
+    finalReserveFloorPreserved: reserve >= finalPolicy.reserveFloor,
+  });
+}

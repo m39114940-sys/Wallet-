@@ -88,7 +88,7 @@ Do not use likes, social endorsements, token holdings, follower counts, self-rep
 
 Tier thresholds, minimum tenure, sample size, and probation exposure are parameters, not hard-coded assumptions. Promotion requires every gate, not just a score threshold. Demotion is automatic only for deterministic evidence; ambiguous allegations require review.
 
-Independent Operator is not a purchasable badge or an age award. It requires a distinct controller, separate signing custody, independent infrastructure/backups, conflict-of-interest disclosure, and successful failover/recovery exercises. It does not exempt the operator from quorum or evidence rules.
+Independent Operator is not a purchasable badge or an age award. Promotion requires separately verified controller identity, independent infrastructure, independent backup domain, conflict-of-interest disclosure, and a successful failover/recovery exercise, in addition to the senior-performance and signer-security gates. It does not exempt the operator from quorum or evidence rules.
 
 ## 5. Stake and delegation
 
@@ -268,7 +268,7 @@ No numeric values are activated here. Owner/governance decisions remain for:
 | SNN stake map and double-sign evidence | Existing prototype behavior; legacy 5% slash and jail |
 | Operator trust list for peer admission | Exists; it is not validator reputation |
 | Validator reputation score and trust tiers | Deterministic reference calculator + unit tests only; no finalized evidence ingestion or consensus integration |
-| Validator admission, probation, restriction, jail, exit | Lifecycle reference transitions + tests; no registry/state-root integration |
+| Validator admission, probation, restriction, jail, exit | Lifecycle reference transitions + tests, including independent-operator evidence gates; no registry/state-root integration |
 | Stake positions / unbonding / slash accounting | Deterministic reference transitions + unit tests; no on-chain ledger or delegation integration |
 | Slash appeal and independent review | Reference appeal state machine + deadline, quorum, conflict, and hold tests; reviewer proof verification and governance integration remain external |
 | Fee split and duty-based reward allocation | Deterministic reference calculator + unit tests; no on-chain issuance or reward claims |

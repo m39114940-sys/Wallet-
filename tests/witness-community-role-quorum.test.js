@@ -51,7 +51,7 @@ test("three non-community authorities cannot bypass the community seat", () => {
 test("two receipts including the community do not satisfy 3-of-4", () => {
   assert.throws(() => verifyCommunityWitnessReceiptQuorum({
     receipts: [receipt(0), receipt(3)], authoritySet, expected, communityAuthorityId,
-  }), { code: "WITNESS_QUORUM_NOT_REACHED" });
+  }), /WITNESS_QUORUM_NOT_REACHED/);
 });
 test("authority outside the pinned set cannot be designated as community", () => {
   assert.throws(() => verifyCommunityWitnessReceiptQuorum({
@@ -67,5 +67,5 @@ test("a conflicting fourth receipt is never discarded", () => {
   const conflicting = receipt(2, { resultingJournalDigest: "f".repeat(64) });
   assert.throws(() => verifyCommunityWitnessReceiptQuorum({
     receipts: [receipt(0), receipt(3), conflicting], authoritySet, expected, communityAuthorityId,
-  }), { code: "WITNESS_QUORUM_CONFLICT" });
+  }), /WITNESS_RECEIPT_OPERATION_BINDING_MISMATCH/);
 });

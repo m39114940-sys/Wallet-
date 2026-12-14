@@ -292,7 +292,7 @@ export function distributeDutyRewards({ poolUnits, duties, policyVersion }) {
   }
 
   const entries = [...pointsByValidator.entries()].sort(([left], [right]) =>
-    left.localeCompare(right, "en"));
+    compareIds(left, right));
   const totalPoints = entries.reduce((sum, [, points]) => sum + points, 0n);
   if (totalPoints === 0n) {
     return Object.freeze({

@@ -152,3 +152,24 @@ test("multi-period simulation rejects sparse, oversized, or malformed period inp
       error.code === "FEE_SUSTAINABILITY_PERIOD_SCHEMA_INVALID:0",
   );
 });
+
+
+test("multi-period simulation preserves exact accounting beyond JavaScript safe integers", () => {
+  const huge = "9007199254740993000";
+  const result = simulateFeeSustainability({
+    initialReserveUnits: "0",
+    policy,
+    periods: [{
+      feesTotalUnits: huge,
+      grossValidatorRewardUnits: huge,
+      requestedSubsidyUnits: "0",
+    }],
+  });
+  assert.equal(result.totalFeesUnits, huge);
+  assert.equal(result.totalValidatorFeeUnits, "6305039478318695100");
+  assert.equal(result.totalReserveFeeUnits, "1801439850948198600");
+  assert.equal(result.totalBurnedUnits, "900719925474099300");
+  assert.equal(result.totalValidatorReserveContributionUnits, "450359962737049650");
+  assert.equal(result.rewardAccountingBalanced, true);
+  assert.equal(result.feeAccountingBalanced, true);
+});

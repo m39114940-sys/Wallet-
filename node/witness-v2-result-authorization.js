@@ -15,16 +15,23 @@ const SIGNATURE = /^[0-9a-f]{128}$/;
 // Only this module can mint the capability accepted by the coordinator.
 const VERIFIED_RESULT_AUTHORIZATIONS = new WeakSet();
 
-export function assertVerifiedWitnessV2ResultAuthorization({
-  authorization, operation, signatureDigest, expectedReceipt, authoritySetVersion,
-}) {
+export function assertVerifiedWitnessV2ResultAuthorization(input) {
+  const request = readOwnDataProperties(
+    input,
+    ["authorization", "operation", "signatureDigest", "expectedReceipt", "authoritySetVersion"],
+    [],
+    "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED",
+  );
+  const authorization = request.authorization;
+  const operationId = readOwnDataProperty(request.operation, "operationId", "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
+  const requestDigest = readOwnDataProperty(request.operation, "requestDigest", "WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
   if (!authorization || typeof authorization !== "object" ||
       !VERIFIED_RESULT_AUTHORIZATIONS.has(authorization) ||
-      authorization.operationId !== operation?.operationId ||
-      authorization.requestDigest !== operation?.requestDigest ||
-      authorization.signatureDigest !== signatureDigest ||
-      authorization.authoritySetVersion !== authoritySetVersion ||
-      authorization.expectedReceipt !== expectedReceipt) {
+      authorization.operationId !== operationId ||
+      authorization.requestDigest !== requestDigest ||
+      authorization.signatureDigest !== request.signatureDigest ||
+      authorization.authoritySetVersion !== request.authoritySetVersion ||
+      authorization.expectedReceipt !== request.expectedReceipt) {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_REQUIRED");
   }
 }

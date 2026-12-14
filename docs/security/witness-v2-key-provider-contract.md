@@ -50,3 +50,6 @@ The included tests exercise adapter validation and adversarial response handling
 
 
 The adapter configuration pins `keyId` alongside chain ID, validator public key, and signer instance ID. Every operation must use that exact provisioned key identifier; the caller cannot switch key IDs between operations through this adapter instance.
+
+
+Provider status parsing reads the own data-property descriptor for `status` before accessing its value. Accessor-backed status fields are rejected without executing their getter, matching the adapter's exact-schema treatment of all other response fields.

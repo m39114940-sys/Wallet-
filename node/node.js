@@ -10,6 +10,7 @@ import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
+import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
@@ -105,10 +106,14 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000 }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
     this.syncIntervalMs = syncIntervalMs;
+    if (externalMiningProvider !== null && typeof externalMiningProvider !== "function") {
+      throw new TypeError("externalMiningProvider must be a function or null");
+    }
+    this.externalMiningProvider = externalMiningProvider;
     this.syncRunning = false;
     this.lastSyncError = null;
     this.storage = storage;
@@ -741,9 +746,26 @@ export class ChainNode {
       ? await attachStateRoot(this.state, block, this.tip, this.genesis, this.blocks)
       : block;
     // Under hybrid rules every block carries proof of work. Mining happens here, on the node that proposes.
-    return this.genesis.rules === RULES_HYBRID
-      ? withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal })
-      : sealed;
+    if (this.genesis.rules !== RULES_HYBRID) return sealed;
+    if (this.externalMiningProvider) {
+      try {
+        return await mineCandidateWithProvider({
+          provider: this.externalMiningProvider,
+          registry: this.miningJobRegistry,
+          config: this.genesis,
+          parent: this.tip,
+          chain: this.blocks,
+          block: sealed,
+          signal: this.miningAbortController.signal,
+        });
+      } catch (error) {
+        // External miners are an optional work source. A timeout, unavailable transport, or
+        // invalid response must never bypass local PoW validation or halt a validator forever.
+        if (this.miningAbortController.signal.aborted) throw error;
+        this.log(`external mining unavailable; falling back to local PoW: ${error.message}`);
+      }
+    }
+    return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal });
   }
 
   // Receipt for an EVM transaction hash that is in a committed block, or null.

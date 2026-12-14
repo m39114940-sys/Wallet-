@@ -453,6 +453,12 @@ export function createPostgresWitnessAuthorityLocalStore({
           if (operation.result_receipt_payload?.resultCode !== input.resultCode) {
             fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
           }
+          // An idempotent retry may re-issue a receipt only while the complete
+          // append-only audit chain and this operation's phase bindings remain valid.
+          // Otherwise a stored payload could be re-signed after historical tampering.
+          const audit = await verifyAuditChainOnClient(client, input, head);
+          if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+          assertOperationAudit(operation, audit.rows);
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.result_receipt_payload });
         }
         if (operation.phase !== "INTENT_COMMITTED") fail("WITNESS_LOCAL_PHASE_CONFLICT");

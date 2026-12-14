@@ -74,7 +74,7 @@ Do not use likes, social endorsements, token holdings, follower counts, self-rep
 - Proven safety violations create a policy-defined penalty and may independently trigger jail/slashing.
 - Ordinary missed duties reduce only the relevant participation/reliability component; they do not burn stake.
 - Recovery requires fresh successful assigned duties over a defined probation window; score cannot be bought back.
-- Too few assigned duties means insufficient evidence, not a perfect score.
+- Too few assigned duties or too few independently recorded security checks means insufficient evidence, not a perfect score.
 
 ### 4.4 Trust tiers
 
@@ -252,7 +252,7 @@ No numeric values are activated here. Owner/governance decisions remain for:
 - minimum bond and effective-stake cap;
 - unbonding and slash-evidence windows;
 - operator concentration cap;
-- probation length and minimum assigned-duty sample;
+- probation length and minimum assigned-duty/security-check samples;
 - reputation weights, rolling window, and tier thresholds;
 - duty reward-point weights and rounding policy;
 - validator/miner split of the proposed 85% pool;

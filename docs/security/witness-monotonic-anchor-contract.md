@@ -51,3 +51,6 @@ No production signer integration, consensus behavior, quorum, Genesis, Testnet/M
 The adapter tests include an adversarial concurrent-CAS model in which two callers race from the same expected sequence and digest. The provider contract passes only if at most one transition is acknowledged as APPLIED and the competing request receives a correctly signed CONFLICT receipt reflecting the winning state. Tests also reject accessor-backed, hidden, and symbol-keyed receipt fields before any value getter can execute.
 
 These tests validate the adapter's handling of provider responses and illustrate the atomicity contract. A local in-memory test double is not evidence that a deployed service is linearizable. The actual provider must pass the same contract suite against its real multi-replica deployment, including process restart, cross-region race, failover, restore, and administrative recovery tests, with independent audit evidence.
+
+
+A `CONFLICT` receipt must echo the exact attempted `previousSequence` and `previousDigest`, and report a current sequence strictly greater than the attempted sequence. A conflict that claims the attempted checkpoint is still current, or that binds a different predecessor, is invalid. This prevents a correctly signed but unrelated/stale conflict response from being accepted as the result of this CAS request.

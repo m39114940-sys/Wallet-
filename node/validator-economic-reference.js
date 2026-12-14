@@ -2,6 +2,8 @@
 // This module is deliberately not connected to chain state, Genesis, or Mainnet economics.
 // All monetary values are canonical integer micro-SNN decimal strings.
 
+import { capWeights } from "../chain/weights.js";
+
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const UNITS = /^(0|[1-9][0-9]*)$/;
 const BPS = 10_000;
@@ -94,6 +96,32 @@ export function calculateEffectiveStake(positions, currentEpoch) {
     .map(([validatorId, amount]) => Object.freeze({
       validatorId,
       effectiveStakeUnits: amount.toString(),
+    })));
+}
+
+// Applies the chain's existing deterministic maxShareBps cap to raw active stake.
+// Operator-level concentration must still be checked against the canonical operator registry.
+export function calculateEffectiveStakeWeights(positions, currentEpoch, maxShareBps) {
+  if (!Number.isSafeInteger(maxShareBps) || maxShareBps < 1 || maxShareBps > BPS) {
+    fail("VALIDATOR_STAKE_WEIGHT_CAP_INVALID");
+  }
+  const raw = calculateEffectiveStake(positions, currentEpoch);
+  if (raw.length === 0) fail("VALIDATOR_STAKE_WEIGHT_SET_EMPTY");
+  const stakes = new Map(raw.map((entry) => [
+    entry.validatorId,
+    BigInt(entry.effectiveStakeUnits),
+  ]));
+  let capped;
+  try {
+    capped = capWeights(stakes, BigInt(maxShareBps));
+  } catch {
+    fail("VALIDATOR_STAKE_WEIGHT_CAP_INFEASIBLE");
+  }
+  return Object.freeze([...capped.entries()]
+    .sort(([left], [right]) => compareIds(left, right))
+    .map(([validatorId, weight]) => Object.freeze({
+      validatorId,
+      weightUnits: weight.toString(),
     })));
 }
 

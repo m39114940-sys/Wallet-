@@ -155,3 +155,20 @@ test("rejects an INTENT expectation that already contains a result digest", () =
     networkAuthoritySet,
   }), /WITNESS_DUAL_PHASE_EXPECTATION_BINDING_INVALID/);
 });
+
+test("dual-phase certificate binds exact signed receipt sets independent of arrival order", () => {
+  const input = fixture("SIGNATURE_RESULT");
+  const first = verifyWitnessDualPhaseAuthorization({
+    ...input, fixedAuthoritySet, networkAuthoritySet,
+  });
+  const reordered = verifyWitnessDualPhaseAuthorization({
+    ...input,
+    fixedAuthoritySet,
+    networkAuthoritySet,
+    fixedReceipts: input.fixedReceipts.slice().reverse(),
+    networkReceipts: input.networkReceipts.slice().reverse(),
+  });
+  assert.match(first.fixedReceiptsDigest, /^[0-9a-f]{64}$/);
+  assert.match(first.networkReceiptsDigest, /^[0-9a-f]{64}$/);
+  assert.equal(reordered.receiptBinding, first.receiptBinding);
+});

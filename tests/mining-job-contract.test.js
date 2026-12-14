@@ -114,7 +114,7 @@ test("miner cannot downgrade the locally derived target", () => {
   );
 });
 
-test("submissions reject replayed job IDs, malformed nonce, and extra fields", () => {
+test("submissions reject mismatched job IDs, malformed nonce, and extra fields", () => {
   const data = fixture();
   assert.throws(
     () => verifyMiningSubmission({ ...data, submission: { jobId: "55".repeat(32), nonce: data.submission.nonce } }),

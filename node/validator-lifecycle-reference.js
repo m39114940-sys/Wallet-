@@ -2,6 +2,8 @@
 // Consensus integration must verify all supplied evidence and commit the resulting
 // record atomically with the validator registry, stake ledger, and state root.
 
+import { calculateValidatorReputation } from "./validator-reputation.js";
+
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const UNITS = /^(0|[1-9][0-9]*)$/;
@@ -123,50 +125,60 @@ export function activateProbationaryValidator({
   evidence,
   currentEpoch,
   minimumBondUnits,
-  minimumAssignedDuties,
 }) {
   validateRecord(record);
   validateEpoch(currentEpoch, "currentEpoch");
   const minimum = validateUnits(minimumBondUnits, "minimumBondUnits");
   if (minimum === 0n) fail("VALIDATOR_ACTIVATION_MINIMUM_BOND_INVALID");
+
+  const independentProofKeys = [
+    "independentControlVerified",
+    "independentInfrastructureVerified",
+    "independentBackupVerified",
+    "conflictDisclosureVerified",
+    "recoveryExercisePassed",
+  ];
+  const requiredKeys = [
+    "reputationPolicy", "reputationMetrics", "reputationGates",
+    "operatorConcentrationPassed", ...independentProofKeys,
+  ];
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
-      Object.keys(evidence).sort().join("|") !== [
-        "finalizedAssignedDuties", "reputationEligible", "trustTier",
-        "signerFencingVerified", "securityReviewPassed", "operatorConcentrationPassed",
-        "independentControlVerified", "independentInfrastructureVerified",
-        "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
-      ].sort().join("|") ||
-      !Number.isSafeInteger(evidence.finalizedAssignedDuties) ||
-      !Number.isSafeInteger(minimumAssignedDuties) || minimumAssignedDuties < 1 ||
-      typeof evidence.reputationEligible !== "boolean" ||
-      !["TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR"].includes(evidence.trustTier) ||
-      [
-        "signerFencingVerified", "securityReviewPassed", "operatorConcentrationPassed",
-        "independentControlVerified", "independentInfrastructureVerified",
-        "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
-      ].some((key) => typeof evidence[key] !== "boolean") ||
-      evidence.signerFencingVerified !== true ||
-      evidence.securityReviewPassed !== true ||
-      evidence.operatorConcentrationPassed !== true ||
-      (evidence.trustTier === "INDEPENDENT_OPERATOR" &&
-        [
-          "independentControlVerified", "independentInfrastructureVerified",
-          "independentBackupVerified", "conflictDisclosureVerified", "recoveryExercisePassed",
-        ].some((key) => evidence[key] !== true))) {
+      Object.keys(evidence).sort().join("|") !== requiredKeys.slice().sort().join("|") ||
+      typeof evidence.operatorConcentrationPassed !== "boolean" ||
+      independentProofKeys.some((key) => typeof evidence[key] !== "boolean") ||
+      !evidence.reputationPolicy || evidence.reputationPolicy.version !== record.policyVersion ||
+      !evidence.reputationGates || typeof evidence.reputationGates !== "object" ||
+      evidence.reputationGates.operatorIndependenceVerified !==
+        independentProofKeys.every((key) => evidence[key] === true)) {
     fail("VALIDATOR_ACTIVATION_EVIDENCE_INVALID");
   }
+
   if (record.status !== "PROBATION" || record.pendingCaseCount !== 0 ||
       currentEpoch < record.lastTransitionEpoch) {
     fail("VALIDATOR_ACTIVATION_STATE_INVALID");
   }
-  if (evidence.finalizedAssignedDuties < minimumAssignedDuties ||
-      evidence.reputationEligible !== true ||
+
+  let reputation;
+  try {
+    reputation = calculateValidatorReputation({
+      policy: evidence.reputationPolicy,
+      metrics: evidence.reputationMetrics,
+      gates: evidence.reputationGates,
+    });
+  } catch {
+    fail("VALIDATOR_ACTIVATION_REPUTATION_INVALID");
+  }
+  if (reputation.policyVersion !== record.policyVersion ||
+      reputation.eligibleForCommittee !== true ||
+      !["TRUSTED", "SENIOR", "INDEPENDENT_OPERATOR"].includes(reputation.trustTier) ||
+      evidence.operatorConcentrationPassed !== true ||
       validateUnits(record.activeBondUnits, "activeBondUnits") < minimum) {
     fail("VALIDATOR_ACTIVATION_REQUIREMENTS_NOT_MET");
   }
+
   return next(record, {
     status: "ACTIVE",
-    trustTier: evidence.trustTier,
+    trustTier: reputation.trustTier,
     reasonCode: null,
   }, currentEpoch);
 }

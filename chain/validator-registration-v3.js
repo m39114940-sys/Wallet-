@@ -88,10 +88,16 @@ export async function applyValidatorRegistrationV3(state, txRaw, chainId) {
   const operatorCommitment = operatorCommitmentV3(tx.operatorPublicKey);
   const operatorGroupCommitment = operatorGroupCommitmentV3(tx.operatorPublicKey);
   for (const [validator, other] of state.validatorRegistry) {
-    if (validator !== tx.validator &&
-        (other.operatorCommitment === operatorCommitment ||
-         other.operatorGroupCommitment === operatorGroupCommitment)) {
+    if (validator === tx.validator) continue;
+    if (other.operatorCommitment === operatorCommitment ||
+        other.operatorGroupCommitment === operatorGroupCommitment) {
       fail("VALIDATOR_OPERATOR_KEY_ALREADY_BOUND", "مفتاح المشغل مرتبط بمدقق آخر.");
+    }
+    // Prevent reuse of the same self-asserted identity claim across validator keys.
+    // This is a duplicate-claim guard only; it does not prove real-world identity or stop
+    // an attacker from creating multiple distinct claims.
+    if (other.identityCommitment === tx.identityCommitment) {
+      fail("VALIDATOR_IDENTITY_CLAIM_ALREADY_BOUND", "مطالبة الهوية مرتبطة بمدقق آخر.");
     }
   }
   const message = validatorRegistrationMessageV3(tx);

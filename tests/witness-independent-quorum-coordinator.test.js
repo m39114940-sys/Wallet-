@@ -176,13 +176,18 @@ async function authorizedCommitResult(coordinator, checkpointStore, signature) {
   const prior = checkpointStore.get(operation.operationId);
   if (prior) {
     const signatureDigest = createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex");
-    operationCheckpoints.set(operation.operationId, {
+    const resumedCheckpoint = {
       ...prior,
       operation,
       signature,
       signatureDigest,
-      resultDigest: prior.phase === "RESULT_QUORUM_COMMITTED" ? signatureDigest : prior.resultDigest,
-    });
+    };
+    // Persist only fields that exist in the durable JSON checkpoint. An explicit
+    // undefined is not a valid serialized value and must be rejected by snapshots.
+    if (prior.phase === "RESULT_QUORUM_COMMITTED") {
+      resumedCheckpoint.resultDigest = signatureDigest;
+    }
+    operationCheckpoints.set(operation.operationId, resumedCheckpoint);
   }
   const gate = createWitnessV2ResultAuthorization({
     authoritySet,

@@ -28,6 +28,7 @@ export class DurableMiningSubmissionStore {
       invalid("Durable mining store requires the active exclusive node storage lock.");
     }
     this.maxEntries = maxEntries;
+    this.dataDirectory = resolve(dataDirectory);
     this.storageLock = storageLock;
     this.log = new RecordLog(join(dataDirectory, "mining-submissions"));
     this.entries = new Map();
@@ -54,7 +55,7 @@ export class DurableMiningSubmissionStore {
 
   assertLockHeld() {
     if (typeof this.storageLock?.token !== "string" || this.storageLock.token.length === 0 ||
-        resolve(this.storageLock.dataDirectory) !== resolve(this.storageLock.dataDirectory)) {
+        resolve(this.storageLock.dataDirectory) !== this.dataDirectory) {
       invalid("Exclusive node storage lock is no longer held.");
     }
   }

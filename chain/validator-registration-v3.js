@@ -75,6 +75,9 @@ export async function applyValidatorRegistrationV3(state, txRaw, chainId) {
   if (!state.stakes.has(tx.validator) || state.jailed.has(tx.validator)) {
     fail("VALIDATOR_REGISTRATION_VALIDATOR_INACTIVE", "المدقق غير مسجل أو غير نشط.");
   }
+  if (state.stakes.has(tx.operatorPublicKey)) {
+    fail("VALIDATOR_OPERATOR_KEY_CONFLICTS_WITH_VALIDATOR", "لا يجوز استخدام مفتاح مدقق كمفتاح مشغل.");
+  }
   const record = state.validatorRegistry.get(tx.validator);
   if (!record || record.status !== "active" ||
       record.operatorCommitment !== ZERO_REGISTRATION_COMMITMENT_V3 ||

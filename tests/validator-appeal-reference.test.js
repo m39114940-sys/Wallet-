@@ -100,6 +100,35 @@ test("one vote is insufficient and keeps slash, stake and signing locked", () =>
   assert.equal(result.validatorSigningAllowed, false);
 });
 
+test("four-member appeal panel requires three votes for a two-thirds quorum", () => {
+  const opened = open();
+  const four = [
+    ...panel,
+    { reviewerId: "reviewer-d", operatorId: "operator-d", independenceProofHash: "4".repeat(64), conflictFree: true },
+  ];
+  const twoVotes = resolveValidatorAppeal({
+    appeal: opened.appeal,
+    caseRecord: opened.caseRecord,
+    currentEpoch: 106,
+    reviewerPanel: four,
+    votes: [vote("reviewer-a", "UPHOLD"), vote("reviewer-b", "UPHOLD")],
+  });
+  assert.equal(twoVotes.status, "REVIEW_INCOMPLETE");
+  assert.equal(twoVotes.requiredVotes, 3);
+  const threeVotes = resolveValidatorAppeal({
+    appeal: opened.appeal,
+    caseRecord: opened.caseRecord,
+    currentEpoch: 106,
+    reviewerPanel: four,
+    votes: [
+      vote("reviewer-a", "UPHOLD"),
+      vote("reviewer-b", "UPHOLD"),
+      vote("reviewer-c", "UPHOLD"),
+    ],
+  });
+  assert.equal(threeVotes.status, "UPHELD");
+});
+
 test("reviewers must have unique independent operator identities and no conflicts", () => {
   const opened = open();
   const duplicateOperators = [

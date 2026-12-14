@@ -62,7 +62,7 @@ Proposed score dimensions (weights are draft proposals, not activated rules):
 | Incident handling | 10% | Verifiable response to alerts and recovery drills |
 | Sustained tenure | 5% | Consecutive fault-free service, capped so age cannot dominate |
 
-The weights must be versioned and approved before use. Every dimension publishes its numerator, denominator, observation window, and missing-data behavior. One event is counted once; retries do not create extra positive points.
+The weights must be versioned and approved before use. Every dimension publishes its numerator, denominator, observation window, and missing-data behavior. A zero-incident window is neutral for incident-handling rather than a penalty; a nonzero incident count is scored from timely verified responses. One event is counted once; retries do not create extra positive points.
 
 ### 4.2 Anti-gaming rules
 

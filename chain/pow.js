@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { canonicalJson } from "./crypto.js";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 
 // Errors carry a code; core.js turns them into ChainError at the block boundary.
 export class PowError extends Error {
@@ -69,6 +70,40 @@ export function mine(header, maxAttempts = 1_000_000) {
   for (let nonce = 0; nonce < maxAttempts; nonce++) {
     const candidate = { ...header, nonce };
     if (meetsTarget(workHash(candidate), header.target)) return candidate;
+  }
+  throw new PowError("POW_NOT_FOUND", "لم يُعثر على nonce ضمن الحد الأقصى للمحاولات.");
+}
+
+// Cooperative miner for node processes. It bounds each CPU slice, yields between slices,
+// and supports cancellation so mining cannot monopolize the validator/event loop indefinitely.
+export async function mineAsync(header, {
+  startNonce = 0,
+  maxAttempts = 1_000_000,
+  chunkSize = 2_048,
+  signal,
+} = {}) {
+  if (!Number.isSafeInteger(startNonce) || startNonce < 0 ||
+      !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
+      !Number.isSafeInteger(chunkSize) || chunkSize < 1 ||
+      startNonce + maxAttempts - 1 > Number.MAX_SAFE_INTEGER) {
+    throw new PowError("POW_BAD_LIMIT", "حدود البحث عن nonce غير صالحة.");
+  }
+  if (typeof header?.target !== "bigint" || header.target < 1n || header.target >= TWO_256) {
+    throw new PowError("POW_BAD_TARGET", "هدف التعدين خارج مجال 256 بت.");
+  }
+  if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean")) {
+    throw new PowError("POW_BAD_SIGNAL", "إشارة إلغاء التعدين غير صالحة.");
+  }
+
+  const endNonce = startNonce + maxAttempts;
+  for (let base = startNonce; base < endNonce; base += chunkSize) {
+    if (signal?.aborted) throw new PowError("POW_ABORTED", "تم إلغاء عملية التعدين.");
+    const end = Math.min(endNonce, base + chunkSize);
+    for (let nonce = base; nonce < end; nonce += 1) {
+      const candidate = { ...header, nonce };
+      if (meetsTarget(workHash(candidate), header.target)) return candidate;
+    }
+    if (end < endNonce) await yieldToEventLoop();
   }
   throw new PowError("POW_NOT_FOUND", "لم يُعثر على nonce ضمن الحد الأقصى للمحاولات.");
 }

@@ -24,7 +24,7 @@ function exactRecord(value, keys, code) {
       Object.getPrototypeOf(value) !== Object.prototype ||
       Object.getOwnPropertySymbols(value).length !== 0) fail(code);
   const descriptors = Object.getOwnPropertyDescriptors(value);
-  if (Object.keys(descriptors).sort().join("|") !== [...keys].sort().join("|")) fail(code);
+  if ([...Object.keys(descriptors)].sort().join("|") !== [...keys].sort().join("|")) fail(code);
   for (const descriptor of Object.values(descriptors)) {
     if (!descriptor.enumerable || !("value" in descriptor)) fail(code);
   }

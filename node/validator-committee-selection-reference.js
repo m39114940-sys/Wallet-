@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
-const ZERO_HASH = "0".repeat(64);
 const SPACE = 1n << 256n;
 const MAX_MEMBERS = 100_000;
 
@@ -46,8 +45,8 @@ function randomBelow({ seed, snapshotHash, domain, drawIndex, upperBound }) {
 function validateInput({ members, randomness, snapshotHash, committeeSize }) {
   if (!Array.isArray(members) || members.length === 0 ||
       members.length > MAX_MEMBERS ||
-      !HASH.test(randomness ?? "") || randomness === ZERO_HASH ||
-      !HASH.test(snapshotHash ?? "") || snapshotHash === ZERO_HASH ||
+      !HASH.test(randomness ?? "") ||
+      !HASH.test(snapshotHash ?? "") ||
       !Number.isSafeInteger(committeeSize) || committeeSize < 1) {
     fail("COMMITTEE_SELECTION_INPUT_INVALID");
   }
@@ -56,7 +55,17 @@ function validateInput({ members, randomness, snapshotHash, committeeSize }) {
   const normalized = [];
   for (const member of members) {
     if (!member || typeof member !== "object" || Array.isArray(member) ||
-        Object.keys(member).sort().join("|") !== "operatorGroupCommitment|validatorId" ||
+        (Object.getPrototypeOf(member) !== Object.prototype && Object.getPrototypeOf(member) !== null)) {
+      fail("COMMITTEE_SELECTION_MEMBER_INVALID");
+    }
+    const descriptors = Object.getOwnPropertyDescriptors(member);
+    const ownKeys = Reflect.ownKeys(member);
+    if (ownKeys.length !== 2 ||
+        ownKeys.some((key) => typeof key !== "string" ||
+          !["operatorGroupCommitment", "validatorId"].includes(key)) ||
+        ["operatorGroupCommitment", "validatorId"].some((key) =>
+          !descriptors[key] || !descriptors[key].enumerable ||
+          !Object.hasOwn(descriptors[key], "value")) ||
         !ID.test(member.validatorId ?? "") ||
         !HASH.test(member.operatorGroupCommitment ?? "") ||
         member.operatorGroupCommitment === ZERO_HASH ||

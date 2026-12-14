@@ -173,3 +173,20 @@ test("result expectation binds the exact signature bytes", () => {
   assert.equal(expected.resultDigest,
     createHash("sha256").update(Buffer.from(signature, "hex")).digest("hex"));
 });
+
+
+test("result gate rejects accessor-backed operation fields without executing getters", async () => {
+  const state = setup();
+  let executed = 0;
+  const hostile = { ...operation };
+  Object.defineProperty(hostile, "chainId", {
+    enumerable: true,
+    get() { executed += 1; throw new Error("operation getter executed"); },
+  });
+  await assert.rejects(
+    state.gate.authorizeResult({ operation: hostile, message, signature }),
+    (error) => error.code === "WITNESS_V2_OPERATION_INVALID",
+  );
+  assert.equal(executed, 0);
+  assert.equal(state.getCommits(), 0);
+});

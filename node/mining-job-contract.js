@@ -103,13 +103,13 @@ export function createMiningJob({ config, parent, block, expectedTarget, expires
     fail("MINING_JOB_CONFIG_INVALID", "Mining chain configuration is invalid.");
   }
   if (parent === null || typeof parent !== "object" ||
-      !Number.isSafeInteger(parent.height) || parent.height < 0 ||
+      !Number.isSafeInteger(parent.height) || parent.height < 0 || parent.height >= Number.MAX_SAFE_INTEGER ||
       typeof parent.hash !== "string" || !HASH.test(parent.hash) ||
       !Number.isSafeInteger(parent.timestamp) || parent.timestamp < 1) {
     fail("MINING_JOB_PARENT_INVALID", "Mining parent is invalid.");
   }
   if (block === null || typeof block !== "object" ||
-      block.height !== parent.height + 1 || block.prevHash !== parent.hash ||
+      !Number.isSafeInteger(block.height) || block.height !== parent.height + 1 || block.prevHash !== parent.hash ||
       typeof block.merkleRoot !== "string" || !HASH.test(block.merkleRoot) ||
       !Number.isSafeInteger(block.timestamp) || block.timestamp <= parent.timestamp) {
     fail("MINING_JOB_BLOCK_INVALID", "Candidate block does not extend the supplied parent.");
@@ -117,7 +117,7 @@ export function createMiningJob({ config, parent, block, expectedTarget, expires
   if (typeof expectedTarget !== "bigint" || expectedTarget < 1n || expectedTarget >= TWO_256) {
     fail("MINING_JOB_TARGET_INVALID", "Expected target is outside the 256-bit range.");
   }
-  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
+  if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(expiresAt) ||
       expiresAt <= now || expiresAt - now > MAX_MINING_JOB_TTL_MS) {
     fail("MINING_JOB_EXPIRY_INVALID", "Mining job expiry is invalid or exceeds the maximum TTL.");
   }

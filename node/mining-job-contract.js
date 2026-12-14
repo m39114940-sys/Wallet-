@@ -201,3 +201,92 @@ export function verifyMiningSubmission({
     work: Object.freeze({ nonce: submission.nonce, target: job.target }),
   });
 }
+
+
+// Bounded process-local reference registry. Production receivers still need a durable,
+// independently coordinated replay store before accepting miner submissions across restarts.
+export class MiningJobRegistry {
+  constructor({ maxJobs = 256 } = {}) {
+    if (!Number.isSafeInteger(maxJobs) || maxJobs < 1 || maxJobs > 4096) {
+      fail("MINING_REGISTRY_LIMIT_INVALID", "Mining registry capacity is outside the allowed bounds.");
+    }
+    this.maxJobs = maxJobs;
+    this.jobs = new Map();
+    this.consumed = new Map();
+  }
+
+  prune({ now = Date.now(), currentTip = null } = {}) {
+    if (!Number.isSafeInteger(now) || now < 0) {
+      fail("MINING_REGISTRY_CLOCK_INVALID", "Mining registry clock is invalid.");
+    }
+    let tip = null;
+    if (currentTip !== null) {
+      tip = snapshotRecord(currentTip, TIP_KEYS, "MINING_TIP_INVALID");
+      if (!Number.isSafeInteger(tip.height) || tip.height < 0 ||
+          typeof tip.hash !== "string" || !HASH.test(tip.hash) ||
+          !Number.isSafeInteger(tip.timestamp) || tip.timestamp < 1) {
+        fail("MINING_TIP_INVALID", "Current chain tip is invalid.");
+      }
+    }
+    let removed = 0;
+    for (const [jobId, job] of this.jobs) {
+      const stale = tip !== null &&
+        (job.height !== tip.height + 1 || job.parentHash !== tip.hash || job.timestamp <= tip.timestamp);
+      if (job.expiresAt <= now || stale) {
+        this.jobs.delete(jobId);
+        removed += 1;
+      }
+    }
+    for (const [jobId, expiresAt] of this.consumed) {
+      if (expiresAt <= now) this.consumed.delete(jobId);
+    }
+    return removed;
+  }
+
+  register(rawJob, { now = Date.now() } = {}) {
+    const job = snapshotRecord(rawJob, JOB_KEYS, "MINING_JOB_INVALID");
+    validateJobFields(job);
+    if (!Number.isSafeInteger(now) || now < 0 || job.expiresAt <= now) {
+      fail("MINING_JOB_EXPIRED", "Cannot register an expired mining job.");
+    }
+    if (job.jobId !== jobDigest(expectedJobFields(job))) {
+      fail("MINING_JOB_ID_INVALID", "Mining job commitment does not match its fields.");
+    }
+    this.prune({ now });
+    if (this.jobs.has(job.jobId) || this.consumed.has(job.jobId)) {
+      fail("MINING_JOB_DUPLICATE", "Mining job is already registered or consumed.");
+    }
+    if (this.jobs.size >= this.maxJobs) {
+      fail("MINING_REGISTRY_FULL", "Mining job registry is full.");
+    }
+    const frozen = Object.freeze({ ...job });
+    this.jobs.set(job.jobId, frozen);
+    return frozen;
+  }
+
+  accept({ jobId, nonce, config, currentTip, expectedTarget, now = Date.now() }) {
+    if (typeof jobId !== "string" || !HASH.test(jobId)) {
+      fail("MINING_SUBMISSION_INVALID", "Mining submission job ID is invalid.");
+    }
+    this.prune({ now, currentTip });
+    if (this.consumed.has(jobId)) {
+      fail("MINING_JOB_ALREADY_CONSUMED", "A valid solution has already been accepted for this job.");
+    }
+    const job = this.jobs.get(jobId);
+    if (!job) fail("MINING_JOB_UNKNOWN", "Mining job is not active in this receiver.");
+    const result = verifyMiningSubmission({
+      job,
+      submission: { jobId, nonce },
+      config,
+      currentTip,
+      expectedTarget,
+      now,
+    });
+    this.jobs.delete(jobId);
+    this.consumed.set(jobId, job.expiresAt);
+    while (this.consumed.size > this.maxJobs) {
+      this.consumed.delete(this.consumed.keys().next().value);
+    }
+    return result;
+  }
+}

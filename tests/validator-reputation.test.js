@@ -8,6 +8,7 @@ import {
 const policy = {
   version: 1,
   minimumAssignedDuties: 10,
+  minimumSecurityChecks: 5,
   maximumTenureEpochs: 100,
   violationPenaltyBps: 2500,
   weightsBps: {
@@ -61,6 +62,18 @@ test("insufficient assigned duties never produce a perfect or eligible score", (
   assert.equal(result.scoreBps, null);
   assert.equal(result.trustTier, "PROBATIONARY");
   assert.equal(result.eligibleForCommittee, false);
+});
+
+test("a long duty history cannot bypass the minimum security-evidence sample", () => {
+  const result = calculateValidatorReputation({
+    policy,
+    metrics: { ...metrics, securityChecks: 4, passedSecurityChecks: 4 },
+    gates,
+  });
+  assert.equal(result.status, "INSUFFICIENT_EVIDENCE");
+  assert.equal(result.scoreBps, null);
+  assert.equal(result.eligibleForCommittee, false);
+  assert.equal(result.trustTier, "PROBATIONARY");
 });
 
 test("reputation cannot override a proven safety violation", () => {

@@ -34,6 +34,23 @@ function exactPlainRecord(value, keys, code) {
   return value;
 }
 
+// Resolve methods from own or prototype data descriptors without invoking getters.
+// This permits ordinary class-based SDK clients while rejecting accessor-backed APIs.
+function readProviderMethod(provider, name) {
+  let current = provider;
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, name);
+    if (descriptor) {
+      if (!("value" in descriptor) || typeof descriptor.value !== "function") {
+        throw new TypeError("provider methods must be data properties");
+      }
+      return descriptor.value;
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  throw new TypeError("an operation-bound provider with signOnce/getOperationStatus is required");
+}
+
 function validateOperation(input, identity) {
   exactPlainRecord(input, OPERATION_KEYS, "WITNESS_V2_KEY_OPERATION_INVALID");
   if (!ID.test(input.chainId ?? "") || input.chainId !== identity.chainId ||
@@ -87,7 +104,6 @@ function validateStatusRecord(record, operation) {
   return record;
 }
 
-
 async function validateSignedRecord(record, operation) {
   const validated = validateStatusRecord(record, operation);
   if (validated.status !== "SIGNED" ||
@@ -101,14 +117,19 @@ export function createWitnessV2KeyProvider({ provider, chainId, validatorPublicK
   const identity = Object.freeze({ chainId, validatorPublicKey, signerInstanceId, keyId });
   if (!ID.test(chainId ?? "") || !HASH.test(validatorPublicKey ?? "") ||
       !ID.test(signerInstanceId ?? "") || !ID.test(keyId ?? "") || !provider ||
-      typeof provider !== "object" ||
-      typeof provider.signOnce !== "function" ||
-      typeof provider.getOperationStatus !== "function" ||
-      provider.publicKey !== validatorPublicKey) {
-    throw new TypeError("an operation-bound provider with signOnce/getOperationStatus and the pinned key identity is required");
+      typeof provider !== "object" || Array.isArray(provider)) {
+    throw new TypeError("an operation-bound provider with a pinned key identity is required");
   }
-  const signOnce = provider.signOnce;
-  const getOperationStatus = provider.getOperationStatus;
+
+  // Never read provider.publicKey or provider methods through ordinary property
+  // access: a hostile SDK wrapper could execute getters during adapter creation.
+  const publicKeyDescriptor = Object.getOwnPropertyDescriptor(provider, "publicKey");
+  if (!publicKeyDescriptor || !("value" in publicKeyDescriptor) ||
+      publicKeyDescriptor.value !== validatorPublicKey) {
+    throw new TypeError("provider must expose the pinned publicKey as an own data property");
+  }
+  const signOnce = readProviderMethod(provider, "signOnce");
+  const getOperationStatus = readProviderMethod(provider, "getOperationStatus");
 
   return Object.freeze({
     async signOnce(input) {

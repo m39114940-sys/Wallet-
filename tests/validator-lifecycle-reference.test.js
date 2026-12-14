@@ -292,6 +292,7 @@ test("exit cannot start while a slash case remains pending", () => {
       trustTier: "PROBATIONARY",
       activeBondUnits: "1000000",
       pendingCaseCount: 1,
+      pendingCaseIds: ["case-pending"],
     }),
     currentEpoch: 10,
     unbondingEpochs: 5,

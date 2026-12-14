@@ -179,7 +179,7 @@ test("operational failure restricts duties but does not slash stake", () => {
   assert.equal(restricted.reasonCode.startsWith("FINALIZED_OPERATIONAL_FAILURE:"), true);
 });
 
-test("restricted validator recovers only through fresh finalized duties and security gates", () => {
+test("restricted validator recovery recalculates reputation and checks fresh finalized duties", () => {
   const restricted = restrictValidatorForOperationalFailure({
     record: record({
       status: "ACTIVE",
@@ -191,27 +191,38 @@ test("restricted validator recovers only through fresh finalized duties and secu
     restrictionThreshold: 5,
     currentEpoch: 4,
   });
+  const evidence = {
+    finalizedSuccessfulDuties: 10,
+    reputationPolicy,
+    reputationMetrics,
+    reputationGates: {
+      signerFencingVerified: true,
+      securityReviewPassed: true,
+      operatorIndependenceVerified: false,
+    },
+    operatorConcentrationPassed: true,
+  };
   assert.throws(() => recoverRestrictedValidator({
     record: restricted,
     evidence: {
-      finalizedSuccessfulDuties: 10,
-      reputationEligible: true,
-      signerFencingVerified: false,
-      securityReviewPassed: true,
-      operatorConcentrationPassed: true,
+      ...evidence,
+      reputationGates: { ...evidence.reputationGates, signerFencingVerified: false },
+    },
+    minimumRecoveryDuties: 10,
+    currentEpoch: 5,
+  }), /VALIDATOR_RECOVERY_REQUIREMENTS_NOT_MET/);
+  assert.throws(() => recoverRestrictedValidator({
+    record: restricted,
+    evidence: {
+      ...evidence,
+      reputationPolicy: { ...reputationPolicy, version: 2 },
     },
     minimumRecoveryDuties: 10,
     currentEpoch: 5,
   }), /VALIDATOR_RECOVERY_EVIDENCE_INVALID/);
   const recovered = recoverRestrictedValidator({
     record: restricted,
-    evidence: {
-      finalizedSuccessfulDuties: 10,
-      reputationEligible: true,
-      signerFencingVerified: true,
-      securityReviewPassed: true,
-      operatorConcentrationPassed: true,
-    },
+    evidence,
     minimumRecoveryDuties: 10,
     currentEpoch: 5,
   });

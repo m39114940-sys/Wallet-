@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildBlock } from "../chain/core.js";
-import { mine } from "../chain/pow.js";
+import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import {
-  ExternalMiningProviderError,
   mineCandidateWithProvider,
 } from "../node/external-mining-provider.js";
 
@@ -123,7 +122,7 @@ test("node cancellation aborts external work", async () => {
   await assert.rejects(pending, { code: "MINING_PROVIDER_ABORTED" });
 });
 
-test("invalid nonce and wrong target cannot be accepted", async () => {
+test("invalid nonce and proof cannot be accepted", async () => {
   await assert.rejects(
     mineCandidateWithProvider({
       provider: async () => ({ nonce: -1 }),
@@ -136,16 +135,28 @@ test("invalid nonce and wrong target cannot be accepted", async () => {
     }),
     { code: "MINING_PROVIDER_RESPONSE_INVALID" },
   );
+
+  const block = candidate();
+  const header = {
+    chainId: config.chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target,
+    nonce: 0,
+  };
+  while (workHash(header) <= target) header.nonce += 1;
   await assert.rejects(
     mineCandidateWithProvider({
-      provider: async (job) => ({ nonce: solve(job).nonce }),
+      provider: async () => ({ nonce: header.nonce }),
       registry: new MiningJobRegistry(),
-      config: { ...config, powTarget: (target * 2n).toString(16) },
+      config,
       parent,
       chain: [],
-      block: candidate(),
+      block,
       timeoutMs: 1_000,
     }),
-    { code: "MINING_WORK_INVALID" },
+    { code: "POW_INVALID" },
   );
 });

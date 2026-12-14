@@ -118,8 +118,11 @@ export function createWitnessMonotonicAnchor({ anchor, anchorId, chainId, keyId,
            receipt.previousDigest !== expectedDigest)) {
         fail("WITNESS_ANCHOR_CAS_RECEIPT_INVALID");
       }
-      if (receipt.status === "CONFLICT" && receipt.sequence < expectedSequence) {
-        fail("WITNESS_ANCHOR_ROLLBACK_OR_EQUIVOCATION");
+      if (receipt.status === "CONFLICT" &&
+          (receipt.previousSequence !== expectedSequence ||
+           receipt.previousDigest !== expectedDigest ||
+           receipt.sequence <= expectedSequence)) {
+        fail("WITNESS_ANCHOR_CAS_RECEIPT_INVALID");
       }
       observe(receipt);
       return receipt;

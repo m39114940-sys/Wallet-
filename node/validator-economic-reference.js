@@ -150,36 +150,84 @@ export function releaseStakeUnbond(position, {
   return Object.freeze({ position: next, releasedUnits: released, blocked: false });
 }
 
-export function applyStakeSlash(position, {
+export function applyValidatorSlash(positions, {
+  validatorId,
   evidenceId,
   slashBps,
+  appliedEvidenceIds,
 }) {
-  const amount = validatePosition(position);
-  if (!ID.test(evidenceId ?? "") ||
+  if (!Array.isArray(positions) || positions.length === 0 ||
+      !ID.test(validatorId ?? "") || !ID.test(evidenceId ?? "") ||
+      !Array.isArray(appliedEvidenceIds) ||
+      appliedEvidenceIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(appliedEvidenceIds).size !== appliedEvidenceIds.length ||
       !Number.isSafeInteger(slashBps) || slashBps < 1 || slashBps > BPS) {
     fail("VALIDATOR_SLASH_POLICY_OR_EVIDENCE_INVALID");
   }
-  if (position.status === "RELEASED") fail("VALIDATOR_SLASH_AFTER_RELEASE");
-  if (position.slashEvidenceIds.includes(evidenceId)) {
+  const ordered = positions.slice().sort((left, right) =>
+    compareIds(left.positionId ?? "", right.positionId ?? ""));
+  const seen = new Set();
+  for (const position of ordered) {
+    validatePosition(position);
+    if (position.validatorId !== validatorId) fail("VALIDATOR_SLASH_MIXED_VALIDATORS");
+    if (seen.has(position.positionId)) fail("VALIDATOR_STAKE_POSITION_ID_DUPLICATE");
+    seen.add(position.positionId);
+  }
+
+  if (appliedEvidenceIds.includes(evidenceId)) {
     return Object.freeze({
-      position: Object.freeze({ ...position }),
+      positions: Object.freeze(ordered.map((position) => Object.freeze({ ...position }))),
+      appliedEvidenceIds: Object.freeze(appliedEvidenceIds.slice()),
       burnedUnits: "0",
       idempotent: true,
     });
   }
-  if (amount === 0n) fail("VALIDATOR_SLASH_POSITION_EMPTY");
-  const burned = (amount * BigInt(slashBps)) / 10_000n;
-  const remaining = amount - burned;
-  const next = Object.freeze({
-    ...position,
-    amountUnits: remaining.toString(),
-    status: remaining === 0n ? "SLASHED" : position.status,
-    slashLocked: remaining === 0n ? false : position.slashLocked,
-    slashEvidenceIds: Object.freeze([...position.slashEvidenceIds, evidenceId]),
+  if (ordered.some((position) => position.slashEvidenceIds.includes(evidenceId))) {
+    fail("VALIDATOR_SLASH_PARTIAL_EVIDENCE_STATE");
+  }
+
+  const slashable = ordered.filter((position) =>
+    position.status === "ACTIVE" || position.status === "UNBONDING");
+  const totalStake = slashable.reduce((sum, position) =>
+    sum + BigInt(position.amountUnits), 0n);
+  if (totalStake === 0n) fail("VALIDATOR_SLASH_NO_SLASHABLE_STAKE");
+
+  // Compute the penalty once over the validator's complete position set. This
+  // prevents splitting one bond into many positions to evade per-position rounding.
+  const numerator = totalStake * BigInt(slashBps);
+  const totalBurn = (numerator + 9_999n) / 10_000n;
+  const cappedBurn = totalBurn > totalStake ? totalStake : totalBurn;
+  const shares = slashable.map((position) => ({
+    position,
+    burn: (BigInt(position.amountUnits) * cappedBurn) / totalStake,
+  }));
+  let dust = cappedBurn - shares.reduce((sum, item) => sum + item.burn, 0n);
+  for (const item of shares) {
+    if (dust === 0n) break;
+    if (item.burn < BigInt(item.position.amountUnits)) {
+      item.burn += 1n;
+      dust -= 1n;
+    }
+  }
+  if (dust !== 0n) fail("VALIDATOR_SLASH_ROUNDING_INVARIANT");
+
+  const burnByPosition = new Map(shares.map((item) => [item.position.positionId, item.burn]));
+  const nextPositions = ordered.map((position) => {
+    const burn = burnByPosition.get(position.positionId);
+    if (burn === undefined) return Object.freeze({ ...position });
+    const remaining = BigInt(position.amountUnits) - burn;
+    return Object.freeze({
+      ...position,
+      amountUnits: remaining.toString(),
+      status: remaining === 0n ? "SLASHED" : position.status,
+      slashLocked: remaining === 0n ? false : position.slashLocked,
+      slashEvidenceIds: Object.freeze([...position.slashEvidenceIds, evidenceId]),
+    });
   });
   return Object.freeze({
-    position: next,
-    burnedUnits: burned.toString(),
+    positions: Object.freeze(nextPositions),
+    appliedEvidenceIds: Object.freeze([...appliedEvidenceIds, evidenceId]),
+    burnedUnits: cappedBurn.toString(),
     idempotent: false,
   });
 }

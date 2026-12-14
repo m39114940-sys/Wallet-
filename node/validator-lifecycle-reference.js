@@ -82,12 +82,13 @@ export function admitValidatorCandidate({
 }) {
   validateRecord(record);
   const minimum = validateUnits(minimumBondUnits, "minimumBondUnits");
+  if (minimum === 0n) fail("VALIDATOR_ADMISSION_MINIMUM_BOND_INVALID");
   validateEpoch(currentEpoch, "currentEpoch");
   const evidenceKeys = [
     "proofOfPossessionVerified", "chainBindingVerified",
     "signerFencingVerified", "securityReviewPassed",
     "protocolChecksPassed", "operatorIndependencePassed",
-    "bondFinalized", "operatorConcentrationPassed",
+    "bondFinalized", "operatorConcentrationPassed", "bondUnits",
   ];
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
       Object.keys(evidence).sort().join("|") !== evidenceKeys.slice().sort().join("|") ||
@@ -119,6 +120,7 @@ export function activateProbationaryValidator({
   validateRecord(record);
   validateEpoch(currentEpoch, "currentEpoch");
   const minimum = validateUnits(minimumBondUnits, "minimumBondUnits");
+  if (minimum === 0n) fail("VALIDATOR_ACTIVATION_MINIMUM_BOND_INVALID");
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
       Object.keys(evidence).sort().join("|") !== [
         "finalizedAssignedDuties", "reputationEligible", "trustTier",
@@ -184,6 +186,8 @@ export function jailValidatorForProvenFault({
   validateEpoch(currentEpoch, "currentEpoch");
   if (!["PROBATION", "ACTIVE", "RESTRICTED"].includes(record.status) ||
       !ID.test(caseId ?? "") || !HASH.test(evidenceDigest ?? "") ||
+      record.pendingCaseIds.includes(caseId) || record.settledCaseIds.includes(caseId) ||
+      record.pendingCaseCount === Number.MAX_SAFE_INTEGER ||
       slashableFaultVerified !== true) {
     fail("VALIDATOR_JAIL_EVIDENCE_INVALID");
   }
@@ -191,6 +195,7 @@ export function jailValidatorForProvenFault({
     status: "JAILED",
     trustTier: "PROBATIONARY",
     pendingCaseCount: record.pendingCaseCount + 1,
+    pendingCaseIds: Object.freeze([...record.pendingCaseIds, caseId]),
     reasonCode: "PROVEN_PROTOCOL_FAULT:" + caseId + ":" + evidenceDigest,
   }, currentEpoch);
 }

@@ -106,6 +106,10 @@ export function createWitnessMonotonicAnchor({ anchor, anchorId, chainId, keyId,
           !["APPLIED", "CONFLICT"].includes(receipt.status)) {
         fail("WITNESS_ANCHOR_CAS_RECEIPT_INVALID");
       }
+      if (receipt.previousSequence > receipt.sequence ||
+          (receipt.previousSequence === receipt.sequence && receipt.previousDigest !== receipt.stateDigest)) {
+        fail("WITNESS_ANCHOR_CAS_RECEIPT_INVALID");
+      }
       if (receipt.status === "APPLIED" &&
           (receipt.sequence !== expectedSequence + 1 ||
            receipt.stateDigest !== nextDigest ||

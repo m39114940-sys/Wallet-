@@ -93,6 +93,15 @@ test("registration rejects a forged validator signature or operator signature", 
   );
 });
 
+test("operator key cannot reuse another validator consensus key", async () => {
+  const s = await setup();
+  const tx = await registrationTx(s.config, s.validators[0], s.validators[1]);
+  await assert.rejects(
+    applyUserTx(await cloneState(s.state), tx, s.config, 0n, 1),
+    (error) => error.code === "VALIDATOR_OPERATOR_KEY_CONFLICTS_WITH_VALIDATOR",
+  );
+});
+
 test("one operator key cannot be bound to two validators", async () => {
   const s = await setup();
   const operator = await generateValidatorKey();

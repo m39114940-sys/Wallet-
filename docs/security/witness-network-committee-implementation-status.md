@@ -1,6 +1,6 @@
 # Witness per-operation committee derivation: implementation boundary
 
-**Status:** deterministic selector and dual-phase receipt-verifier primitives added; distributed beacon, signer-runtime integration, and production activation are NOT implemented.
+**Status:** deterministic selector, dual-phase receipt-verifier, and chained drand BLS proof-verifier primitives added; signer-runtime integration and production activation are NOT implemented.
 
 ## What the code now does
 
@@ -14,11 +14,11 @@
 6. Rejects any selected member that overlaps the fixed four-authority group by authority ID, key ID, or public key.
 7. Returns a certificate binding the operation ID, request digest, registry version/digest, beacon ID/round/output/proof digest, selected IDs, and 4/3 profile.
 
-The selector tests exercise the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, operation-context binding, and stable committee membership across INTENT and SIGNATURE_RESULT phases. The same network committee is now derived for both phases so a phase transition cannot silently rotate the network quorum.
+The selector tests exercise the published ranking vector, proof rejection, stale snapshot rejection, duplicate membership, cross-group overlap, operation-context binding, and stable committee membership across INTENT and SIGNATURE_RESULT phases. The same network committee is now derived for both phases so a phase transition cannot silently rotate the network quorum. `node/witness-drand-beacon-verifier.js` now verifies the `pedersen-bls-chained` BLS12-381/G2 signature chain against a pinned public key, requires a contiguous proof from a finalized SmartNode beacon anchor, checks the consensus-assigned round, and derives randomness as SHA-256 of the final signature. It fails closed on missing, stale, malformed, substituted, or gapped proofs; it never selects a replacement round.
 
 ## What this does NOT do
 
-- It does not implement or run a distributed randomness beacon.
+- It does not operate its own distributed randomness beacon. The current verifier consumes a pinned external drand chain; production must select and governance-pin the chain hash, public key, scheme, and consensus round mapping. A drand outage or withheld round halts committee selection; the protocol must not reroll. The verifier's anchor and expected-round callbacks must read finalized SmartNode consensus state, not user input or a mutable external API.
 - It does not establish that the supplied beacon verifier is cryptographically sound or that the beacon resists bias, selective withholding, or rerolling.
 - It does not authenticate the finalized registry against SmartNode consensus state; that is the responsibility of the injected finalized-snapshot verifier.
 - It does not provide Sybil-resistant admission or prove real-world operator independence.
@@ -27,7 +27,7 @@ The selector tests exercise the published ranking vector, proof rejection, stale
 - The isolated v2 key-invocation gate now requires the explicit fenced/idempotent provider API, resolves a lost response only by querying the same operation ID, and refuses to retry on NOT_FOUND/unknown results or stale fence metadata. Unit tests cover lost-response recovery and stale/invalid provider results. This remains an interface contract and test harness; it does not prove a deployed KMS/HSM enforces idempotency or fencing.
 - It does not establish rollback-resistant storage, a production anti-rollback anchor, or leader/key fencing at a deployed key service.
 
-The current design deliberately leaves the beacon primitive open. The existing RFC 9381 ECVRF code is not a threshold/distributed beacon and must not be treated as one. A production implementation still needs an independently reviewed beacon protocol, DKG/key lifecycle, proof verifier, anti-withholding policy, immutable beacon-round assignment, and cross-implementation vectors.
+The current implementation uses a pinned drand `pedersen-bls-chained` chain as the distributed beacon source; this is not an internally operated SmartNode beacon. The existing RFC 9381 ECVRF code is not a threshold/distributed beacon and must not be treated as one. Production still needs governance approval of the exact drand chain parameters, independent cross-implementation vectors, operational monitoring, outage/withholding policy, immutable beacon-round assignment, and a finalized-consensus adapter for anchors and expected rounds.
 
 ## Required next integration gates
 

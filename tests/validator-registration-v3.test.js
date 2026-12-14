@@ -129,7 +129,7 @@ test("registration is rejected outside V3 and rejects caller-supplied verificati
   );
   assert.throws(
     () => normalizeTx({ ...tx, operatorIndependenceVerified: true }),
-    (error) => error.code === "BAD_TX",
+    (error) => error.code === "BAD_VALIDATOR_REGISTRATION",
   );
 });
 

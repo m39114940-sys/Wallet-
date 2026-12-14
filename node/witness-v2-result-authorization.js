@@ -157,21 +157,24 @@ export function createWitnessV2ResultAuthorization({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
-  if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
-      !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
-      typeof quorumCoordinator?.commitResult !== "function" ||
+  const pinnedAuthoritySet = snapshot(authoritySet, "WITNESS_AUTHORITY_SET_INVALID");
+  let commitResultCall;
+  try {
+    commitResultCall = readDataMethod(quorumCoordinator, "commitResult");
+  } catch {
+    throw new TypeError("four pinned authorities, result coordinator and durable checkpoint callbacks are required");
+  }
+  if (!Number.isSafeInteger(pinnedAuthoritySet.version) ||
+      !Array.isArray(pinnedAuthoritySet.authorities) || pinnedAuthoritySet.authorities.length !== 4 ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
     throw new TypeError("four pinned authorities, result coordinator and durable checkpoint callbacks are required");
   }
-  const pinnedAuthoritySet = snapshot(authoritySet, "WITNESS_AUTHORITY_SET_INVALID");
   const authorityIds = pinnedAuthoritySet.authorities.map((entry) => entry.authorityId);
   if (authorityIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(authorityIds).size !== 4) {
     throw new TypeError("authority set must contain four unique authority IDs");
   }
-
-  const commitResultCall = readDataMethod(quorumCoordinator, "commitResult");
 
   return Object.freeze({
     async authorizeResult(input) {

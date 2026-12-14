@@ -53,3 +53,8 @@ The adapter configuration pins `keyId` alongside chain ID, validator public key,
 
 
 Provider status parsing reads the own data-property descriptor for `status` before accessing its value. Accessor-backed status fields are rejected without executing their getter, matching the adapter's exact-schema treatment of all other response fields.
+
+
+## Provider object hardening
+
+Adapter construction reads the pinned `publicKey` only from an own data-property descriptor; it does not invoke an accessor. The `signOnce` and `getOperationStatus` methods are resolved through own/prototype data descriptors, allowing ordinary class-based SDK clients while rejecting accessor-backed methods without executing their getters. This protects adapter initialization from accidental or hostile getter side effects. It does not make a JavaScript Proxy or an untrusted provider implementation a trusted hardware boundary.

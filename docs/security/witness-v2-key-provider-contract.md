@@ -47,3 +47,6 @@ If the HSM/KMS cannot enforce these properties natively or through a separately 
 ## Security boundary
 
 The included tests exercise adapter validation and adversarial response handling. They do not prove HSM atomicity, rollback resistance, operator independence, or production readiness. Production integration remains blocked until a real provider passes independent conformance, crash/race/rollback fault injection, and security review.
+
+
+The adapter configuration pins `keyId` alongside chain ID, validator public key, and signer instance ID. Every operation must use that exact provisioned key identifier; the caller cannot switch key IDs between operations through this adapter instance.

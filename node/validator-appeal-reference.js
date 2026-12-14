@@ -85,7 +85,7 @@ export function resolveValidatorAppeal({
   currentEpoch,
   reviewerPanel,
   votes,
-  decisionThresholdBps = 6667,
+  decisionThresholdBps = 6666,
 }) {
   validateCase(caseRecord);
   safeEpoch(currentEpoch, "currentEpoch");

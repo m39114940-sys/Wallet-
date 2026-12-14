@@ -69,6 +69,7 @@ test("rejects provider status bound to another operation", async () => {
         return {
           chainId: operation.chainId,
           validatorPublicKey: operation.validatorPublicKey,
+          signerInstanceId: operation.signerInstanceId,
           operationId: "d".repeat(64),
           fenceEpoch: operation.fenceEpoch,
           keyId: operation.keyId,

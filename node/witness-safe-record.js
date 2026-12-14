@@ -99,12 +99,13 @@ export function clonePlainData(
         return Object.freeze(result);
       }
 
-      if (Object.getPrototypeOf(input) !== Object.prototype ||
+      const prototype = Object.getPrototypeOf(input);
+      if ((prototype !== Object.prototype && prototype !== null) ||
           Object.getOwnPropertySymbols(input).length !== 0) fail(code);
       const descriptors = Object.getOwnPropertyDescriptors(input);
       const keys = Object.keys(descriptors);
       if (keys.length > 1024) fail(code);
-      const result = {};
+      const result = prototype === null ? Object.create(null) : {};
       for (const key of keys) {
         const descriptor = descriptors[key];
         if (!descriptor.enumerable || !("value" in descriptor)) fail(code);

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const ZERO_HASH = "0".repeat(64);
 const SPACE = 1n << 256n;
 const MAX_MEMBERS = 100_000;
 

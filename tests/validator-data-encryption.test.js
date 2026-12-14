@@ -127,3 +127,14 @@ test("rejects oversized fixed-size nonce and authentication tag before decoding"
     envelope: { ...envelope, authTag: "A".repeat(23) }, key, keyId, context,
   }), /VALIDATOR_DATA_ENVELOPE_LENGTH_INVALID/);
 });
+
+
+test("accepts the exact maximum plaintext and encoded ciphertext boundary", () => {
+  const maximumPlaintext = "x".repeat(1_048_576);
+  const envelope = encrypt({ plaintext: maximumPlaintext });
+  assert.equal(envelope.ciphertext.length, 1_398_102);
+  assert.equal(
+    decryptValidatorData({ envelope, key, keyId, context }),
+    maximumPlaintext,
+  );
+});

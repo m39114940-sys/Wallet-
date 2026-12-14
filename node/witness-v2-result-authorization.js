@@ -6,6 +6,7 @@ import {
 } from "./witness-authority-transition-expectation.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
 import { verifyText, sha256Hex } from "../chain/crypto.js";
+import { clonePlainData, readOwnDataProperties, readDataMethod } from "./witness-safe-record.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -37,10 +38,10 @@ function fail(code) {
 
 function snapshot(value, code) {
   try {
-    const copy = structuredClone(value);
+    const copy = clonePlainData(value, { code });
     if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
         Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
-    return Object.freeze(copy);
+    return copy;
   } catch {
     fail(code);
   }
@@ -163,23 +164,24 @@ export function createWitnessV2ResultAuthorization({
       typeof persistOperationCheckpoint !== "function") {
     throw new TypeError("four pinned authorities, result coordinator and durable checkpoint callbacks are required");
   }
-  const pinnedAuthoritySet = Object.freeze({
-    version: authoritySet.version,
-    authorities: Object.freeze(authoritySet.authorities.map((entry) =>
-      Object.freeze({ ...entry }))),
-  });
+  const pinnedAuthoritySet = snapshot(authoritySet, "WITNESS_AUTHORITY_SET_INVALID");
   const authorityIds = pinnedAuthoritySet.authorities.map((entry) => entry.authorityId);
   if (authorityIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(authorityIds).size !== 4) {
     throw new TypeError("authority set must contain four unique authority IDs");
   }
 
+  const commitResultCall = readDataMethod(quorumCoordinator, "commitResult");
+
   return Object.freeze({
     async authorizeResult(input) {
-      const operation = snapshot(input?.operation, "WITNESS_V2_OPERATION_INVALID");
+      const request = readOwnDataProperties(
+        input, ["operation", "signature", "message"], [], "WITNESS_V2_RESULT_REQUEST_INVALID",
+      );
+      const operation = snapshot(request.operation, "WITNESS_V2_OPERATION_INVALID");
       validateOperation(operation);
-      const signature = input?.signature;
-      const message = input?.message;
+      const signature = request.signature;
+      const message = request.message;
       if (typeof signature !== "string" || !SIGNATURE.test(signature) ||
           typeof message !== "string") {
         fail("WITNESS_V2_SIGNATURE_INVALID");
@@ -190,7 +192,10 @@ export function createWitnessV2ResultAuthorization({
       if (!(await verifyText(operation.validatorPublicKey, message, signature))) {
         fail("WITNESS_V2_VALIDATOR_SIGNATURE_INVALID");
       }
-      const prior = await loadOperationCheckpoint(operation.operationId);
+      const loadedPrior = await loadOperationCheckpoint(operation.operationId);
+      const prior = loadedPrior === null || loadedPrior === undefined
+        ? loadedPrior
+        : snapshot(loadedPrior, "WITNESS_V2_INTENT_CHECKPOINT_INVALID");
       if (!prior || prior.operation?.operationId !== operation.operationId ||
           prior.operation?.requestDigest !== operation.requestDigest ||
           prior.authoritySetVersion !== pinnedAuthoritySet.version ||
@@ -257,16 +262,19 @@ export function createWitnessV2ResultAuthorization({
         expectedReceipt,
       });
       VERIFIED_RESULT_AUTHORIZATIONS.add(authorization);
-      const certificate = await quorumCoordinator.commitResult({
+      const certificate = snapshot(await commitResultCall({
         operation,
         signature,
         expectedReceipt,
         authorization,
-      });
+      }), "WITNESS_V2_RESULT_CERTIFICATE_INVALID");
       validateCertificate(certificate, pinnedAuthoritySet, operation, expectedReceipt);
       // The coordinator may share this checkpoint store and have already committed
       // RESULT_QUORUM_COMMITTED. Re-read before writing to avoid a false CAS failure.
-      const current = await loadOperationCheckpoint(operation.operationId);
+      const loadedCurrent = await loadOperationCheckpoint(operation.operationId);
+      const current = loadedCurrent === null || loadedCurrent === undefined
+        ? loadedCurrent
+        : snapshot(loadedCurrent, "WITNESS_V2_RESULT_CHECKPOINT_INVALID");
       if (current?.phase === "RESULT_QUORUM_COMMITTED") {
         if (current.resultDigest !== resultDigest ||
             current.signatureDigest !== resultDigest ||

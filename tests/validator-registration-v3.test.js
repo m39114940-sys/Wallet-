@@ -35,7 +35,7 @@ async function setup(stateRootVersion = 3) {
     maxShareBps: 4000,
     rules: "hybrid-v1",
     powTarget: EASY,
-    ...(stateRootVersion === 3 ? { stateRootVersion: 3 } : {}),
+    stateRootVersion,
   });
   return { config, validators, genesis: genesisBlock(config), state: genesisState(config) };
 }

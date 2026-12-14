@@ -47,7 +47,7 @@ function digestReceipts(receipts) {
     left.payload.authorityId.localeCompare(right.payload.authorityId),
   );
   const hash = createHash("sha256");
-  hash.update("SNN-WITNESS-DUAL-PHASE-RECEIPTS-v1\\n", "utf8");
+  hash.update("SNN-WITNESS-DUAL-PHASE-RECEIPTS-v1\n", "utf8");
   for (const receipt of sorted) {
     hash.update(canonicalizeWitnessReceiptPayload(receipt.payload));
     hash.update(Buffer.from(receipt.signature, "hex"));

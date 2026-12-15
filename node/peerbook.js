@@ -5,12 +5,13 @@
 //   broadcast to, or synced from until admitted.
 // - A candidate is ADMITTED only when its node identity is in the operator's trust list
 //   (nodeId -> { publicKey, tlsFingerprint, url }). Admission happens after a successful challenge-response.
-// - Both sets are bounded. A full candidate set drops new addresses instead of evicting old ones,
-//   so an attacker cannot flush honest entries by flooding.
+// - Both sets are bounded. A full candidate set drops new addresses instead of evicting old ones.
+// - Each authenticated gossip source has a separate candidate budget, preventing one peer
+//   from monopolizing the entire candidate pool.
 // - Addresses must be https URLs of reasonable length. Anything else is rejected.
 
 const MAX_URL_LENGTH = 200;
-const REJECT_MS = 10 * 60 * 1000; // a rejected address is ignored for this long, even if gossip repeats it
+const REJECT_MS = 10 * 60 * 1000;
 const MAX_REJECTED = 1024;
 
 export class PeerBookError extends Error {
@@ -34,49 +35,66 @@ export function normalizeUrl(url) {
   if (parsed.protocol !== "https:") throw new PeerBookError("BAD_URL", "address must use https");
   if (parsed.username || parsed.password) throw new PeerBookError("BAD_URL", "address must not contain credentials");
   if (parsed.search || parsed.hash) throw new PeerBookError("BAD_URL", "address must not contain a query or fragment");
-  return `https://${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
+  return `https://${parsed.host}${parsed.pathname.replace(/\\/+$/, "")}`;
 }
 
 export class PeerBook {
-  // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
   constructor({ trusted = new Map(), maxCandidates = 64, maxCandidatesPerSource = 8, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
+    if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 1 ||
+        !Number.isSafeInteger(maxCandidatesPerSource) || maxCandidatesPerSource < 1 ||
+        !Number.isSafeInteger(maxActive) || maxActive < 1) {
+      throw new TypeError("peer book capacities must be positive safe integers");
+    }
     this.now = now;
-    this.rejected = new Map(); // url -> time until which it is ignored
+    this.rejected = new Map();
     this.trusted = new Map(trusted);
     this.maxCandidates = maxCandidates;
+    this.maxCandidatesPerSource = maxCandidatesPerSource;
+    this.candidateSources = new Map();
     this.maxActive = maxActive;
     this.selfUrl = selfUrl ? normalizeUrl(selfUrl) : null;
     this.candidates = new Set();
-    this.active = new Map(); // url -> nodeId
+    this.active = new Map();
   }
 
-  // The node's own address, set whenever it is known, so gossip never adds us to our own candidates.
   setSelf(url) {
     this.selfUrl = url ? normalizeUrl(url) : null;
-    this.candidates.delete(this.selfUrl);\n    this.candidateSources.delete(this.selfUrl);
+    if (this.selfUrl) {
+      this.candidates.delete(this.selfUrl);
+      this.candidateSources.delete(this.selfUrl);
+    }
   }
 
-  // Gossip entry point. Returns how many new candidates were stored.
-  learn(urls) {
+  // Gossip entry point. Per-source accounting uses the authenticated node ID supplied by the caller.
+  learn(urls, { source = "unspecified" } = {}) {
     if (!Array.isArray(urls)) throw new PeerBookError("BAD_LIST", "peer list must be an array");
+    if (typeof source !== "string" || source.length === 0 || source.length > 128) {
+      throw new PeerBookError("BAD_SOURCE", "gossip source must be a bounded identity");
+    }
     let added = 0;
+    let sourceCount = 0;
+    for (const candidateSource of this.candidateSources.values()) {
+      if (candidateSource === source) sourceCount += 1;
+    }
     for (const raw of urls.slice(0, 100)) {
       let url;
       try {
         url = normalizeUrl(raw);
       } catch {
-        continue; // invalid entries are skipped, not fatal
+        continue;
       }
       if (url === this.selfUrl || this.active.has(url) || this.candidates.has(url)) continue;
       if ((this.rejected.get(url) ?? 0) > this.now()) continue;
       if (this.candidates.size >= this.maxCandidates) break;
+      if (sourceCount >= this.maxCandidatesPerSource) continue;
       this.candidates.add(url);
+      this.candidateSources.set(url, source);
+      sourceCount += 1;
       added += 1;
     }
     return added;
   }
 
-  // Called by the caller after the challenge-response succeeded for this url.
   admit(url, nodeId) {
     const key = normalizeUrl(url);
     if (!this.trusted.has(nodeId)) throw new PeerBookError("UNTRUSTED_NODE", "node identity is not in the trust list");
@@ -92,6 +110,7 @@ export class PeerBook {
       throw new PeerBookError("FULL", "active peer set is full");
     }
     this.candidates.delete(key);
+    this.candidateSources.delete(key);
     this.active.set(key, nodeId);
     return key;
   }
@@ -112,10 +131,10 @@ export class PeerBook {
     return [...this.active.keys()];
   }
 
-  // A candidate that failed to connect, or was not trusted, is removed. Gossip can supply it again later.
   reject(url) {
     const key = normalizeUrl(url);
     this.candidates.delete(key);
+    this.candidateSources.delete(key);
     if (this.rejected.size >= MAX_REJECTED) this.rejected.delete(this.rejected.keys().next().value);
     this.rejected.set(key, this.now() + REJECT_MS);
   }

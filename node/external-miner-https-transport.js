@@ -118,7 +118,17 @@ export class ExternalMinerHttpsTransport {
         !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1) {
       throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
     }
-    this.tlsOptions = { ...tlsOptions, ...TLS_OPTIONS, requestCert: false, rejectUnauthorized: true };
+    this.tlsOptions = {
+      key: tlsOptions.key,
+      cert: tlsOptions.cert,
+      ...(tlsOptions.ca ? { ca: tlsOptions.ca } : {}),
+      ...(tlsOptions.passphrase ? { passphrase: tlsOptions.passphrase } : {}),
+      ...(tlsOptions.ciphers ? { ciphers: tlsOptions.ciphers } : {}),
+      ...(tlsOptions.secureOptions !== undefined ? { secureOptions: tlsOptions.secureOptions } : {}),
+      ...TLS_OPTIONS,
+      requestCert: false,
+      rejectUnauthorized: true,
+    };
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
     this.active = null;
     this.server = null;

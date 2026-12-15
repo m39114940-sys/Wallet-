@@ -140,7 +140,7 @@ test("signer CLI blocks legacy Witness v1 signing unless explicitly opted in", (
 
   const explicitLegacyOptIn = runCli([
     ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
-  ]);
+  ], { ...process.env, NODE_ENV: "test" });
   assert.equal(explicitLegacyOptIn.status, 2);
   assert.doesNotMatch(explicitLegacyOptIn.stderr, /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/);
   assert.match(explicitLegacyOptIn.stderr, /Genesis file|ENOENT|no such file/i);
@@ -150,4 +150,10 @@ test("signer CLI blocks legacy Witness v1 signing unless explicitly opted in", (
   ], { ...process.env, NODE_ENV: "production" });
   assert.equal(productionOverride.status, 2);
   assert.match(productionOverride.stderr, /LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION/);
+
+  const developmentOverride = runCli([
+    ...required, "--client-fingerprint", "a".repeat(64), "--allow-legacy-witness-v1",
+  ], { ...process.env, NODE_ENV: "development" });
+  assert.equal(developmentOverride.status, 2);
+  assert.match(developmentOverride.stderr, /LEGACY_WITNESS_V1_TEST_ONLY/);
 });

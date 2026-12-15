@@ -1,10 +1,11 @@
 // Node block storage in "log" mode. Opt-in: the default "json" mode is covered by the existing node tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, renameSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode, createHttpServer } from "../node/node.js";
+import { StorageLock } from "../node/storage-lock.js";
 import { ChainError, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
@@ -536,5 +537,23 @@ test("a node cannot start after initialization fails because its validator safet
     assert.equal(node.initialized, false);
     assert.throws(() => node.start(), /قبل اكتمال التهيئة بنجاح/);
     await node.close();
+  });
+});
+
+ 
+test("node refuses durable chain writes after its live storage lock is replaced", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    const committedChain = readFileSync(join(dir, "chain.json"), "utf8");
+    renameSync(join(dir, ".snn-node-lock"), join(dir, "displaced-node-lock"));
+    const replacementLock = new StorageLock(dir);
+    replacementLock.acquire();
+    try {
+      assert.throws(() => node.persist(), /تغير مجلد قفل التخزين/);
+      assert.equal(readFileSync(join(dir, "chain.json"), "utf8"), committedChain);
+    } finally {
+      replacementLock.release();
+    }
   });
 });

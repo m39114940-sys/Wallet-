@@ -356,6 +356,7 @@ export class ChainNode {
 
   async initializeConsensusSafety({ allowInitialize = false } = {}) {
     if (!this.validator) return;
+    this.storageLock.assertHeld();
     this.consensusSafety = new ConsensusSafetyStore({
       dataDir: this.dataDir,
       chainId: this.genesis.chainId,
@@ -367,6 +368,7 @@ export class ChainNode {
     // journal up to the already-verified local tip before the validator starts signing again.
     const committedHeight = this.consensusSafety.state.committedHeight;
     if (this.tip.height > committedHeight) {
+      this.storageLock.assertHeld();
       this.consensusSafety.markCommitted(this.tip.height, this.tip.hash, this.blocks);
     }
   }
@@ -384,6 +386,7 @@ export class ChainNode {
 
   persistConsensusTip(blocks) {
     if (!this.consensusSafety || blocks.length < 1) return;
+    this.storageLock.assertHeld();
     try {
       const tip = blocks[blocks.length - 1];
       this.consensusSafety.markCommitted(tip.height, tip.hash, blocks);
@@ -422,6 +425,7 @@ export class ChainNode {
   }
 
   persist(blocks = this.blocks) {
+    this.storageLock.assertHeld();
     if (this.storage === "log") return this.persistLog(blocks);
     const path = join(this.dataDir, "chain.json");
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
@@ -510,6 +514,7 @@ export class ChainNode {
 
   // Log mode: append only the blocks not yet logged. If the chain was replaced (a reorg), rewrite the whole log.
   persistLog(blocks = this.blocks) {
+    this.storageLock.assertHeld();
     const dir = join(this.dataDir, BLOCK_LOG_DIR);
     const diverged =
       this.loggedCount > blocks.length ||

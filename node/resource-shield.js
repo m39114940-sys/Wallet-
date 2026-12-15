@@ -11,6 +11,7 @@ const DEFAULTS = Object.freeze({
   maxBuckets: 10_000,
   bucketIdleMs: 60_000,
   maxConcurrent: 512,
+  reservedCritical: 32,
 });
 
 export class PeerAdmissionShield {
@@ -20,6 +21,9 @@ export class PeerAdmissionShield {
       if (!Number.isSafeInteger(this.options[key]) || this.options[key] < 1) {
         throw new TypeError(`${key} must be a positive safe integer`);
       }
+    }
+    if (this.options.reservedCritical >= this.options.maxConcurrent) {
+      throw new TypeError("reservedCritical must be less than maxConcurrent");
     }
     this.sourceBuckets = new Map();
     this.identityBuckets = new Map();
@@ -51,7 +55,7 @@ export class PeerAdmissionShield {
     return bucket;
   }
 
-  acquire({ source, identity = null } = {}) {
+  acquire({ source, identity = null, lane = "regular" } = {}) {
     if (typeof source !== "string" || source.length === 0 || source.length > 256) {
       return { allowed: false, reason: "invalid-source" };
     }

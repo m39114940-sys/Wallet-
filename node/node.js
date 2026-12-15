@@ -1422,10 +1422,10 @@ export function createHttpServer(node, tlsOptions = null) {
       ...tlsOptions,
       ...TLS_VERSION_OPTIONS,
       requestCert: true,
-      rejectUnauthorized: false,
+      rejectUnauthorized: false, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
       maxHeaderSize: PEER_MAX_HEADER_SIZE,
       handshakeTimeout: PEER_TLS_HANDSHAKE_TIMEOUT_MS,
-    }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+    },
     handler,
   ));
   server.prependListener("secureConnection", (socket) => {

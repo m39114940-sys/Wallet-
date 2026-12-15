@@ -1372,7 +1372,10 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "POST" && pathname === "/sync") {
         const body = await readJson(req);
         const peer = requirePeerUrl(body);
-        return sendJson(res, 200, await node.run(() => node.sync(peer)));
+        // Sync performs network I/O before its separately serialized chain adoption. Do not hold
+        // the consensus/state queue while waiting on a remote peer; syncInternal checks storage
+        // health and adoptSyncedChain rechecks the local tip under the chain-mutation lock.
+        return sendJson(res, 200, await node.sync(peer));
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (err) {

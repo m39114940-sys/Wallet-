@@ -1,25 +1,27 @@
 import { execFileSync } from "node:child_process";
-import { delimiter, resolve } from "node:path";
-import { readFileSync } from "node:fs";
+import { delimiter, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { webcrypto } from "node:crypto";
 
 const root = process.cwd();
 const project = resolve(root, "tools/hybrid-interop");
 const classDir = resolve(project, "target/classes");
-const classpathFile = resolve(project, "target/pqc-classpath.txt");
+const bcVersion = "1.87";
+const bcJar = join(homedir(), ".m2", "repository", "org", "bouncycastle", "bcprov-jdk18on", bcVersion, `bcprov-jdk18on-${bcVersion}.jar`);
 const mainClass = "org.smartnode.pqc.HybridMlDsaInterop";
 const context = Buffer.from("SNN-CONSENSUS-HYBRID-v1", "ascii");
 const message = Buffer.from("SmartNode hybrid signature interoperability test v1", "utf8");
 
 execFileSync("mvn", [
-  "-q", "-f", resolve(project, "pom.xml"),
-  "-DskipTests", "package", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath",
-  `-Dmdep.outputFile=${classpathFile}`,
+  "-q", "-f", resolve(project, "pom.xml"), "-DskipTests", "package",
 ], { stdio: "inherit" });
 
-const dependencyClasspath = readFileSync(classpathFile, "utf8").trim();
-if (!dependencyClasspath) throw new Error("Bouncy Castle classpath is empty");
-const classpath = [classDir, dependencyClasspath].join(delimiter);
+// This interoperability module has one runtime dependency (bcprov). Resolve its
+// exact pinned artifact directly instead of invoking maven-dependency-plugin,
+// which adds an unrelated plugin download and can fail under Maven Central 429s.
+if (!existsSync(bcJar)) throw new Error(`Pinned Bouncy Castle runtime jar not found: ${bcJar}`);
+const classpath = [classDir, bcJar].join(delimiter);
 
 function java(args, input) {
   return execFileSync("java", ["-cp", classpath, mainClass, ...args], {

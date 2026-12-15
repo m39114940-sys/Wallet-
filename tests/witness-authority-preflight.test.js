@@ -50,7 +50,7 @@ function statement(index, request, sequence, changes = {}) {
     resultCode: "STATE_OK", ...changes,
   };
   const signature = sign(null, Buffer.concat([
-    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\\n"),
+    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n"),
     canonicalizeWitnessReceiptPayload(payload),
   ]), pairs[index].privateKey).toString("hex");
   return { payload, signature };

@@ -10,6 +10,7 @@ const HASH = "a".repeat(64);
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
   version: 1,
+  communityAuthorityId: "witness-1",
   authorities: keyPairs.map((pair, index) => ({
     authorityId: `witness-${index + 1}`,
     keyId: `key-${index + 1}`,

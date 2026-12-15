@@ -165,6 +165,7 @@ test("a completed key invocation is returned from the checkpoint without a secon
   const second = await state.gate.invoke({ operation, message });
   assert.equal(second.signature, first.signature);
   assert.equal(state.getInvocations(), 1);
+  assert.equal(state.getResultCalls(), 2, "a cached signature must re-enter RESULT authorization and durable read-back");
 });
 
 test("unknown provider outcome is persisted and never blindly retried", async () => {

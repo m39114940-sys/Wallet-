@@ -114,8 +114,14 @@ function validateCheckpointStore(input, authoritySet, authorities) {
   if (seen.size !== 4 || [...byId.keys()].some((id) => !seen.has(id))) {
     fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
   }
-  value.authorities.sort((a, b) => a.authorityId.localeCompare(b.authorityId));
-  return value;
+  return {
+    version: value.version,
+    authoritySetVersion: value.authoritySetVersion,
+    communityAuthorityId: value.communityAuthorityId,
+    authorities: [...value.authorities].sort((a, b) =>
+      a.authorityId.localeCompare(b.authorityId),
+    ),
+  };
 }
 
 function sequenceMap(checkpointStore) {

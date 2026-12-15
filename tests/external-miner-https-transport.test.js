@@ -2,13 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
 import { once } from "node:events";
-import { buildBlock } from "../chain/core.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildBlock, RULES_HYBRID } from "../chain/core.js";
 import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
 import { runExternalMiner } from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
+import { ChainNode } from "../node/node.js";
+import { initNetwork } from "../node/tools.js";
+import { createAccount } from "../js/signing.js";
 
 const target = 1n << 250n;
 const config = {
@@ -67,6 +73,55 @@ function solve(job) {
     target: BigInt("0x" + job.target),
   });
 }
+
+
+test("ChainNode explicitly manages a dedicated external-miner listener and closes it before releasing storage", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-node-managed-miner-"));
+  const allocation = await createAccount();
+  const { genesis } = await initNetwork(
+    join(dir, "network"),
+    "snn-node-managed-miner-test",
+    [allocation.address],
+    { count: 1, maxShareBps: 10_000, rules: RULES_HYBRID, powTarget: target.toString(16), powRetargetWindow: 0 },
+  );
+  const peerTls = createTlsIdentity("snn-validator-peer");
+  const minerTls = createTlsIdentity("snn-external-miner");
+  const node = new ChainNode({ dataDir: join(dir, "node"), genesis, tlsIdentity: peerTls });
+  try {
+    assert.throws(
+      () => node.listenExternalMiners({ tlsOptions: minerTls, port: 0 }),
+      /initialized, running node/,
+    );
+    await node.init();
+    assert.throws(
+      () => node.listenExternalMiners({ tlsOptions: peerTls, port: 0 }),
+      /dedicated TLS credentials/,
+    );
+    const server = node.listenExternalMiners({
+      tlsOptions: minerTls,
+      port: 0,
+      host: "127.0.0.1",
+      burst: 5,
+      refillPerSecond: 2,
+    });
+    await once(server, "listening");
+    assert.equal(typeof node.externalMiningProvider, "function");
+    assert.equal(node.externalMinerTransport.address().port, server.address().port);
+    assert.equal((await request({
+      port: server.address().port,
+      path: "/job",
+      ca: minerTls.cert,
+      servername: "snn-external-miner",
+    })).status, 204);
+    await node.close();
+    assert.equal(node.externalMinerTransport, null);
+    assert.equal(node.externalMiningProvider, null);
+    assert.equal(server.listening, false);
+  } finally {
+    if (!node.closed) await node.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("standalone HTTPS miners fetch a bounded job and submit only a verified nonce", async () => {
   const identity = createTlsIdentity("localhost");

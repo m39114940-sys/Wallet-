@@ -11,6 +11,7 @@ import { StorageLock } from "./storage-lock.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
+import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
@@ -114,6 +115,7 @@ export class ChainNode {
       throw new TypeError("externalMiningProvider must be a function or null");
     }
     this.externalMiningProvider = externalMiningProvider;
+    this.externalMinerTransport = null;
     this.syncRunning = false;
     this.lastSyncError = null;
     this.storage = storage;
@@ -397,13 +399,47 @@ export class ChainNode {
     }
   }
 
+  // Explicitly expose a separate miner-only HTTPS listener after durable node startup.
+  // Its certificate is intentionally distinct from validator peer mTLS credentials.
+  listenExternalMiners({ tlsOptions, port, host = "127.0.0.1", ...limits } = {}) {
+    if (!this.initialized || this.closing || this.closed) {
+      throw new Error("External miners can only be enabled on an initialized, running node.");
+    }
+    if (this.genesis.rules !== RULES_HYBRID) {
+      throw new Error("External proof-of-work miners require hybrid consensus rules.");
+    }
+    if (this.externalMiningProvider !== null || this.externalMinerTransport !== null) {
+      throw new Error("An external mining provider is already configured.");
+    }
+    if (this.tlsIdentity && tlsOptions?.key === this.tlsIdentity.key &&
+        tlsOptions?.cert === this.tlsIdentity.cert) {
+      throw new Error("External miners must use dedicated TLS credentials, not validator peer credentials.");
+    }
+    const transport = new ExternalMinerHttpsTransport({ tlsOptions, ...limits });
+    try {
+      const server = transport.listen({ port, host });
+      this.externalMinerTransport = transport;
+      this.externalMiningProvider = transport.provider;
+      return server;
+    } catch (error) {
+      void transport.close();
+      throw error;
+    }
+  }
+
   async close() {
     this.closing = true;
     this.stop();
+    const shutdownErrors = [];
+    const externalMinerTransport = this.externalMinerTransport;
+    this.externalMinerTransport = null;
+    if (externalMinerTransport) {
+      try { await externalMinerTransport.close(); } catch (error) { shutdownErrors.push(error); }
+      this.externalMiningProvider = null;
+    }
     await Promise.allSettled([...this.activeSyncs]);
     await this.queue.catch(() => {});
 
-    const shutdownErrors = [];
     // A durable signer may own a separate process lock and queued signing work.
     // Drain and close it before releasing the node's storage lock; plain key objects
     // keep the existing lifecycle because they do not expose closeAsync().

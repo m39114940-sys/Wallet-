@@ -135,7 +135,7 @@ function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
 }
 
 async function authorizeAndValidateResult(
-  resultAuthorization, operation, message, signature, checkpoint, authoritySet,
+  resultAuthorization, loadOperationCheckpoint, operation, message, signature, checkpoint, authoritySet,
 ) {
   let certificate;
   try {
@@ -178,7 +178,54 @@ async function authorizeAndValidateResult(
       verified.authorityIds.join("|") !== certificate.authorityIds.slice().sort().join("|")) {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
   }
-  return certificate;
+
+  // A valid certificate is not enough: independently reload the durable signer
+  // checkpoint and require the exact RESULT transition to be committed there
+  // before releasing signature bytes. This prevents a substitute/misconfigured
+  // result gate from returning valid receipts without persisting finality.
+  let durable;
+  try {
+    durable = clonePlainData(await loadOperationCheckpoint(operation.operationId), {
+      code: "WITNESS_V2_RESULT_CHECKPOINT_INVALID",
+    });
+  } catch {
+    fail("WITNESS_V2_RESULT_CHECKPOINT_NOT_DURABLE");
+  }
+  if (!durable || durable.phase !== "RESULT_QUORUM_COMMITTED" ||
+      !operationMatches(durable.operation, operation) ||
+      durable.authoritySetVersion !== authoritySet.version ||
+      durable.messageDigest !== operation.messageDigest ||
+      durable.signature !== signature ||
+      durable.signatureDigest !== expectedResult.resultDigest ||
+      durable.resultDigest !== expectedResult.resultDigest ||
+      !Array.isArray(durable.resultReceipts) ||
+      !Array.isArray(durable.resultAuthorityIds)) {
+    fail("WITNESS_V2_RESULT_CHECKPOINT_NOT_DURABLE");
+  }
+  const durableIntent = verifyIntentCheckpoint(operation, {
+    ...durable,
+    phase: "INTENT_QUORUM_COMMITTED",
+  }, authoritySet);
+  const durableExpected = deriveWitnessResultReceiptExpectation({
+    operation,
+    intentExpectation: durableIntent.expected,
+    signature,
+  });
+  const durableVerified = verifyWitnessReceiptQuorum({
+    receipts: durable.resultReceipts,
+    authoritySet,
+    expected: durableExpected,
+  });
+  if (durableVerified.matchingReceipts !== verified.matchingReceipts ||
+      durableVerified.authorityIds.join("|") !== durable.resultAuthorityIds.slice().sort().join("|") ||
+      JSON.stringify(durable.resultReceipts) !== JSON.stringify(certificate.receipts)) {
+    fail("WITNESS_V2_RESULT_CHECKPOINT_INVALID");
+  }
+  return Object.freeze({
+    ...certificate,
+    authorityIds: durableVerified.authorityIds,
+    receipts: durable.resultReceipts,
+  });
 }
 
 function operationMatches(left, right) {
@@ -246,7 +293,7 @@ export function createWitnessV2KeyInvocation({
           fail("WITNESS_V2_COMPLETED_KEY_RESULT_INVALID");
         }
         await authorizeAndValidateResult(
-          resultAuthorization, operation, message, prior.signature, prior, pinnedAuthoritySet,
+          resultAuthorization, loadOperationCheckpoint, operation, message, prior.signature, prior, pinnedAuthoritySet,
         );
         return Object.freeze({
           operationId: operation.operationId,
@@ -395,7 +442,7 @@ export function createWitnessV2KeyInvocation({
       // A known key result is never released to consensus until the independent
       // RESULT quorum is durably committed. A retry resumes RESULT, not key use.
       await authorizeAndValidateResult(
-        resultAuthorization, operation, message, signature, prior, pinnedAuthoritySet,
+        resultAuthorization, loadOperationCheckpoint, operation, message, signature, prior, pinnedAuthoritySet,
       );
       return Object.freeze({
         operationId: operation.operationId,

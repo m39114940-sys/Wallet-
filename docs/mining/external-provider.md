@@ -70,7 +70,7 @@ The listener is opt-in and is not started automatically by `ChainNode.start()`; 
 
 ## Remaining transport limitations
 
-This is an in-process provider interface, not a public miner network protocol. A separately operated phone or server still needs a transport adapter that obtains the immutable job, returns only a nonce, authenticates/rate-limits clients, enforces request bounds, and observes cancellation. That transport must use separate TLS identity/configuration and must not reuse validator mTLS credentials.
+The standalone listener implements the initial public job/solution transport, but it does not authenticate miner identities. Per-IP rate limits do not provide Sybil resistance, and there is no global job ownership or cross-replica replay coordination. Production deployment still requires an operator-managed TLS certificate, firewall policy, and independent abuse controls.
 
 The durable replay store is node-local. It does not provide global at-most-once acceptance across independent proposer replicas. The proposer/consensus lifecycle and job expiry prevent stale candidate use on this node, but a future multi-node mining protocol needs an explicit distributed job ownership/acceptance rule.
 

@@ -8,6 +8,7 @@ import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-au
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
   version: 2,
+  communityAuthorityId: "authority-1",
   authorities: pairs.map((pair, index) => ({
     authorityId: `authority-${index + 1}`,
     keyId: `key-${index + 1}`,

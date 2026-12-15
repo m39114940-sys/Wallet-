@@ -38,8 +38,9 @@ function keyFor(authority) {
 }
 
 function validateAuthoritySet(set) {
-  if (!exactKeys(set, ["version", "authorities"]) ||
+  if (!exactKeys(set, ["version", "communityAuthorityId", "authorities"]) ||
       !Number.isSafeInteger(set.version) || set.version < 1 ||
+      !ID.test(set.communityAuthorityId ?? "") ||
       !Array.isArray(set.authorities) || set.authorities.length !== 4) {
     fail("WITNESS_AUTHORITY_SET_INVALID");
   }
@@ -60,6 +61,7 @@ function validateAuthoritySet(set) {
     publicKeys.add(authority.publicKey);
     byId.set(authority.authorityId, authority);
   }
+  if (!byId.has(set.communityAuthorityId)) fail("WITNESS_COMMUNITY_AUTHORITY_NOT_PINNED");
   return byId;
 }
 
@@ -205,6 +207,7 @@ export function verifyWitnessAuthorityStateQuorum(input) {
     accepted.set(verified.authorityId, verified);
   }
   if (accepted.size < 3) fail("WITNESS_AUTHORITY_STATE_QUORUM_NOT_REACHED");
+  if (!accepted.has(authoritySet.communityAuthorityId)) fail("WITNESS_COMMUNITY_AUTHORITY_REQUIRED");
   const first = accepted.values().next().value;
   return Object.freeze({
     authoritySetVersion: first.authoritySetVersion,

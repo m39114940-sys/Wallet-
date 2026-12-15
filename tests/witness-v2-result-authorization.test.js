@@ -10,6 +10,7 @@ const validator = generateKeyPairSync("ed25519");
 const message = "snn-result-gate exact signing message";
 const authoritySet = {
   version: 4,
+  communityAuthorityId: "authority-1",
   authorities: pairs.map((pair, index) => ({
     authorityId: `authority-${index + 1}`,
     keyId: `key-${index + 1}`,

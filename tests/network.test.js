@@ -942,7 +942,7 @@ test("node shutdown releases its storage lock and reports signer shutdown failur
 test("node refuses durable chain and consensus-safety writes after lock replacement", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-stale-node-lock-"));
   try {
-    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", {}, { count: 1 });
+    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", {}, { count: 1, maxShareBps: 10_000 });
     const dataDir = join(dir, "node-data");
     const node = new ChainNode({ dataDir, genesis });
     await node.init();

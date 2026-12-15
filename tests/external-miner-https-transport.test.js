@@ -29,7 +29,7 @@ function candidate() {
   });
 }
 
-function request({ port, path, method = "GET", body }) {
+function request({ port, path, method = "GET", body, ca, servername = "localhost" }) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : JSON.stringify(body);
     const req = https.request({
@@ -37,7 +37,9 @@ function request({ port, path, method = "GET", body }) {
       port,
       path,
       method,
-      rejectUnauthorized: false, // self-signed test certificate only
+      ca,
+      servername,
+      rejectUnauthorized: true,
       headers: payload === null ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(payload),
@@ -67,7 +69,8 @@ function solve(job) {
 }
 
 test("standalone HTTPS miners fetch a bounded job and submit only a verified nonce", async () => {
-  const transport = new ExternalMinerHttpsTransport({ tlsOptions: createTlsIdentity("snn-miner-transport-test") });
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
   await once(server, "listening");
   const port = server.address().port;
@@ -83,7 +86,7 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     });
     let fetched;
     for (let i = 0; i < 20; i += 1) {
-      fetched = await request({ port, path: "/job" });
+      fetched = await request({ port, path: "/job", ca: identity.cert });
       if (fetched.status === 200) break;
       await new Promise(resolve => setTimeout(resolve, 5));
     }
@@ -108,6 +111,7 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
       path: "/solution",
       method: "POST",
       body: { jobId: fetched.body.jobId, nonce: invalidNonce },
+      ca: identity.cert,
     });
     assert.equal(invalid.status, 400);
 
@@ -117,6 +121,7 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
       path: "/solution",
       method: "POST",
       body: { jobId: fetched.body.jobId, nonce: proof.nonce },
+      ca: identity.cert,
     });
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.accepted, true);
@@ -131,7 +136,8 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
 });
 
 test("transport rejects extra submission fields and stale job IDs", async () => {
-  const transport = new ExternalMinerHttpsTransport({ tlsOptions: createTlsIdentity("snn-miner-transport-shape") });
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
   await once(server, "listening");
   const port = server.address().port;
@@ -141,10 +147,11 @@ test("transport rejects extra submission fields and stale job IDs", async () => 
       path: "/solution",
       method: "POST",
       body: { jobId: "00".repeat(32), nonce: 1, block: {} },
+      ca: identity.cert,
     });
     assert.equal(response.status, 400);
     assert.equal(response.body.code, "MINER_BAD_SUBMISSION");
-    const missing = await request({ port, path: "/job" });
+    const missing = await request({ port, path: "/job", ca: identity.cert });
     assert.equal(missing.status, 204);
   } finally {
     await transport.close();
@@ -226,6 +233,7 @@ test("transport bounds oversized bodies, request rates, and connection configura
       path: "/solution",
       method: "POST",
       body: { jobId: "00".repeat(32), nonce: 1, padding: "x".repeat(2_000) },
+      ca: identity.cert,
     });
     assert.equal(tooLarge.status, 413);
     assert.equal(tooLarge.body.code, "MINER_BODY_TOO_LARGE");
@@ -242,8 +250,8 @@ test("transport bounds oversized bodies, request rates, and connection configura
   await once(rateServer, "listening");
   try {
     const port = rateServer.address().port;
-    assert.equal((await request({ port, path: "/job" })).status, 204);
-    const limited = await request({ port, path: "/job" });
+    assert.equal((await request({ port, path: "/job", ca: identity.cert })).status, 204);
+    const limited = await request({ port, path: "/job", ca: identity.cert });
     assert.equal(limited.status, 429);
     assert.equal(limited.body.code, "RATE_LIMITED");
   } finally {

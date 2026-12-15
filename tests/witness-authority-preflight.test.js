@@ -337,12 +337,14 @@ test("preflight supplies identity-bound signed-statement checkpoints to the pers
   });
   await coordinator.preflight(operation);
   assert.equal(checkpointWrite.authoritySetVersion, authoritySet.version);
+  assert.equal(checkpointWrite.communityAuthorityId, authoritySet.communityAuthorityId);
   assert.deepEqual(checkpointWrite.authorityBindings.map((entry) => entry.authorityId).sort(), [...authorityIds].sort());
   assert.equal(checkpointWrite.nextCheckpoints.length, 3);
   for (const checkpoint of checkpointWrite.nextCheckpoints) {
     const authority = authoritySet.authorities.find((entry) => entry.authorityId === checkpoint.authorityId);
     assert.equal(checkpoint.version, 1);
     assert.equal(checkpoint.authoritySetVersion, authoritySet.version);
+    assert.equal(checkpoint.communityAuthorityId, authoritySet.communityAuthorityId);
     assert.equal(checkpoint.authorityKeyId, authority.keyId);
     assert.equal(checkpoint.authorityPublicKey, authority.publicKey);
     assert.equal(checkpoint.statementSequence, 7);

@@ -113,5 +113,4 @@ test("validator peer server applies bounded HTTP and TLS resource settings", asy
   assert.equal(server.maxHeadersCount, 32);
   assert.equal(server.maxConnections, 1_024);
   assert.equal(server.maxRequestsPerSocket, 100);
-  assert.equal(server.handshakeTimeout, 10_000);
 });

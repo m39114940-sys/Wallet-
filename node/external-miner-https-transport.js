@@ -193,7 +193,7 @@ export class ExternalMinerHttpsTransport {
         return send(res, 409, { error: "unknown or stale mining job", code: "JOB_NOT_ACTIVE" });
       }
       if (active.job.expiresAt <= Date.now()) {
-        active.finish(reject => reject(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired.")));
+        active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));
         return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
       }
       try {

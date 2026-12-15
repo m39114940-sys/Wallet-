@@ -68,6 +68,25 @@ This first transport is intentionally anonymous and public. Per-IP rate limiting
 
 The listener is opt-in and is not started automatically by `ChainNode.start()`; the operator must explicitly configure its separate certificate, port, firewall, and shutdown lifecycle. No Genesis, consensus, reward, fee, issuance, or Mainnet parameter is changed.
 
+### Reference miner client
+
+`node/external-miner-client.js` provides a Node.js reference worker for servers and Node-capable devices. It uses normal HTTPS certificate verification, validates the job commitment, mines cooperatively in bounded event-loop slices, and submits only the nonce:
+
+```js
+import { runExternalMiner } from "./node/external-miner-client.js";
+
+const controller = new AbortController();
+const result = await runExternalMiner({
+  url: "https://your-node.example:9443",
+  signal: controller.signal,
+  pollIntervalMs: 2_000,
+  onStatus: (status) => process.stdout.write(JSON.stringify(status) + "\\n"),
+});
+```
+
+The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same two endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
+
+
 ## Remaining transport limitations
 
 The standalone listener implements the initial public job/solution transport, but it does not authenticate miner identities. Per-IP rate limits do not provide Sybil resistance, and there is no global job ownership or cross-replica replay coordination. Production deployment still requires an operator-managed TLS certificate, firewall policy, and independent abuse controls.

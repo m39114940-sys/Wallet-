@@ -24,12 +24,14 @@ export class DurableMiningSubmissionStore {
     if (storageLock === null || typeof storageLock !== "object" ||
         typeof storageLock.token !== "string" || storageLock.token.length === 0 ||
         typeof storageLock.dataDirectory !== "string" ||
+        typeof storageLock.assertHeld !== "function" ||
         resolve(dataDirectory) !== resolve(storageLock.dataDirectory)) {
       invalid("Durable mining store requires the active exclusive node storage lock.");
     }
     this.maxEntries = maxEntries;
     this.dataDirectory = resolve(dataDirectory);
     this.storageLock = storageLock;
+    this.assertLockHeld();
     this.log = new RecordLog(join(dataDirectory, "mining-submissions"));
     if (this.log.length > this.maxEntries) {
       const error = new Error("Durable mining replay journal exceeds configured capacity.");
@@ -61,7 +63,13 @@ export class DurableMiningSubmissionStore {
   assertLockHeld() {
     if (typeof this.storageLock?.token !== "string" || this.storageLock.token.length === 0 ||
         typeof this.storageLock.dataDirectory !== "string" ||
+        typeof this.storageLock.assertHeld !== "function" ||
         resolve(this.storageLock.dataDirectory) !== this.dataDirectory) {
+      invalid("Exclusive node storage lock is no longer held.");
+    }
+    try {
+      this.storageLock.assertHeld();
+    } catch {
       invalid("Exclusive node storage lock is no longer held.");
     }
   }

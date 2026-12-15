@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, appendFileSync } from "node:fs";
+import { mkdtempSync, rmSync, appendFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mine } from "../chain/pow.js";
@@ -117,5 +117,28 @@ test("durable store requires the active exclusive lock and stops after lock rele
     assert.throws(() => store.has("aa".repeat(32)), {
       code: "MINING_STORE_INVALID",
     });
+  });
+});
+
+ 
+test("durable store refuses operations after its lock directory is replaced", () => {
+  withDirectory((dir) => {
+    const originalLock = lockDirectory(dir);
+    const store = openStore(dir, originalLock);
+    const displacedLockPath = join(dir, "displaced-node-lock");
+    renameSync(join(dir, ".snn-node-lock"), displacedLockPath);
+
+    const replacementLock = lockDirectory(dir);
+    try {
+      assert.throws(() => store.has("aa".repeat(32)), /exclusive node storage lock/i);
+      assert.throws(
+        () => store.consume("aa".repeat(32), "bb".repeat(32), expiresAt),
+        /exclusive node storage lock/i,
+      );
+      assert.throws(() => originalLock.assertHeld(), /قفل التخزين/);
+      assert.throws(() => originalLock.release(), /تغير مجلد قفل التخزين/);
+    } finally {
+      replacementLock.release();
+    }
   });
 });

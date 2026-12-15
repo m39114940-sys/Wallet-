@@ -25,7 +25,7 @@ function syncDirectory(path) {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function readOwner(path) {
+function readOwner(path, expectedIdentity = null) {
   const before = lstatSync(path);
   if (!before.isFile() || before.isSymbolicLink()) {
     throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً.");
@@ -33,7 +33,9 @@ function readOwner(path) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino ||
+        (expectedIdentity !== null &&
+          (opened.dev !== expectedIdentity.dev || opened.ino !== expectedIdentity.ino))) {
       throw new Error("تغير ملف مالك قفل التخزين أثناء قراءته.");
     }
     return JSON.parse(readFileSync(fd, "utf8"));
@@ -51,6 +53,7 @@ export class StorageLock {
     this.lockDirectory = join(this.dataDirectory, LOCK_DIRECTORY);
     this.token = null;
     this.directoryIdentity = null;
+    this.ownerFileIdentity = null;
   }
 
   acquire() {
@@ -115,6 +118,7 @@ export class StorageLock {
       closeSync(ownerFd);
       syncDirectory(this.lockDirectory);
       syncDirectory(this.dataDirectory);
+      this.ownerFileIdentity = ownerFileIdentity;
       return this;
     } catch (error) {
       if (fd !== undefined) {
@@ -139,9 +143,35 @@ export class StorageLock {
       } finally {
         this.token = null;
         this.directoryIdentity = null;
+        this.ownerFileIdentity = null;
       }
       throw error;
     }
+  }
+
+
+  // Verify the live filesystem lock, not only the in-memory token. This detects
+  // replacement/removal of the lock directory or owner file while a node is running.
+  assertHeld() {
+    if (this.token === null || this.directoryIdentity === null || this.ownerFileIdentity === null) {
+      throw new Error("قفل التخزين غير مملوك لهذه العملية.");
+    }
+    const directory = lstatSync(this.lockDirectory);
+    if (!directory.isDirectory() || directory.isSymbolicLink() ||
+        directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino) {
+      throw new Error("تغير مجلد قفل التخزين؛ لم تعد هذه العملية تملك القفل الحالي.");
+    }
+    const ownerPath = join(this.lockDirectory, OWNER_FILE);
+    const ownerStat = lstatSync(ownerPath);
+    if (!ownerStat.isFile() || ownerStat.isSymbolicLink() ||
+        ownerStat.dev !== this.ownerFileIdentity.dev || ownerStat.ino !== this.ownerFileIdentity.ino) {
+      throw new Error("تغير ملف مالك قفل التخزين؛ لم تعد هذه العملية تملك القفل الحالي.");
+    }
+    const owner = readOwner(ownerPath, this.ownerFileIdentity);
+    if (owner.version !== 1 || owner.token !== this.token || owner.dataDirectory !== this.dataDirectory) {
+      throw new Error("ملكية قفل التخزين لا تطابق هذه العملية.");
+    }
+    return true;
   }
 
   release() {
@@ -153,7 +183,14 @@ export class StorageLock {
           directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino) {
         throw new Error("تغير مجلد قفل التخزين؛ لن يُحذف قفل لا نملك إثبات ملكيته.");
       }
-      const owner = readOwner(ownerPath);
+      const ownerStat = lstatSync(ownerPath);
+      if (!ownerStat.isFile() || ownerStat.isSymbolicLink()) {
+        throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً؛ لن يُحذف القفل.");
+      }
+      if (ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino) {
+        throw new Error("تغير ملف مالك قفل التخزين؛ لن يُحذف ملف لا نملك إثبات ملكيته.");
+      }
+      const owner = readOwner(ownerPath, this.ownerFileIdentity);
       if (owner.version !== 1 || owner.token !== this.token || owner.dataDirectory !== this.dataDirectory) {
         throw new Error("ملكية قفل التخزين لا تطابق هذه العملية؛ لن يُحذف القفل.");
       }
@@ -161,6 +198,7 @@ export class StorageLock {
       rmdirSync(this.lockDirectory);
       this.token = null;
       this.directoryIdentity = null;
+      this.ownerFileIdentity = null;
       syncDirectory(this.dataDirectory);
       return true;
     } catch (error) {

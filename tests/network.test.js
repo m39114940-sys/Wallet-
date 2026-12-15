@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
@@ -17,7 +17,9 @@ import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
+import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
+import { createAccount } from "../js/signing.js";
 
 test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
   const node = Object.create(ChainNode.prototype);
@@ -935,4 +937,31 @@ test("node shutdown releases its storage lock and reports signer shutdown failur
   assert.equal(storageReleased, true, "node storage lock must be released even when signer shutdown fails");
   assert.equal(node.closed, true);
   assert.equal(node.initialized, false);
+});
+
+ 
+test("node refuses durable chain and consensus-safety writes after lock replacement", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-stale-node-lock-"));
+  try {
+    const allocation = await createAccount();
+    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", [allocation.address], { count: 1, maxShareBps: 10_000 });
+    const dataDir = join(dir, "node-data");
+    const node = new ChainNode({ dataDir, genesis });
+    await node.init();
+    const committedChain = readFileSync(join(dataDir, "chain.json"), "utf8");
+    renameSync(join(dataDir, ".snn-node-lock"), join(dir, "displaced-node-lock"));
+    const replacementLock = new StorageLock(dataDir);
+    replacementLock.acquire();
+    try {
+      assert.throws(() => node.persist(), /تغير مجلد قفل التخزين/);
+      assert.throws(() => node.persistLog(), /تغير مجلد قفل التخزين/);
+      node.consensusSafety = { markCommitted() { assert.fail("stale node must not update consensus safety state"); } };
+      assert.throws(() => node.persistConsensusTip(node.blocks), /تغير مجلد قفل التخزين/);
+      assert.equal(readFileSync(join(dataDir, "chain.json"), "utf8"), committedChain);
+    } finally {
+      replacementLock.release();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

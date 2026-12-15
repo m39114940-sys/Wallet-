@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync, renameSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readFileSync, existsSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -161,5 +161,22 @@ test("two paths resolving through a symlink to the same directory share one lock
     assert.throws(() => second.acquire(), /قفل (?:ال)?تخزين/);
     assert.equal(first.dataDirectory, second.dataDirectory);
     assert.equal(first.release(), true);
+  });
+});
+
+ 
+test("assertHeld and release reject a copied owner record at a replacement inode", async () => {
+  await withDir((dir) => {
+    const lock = new StorageLock(dir);
+    lock.acquire();
+    const ownerPath = join(dir, ".snn-node-lock", "owner.json");
+    const displacedOwnerPath = join(dir, "displaced-owner.json");
+    const originalOwner = readFileSync(ownerPath, "utf8");
+    renameSync(ownerPath, displacedOwnerPath);
+    writeFileSync(ownerPath, originalOwner);
+
+    assert.throws(() => lock.assertHeld(), /تغير ملف مالك قفل التخزين/);
+    assert.throws(() => lock.release(), /تغير ملف مالك قفل التخزين/);
+    assert.equal(existsSync(displacedOwnerPath), true);
   });
 });

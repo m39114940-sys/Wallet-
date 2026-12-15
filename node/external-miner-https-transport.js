@@ -150,7 +150,7 @@ export class ExternalMinerHttpsTransport {
       return Promise.reject(new ExternalMinerTransportError("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid."));
     }
     return new Promise((resolve, reject) => {
-      const entry = { job, resolve, reject, signal, acceptSolution, onAbort: null };
+      const entry = { job, resolve, reject, signal, acceptSolution, accepting: false, onAbort: null };
       const finish = (error, result) => {
         if (this.active !== entry) return false;
         this.active = null;
@@ -219,6 +219,13 @@ export class ExternalMinerHttpsTransport {
         const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
         return send(res, 400, { error: "proof of work is invalid", code });
       }
+      // Serialize competing submissions for the same active job. A duplicate
+      // request must not be able to fail the first request after it has begun
+      // the durable acceptance transition.
+      if (active.accepting) {
+        return send(res, 409, { error: "a solution for this job is already being accepted", code: "MINER_SUBMISSION_IN_PROGRESS" });
+      }
+      active.accepting = true;
       if (typeof active.acceptSolution !== "function") {
         active.finish(new ExternalMinerTransportError(
           "MINER_DURABLE_ACCEPTANCE_UNAVAILABLE",

@@ -1,6 +1,7 @@
 // Reference Node.js miner client for the standalone HTTPS job/solution protocol.
 // Uses normal TLS certificate verification; never disables certificate validation.
 import https from "node:https";
+import { randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 import { mineAsync } from "../chain/pow.js";
 
@@ -175,13 +176,29 @@ export async function runExternalMiner({
   const tls = { signal, ca, servername };
   let acceptedCount = 0;
   while (!signal?.aborted) {
-    const job = await fetchExternalMiningJob(url, tls);
+    let job;
+    try {
+      job = await fetchExternalMiningJob(url, tls);
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+        return { acceptedCount, aborted: true };
+      }
+      if (error?.status === 429) {
+        try { await wait(Math.max(pollIntervalMs, 1_000), signal); } catch {
+          return { acceptedCount, aborted: true };
+        }
+        continue;
+      }
+      throw error;
+    }
     if (!job) {
-      await wait(pollIntervalMs, signal);
+      try { await wait(pollIntervalMs, signal); } catch {
+        return { acceptedCount, aborted: true };
+      }
       continue;
     }
     onStatus({ state: "mining", height: job.height, jobId: job.jobId });
-    let startNonce = 0;
+    // Spread miners across the nonce space so they do not all repeat the same first range.\n    let startNonce = randomInt(0, 2 ** 32);
     let proof;
     const header = {
       chainId: job.chainId,
@@ -209,7 +226,15 @@ export async function runExternalMiner({
       onStatus({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
     }
-    const result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, tls);
+    let result;
+    try {
+      result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, tls);
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+        return { acceptedCount, aborted: true };
+      }
+      throw error;
+    }
     if (result.accepted) {
       acceptedCount += 1;
       onStatus({ state: "accepted", height: job.height, jobId: job.jobId, nonce: proof.nonce });

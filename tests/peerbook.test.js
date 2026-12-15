@@ -108,3 +108,39 @@ test("one active URL cannot be rebound to a different trusted identity", () => {
   );
   assert.deepEqual(book.activeUrls(), ["https://peer.example:8443"]);
 });
+
+test("one authenticated gossip source cannot monopolize the candidate pool", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 6, maxCandidatesPerSource: 2 });
+  assert.equal(book.learn([
+    "https://a1.example", "https://a2.example", "https://a3.example", "https://a4.example",
+  ], { source: "malicious-node" }), 2);
+  assert.equal(book.learn([
+    "https://b1.example", "https://b2.example",
+  ], { source: "honest-node" }), 2);
+  assert.equal(book.candidateUrls().length, 4);
+  assert.deepEqual(book.candidateUrls(), [
+    "https://a1.example", "https://a2.example", "https://b1.example", "https://b2.example",
+  ]);
+});
+
+test("candidate source quota is released when a candidate is rejected or admitted", () => {
+  const book = new PeerBook({
+    trusted: TRUSTED,
+    maxCandidates: 4,
+    maxCandidatesPerSource: 1,
+  });
+  book.learn(["https://bad.example"], { source: "node-a" });
+  assert.equal(book.learn(["https://next.example"], { source: "node-a" }), 0);
+  book.reject("https://bad.example");
+  assert.equal(book.learn(["https://next.example"], { source: "node-a" }), 1);
+  book.reject("https://next.example");
+  book.learn(["https://admit.example"], { source: "node-a" });
+  book.admit("https://admit.example", "node-a");
+  assert.equal(book.candidateSources.size, 0);
+});
+
+test("peer book rejects invalid gossip source identities", () => {
+  const book = new PeerBook();
+  assert.throws(() => book.learn(["https://a.example"], { source: "" }), { code: "BAD_SOURCE" });
+  assert.throws(() => book.learn(["https://a.example"], { source: "x".repeat(129) }), { code: "BAD_SOURCE" });
+});

@@ -29,6 +29,19 @@ const operation = {
   fenceEpoch: 3,
 };
 
+function checkpointStore() {
+  return {
+    version: 1,
+    authoritySetVersion: authoritySet.version,
+    communityAuthorityId: authoritySet.communityAuthorityId,
+    authorities: authoritySet.authorities.map((a) => ({
+      authorityId: a.authorityId, authorityKeyId: a.keyId, authorityPublicKey: a.publicKey,
+      authoritySetVersion: authoritySet.version, communityAuthorityId: authoritySet.communityAuthorityId,
+      statementSequence: 0, statementDigest: null,
+    })),
+  };
+}
+
 function signed(payload, index, domain) {
   const signature = sign(null, Buffer.concat([
     Buffer.from(domain, "utf8"),
@@ -71,8 +84,7 @@ function makeGate({ tamperReceipt = false } = {}) {
         },
       },
     ])),
-    loadHighestAcceptedSequences: async () =>
-      Object.fromEntries(authoritySet.authorities.map((a) => [a.authorityId, 0])),
+    loadHighestAcceptedSequences: async () => checkpointStore(),
     persistHighestAcceptedSequences: async () => true,
   });
   const coordinator = {

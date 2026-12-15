@@ -139,15 +139,18 @@ export class ExternalMinerHttpsTransport {
     this.provider = this.provider.bind(this);
   }
 
-  provider(job, { signal } = {}) {
+  provider(job, { signal, acceptSolution = null } = {}) {
     if (this.closed) return Promise.reject(new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport is closed."));
     if (this.active !== null) return Promise.reject(new ExternalMinerTransportError("MINER_JOB_BUSY", "This proposer already has an active mining job."));
+    if (acceptSolution !== null && typeof acceptSolution !== "function") {
+      return Promise.reject(new ExternalMinerTransportError("MINER_ACCEPTANCE_CALLBACK_INVALID", "Mining acceptance callback is invalid."));
+    }
     if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean" ||
         typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
       return Promise.reject(new ExternalMinerTransportError("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid."));
     }
     return new Promise((resolve, reject) => {
-      const entry = { job, resolve, reject, signal, onAbort: null };
+      const entry = { job, resolve, reject, signal, acceptSolution, onAbort: null };
       const finish = (error, result) => {
         if (this.active !== entry) return false;
         this.active = null;
@@ -216,8 +219,30 @@ export class ExternalMinerHttpsTransport {
         const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
         return send(res, 400, { error: "proof of work is invalid", code });
       }
+      if (typeof active.acceptSolution !== "function") {
+        active.finish(new ExternalMinerTransportError(
+          "MINER_DURABLE_ACCEPTANCE_UNAVAILABLE",
+          "The proposer did not provide a durable acceptance callback.",
+        ));
+        return send(res, 503, { error: "durable acceptance is unavailable", code: "MINER_DURABLE_ACCEPTANCE_UNAVAILABLE" });
+      }
+      try {
+        // Do not acknowledge a solution until the proposer has completed its
+        // durable single-use replay check. The HTTP response is still local
+        // acceptance, not validator consensus finality.
+        await active.acceptSolution(submission.nonce);
+      } catch (error) {
+        const code = typeof error?.code === "string" ? error.code : "MINER_DURABLE_ACCEPTANCE_FAILED";
+        const status = code === "MINING_STORE_FULL" || code === "MINING_STORE_INVALID" ? 503
+          : code === "MINING_JOB_EXPIRED" ? 410 : 409;
+        active.finish(new ExternalMinerTransportError(
+          "MINER_DURABLE_ACCEPTANCE_FAILED",
+          "Mining solution could not be durably accepted.",
+        ));
+        return send(res, status, { error: "solution could not be durably accepted", code });
+      }
       active.finish(null, { nonce: submission.nonce });
-      return send(res, 200, { accepted: true, jobId: submission.jobId });
+      return send(res, 200, { accepted: true, finalized: false, jobId: submission.jobId });
     }
     return send(res, 404, { error: "not found", code: "NOT_FOUND" });
   };

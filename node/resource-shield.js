@@ -66,7 +66,10 @@ export class PeerAdmissionShield {
     const identityBucket = identity === null ? null : this._bucket(
       this.identityBuckets, identity, this.options.identityRatePerSec, this.options.identityBurst, now,
     );
-    if (identity !== null && !identityBucket) return { allowed: false, reason: "identity-table-full" };
+    if (identity !== null && !identityBucket) {
+      this.sourceBuckets.set(source, sourceBucket);
+      return { allowed: false, reason: "identity-table-full" };
+    }
 
     if (sourceBucket.tokens < 1) {
       this.sourceBuckets.set(source, sourceBucket);

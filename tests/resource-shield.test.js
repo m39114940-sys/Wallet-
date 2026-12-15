@@ -63,3 +63,14 @@ test("clock rollback cannot refill buckets or move time backwards", () => {
   now = 500;
   assert.equal(shield.acquire({ source: "a" }).reason, "source-rate");
 });
+
+test("identity table saturation cannot reset an existing source quota", () => {
+  const shield = new PeerAdmissionShield({
+    sourceRatePerSec: 1, sourceBurst: 1,
+    identityRatePerSec: 10, identityBurst: 10,
+    maxBuckets: 1,
+  });
+  assert.equal(shield.acquire({ source: "ip-a", identity: "peer-a" }).allowed, true);
+  assert.equal(shield.acquire({ source: "ip-a", identity: "peer-b" }).reason, "identity-table-full");
+  assert.equal(shield.acquire({ source: "ip-a", identity: "peer-a" }).reason, "source-rate");
+});

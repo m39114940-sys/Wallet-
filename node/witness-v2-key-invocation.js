@@ -67,7 +67,7 @@ function validateOperation(operation) {
 }
 
 function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
-  if (!checkpoint || checkpoint.phase !== "INTENT_QUORUM_COMMITTED" ||
+  if (!checkpoint || !["INTENT_QUORUM_COMMITTED", "KEY_INVOCATION_SUBMITTING", "KEY_INVOCATION_OUTCOME_UNKNOWN"].includes(checkpoint.phase) ||
       checkpoint.operation?.operationId !== operation.operationId ||
       checkpoint.operation?.requestDigest !== operation.requestDigest ||
       checkpoint.operation?.chainId !== operation.chainId ||

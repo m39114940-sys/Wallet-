@@ -22,7 +22,7 @@ A passing unit/CI test proves only the tested behavior. It does not prove operat
 The inspected source and security architecture document show:
 
 - Validator peer traffic uses TLS 1.3 mutual authentication and pinned certificate fingerprints; consensus messages also carry validator signatures.
-- Configured peers are operator supplied. A peer learned from an inbound request/header is not automatically trusted or added to the configured peer list.
+- Initial peer trust roots are operator supplied. Gossip can populate a bounded candidate set (64 candidates / 16 active peers by default), but learned addresses are not trusted or used for consensus/sync until challenge-response proves a node identity already present in the operator trust list and the configured key/fingerprint match.
 - The node HTTP server has a request body ceiling of 1,000,000 bytes and a token bucket configured at 200 requests/second with a burst of 400 per remote address. The limiter has a bounded 10,000-bucket map and fails closed for new addresses when it cannot safely reclaim entries. The 3-second peer timeout is used for selected outbound peer requests; the inbound validator HTTP server did not explicitly configure request/header/keep-alive or TLS-handshake timeouts in this baseline.
 - The node has a 1,000 authenticated-peer-certificate cap; automatic sync is cooled down per peer; sync responses are bounded to 200 blocks / 4 MB per page and 100,000 blocks / 64 MB per sync session.
 - The separate wallet API is loopback-only by default and has tighter body, header, connection, socket-request, and timeout limits. It must be exposed through a same-host TLS reverse proxy.

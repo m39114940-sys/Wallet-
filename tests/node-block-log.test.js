@@ -373,11 +373,11 @@ test("proposal and vote handlers schedule gap sync without waiting on network I/
     await node.init();
     node.consensus.onProposal = async () => "behind";
     node.consensus.onVote = async () => "behind";
-    let release;
+    const releases = [];
     let calls = 0;
     node.syncIfDue = async () => {
       calls += 1;
-      await new Promise((resolve) => { release = resolve; });
+      await new Promise((resolve) => { releases.push(resolve); });
     };
 
     const proposal = await node.receiveConsensus("proposal", {}, "https://peer.invalid");
@@ -386,7 +386,7 @@ test("proposal and vote handlers schedule gap sync without waiting on network I/
     assert.deepEqual(vote, { result: "behind" });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(calls, 2, "both gaps schedule catch-up");
-    release();
+    for (const release of releases) release();
   });
 });
 

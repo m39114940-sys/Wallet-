@@ -226,6 +226,17 @@ export class ChainNode {
     } finally { this.dialing = false; }
   }
 
+  // Trigger network sync without holding a caller's serialized state/consensus queue.
+  // Only final chain adoption is serialized by adoptSyncedChain/withChainMutation.
+  scheduleSync(url, { rateLimited = true } = {}) {
+    Promise.resolve()
+      .then(() => rateLimited ? this.syncIfDue(url) : this.sync(url))
+      .catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") this.stop();
+        // Ordinary peer/network failures are retried by the periodic scheduler.
+      });
+  }
+
   // Message-triggered syncs are rate limited per peer; the periodic scheduler provides eventual catch-up.
   async syncIfDue(url) {
     if (!this.isAllowedPeer(url)) return { adopted: false, skipped: true };
@@ -890,19 +901,13 @@ export class ChainNode {
     this.assertStorageHealthy();
     if (kind === "proposal") {
       const result = await this.consensus.onProposal(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
-        return null;
-      });
+      if (result === "behind" && fromUrl) this.scheduleSync(fromUrl);
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }
     if (kind === "vote") {
       const result = await this.consensus.onVote(payload);
-      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
-        return null;
-      });
+      if (result === "behind" && fromUrl) this.scheduleSync(fromUrl);
       if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
       return { result };
     }
@@ -984,17 +989,11 @@ export class ChainNode {
     }
     if (block.height <= this.tip.height) {
       if (this.blocks[block.height].hash === block.hash) return { accepted: false, reason: "known" };
-      if (fromUrl) await this.sync(fromUrl).catch((err) => {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
-        return null;
-      });
+      if (fromUrl) this.scheduleSync(fromUrl, { rateLimited: false });
       return { accepted: false, reason: "conflicting block, sync requested" };
     }
     if (block.height > this.tip.height + 1) {
-      if (fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
-        return null;
-      });
+      if (fromUrl) this.scheduleSync(fromUrl);
       return { accepted: false, reason: "behind, synced" };
     }
     if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {

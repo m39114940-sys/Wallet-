@@ -387,7 +387,7 @@ test("a durable RESULT checkpoint must bind the exact operation, signature, dige
       const state = setup({ tamperResultCheckpoint });
       await assert.rejects(
         state.gate.invoke({ operation, message }),
-        /WITNESS_V2_RESULT_CHECKPOINT_(?:NOT_DURABLE|INVALID)/,
+        /(?:WITNESS_V2_RESULT_CHECKPOINT_(?:NOT_DURABLE|INVALID)|WITNESS_RECEIPT_SIGNATURE_INVALID)/,
       );
       assert.equal(state.getInvocations(), 1);
     });

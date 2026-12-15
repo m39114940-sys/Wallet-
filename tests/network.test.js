@@ -1,581 +1,965 @@
-// Node block storage in "log" mode. Opt-in: the default "json" mode is covered by the existing node tests.
-import { test } from "node:test";
+// Integration test: four real validator processes over real HTTP, with real signatures.
+// Covers: agreement on certified blocks, a crash that the chain survives, refused forged and tampered
+// blocks, double-sign evidence that slashes and jails, a halt when too few validators are alive,
+// and a restarted validator catching up from its own disk and its peers.
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, renameSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, readFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ChainNode, createHttpServer } from "../node/node.js";
-import { StorageLock } from "../node/storage-lock.js";
-import { StorageLock } from "../node/storage-lock.js";
-import { ChainError, voteMessage } from "../chain/core.js";
+import net from "node:net";
+import https from "node:https";
+import { fileURLToPath } from "node:url";
+import { initNetwork } from "../node/tools.js";
+import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
-import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
-import { createGenesisConfig } from "../chain/core.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
+import { peerRequest, createTlsIdentity } from "../node/tls.js";
+import { ChainNode, makeLimiter } from "../node/node.js";
+import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 
-async function genesis() {
-  const keys = [];
-  for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
-  return createGenesisConfig({
-    chainId: "snn-block-log-test",
-    timestamp: Date.now() - 60_000,
-    allocations: [],
-    validators: keys.map((k) => ({ publicKey: k.publicKey, stake: DEFAULT_STAKE })),
-    maxShareBps: 4000,
-    rules: "hybrid-v1",
-    powTarget: "0000" + "f".repeat(60),
-  });
-}
-
-async function withDir(fn) {
-  const dir = mkdtempSync(join(tmpdir(), "snn-block-log-"));
-  try {
-    await fn(dir, await genesis());
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-test("a fresh log-mode node writes genesis to blocks-log and reopens to the same tip", async () => {
-  await withDir(async (dir, g) => {
-    const first = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await first.init();
-    const competing = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await assert.rejects(() => competing.init(), /قفل تخزين/);
-    assert.equal(existsSync(join(dir, "blocks-log")), true);
-    assert.equal(new RecordLog(join(dir, "blocks-log")).length, 1);
-    await first.close();
-    const second = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await second.init();
-    assert.equal(second.tip.hash, first.tip.hash);
-    assert.equal(second.blocks.length, 1);
-    await second.close();
-  });
-});
-
-test("the default json mode writes chain.json and no block log", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    assert.equal(existsSync(join(dir, "chain.json")), true);
-    assert.equal(existsSync(join(dir, "blocks-log")), false);
-    await node.close();
-    const reopened = new ChainNode({ dataDir: dir, genesis: g });
-    await reopened.init();
-    assert.equal(reopened.tip.hash, node.tip.hash);
-    assert.equal(reopened.blocks.length, node.blocks.length);
-  });
-});
-
-test("closing a node waits for active peer sync before releasing the storage lock", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    let finishSync;
-    let syncFinished = false;
-    node.syncInternal = () => new Promise((resolve) => {
-      finishSync = () => {
-        syncFinished = true;
-        resolve({ adopted: false });
-      };
-    });
-    const sync = node.sync("https://peer.invalid");
-    await new Promise((resolve) => setImmediate(resolve));
-    const closing = node.close();
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(existsSync(join(dir, ".snn-node-lock")), true);
-    assert.equal(syncFinished, false);
-    finishSync();
-    await sync;
-    await closing;
-    assert.equal(syncFinished, true);
-    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
-  });
-});
-
-test("closing a node drains queued work, releases its lock, and rejects later operations", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    let completed = false;
-    const queued = node.run(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      completed = true;
-      return "finished";
-    });
-    await node.close();
-    assert.equal(await queued, "finished");
-    assert.equal(completed, true);
-    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
-    await assert.rejects(() => node.run(async () => "must not run"), /عقدة قيد الإغلاق أو مغلقة/);
-    assert.throws(() => node.start(), /عقدة قيد الإغلاق أو مغلقة/);
-    await assert.rejects(() => node.init(), /عقدة قيد الإغلاق أو مغلقة/);
-    await node.close();
-  });
-});
-
-test("a failed node initialization releases only its own storage lock", async () => {
-  await withDir(async (dir, g) => {
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(join(dir, "chain.json"), "{invalid-json");
-    const failed = new ChainNode({ dataDir: dir, genesis: g });
-    await assert.rejects(() => failed.init());
-    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
-    const retry = new ChainNode({ dataDir: dir, genesis: g });
-    await assert.rejects(() => retry.init());
-    assert.equal(existsSync(join(dir, ".snn-node-lock")), false);
-  });
-});
-
-test("default JSON startup refuses a symlinked chain.json", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    await node.close();
-    const { renameSync, symlinkSync, readFileSync, lstatSync } = await import("node:fs");
-    const chainPath = join(dir, "chain.json");
-    const victim = join(dir, "preserved-chain.json");
-    renameSync(chainPath, victim);
-    symlinkSync(victim, chainPath);
-    const before = readFileSync(victim, "utf8");
-    const reopened = new ChainNode({ dataDir: dir, genesis: g });
-    await assert.rejects(() => reopened.init(), /ملف السلسلة/);
-    assert.equal(readFileSync(victim, "utf8"), before);
-    assert.equal(lstatSync(chainPath).isSymbolicLink(), true);
-  });
-});
-
-test("default JSON persistence does not follow a pre-planted predictable temp symlink", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    const { symlinkSync, writeFileSync, readFileSync, lstatSync } = await import("node:fs");
-    const victim = join(dir, "unrelated.txt");
-    const planted = join(dir, "chain.json.tmp");
-    writeFileSync(victim, "preserve-this-file");
-    symlinkSync(victim, planted);
-    node.persist();
-    await node.close();
-    assert.equal(readFileSync(victim, "utf8"), "preserve-this-file");
-    assert.equal(lstatSync(planted).isSymbolicLink(), true);
-    const reopened = new ChainNode({ dataDir: dir, genesis: g });
-    await reopened.init();
-    assert.equal(reopened.tip.hash, node.tip.hash);
-  });
-});
-
-test("an existing json chain migrates to the log on the next persist", async () => {
-  await withDir(async (dir, g) => {
-    const legacy = new ChainNode({ dataDir: dir, genesis: g });
-    await legacy.init();
-    await legacy.close();
-    const migrating = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await migrating.init();
-    migrating.persist();
-    assert.equal(new RecordLog(join(dir, "blocks-log")).length, migrating.blocks.length);
-    assert.equal(migrating.tip.hash, legacy.tip.hash);
-  });
-});
-
-test("an unknown storage mode is refused", async () => {
-  await withDir(async (dir, g) => {
-    assert.throws(() => new ChainNode({ dataDir: dir, genesis: g, storage: "sqlite" }), /نوع التخزين/);
-  });
-});
-
-
-test("a reorg rewrite refuses to overwrite an existing backup", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
-    mkdirSync(oldDir);
-    writeFileSync(join(oldDir, "preserve.txt"), "do-not-delete");
-    node.loggedHash = "force-reorg-path";
-    assert.throws(() => node.persistLog(), /نسخة احتياطية سابقة/);
-    assert.equal(readFileSync(join(oldDir, "preserve.txt"), "utf8"), "do-not-delete");
-    assert.equal(new RecordLog(logDir).length, 1);
-  });
-});
-
-test("recovery keeps a fully verified replacement and removes the obsolete backup", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { renameSync } = await import("node:fs");
-    renameSync(logDir, oldDir);
-    // Model a crash after the replacement was installed but before the old backup was removed.
-    const replacement = new RecordLog(logDir);
-    replacement.append(node.blocks[0]);
-    await node.recoverBlockLog();
-    assert.equal(new RecordLog(logDir).length, 1);
-    assert.equal(existsSync(oldDir), false);
-    await node.close();
-  });
-});
-
-test("recovery restores a verified old log and preserves a corrupt replacement", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { renameSync, writeFileSync, mkdirSync } = await import("node:fs");
-    renameSync(logDir, oldDir);
-    mkdirSync(logDir);
-    writeFileSync(join(logDir, "seg-000001.log"), "{corrupt}\\n");
-    await node.recoverBlockLog();
-    assert.equal(new RecordLog(logDir).length, 1);
-    assert.equal(existsSync(oldDir), false);
-    assert.equal(existsSync(`${logDir}.corrupt`), true);
-  });
-});
-
-test("recovery refuses to discard either copy when both block logs are corrupt", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { renameSync, writeFileSync, mkdirSync } = await import("node:fs");
-    renameSync(logDir, oldDir);
-    mkdirSync(logDir);
-    writeFileSync(join(logDir, "seg-000001.log"), "{bad-new}\\n");
-    writeFileSync(join(oldDir, "seg-000001.log"), "{bad-old}\\n");
-    await assert.rejects(() => node.recoverBlockLog(), /النسختان غير صالحتين/);
-    assert.equal(existsSync(logDir), true);
-    assert.equal(existsSync(oldDir), true);
-  });
-});
-
-
-test("recovery refuses an empty old log instead of treating it as a valid backup", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { renameSync, rmSync } = await import("node:fs");
-    renameSync(logDir, oldDir);
-    // Keep the backup directory but remove its genesis segment to model an empty backup.
-    rmSync(join(oldDir, "seg-000001.log"));
-    await assert.rejects(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
-    assert.equal(existsSync(oldDir), true);
-    assert.equal(existsSync(logDir), false);
-  });
-});
-
-test("recovery validates a lone old log before restoring it", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    const oldDir = `${logDir}.old`;
-    const { renameSync, writeFileSync } = await import("node:fs");
-    renameSync(logDir, oldDir);
-    writeFileSync(join(oldDir, "seg-000001.log"), "{bad-old}\\n");
-    await assert.rejects(() => node.recoverBlockLog(), /النسخة القديمة تالفة/);
-    assert.equal(existsSync(oldDir), true);
-    assert.equal(existsSync(logDir), false);
-  });
-});
-
-test("an interrupted reorg rewrite is recovered: a moved-aside copy comes back, a stray tmp copy is dropped", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-    await node.init();
-    const logDir = join(dir, "blocks-log");
-    // Crash after the old copy was moved aside, before the new one was moved in.
-    const { renameSync, mkdirSync } = await import("node:fs");
-    renameSync(logDir, `${logDir}.old`);
-    mkdirSync(`${logDir}.tmp`);
-    await node.recoverBlockLog();
-    assert.equal(existsSync(logDir), true);
-    assert.equal(existsSync(`${logDir}.old`), false);
-    assert.equal(existsSync(`${logDir}.tmp`), false);
-    assert.equal(new RecordLog(logDir).length, 1);
-  });
-});
-
-
-test("pending equivocation evidence is bounded to one proof per validator", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "snn-evidence-pool-"));
-  try {
-    const validator = await generateValidatorKey();
-    const g = createGenesisConfig({
-      chainId: "snn-evidence-pool-test",
-      timestamp: Date.now() - 60_000,
-      allocations: [],
-      validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
-      maxShareBps: 10_000,
-    });
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-
-    const makeEvidence = async (blockA, blockB) => ({
-      type: "precommit",
-      validator: validator.publicKey,
-      height: 1,
-      round: 0,
-      blockA,
-      signatureA: await signText(validator.privateKeyDer, voteMessage(g.chainId, "precommit", 1, 0, blockA)),
-      blockB,
-      signatureB: await signText(validator.privateKeyDer, voteMessage(g.chainId, "precommit", 1, 0, blockB)),
-    });
-    const first = await makeEvidence("a".repeat(64), "b".repeat(64));
-    const second = await makeEvidence("c".repeat(64), "d".repeat(64));
-
-    assert.deepEqual(await node.receiveEvidence(first), { status: "accepted" });
-    assert.deepEqual(await node.receiveEvidence(second), { status: "known" });
-    assert.equal(node.evidence.size, 1);
-    assert.equal(node.evidenceValidators.size, 1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("HTTP reports local storage failure as unavailable instead of a bad request", async () => {
-  const node = {
-    status() { throw new ChainError("STORAGE_FAULT", "simulated disk failure"); },
+test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
+  const node = Object.create(ChainNode.prototype);
+  let releaseSigner;
+  let signerClosed = false;
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => {
+      await new Promise((resolve) => { releaseSigner = resolve; });
+      signerClosed = true;
+    },
   };
-  const server = createHttpServer(node);
+  node.storageLock = {
+    token: {},
+    release: () => {
+      assert.equal(signerClosed, true, "signer must finish closing before node storage is unlocked");
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  const closing = node.close();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storageReleased, false, "node storage remains locked while signer shutdown is pending");
+  releaseSigner();
+  await closing;
+  assert.equal(signerClosed, true);
+  assert.equal(storageReleased, true);
+  assert.equal(node.closed, true);
+});
+
+test("block pagination clamps hostile limits and bounds serialized page size", () => {
+  const node = Object.create(ChainNode.prototype);
+  node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));
+
+  assert.equal(node.blocksFrom(0, -1).length, 1, "negative limits cannot request almost the entire chain");
+  assert.equal(node.blocksFrom(0, 0).length, 1, "zero limits are clamped to one block");
+  assert.equal(node.blocksFrom(0, 1_000_000).length, 200, "large limits are capped");
+  assert.equal(node.blocksFrom(-10, 2)[0].height, 0, "negative offsets start at genesis");
+
+  node.blocks = Array.from({ length: 10 }, (_, height) => ({ height, payload: "x".repeat(1_000_000) }));
+  const page = node.blocksFrom(0, 200);
+  assert.ok(page.length > 0 && page.length < 10, "byte budget creates a shorter page");
+  assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= 4_000_000, "serialized page stays within byte budget");
+  assert.equal(node.blocksFrom(page.length, 200)[0].height, page.length, "the next page continues without gaps");
+});
+
+test("concurrent sync requests to one peer share a single in-flight operation", async () => {
+  const node = Object.create(ChainNode.prototype);
+  node.closing = false;
+  node.closed = false;
+  node.activeSyncs = new Set();
+  node.syncTasks = new Map();
+  let calls = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  node.syncInternal = async (url) => {
+    calls++;
+    assert.equal(url, "https://peer.example");
+    await gate;
+    return { adopted: false, height: 7 };
+  };
+
+  const first = node.sync("https://peer.example");
+  const second = node.sync("https://peer.example");
+  assert.strictEqual(second, first, "same-peer callers receive the same promise");
+  await Promise.resolve();
+  assert.equal(calls, 1, "only one download/replay operation starts");
+  assert.equal(node.activeSyncs.size, 1);
+
+  release();
+  assert.deepEqual(await first, { adopted: false, height: 7 });
+  assert.equal(node.activeSyncs.size, 0);
+  assert.equal(node.syncTasks.size, 0);
+});
+
+test("sync rejects an aggregate peer response larger than its memory budget", async () => {
+  const tls = createTlsIdentity("snn-sync-budget");
+  const payload = JSON.stringify([{ height: 1, hash: "x", payload: "x".repeat(2_000) }]);
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const page = req.url === "/blocks?from=0&limit=1"
+      ? [{ height: 0, hash: "genesis" }]
+      : JSON.parse(payload);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = {};
+  node.blocks = [{ height: 0, hash: "genesis" }];
+  node.maxSyncBytes = 1_024; // lower test-only budget
+  node.activeSyncs = new Set(); // sync() tracks in-flight work; this test uses a prototype-only fixture.
   try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/status`);
-    const body = await response.json();
-    assert.equal(response.status, 503);
-    assert.equal(body.code, "STORAGE_FAULT");
+    await assert.rejects(node.sync(url), { code: "SYNC_TOO_LARGE" });
+    assert.equal(node.blocks.length, 1, "an over-budget candidate is never adopted");
   } finally {
-    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
-test("storage faults cannot be hidden by peer sync or restarted consensus", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    node.storageFault = new Error("simulated disk failure");
-    assert.throws(() => node.start(), { code: "STORAGE_FAULT" });
-    node.stop();
-
-    node.storageFault = null;
-    node.addPeer("https://peer.invalid");
-    node.sync = async () => { throw Object.assign(new Error("disk failure"), { code: "STORAGE_FAULT" }); };
-    await assert.rejects(node.syncFromPeers(), { code: "STORAGE_FAULT" });
+test("sync refuses a shorter peer chain without rolling back committed local blocks", async () => {
+  const tls = createTlsIdentity("snn-sync-stale");
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const page = req.url === "/blocks?from=0&limit=200"
+      ? [{ height: 0, hash: "genesis" }]
+      : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
   });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "locally-committed" },
+  ];
+  const localState = { marker: "must-not-roll-back" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = { rules: "testnet" };
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
+    assert.equal(node.blocks, localBlocks, "a stale peer cannot replace the local committed prefix");
+    assert.equal(node.state, localState, "a stale peer cannot replace the local state");
+    assert.equal(node.blocks.at(-1).hash, "locally-committed");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
-test("proposal and vote handlers propagate storage faults from automatic sync", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    node.consensus.onProposal = async () => "behind";
-    node.consensus.onVote = async () => "behind";
-    node.syncIfDue = async () => {
-      node.storageFault = new Error("simulated disk failure");
-      throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" });
-    };
-
-    await assert.rejects(node.receiveConsensus("proposal", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
-    node.storageFault = null;
-    await assert.rejects(node.receiveConsensus("vote", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
+test("sync leaves the local chain and state untouched when a peer fails after a partial page", async () => {
+  const tls = createTlsIdentity("snn-sync-interrupted");
+  let requests = 0;
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    requests++;
+    if (req.url === "/blocks?from=0&limit=200") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ height: 1, hash: "unverified-candidate" }]));
+      return;
+    }
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "simulated peer interruption" }));
   });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [{ height: 0, hash: "genesis" }];
+  const localState = { marker: "unchanged" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = {};
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "SYNC_FAILED" });
+    assert.equal(requests, 2, "sync requested the next page and observed the peer failure");
+    assert.equal(node.blocks, localBlocks, "the local block array is not replaced by a partial response");
+    assert.equal(node.state, localState, "the local state is not replaced by a partial response");
+    assert.deepEqual(node.blocks, [{ height: 0, hash: "genesis" }]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
-test("block handlers propagate storage faults from both full and rate-limited sync", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    node.sync = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
-    node.syncIfDue = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
-
-    await assert.rejects(
-      node.receiveBlock({ height: 0, hash: "conflicting" }, "https://peer.invalid"),
-      { code: "STORAGE_FAULT" },
-    );
-    await assert.rejects(
-      node.receiveBlock({ height: 2, hash: "future" }, "https://peer.invalid"),
-      { code: "STORAGE_FAULT" },
-    );
-  });
-});
-
-test("a failed block persistence leaves the published chain unchanged and fail-stops the node", async () => {
-  for (const storage of ["json", "log"]) {
-    await withDir(async (dir, g) => {
-      const node = new ChainNode({ dataDir: dir, genesis: g, storage });
-      await node.init();
-      const originalTip = node.tip;
-      const originalState = node.state;
-      const originalBlocks = node.blocks;
-      let persistedCandidate;
-      node.persist = (candidate) => {
-        persistedCandidate = candidate;
-        throw new Error("simulated disk failure");
-      };
-
-      await assert.rejects(
-        () => node.commitBlock({ height: originalTip.height + 1, prevHash: originalTip.hash, hash: "test-next-block", txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
-        { code: "STORAGE_FAULT" },
-      );
-      assert.equal(persistedCandidate.length, originalBlocks.length + 1, "the candidate is prepared separately");
-      assert.equal(node.blocks, originalBlocks, "candidate blocks are not published on disk failure");
-      assert.equal(node.tip, originalTip, "the visible tip remains unchanged");
-      assert.equal(node.state, originalState, "the visible ledger state remains unchanged");
-      assert.throws(() => node.status(), { code: "STORAGE_FAULT" });
-      await assert.rejects(() => node.run(async () => "must not run"), { code: "STORAGE_FAULT" });
-    });
+test("rate limiter has a hard cap on tracked remote addresses", () => {
+  const originalNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter();
+    for (let i = 0; i < 10_000; i++) assert.equal(allow(`remote-${i}`), true);
+    assert.equal(allow("overflow-address"), false, "new addresses fail closed at capacity");
+    now += 60_001;
+    assert.equal(allow("overflow-address"), true, "expired buckets are reclaimed");
+  } finally {
+    Date.now = originalNow;
   }
 });
 
 
-for (const crashPoint of ["after-old-rename", "after-new-rename"]) {
-  test(`a SIGKILL during block-log rewrite recovers safely (${crashPoint})`, async () => {
-    await withDir(async (dir, g) => {
-      const { writeFileSync, rmSync: removeSync } = await import("node:fs");
-      const { spawnSync } = await import("node:child_process");
-      const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-      await node.init();
-      const expectedTip = node.tip.hash;
-      await node.close();
+test("rate limiter reclaims expired least-recently-used buckets without scanning active entries", () => {
+  const originalNow = Date.now;
+  let now = 1_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter({ maxBuckets: 2 });
+    assert.equal(allow("a"), true);
+    assert.equal(allow("b"), true);
+    now += 30_000;
+    assert.equal(allow("a"), true, "access refreshes a bucket and moves it to the newest position");
+    now += 30_001;
+    assert.equal(allow("c"), true, "the expired oldest bucket is reclaimed");
+    assert.equal(allow("d"), false, "a recently active bucket is not evicted");
+  } finally {
+    Date.now = originalNow;
+  }
+});
 
-      const genesisPath = join(dir, "test-genesis.json");
-      writeFileSync(genesisPath, JSON.stringify(g));
-      const nodeModuleUrl = new URL("../node/node.js", import.meta.url).href;
-      const childScript = `
-        import fs from "node:fs";
-        import { syncBuiltinESMExports } from "node:module";
-        import { join } from "node:path";
-        const dataDir = process.argv[1];
-        const genesisPath = process.argv[2];
-        const crashPoint = process.argv[3];
-        const originalRename = fs.renameSync;
-        fs.renameSync = (from, to, ...args) => {
-          const result = originalRename(from, to, ...args);
-          const oldMoved = from === join(dataDir, "blocks-log") && to === join(dataDir, "blocks-log.old");
-          const newInstalled = from === join(dataDir, "blocks-log.tmp") && to === join(dataDir, "blocks-log");
-          if ((crashPoint === "after-old-rename" && oldMoved) ||
-              (crashPoint === "after-new-rename" && newInstalled)) {
-            process.kill(process.pid, "SIGKILL");
-          }
-          return result;
-        };
-        syncBuiltinESMExports();
-        const { ChainNode } = await import(${JSON.stringify(nodeModuleUrl)});
-        const genesis = JSON.parse(fs.readFileSync(genesisPath, "utf8"));
-        const node = new ChainNode({ dataDir, genesis, storage: "log" });
-        await node.init();
-        node.loggedHash = "force-rewrite-for-crash-test";
-        node.persistLog(node.blocks);
-        process.exit(23);
-      `;
-      const child = spawnSync(process.execPath, ["--input-type=module", "-e", childScript, dir, genesisPath, crashPoint], {
-        cwd: process.cwd(),
-        encoding: "utf8",
-        stdio: "ignore",
-      });
-      assert.equal(child.signal, "SIGKILL", `child did not stop at the requested crash point (status=${child.status})`);
+test("rate limiter rejects an invalid capacity", () => {
+  assert.throws(() => makeLimiter({ maxBuckets: 0 }), TypeError);
+  assert.throws(() => makeLimiter({ maxBuckets: 1.5 }), TypeError);
+});
 
-      // The child is confirmed dead. Remove only this test's orphaned lock so recovery can run.
-      removeSync(join(dir, ".snn-node-lock"), { recursive: true, force: true });
-      const recovered = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
-      await recovered.init();
-      assert.equal(recovered.tip.hash, expectedTip);
-      assert.equal(recovered.blocks.length, 1);
-      assert.equal(existsSync(join(dir, "blocks-log.old")), false);
-      assert.equal(existsSync(join(dir, "blocks-log.tmp")), false);
-      assert.equal(existsSync(join(dir, "blocks-log.corrupt")), false);
-      await recovered.close();
+
+
+const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
+const CHAIN = "snn-testnet-itest";
+const ROUND_MS = 600;
+const procs = new Map(); // name -> child process
+let dir;
+let alice;
+let bob;
+let validators;
+let pins;
+const KEY_PASSPHRASE = "network-test-passphrase";
+let clientId; // validator 0's identity, presented as the client certificate
+let nodes;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
     });
   });
 }
 
+function startNode(name, port, validatorIndex, peerUrls) {
+  const args = [
+    CLI,
+    "--port", String(port),
+    "--data", join(dir, name),
+    "--genesis", join(dir, "genesis.json"),
+    "--validator-key", join(dir, `validator-${validatorIndex}.json`),
+    "--round-ms", String(ROUND_MS),
+  ];
+  for (const p of peerUrls) args.push("--peer", p);
+  const child = spawn(process.execPath, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: KEY_PASSPHRASE },
+  });
+  child.stderr.on("data", (d) => process.env.SNN_TEST_DEBUG && process.stderr.write(d));
+  procs.set(name, child);
+  return { name, url: `https://127.0.0.1:${port}` };
+}
 
-test("a committed block is not published when the consensus journal update fails", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g, storage: "log" });
+async function get(node, path) {
+  const res = await peerRequest({ url: node.url, path, pins, identity: clientId });
+  return { status: res.status, body: res.body };
+}
+
+async function post(node, path, body, headers = {}) {
+  const res = await peerRequest({ url: node.url, method: "POST", path, body, headers, pins, identity: clientId });
+  return { status: res.status, body: res.body };
+}
+
+async function waitFor(predicate, label, timeoutMs = 30_000) {
+  const started = Date.now();
+  let last;
+  while (Date.now() - started < timeoutMs) {
+    try {
+      last = await predicate();
+      if (last) return last;
+    } catch {
+      /* node not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+const height = async (node) => (await get(node, "/status")).body.height;
+const balanceUnits = async (node, address) => (await get(node, `/balance?address=${address}`)).body.units;
+
+async function killNode(name) {
+  const child = procs.get(name);
+  child.kill("SIGTERM");
+  await new Promise((r) => child.once("exit", r));
+}
+
+test("incremental sync refuses a stale suffix if a block commits during peer download", async () => {
+  const tls = createTlsIdentity("snn-sync-race");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const remoteBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  const localBlock = await certifiedBlock(buildBlock({
+    height: 1,
+    timestamp: Math.max(Date.now() + 1, genesisBlock_.timestamp + 2),
+    prevHash: genesisBlock_.hash,
+    txs: [],
+  }), 0, [1, 2, 3]);
+  let releaseSuffix;
+  let suffixRequested;
+  const requested = new Promise((resolve) => { suffixRequested = resolve; });
+  const gate = new Promise((resolve) => { releaseSuffix = resolve; });
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, async (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: 1, tipHash: remoteBlock.hash }));
+      return;
+    }
+    if (req.url === "/blocks?from=0&limit=1") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([genesisBlock_]));
+      return;
+    }
+    if (req.url === "/blocks?from=1&limit=200") {
+      suffixRequested();
+      await gate;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([remoteBlock]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = new ChainNode({
+    dataDir: join(dir, "incremental-sync-race"),
+    genesis,
+    validator: null,
+    tlsIdentity: null,
+    storage: "log",
+  });
+  try {
     await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const sync = node.sync(url);
+    await requested;
+    const localState = await applyCommitted(node.state, localBlock, node.tip, genesis, node.blocks);
+    await node.commitBlock(localBlock, localState);
+    releaseSuffix();
+    await assert.rejects(sync, (error) => error.code === "SYNC_STALE");
+    assert.equal(node.tip.hash, localBlock.hash, "the concurrent local commit must remain the canonical tip");
+    assert.equal(node.tip.height, 1);
+  } finally {
+    releaseSuffix();
+    await node.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("incremental sync validates and appends a five-block missing suffix", async () => {
+  const tls = createTlsIdentity("snn-incremental-sync-five");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const suffix = [];
+  let parent = genesisBlock_;
+  for (let height = 1; height <= 5; height++) {
+    const block = await certifiedBlock(
+      buildBlock({
+        height,
+        timestamp: Math.max(Date.now(), parent.timestamp + 1),
+        prevHash: parent.hash,
+        txs: [],
+      }),
+      0,
+      [1, 2, 3],
+    );
+    suffix.push(block);
+    parent = block;
+  }
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ chainId: genesis.chainId, height: suffix.length, tipHash: suffix.at(-1).hash }));
+      return;
+    }
+    const page = req.url === "/blocks?from=0&limit=1"
+      ? [genesisBlock_]
+      : req.url === "/blocks?from=1&limit=200" ? suffix : [];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const node = new ChainNode({
+    dataDir: join(dir, "incremental-sync-five-block-relay"),
+    genesis,
+    validator: null,
+    tlsIdentity: null,
+    storage: "log",
+  });
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
+    const originalBlocks = node.blocks;
+    const result = await node.sync(url);
+    assert.deepEqual(result, { adopted: true, height: 5 });
+    assert.notStrictEqual(node.blocks, originalBlocks);
+    assert.equal(node.blocks.length, 6, "the local genesis plus all five missing blocks are retained");
+    assert.equal(node.blocks[0].hash, originalBlocks[0].hash);
+    assert.equal(node.tip.hash, suffix.at(-1).hash);
+    assert.deepEqual(node.blocks.slice(1).map((block) => block.hash), suffix.map((block) => block.hash));
+    assert.equal(node.state !== null, true);
+    assert.equal(node.status().validator, false, "the receiving relay never becomes a validator");
+  } finally {
+    await node.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// A certificate signed by the given validator indexes, for a block the test builds itself.
+async function certifiedBlock(block, round, signers) {
+  const signatures = [];
+  for (const i of signers) {
+    const v = validators[i - 1];
+    const message = voteMessage(CHAIN, "precommit", block.height, round, block.hash);
+    signatures.push({ validator: v.publicKey, signature: await signText(v.privateKeyDer, message) });
+  }
+  return { ...block, certificate: { round, signatures } };
+}
+
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), "snn-net-"));
+  alice = await makeAccount(CHAIN);
+  bob = await makeAccount(CHAIN);
+  // Validator keys are encrypted, so every node must open its file with the passphrase.
+  ({ validators } = await initNetwork(dir, CHAIN, [alice.address, bob.address], { passphrase: KEY_PASSPHRASE }));
+  pins = new Set(validators.map((v) => v.tls.fingerprint));
+  clientId = { key: validators[0].tls.key, cert: validators[0].tls.cert };
+});
+
+after(async () => {
+  // Do not remove the shared fixture directory while validator child processes are
+  // still closing their journals and storage files. SIGTERM is asynchronous.
+  const children = [...procs.values()];
+  await Promise.all(children.map((child) => new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    const onExit = () => resolve();
+    child.once("exit", onExit);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      child.off("exit", onExit);
+      resolve();
+      return;
+    }
+    child.kill("SIGTERM");
+  })));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("four validators agree on certified blocks, survive a crash, and punish double signing", async () => {
+  const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
+  const urls = ports.map((p) => `https://127.0.0.1:${p}`);
+  // Full mesh: every validator knows every other one from the start.
+  nodes = ports.map((port, i) =>
+    startNode(`v${i + 1}`, port, i + 1, urls.filter((_, j) => j !== i)),
+  );
+  const [v1, v2, v3, v4] = nodes;
+  for (const n of nodes) await waitFor(() => get(n, "/status"), `${n.name} up`);
+
+  // 1. A transfer through validator 1 is gossiped, certified by a quorum, and seen by everyone.
+  const pay = await signedTransfer(alice, bob.address, "3", 0);
+  assert.equal((await post(v1, "/tx", pay)).status, 200);
+  await waitFor(async () => (await balanceUnits(v4, bob.address)) === "103000000", "block 1 on v4");
+  await waitFor(async () => (await height(v1)) === 1 && (await height(v2)) === 1 && (await height(v3)) === 1, "height 1 everywhere");
+  const block1 = (await get(v3, "/blocks?from=1")).body[0];
+  assert.ok(block1.certificate.signatures.length >= 3, "block carries a quorum certificate");
+  assert.equal((await get(v1, "/status")).body.tipHash, (await get(v4, "/status")).body.tipHash);
+
+  // 2. Forgeries are refused: a replayed transfer, a changed amount, and a block with one signature only.
+  const replay = await post(v2, "/tx", pay);
+  assert.equal(replay.status, 400);
+  assert.equal(replay.body.code, "NONCE_MISMATCH");
+  const forged = await post(v1, "/tx", { ...pay, amount: "300" });
+  assert.equal(forged.body.code, "BAD_SIGNATURE");
+
+  const tip = (await get(v1, "/status")).body;
+  const honest = await certifiedBlock(
+    buildBlock({ height: tip.height + 1, timestamp: Date.now(), prevHash: tip.tipHash, txs: [] }),
+    0,
+    [1, 2, 3],
+  );
+  const oneSigner = { ...honest, certificate: { round: 0, signatures: [honest.certificate.signatures[0]] } };
+  const noQuorum = await post(v1, "/block", oneSigner);
+  assert.equal(noQuorum.status, 400);
+  assert.equal(noQuorum.body.code, "NO_QUORUM");
+  assert.equal(await height(v1), tip.height, "refused blocks do not move the chain");
+
+  // 3. Validator 4 goes down. Three of four is more than two thirds, so the chain keeps going.
+  await killNode("v4");
+  const pay2 = await signedTransfer(bob, alice.address, "1", 0);
+  assert.equal((await post(v2, "/tx", pay2)).status, 200);
+  await waitFor(async () => (await balanceUnits(v3, alice.address)) === "98000000", "payment with v4 down");
+  assert.equal(await balanceUnits(v1, alice.address), "98000000");
+
+  // 4. Double signing: validator 4 signs two different precommits for height 1. Evidence is gossiped,
+  //    included in a block, and the validator loses 5% of its stake and is jailed.
+  const culprit = validators[3];
+  const sign = (target) => signText(culprit.privateKeyDer, voteMessage(CHAIN, "precommit", 1, 0, target));
+  const blockA = "a".repeat(64);
+  const blockB = "b".repeat(64);
+  const evidence = {
+    type: "precommit",
+    validator: culprit.publicKey,
+    height: 1,
+    round: 0,
+    blockA,
+    signatureA: await sign(blockA),
+    blockB,
+    signatureB: await sign(blockB),
+  };
+  assert.equal((await post(v2, "/evidence", evidence)).status, 200);
+  const jailed = async (node) => {
+    const info = (await get(node, "/validators")).body.validators;
+    return info.find((v) => v.publicKey === culprit.publicKey);
+  };
+  await waitFor(async () => (await jailed(v1))?.jailed === true, "validator 4 jailed on v1");
+  await waitFor(async () => (await jailed(v3))?.jailed === true, "validator 4 jailed on v3");
+  assert.equal((await jailed(v1)).stake, "950000000");
+
+  // 5. With validator 4 jailed, three active validators remain, and all of them are needed.
+  //    Stopping one of them leaves two, which is not enough, so the chain must halt, not split.
+  await killNode("v3");
+  const before_ = await height(v1);
+  await new Promise((r) => setTimeout(r, 3_000));
+  assert.equal(await height(v1), before_, "two active validators cannot finalize");
+
+  // 6. Validator 3 restarts from its own disk and catches up with the peers.
+  startNode("v3", ports[2], 3, [urls[0], urls[1]]);
+  await waitFor(() => get(v3, "/status"), "v3 back up");
+  const pay3 = await signedTransfer(alice, bob.address, "2", 1);
+  assert.equal((await post(v1, "/tx", pay3)).status, 200);
+  await waitFor(async () => (await balanceUnits(v3, bob.address)) === "104000000", "payment after restart on v3");
+  await waitFor(async () => (await height(v2)) === (await height(v3)), "v2 and v3 at one height");
+  assert.equal(await balanceUnits(v2, alice.address), "96000000");
+  assert.equal((await get(v1, "/status")).body.tipHash, (await get(v2, "/status")).body.tipHash);
+
+  // 7. Peers cannot be added from the network. A forged header adds nothing, /peers is gone,
+  //    and /sync refuses any address that the operator did not configure.
+  await peerRequest({ url: v1.url, path: "/status", headers: { "x-peer-url": "https://127.0.0.1:1" }, pins, identity: clientId });
+  await assert.rejects(peerRequest({ url: v1.url, path: "/status", pins: new Set(["0".repeat(64)]) }), { code: "TLS_PIN_MISMATCH" });
+  assert.ok(!(await get(v1, "/status")).body.peers.includes("https://127.0.0.1:1"));
+
+  // Mutual TLS: a client certificate that is not a validator pin is dropped by the server, and so is
+  // a client that presents no certificate at all. Both fail before any request is processed.
+  const outsider = createTlsIdentity("outsider-node");
+  await assert.rejects(peerRequest({ url: v1.url, path: "/status", pins, identity: outsider }));
+  await assert.rejects(peerRequest({ url: v1.url, path: "/status", pins }));
+  assert.equal((await post(v1, "/peers", { url: "https://127.0.0.1:1" })).status, 404);
+  const foreignSync = await post(v1, "/sync", { url: "https://127.0.0.1:1" });
+  assert.equal(foreignSync.status, 400);
+  assert.equal(foreignSync.body.code, "PEER_NOT_ALLOWED");
+
+  // 8. A flood from one address is throttled, and the node recovers once the bucket refills.
+  // This HTTP integration test cannot guarantee a server-side single burst: Promise.all only starts
+  // client requests concurrently, while TLS setup and scheduling spread arrivals as the 400-token
+  // bucket refills at 200 requests per second. Keep this as sustained pressure, not burst evidence.
+  let refused = false;
+  for (let batch = 0; batch < 40 && !refused; batch++) {
+    const statuses = await Promise.all(
+      Array.from({ length: 50 }, () => get(v1, "/status").then((r) => r.status)),
+    );
+    refused = statuses.includes(429);
+  }
+  assert.ok(refused, "a flood above the limit is refused");
+  await waitFor(async () => (await get(v1, "/status")).status === 200, "rate limit recovers", 10_000);
+});
+
+
+test("sync rejects a longer peer fork that rewrites the local committed prefix", async () => {
+  const tls = createTlsIdentity("snn-sync-long-fork");
+  const fork = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "peer-conflicting-block" },
+    { height: 2, hash: "peer-extension-2" },
+    { height: 3, hash: "peer-extension-3" },
+    { height: 4, hash: "peer-extension-4" },
+  ];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
+    const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(fork.slice(from, from + limit)));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [
+    { height: 0, hash: "genesis" },
+    { height: 1, hash: "locally-committed" },
+    { height: 2, hash: "local-extension" },
+  ];
+  const localState = { marker: "preserve-local-committed-state" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = { rules: "testnet" };
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url), { code: "REORG_BELOW_COMMITTED" });
+    assert.equal(node.blocks, localBlocks, "a longer peer fork cannot replace the local committed chain");
+    assert.equal(node.state, localState, "a longer peer fork cannot replace the local state");
+    assert.equal(node.blocks.at(-1).hash, "local-extension");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+
+
+test("sync does not adopt a longer candidate that fails full chain replay", async () => {
+  const tls = createTlsIdentity("snn-sync-invalid-candidate");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const localGenesis = genesisBlock(genesis);
+  const candidate = [
+    localGenesis,
+    {
+      height: 1,
+      timestamp: Date.now(),
+      prevHash: localGenesis.hash,
+      txs: [],
+      hash: "invalid-uncertified-candidate",
+    },
+  ];
+  const requestedPages = [];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    requestedPages.push(req.url);
+    const from = Number(new URL(req.url, "https://peer.example").searchParams.get("from") ?? 0);
+    const limit = Number(new URL(req.url, "https://peer.example").searchParams.get("limit") ?? 200);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(candidate.slice(from, from + limit)));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [localGenesis];
+  const localState = { marker: "preserve-state-after-invalid-replay" };
+  const node = Object.create(ChainNode.prototype);
+  node.allowed = new Set([url]);
+  node.pins = new Set([tls.fingerprint]);
+  node.tlsIdentity = null;
+  node.genesis = genesis;
+  node.blocks = localBlocks;
+  node.state = localState;
+  node.storageFault = null;
+  node.maxSyncBytes = 1_024 * 1_024;
+  node.activeSyncs = new Set();
+  node.closing = false;
+  node.closed = false;
+  try {
+    await assert.rejects(node.sync(url));
+    assert.equal(node.blocks, localBlocks, "an invalid candidate is never installed");
+    assert.equal(node.state, localState, "candidate replay failure cannot replace local state");
+    assert.equal(node.blocks.length, 1);
+    assert.equal(node.blocks[0].hash, localGenesis.hash);
+    assert.deepEqual(requestedPages, ["/blocks?from=0&limit=200", "/blocks?from=2&limit=200"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+
+test("sync fail-stops without publishing a valid candidate when local persistence fails", async () => {
+  const tls = createTlsIdentity("snn-sync-persist-failure");
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const block = await certifiedBlock(
+    buildBlock({
+      height: 1,
+      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+      prevHash: genesisBlock_.hash,
+      txs: [],
+    }),
+    0,
+    [1, 2, 3],
+  );
+  const candidate = [genesisBlock_, block];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const query = new URL(req.url, "https://peer.example").searchParams;
+    const from = Number(query.get("from") ?? 0);
+    const limit = Number(query.get("limit") ?? 200);
+    const page = candidate.slice(from, from + limit);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const localBlocks = [genesisBlock_];
+  const localState = { marker: "must-remain-identical" };
+  const persistenceError = new Error("simulated chain fsync failure");
+  let stopped = false;
+  const node = Object.create(ChainNode.prototype);
+  Object.assign(node, {
+    allowed: new Set([url]),
+    pins: new Set([tls.fingerprint]),
+    tlsIdentity: null,
+    genesis,
+    blocks: localBlocks,
+    state: localState,
+    storageFault: null,
+    maxSyncBytes: 1_024 * 1_024,
+    activeSyncs: new Set(),
+    closing: false,
+    closed: false,
+    persist() { throw persistenceError; },
+    stop() { stopped = true; },
+  });
+  try {
+    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
+    assert.equal(node.blocks, localBlocks, "the candidate block array is never published");
+    assert.equal(node.state, localState, "the replayed candidate state is never published");
+    assert.equal(node.storageFault, persistenceError, "the original persistence error remains available");
+    assert.equal(stopped, true, "the node stops after uncertain durable storage");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+
+
+async function verifySyncCrashRecovery(storage) {
+  const tls = createTlsIdentity(`snn-sync-journal-crash-${storage}`);
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const genesisBlock_ = genesisBlock(genesis);
+  const block = await certifiedBlock(
+    buildBlock({
+      height: 1,
+      timestamp: Math.max(Date.now(), genesisBlock_.timestamp + 1),
+      prevHash: genesisBlock_.hash,
+      txs: [],
+    }),
+    0,
+    [1, 2, 3],
+  );
+  const candidate = [genesisBlock_, block];
+  const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+    if (req.url === "/status") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const query = new URL(req.url, "https://peer.example").searchParams;
+    const from = Number(query.get("from") ?? 0);
+    const limit = Number(query.get("limit") ?? 200);
+    const page = candidate.slice(from, from + limit);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(page));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const dataDir = join(dir, `sync-journal-crash-${storage}`);
+  const journalError = new Error("simulated crash before consensus journal update");
+  let node = new ChainNode({
+    dataDir,
+    genesis,
+    validator: validators[0],
+    tlsIdentity: null,
+    storage,
+  });
+  let restarted = null;
+
+  try {
+    await node.init();
+    node.allowed.add(url);
+    node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
     const originalState = node.state;
-    const originalTip = node.tip;
-    const diskError = new Error("simulated consensus journal failure");
-    let chainPersisted = false;
-    node.persist = () => { chainPersisted = true; };
-    // Exercise the real persistConsensusTip() error handling, not a stub of that method.
-    node.consensusSafety = {
-      assertCanCommitChain() {},
-      markCommitted() { throw diskError; },
-    };
+    node.consensusSafety.markCommitted = () => { throw journalError; };
 
-    await assert.rejects(
-      () => node.commitBlock({ height: originalTip.height + 1, prevHash: originalTip.hash, hash: "test-next-block", txs: [], evmTxs: [], evidence: [] }, { ...originalState }),
-      { code: "STORAGE_FAULT" },
-    );
-    assert.equal(chainPersisted, true, "the candidate chain was persisted before journal reconciliation");
-    assert.equal(node.blocks, originalBlocks, "the candidate chain must not be published");
-    assert.equal(node.state, originalState, "the candidate state must not be published");
-    assert.equal(node.tip, originalTip, "the visible tip must remain unchanged");
-    assert.equal(node.storageFault, diskError, "the original journal I/O error remains available for diagnostics");
-    assert.throws(() => node.status(), { code: "STORAGE_FAULT" });
-    await node.close();
-  });
-});
+    await assert.rejects(node.sync(url), { code: "STORAGE_FAULT" });
+    assert.equal(node.blocks, originalBlocks, "the in-memory chain is not published after journal failure");
+    assert.equal(node.state, originalState, "the in-memory state is not published after journal failure");
+    assert.equal(node.storageFault, journalError, "the underlying journal error is retained");
 
-
-test("a node cannot start after initialization fails because its validator safety journal is missing", async () => {
-  await withDir(async (dir, g) => {
-    const existing = new ChainNode({ dataDir: dir, genesis: g });
-    await existing.init();
-    await existing.close();
-
-    const validator = await generateValidatorKey();
-    const node = new ChainNode({ dataDir: dir, genesis: g, validator });
-    await assert.rejects(() => node.init(), { code: "CONSENSUS_SAFETY_MIGRATION_REQUIRED" });
-    assert.equal(node.initialized, false);
-    assert.throws(() => node.start(), /قبل اكتمال التهيئة بنجاح/);
-    await node.close();
-  });
-});
-
- 
-test("node refuses durable chain writes after its live storage lock is replaced", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
-    await node.init();
-    const committedChain = readFileSync(join(dir, "chain.json"), "utf8");
-    renameSync(join(dir, ".snn-node-lock"), join(dir, "displaced-node-lock"));
-    const replacementLock = new StorageLock(dir);
-    replacementLock.acquire();
-    try {
-      assert.throws(() => node.persist(), /تغير مجلد قفل التخزين/);
-      assert.equal(readFileSync(join(dir, "chain.json"), "utf8"), committedChain);
-    } finally {
-      replacementLock.release();
+    if (storage === "json") {
+      const durable = JSON.parse(readFileSync(join(dataDir, "chain.json"), "utf8")).blocks;
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate chain reached the real chain.json file first");
+      assert.equal(durable.at(-1).height, 1);
+    } else {
+      const durable = new RecordLog(join(dataDir, "blocks-log")).readAll();
+      assert.equal(durable.at(-1).hash, block.hash, "the candidate block reached the real append-only log first");
+      assert.equal(durable.at(-1).height, 1);
     }
+
+    // Closing releases the real storage lock. A fresh ChainNode then reads the durable chain,
+    // replays and verifies the candidate from Genesis, and reconciles the stale journal.
+    await node.close();
+    node = null;
+    restarted = new ChainNode({
+      dataDir,
+      genesis,
+      validator: validators[0],
+      tlsIdentity: null,
+      storage,
+    });
+    await restarted.init();
+
+    assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");
+    assert.equal(restarted.tip.hash, block.hash);
+    assert.equal(restarted.consensusSafety.state.committedHeight, 1,
+      "the real startup path reconciled the journal only after replay verification");
+    assert.equal(restarted.consensusSafety.state.committedHash, block.hash);
+  } finally {
+    if (node) await node.close();
+    if (restarted) await restarted.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("sync crash recovery uses real ChainNode startup replay (JSON storage)", async () => {
+  await verifySyncCrashRecovery("json");
+});
+
+test("sync crash recovery uses real ChainNode startup replay (append-only log storage)", async () => {
+  await verifySyncCrashRecovery("log");
+});
+
+test("node shutdown releases its storage lock and reports signer shutdown failure", async () => {
+  const node = Object.create(ChainNode.prototype);
+  const signerFailure = new Error("injected signer shutdown failure");
+  let storageReleased = false;
+  node.closing = false;
+  node.closed = false;
+  node.initialized = true;
+  node.activeSyncs = new Set();
+  node.queue = Promise.resolve();
+  node.timer = null;
+  node.dialTimer = null;
+  node.syncTimer = null;
+  node.validator = {
+    closeAsync: async () => { throw signerFailure; },
+  };
+  node.storageLock = {
+    token: {},
+    release: () => {
+      storageReleased = true;
+      node.storageLock.token = null;
+    },
+  };
+
+  await assert.rejects(node.close(), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.ok(error.errors.includes(signerFailure));
+    return true;
   });
+  assert.equal(storageReleased, true, "node storage lock must be released even when signer shutdown fails");
+  assert.equal(node.closed, true);
+  assert.equal(node.initialized, false);
 });
 
  
 test("node refuses durable chain and consensus-safety writes after lock replacement", async () => {
-  await withDir(async (dir, g) => {
-    const node = new ChainNode({ dataDir: dir, genesis: g });
+  const dir = mkdtempSync(join(tmpdir(), "snn-stale-node-lock-"));
+  try {
+    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", {}, { count: 1 });
+    const dataDir = join(dir, "node-data");
+    const node = new ChainNode({ dataDir, genesis });
     await node.init();
-    const committedChain = readFileSync(join(dir, "chain.json"), "utf8");
-    renameSync(join(dir, ".snn-node-lock"), join(dir, "displaced-node-lock"));
-    const replacementLock = new StorageLock(dir);
+    const committedChain = readFileSync(join(dataDir, "chain.json"), "utf8");
+    renameSync(join(dataDir, ".snn-node-lock"), join(dir, "displaced-node-lock"));
+    const replacementLock = new StorageLock(dataDir);
     replacementLock.acquire();
     try {
       assert.throws(() => node.persist(), /تغير مجلد قفل التخزين/);
       assert.throws(() => node.persistLog(), /تغير مجلد قفل التخزين/);
       node.consensusSafety = { markCommitted() { assert.fail("stale node must not update consensus safety state"); } };
       assert.throws(() => node.persistConsensusTip(node.blocks), /تغير مجلد قفل التخزين/);
-      assert.equal(readFileSync(join(dir, "chain.json"), "utf8"), committedChain);
+      assert.equal(readFileSync(join(dataDir, "chain.json"), "utf8"), committedChain);
     } finally {
       replacementLock.release();
     }
-  });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { clonePlainData, readDataMethod } from "./witness-safe-record.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -66,7 +67,7 @@ function validateOperation(operation) {
 }
 
 function verifyIntentCheckpoint(operation, checkpoint, authoritySet) {
-  if (!checkpoint || checkpoint.phase !== "INTENT_QUORUM_COMMITTED" ||
+  if (!checkpoint || !["INTENT_QUORUM_COMMITTED", "KEY_INVOCATION_SUBMITTING", "KEY_INVOCATION_OUTCOME_UNKNOWN"].includes(checkpoint.phase) ||
       checkpoint.operation?.operationId !== operation.operationId ||
       checkpoint.operation?.requestDigest !== operation.requestDigest ||
       checkpoint.operation?.chainId !== operation.chainId ||
@@ -201,13 +202,20 @@ export function createWitnessV2KeyInvocation({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
+  let invokeKey;
+  let getKeyStatus = null;
+  try {
+    invokeKey = readDataMethod(keyProvider, "invoke");
+    try { getKeyStatus = readDataMethod(keyProvider, "getOperationStatus"); } catch {}
+  } catch {
+    throw new TypeError("four pinned authorities, an operation-bound key provider, result authorization and durable checkpoint callbacks are required");
+  }
   if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
-      typeof keyProvider?.invoke !== "function" ||
       typeof resultAuthorization?.authorizeResult !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
-    throw new TypeError("four pinned authorities, key provider, result authorization and durable checkpoint callbacks are required");
+    throw new TypeError("four pinned authorities, an operation-bound key provider, result authorization and durable checkpoint callbacks are required");
   }
   const pinnedAuthoritySet = Object.freeze({
     version: authoritySet.version,
@@ -245,17 +253,66 @@ export function createWitnessV2KeyInvocation({
           signatureDigest: prior.signatureDigest,
         });
       }
-      if (prior?.phase === "KEY_INVOCATION_SUBMITTING" ||
-          prior?.phase === "KEY_INVOCATION_OUTCOME_UNKNOWN") {
-        fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+      const providerRequest = Object.freeze({
+        operation,
+        operationId: operation.operationId,
+        requestDigest: operation.requestDigest,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        message,
+      });
+      const recoveringUnknown = prior?.phase === "KEY_INVOCATION_SUBMITTING" ||
+        prior?.phase === "KEY_INVOCATION_OUTCOME_UNKNOWN";
+      let recoveredSignature = null;
+      if (recoveringUnknown) {
+        // A timeout is not proof that the key provider did nothing. Resolve the
+        // exact same operation through the provider's authoritative status API.
+        // If status is NOT_FOUND, retry only the identical operation ID/digest;
+        // the provider contract must atomically make signOnce idempotent.
+        if (getKeyStatus === null) {
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
+        let status;
+        try {
+          status = clonePlainData(await getKeyStatus.call(keyProvider, providerRequest), {
+            code: "WITNESS_V2_KEY_PROVIDER_STATUS_INVALID",
+          });
+        } catch {
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
+        const expectedStatusKeys = status?.status === "SIGNED"
+          ? "chainId|fenceEpoch|messageDigest|operationId|signature|signerInstanceId|status|validatorPublicKey"
+          : "chainId|fenceEpoch|messageDigest|operationId|signerInstanceId|status|validatorPublicKey";
+        if (!status || typeof status !== "object" || Array.isArray(status) ||
+            Object.keys(status).sort().join("|") !== expectedStatusKeys ||
+            status.chainId !== operation.chainId ||
+            status.validatorPublicKey !== operation.validatorPublicKey ||
+            status.signerInstanceId !== operation.signerInstanceId ||
+            status.operationId !== operation.operationId ||
+            status.fenceEpoch !== operation.fenceEpoch ||
+            status.messageDigest !== messageDigest ||
+            !["NOT_FOUND", "PENDING", "SIGNED"].includes(status.status)) {
+          fail("WITNESS_V2_KEY_PROVIDER_STATUS_INVALID");
+        }
+        if (status.status === "PENDING") {
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
+        if (status.status === "SIGNED") {
+          if (typeof status.signature !== "string" || !SIGNATURE.test(status.signature) ||
+              !(await verifyText(operation.validatorPublicKey, message, status.signature))) {
+            fail("WITNESS_V2_KEY_PROVIDER_SIGNATURE_INVALID");
+          }
+          recoveredSignature = status.signature;
+        }
       }
       if (prior?.phase === "KEY_INVOCATION_FAILED") {
         fail("WITNESS_V2_KEY_INVOCATION_FAILED");
       }
 
       const intent = verifyIntentCheckpoint(operation, prior, pinnedAuthoritySet);
+      const expectedCheckpointPhase = recoveringUnknown ? prior.phase : "INTENT_QUORUM_COMMITTED";
       const savedIntent = await persistOperationCheckpoint(Object.freeze({
-        expected: "INTENT_QUORUM_COMMITTED",
+        expected: expectedCheckpointPhase,
         next: Object.freeze({
           ...prior,
           phase: "KEY_INVOCATION_SUBMITTING",
@@ -268,34 +325,31 @@ export function createWitnessV2KeyInvocation({
       }));
       if (savedIntent !== true) fail("WITNESS_V2_KEY_CHECKPOINT_NOT_DURABLE");
 
-      let signature;
-      try {
-        signature = await keyProvider.invoke(Object.freeze({
-          operation,
-          operationId: operation.operationId,
-          requestDigest: operation.requestDigest,
-          fenceEpoch: operation.fenceEpoch,
-          messageDigest,
-          message,
-        }));
-      } catch {
-        // A thrown provider call may have reached the key boundary. Never retry
-        // it automatically: retain UNKNOWN even if the follow-up checkpoint fails.
+      let signature = recoveredSignature;
+      if (signature === null) {
         try {
-          await persistOperationCheckpoint(Object.freeze({
-            expected: "KEY_INVOCATION_SUBMITTING",
-            next: Object.freeze({
-              ...prior,
-              phase: "KEY_INVOCATION_OUTCOME_UNKNOWN",
-              operation,
-              authoritySetVersion: pinnedAuthoritySet.version,
-              authorityIds: intent.authorityIds,
-              receipts: intent.receipts,
-              messageDigest,
-            }),
-          }));
-        } catch {}
-        fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+          // For an UNKNOWN operation, this is an exact idempotent retry only
+          // after authoritative NOT_FOUND. Never mint a replacement operation.
+          signature = await invokeKey.call(keyProvider, providerRequest);
+        } catch {
+          // The outcome remains ambiguous. Persist UNKNOWN best-effort and
+          // require status reconciliation on the next attempt.
+          try {
+            await persistOperationCheckpoint(Object.freeze({
+              expected: "KEY_INVOCATION_SUBMITTING",
+              next: Object.freeze({
+                ...prior,
+                phase: "KEY_INVOCATION_OUTCOME_UNKNOWN",
+                operation,
+                authoritySetVersion: pinnedAuthoritySet.version,
+                authorityIds: intent.authorityIds,
+                receipts: intent.receipts,
+                messageDigest,
+              }),
+            }));
+          } catch {}
+          fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
+        }
       }
 
       if (typeof signature !== "string" || !SIGNATURE.test(signature) ||

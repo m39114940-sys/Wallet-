@@ -14,6 +14,7 @@ const validatorKeyPair = generateKeyPairSync("ed25519");
 const message = "witness coordinator exact validator message";
 const authoritySet = {
   version: 7,
+  communityAuthorityId: "authority-1",
   authorities: keyPairs.map((pair, index) => ({
     authorityId: `authority-${index + 1}`,
     keyId: `key-${index + 1}`,

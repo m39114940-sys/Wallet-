@@ -62,8 +62,14 @@ function requestWithDeadline(provider, job, signal, timeoutMs, acceptSolution) {
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
+    const guardedAcceptSolution = (nonce) => {
+      if (settled || controller.signal.aborted) {
+        throw new ExternalMiningProviderError("MINING_PROVIDER_ABORTED", "Mining solution arrived after the provider deadline.");
+      }
+      return acceptSolution(nonce);
+    };
     Promise.resolve()
-      .then(() => provider(job, { signal: controller.signal, acceptSolution }))
+      .then(() => provider(job, { signal: controller.signal, acceptSolution: guardedAcceptSolution }))
       .then((result) => finish(resolve, result), (error) => finish(reject, error));
   });
 }

@@ -39,7 +39,7 @@ export function normalizeUrl(url) {
 
 export class PeerBook {
   // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
-  constructor({ trusted = new Map(), maxCandidates = 64, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
+  constructor({ trusted = new Map(), maxCandidates = 64, maxCandidatesPerSource = 8, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
     this.now = now;
     this.rejected = new Map(); // url -> time until which it is ignored
     this.trusted = new Map(trusted);
@@ -53,7 +53,7 @@ export class PeerBook {
   // The node's own address, set whenever it is known, so gossip never adds us to our own candidates.
   setSelf(url) {
     this.selfUrl = url ? normalizeUrl(url) : null;
-    this.candidates.delete(this.selfUrl);
+    this.candidates.delete(this.selfUrl);\n    this.candidateSources.delete(this.selfUrl);
   }
 
   // Gossip entry point. Returns how many new candidates were stored.

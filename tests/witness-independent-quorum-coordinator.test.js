@@ -113,7 +113,16 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
 
 async function authorizedCommitIntent(coordinator, input = { operation, expectedReceipt: intentBinding }) {
   const ids = authoritySet.authorities.map((authority) => authority.authorityId);
-  let highWater = Object.fromEntries(ids.map((id) => [id, 0]));
+  let highWater = {
+    version: 1,
+    authoritySetVersion: authoritySet.version,
+    communityAuthorityId: authoritySet.communityAuthorityId,
+    authorities: authoritySet.authorities.map((a) => ({
+      authorityId: a.authorityId, authorityKeyId: a.keyId, authorityPublicKey: a.publicKey,
+      authoritySetVersion: authoritySet.version, communityAuthorityId: authoritySet.communityAuthorityId,
+      statementSequence: 0, statementDigest: null,
+    })),
+  };
   const stateClients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
     authority.authorityId,
     {
@@ -145,10 +154,10 @@ async function authorizedCommitIntent(coordinator, input = { operation, expected
   const preflight = createWitnessAuthorityPreflight({
     authoritySet,
     clients: stateClients,
-    loadHighestAcceptedSequences: async () => ({ ...highWater }),
+    loadHighestAcceptedSequences: async () => structuredClone(highWater),
     persistHighestAcceptedSequences: async ({ expected, next }) => {
       if (JSON.stringify(expected) !== JSON.stringify(highWater)) return false;
-      highWater = { ...next };
+      highWater = structuredClone(next);
       return true;
     },
   });

@@ -69,15 +69,65 @@ function validateRequest(input) {
   return operation;
 }
 
-function validateHighWater(input, authorityIds) {
+function checkpointIdentity(authority, authoritySet) {
+  return {
+    authorityId: authority.authorityId,
+    authorityKeyId: authority.keyId,
+    authorityPublicKey: authority.publicKey,
+    authoritySetVersion: authoritySet.version,
+    communityAuthorityId: authoritySet.communityAuthorityId,
+  };
+}
+
+function validateCheckpointStore(input, authoritySet, authorities) {
   const value = clonePlainData(input, { code: "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID" });
-  const prototype = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
-  if (!exactKeys(value, authorityIds) ||
-      (prototype !== Object.prototype && prototype !== null) ||
-      authorityIds.some((id) => !Number.isSafeInteger(value[id]) || value[id] < 0)) {
+  if (!exactKeys(value, ["version", "authoritySetVersion", "communityAuthorityId", "authorities"]) ||
+      value.version !== 1 ||
+      value.authoritySetVersion !== authoritySet.version ||
+      value.communityAuthorityId !== authoritySet.communityAuthorityId ||
+      !Array.isArray(value.authorities) || value.authorities.length !== 4) {
+    fail("WITNESS_AUTHORITY_SEQUENCE_STORE_IDENTITY_MISMATCH");
+  }
+  const byId = new Map(authorities.map((entry) => [entry.authorityId, entry]));
+  const seen = new Set();
+  for (const record of value.authorities) {
+    if (!exactKeys(record, [
+      "authorityId", "authorityKeyId", "authorityPublicKey", "authoritySetVersion",
+      "communityAuthorityId", "statementSequence", "statementDigest",
+    ]) || seen.has(record.authorityId)) {
+      fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
+    }
+    const authority = byId.get(record.authorityId);
+    if (!authority ||
+        record.authorityKeyId !== authority.keyId ||
+        record.authorityPublicKey !== authority.publicKey ||
+        record.authoritySetVersion !== authoritySet.version ||
+        record.communityAuthorityId !== authoritySet.communityAuthorityId ||
+        !Number.isSafeInteger(record.statementSequence) || record.statementSequence < 0 ||
+        !(record.statementSequence === 0
+          ? record.statementDigest === null
+          : HASH.test(record.statementDigest ?? ""))) {
+      fail("WITNESS_AUTHORITY_SEQUENCE_STORE_IDENTITY_MISMATCH");
+    }
+    seen.add(record.authorityId);
+  }
+  if (seen.size !== 4 || [...byId.keys()].some((id) => !seen.has(id))) {
     fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INCOMPLETE");
   }
-  return value;
+  return {
+    version: value.version,
+    authoritySetVersion: value.authoritySetVersion,
+    communityAuthorityId: value.communityAuthorityId,
+    authorities: [...value.authorities].sort((a, b) =>
+      a.authorityId.localeCompare(b.authorityId),
+    ),
+  };
+}
+
+function sequenceMap(checkpointStore) {
+  return Object.fromEntries(checkpointStore.authorities.map((entry) =>
+    [entry.authorityId, entry.statementSequence],
+  ));
 }
 
 export function createWitnessAuthorityPreflight({
@@ -112,8 +162,10 @@ export function createWitnessAuthorityPreflight({
       const stableOperation = validateRequest(operation);
       const challenge = randomBytes(32).toString("hex");
       const request = deepFreeze({ challenge, ...stableOperation });
-      const stored = await loadHighestAcceptedSequences();
-      const highestAcceptedSequences = validateHighWater(stored, authorityIds);
+      const stored = validateCheckpointStore(
+        await loadHighestAcceptedSequences(), pinnedSet, pinnedSet.authorities,
+      );
+      const highestAcceptedSequences = sequenceMap(stored);
 
       const responses = await Promise.allSettled(authorityIds.map((id) =>
         pinnedClients[id].state(request),
@@ -140,49 +192,36 @@ export function createWitnessAuthorityPreflight({
         },
         highestAcceptedSequences,
       });
-      const nextHighWater = { ...highestAcceptedSequences };
-      for (const statement of quorum.statements) {
-        nextHighWater[statement.authorityId] = statement.statementSequence;
-      }
-      // Supply the checkpoint backend with the complete pinned authority identity
-      // and a digest of each exact signed statement. A numeric sequence alone cannot
-      // detect authority-key rotation, set-version changes, or same-sequence equivocation.
-      const authorityBindings = Object.freeze(pinnedSet.authorities.map((authority) =>
-        Object.freeze({
-          authorityId: authority.authorityId,
-          authorityKeyId: authority.keyId,
-          authorityPublicKey: authority.publicKey,
-          authoritySetVersion: pinnedSet.version,
-          communityAuthorityId: pinnedSet.communityAuthorityId,
-        }),
-      ));
-      const nextCheckpoints = Object.freeze(quorum.statements.map((verified) => {
-        const authority = pinnedSet.authorities.find((entry) => entry.authorityId === verified.authorityId);
+      const nextRecords = new Map(stored.authorities.map((record) => [record.authorityId, { ...record }]));
+      for (const verified of quorum.statements) {
         const original = statements.find((entry) => entry.payload.authorityId === verified.authorityId);
         const statementDigest = createHash("sha256")
           .update(canonicalizeWitnessReceiptPayload(original.payload))
           .update(Buffer.from(original.signature, "hex"))
           .digest("hex");
-        return Object.freeze({
-          version: 1,
-          authorityId: verified.authorityId,
-          authorityKeyId: authority.keyId,
-          authorityPublicKey: authority.publicKey,
-          authoritySetVersion: pinnedSet.version,
-          communityAuthorityId: pinnedSet.communityAuthorityId,
+        const previous = nextRecords.get(verified.authorityId);
+        if (verified.statementSequence <= previous.statementSequence) {
+          fail("WITNESS_AUTHORITY_SEQUENCE_STORE_ROLLBACK");
+        }
+        nextRecords.set(verified.authorityId, {
+          ...previous,
           statementSequence: verified.statementSequence,
           statementDigest,
         });
-      }));
+      }
+      const nextStore = Object.freeze({
+        version: 1,
+        authoritySetVersion: pinnedSet.version,
+        communityAuthorityId: pinnedSet.communityAuthorityId,
+        authorities: Object.freeze([...nextRecords.values()]
+          .sort((a, b) => a.authorityId.localeCompare(b.authorityId))
+          .map((record) => Object.freeze(record))),
+      });
       let persisted;
       try {
         persisted = await persistHighestAcceptedSequences({
-          expected: highestAcceptedSequences,
-          next: Object.freeze({ ...nextHighWater }),
-          authoritySetVersion: pinnedSet.version,
-          communityAuthorityId: pinnedSet.communityAuthorityId,
-          authorityBindings,
-          nextCheckpoints,
+          expected: stored,
+          next: nextStore,
         });
       } catch {
         fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");

@@ -33,6 +33,18 @@ const authoritySet = {
   })),
 };
 
+function checkpointStore() {
+  return {
+    version: 1, authoritySetVersion: authoritySet.version,
+    communityAuthorityId: authoritySet.communityAuthorityId,
+    authorities: authoritySet.authorities.map((a) => ({
+      authorityId: a.authorityId, authorityKeyId: a.keyId, authorityPublicKey: a.publicKey,
+      authoritySetVersion: authoritySet.version, communityAuthorityId: authoritySet.communityAuthorityId,
+      statementSequence: 0, statementDigest: null,
+    })),
+  };
+}
+
 async function trustedPreflight() {
   const request = {
     chainId: operation.chainId,
@@ -44,7 +56,7 @@ async function trustedPreflight() {
     operationId: operation.operationId,
     requestDigest: operation.requestDigest,
   };
-  let highWater = Object.fromEntries(authoritySet.authorities.map((item) => [item.authorityId, 0]));
+  let highWater = checkpointStore();
   const clients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
     authority.authorityId,
     {
@@ -79,10 +91,10 @@ async function trustedPreflight() {
   const coordinator = createWitnessAuthorityPreflight({
     authoritySet,
     clients,
-    loadHighestAcceptedSequences: async () => ({ ...highWater }),
+    loadHighestAcceptedSequences: async () => structuredClone(highWater),
     persistHighestAcceptedSequences: async ({ expected, next }) => {
       assert.deepEqual(expected, highWater);
-      highWater = { ...next };
+      highWater = structuredClone(next);
       return true;
     },
   });

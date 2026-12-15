@@ -13,7 +13,8 @@ This feature adds bounded address discovery to the existing HTTPS node transport
 
 ## Resource limits
 
-- At most 64 learned candidates and 16 automatically admitted peers per node.\n- At most eight candidates are accepted from any one authenticated gossip source by default, so one peer cannot occupy the entire candidate pool alone.
+- At most 64 learned candidates and 16 automatically admitted peers per node.
+- At most eight candidates are accepted from any one authenticated gossip source by default, so one peer cannot occupy the entire candidate pool alone.
 - At most four candidates are dialed per maintenance round.
 - Peer lists are capped at 50 entries; the peer book considers at most 100 entries from a response.
 - Invalid URLs are ignored. Only HTTPS URLs without credentials, query strings, or fragments are accepted.

@@ -190,7 +190,7 @@ export class StorageLock {
       if (ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino) {
         throw new Error("تغير ملف مالك قفل التخزين؛ لن يُحذف ملف لا نملك إثبات ملكيته.");
       }
-      const owner = readOwner(ownerPath);
+      const owner = readOwner(ownerPath, this.ownerFileIdentity);
       if (owner.version !== 1 || owner.token !== this.token || owner.dataDirectory !== this.dataDirectory) {
         throw new Error("ملكية قفل التخزين لا تطابق هذه العملية؛ لن يُحذف القفل.");
       }

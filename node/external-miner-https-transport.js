@@ -1,0 +1,231 @@
+// Standalone HTTPS transport for external proof-of-work miners.
+// It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
+// One proposer owns one active job at a time; every solution is verified before it can resolve it.
+import https from "node:https";
+import { validateWork, PowError } from "../chain/pow.js";
+
+const MAX_BODY_BYTES = 1024;
+const JOB_ID = /^[0-9a-f]{64}$/;
+const NONCE_LIMIT = Number.MAX_SAFE_INTEGER;
+const TLS_OPTIONS = Object.freeze({ minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
+
+function send(res, status, body) {
+  const payload = body === null ? "" : JSON.stringify(body);
+  res.writeHead(status, {
+    "cache-control": "no-store",
+    "content-type": "application/json",
+    "content-length": Buffer.byteLength(payload),
+    "x-content-type-options": "nosniff",
+  });
+  res.end(payload);
+}
+
+async function readSubmission(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      const error = new Error("Request body exceeds the mining transport limit.");
+      error.code = "MINER_BODY_TOO_LARGE";
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    const error = new Error("Request body is not valid JSON.");
+    error.code = "MINER_BAD_JSON";
+    throw error;
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    const error = new Error("Submission must be a JSON object.");
+    error.code = "MINER_BAD_SUBMISSION";
+    throw error;
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(body);
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || !keys.includes("jobId") || !keys.includes("nonce") ||
+      keys.some((key) => typeof key !== "string" || !descriptors[key].enumerable ||
+        !Object.hasOwn(descriptors[key], "value"))) {
+    const error = new Error("Submission must contain exactly jobId and nonce.");
+    error.code = "MINER_BAD_SUBMISSION";
+    throw error;
+  }
+  const { jobId, nonce } = body;
+  if (typeof jobId !== "string" || !JOB_ID.test(jobId) ||
+      !Number.isSafeInteger(nonce) || nonce < 0 || nonce > NONCE_LIMIT) {
+    const error = new Error("Submission fields are malformed.");
+    error.code = "MINER_BAD_SUBMISSION";
+    throw error;
+  }
+  return { jobId, nonce };
+}
+
+function createRateLimiter({ burst, refillPerSecond, maxBuckets }) {
+  const buckets = new Map();
+  let lastNow = 0;
+  return (key) => {
+    const now = Math.max(Date.now(), lastNow);
+    lastNow = now;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      while (buckets.size >= maxBuckets) {
+        const oldest = buckets.entries().next().value;
+        if (!oldest || now - oldest[1].at <= 60_000) return false;
+        buckets.delete(oldest[0]);
+      }
+      bucket = { tokens: burst, at: now };
+    } else {
+      bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) * refillPerSecond) / 1000);
+      bucket.at = now;
+      buckets.delete(key);
+    }
+    if (bucket.tokens < 1) {
+      buckets.set(key, bucket);
+      return false;
+    }
+    bucket.tokens -= 1;
+    buckets.set(key, bucket);
+    return true;
+  };
+}
+
+export class ExternalMinerTransportError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "ExternalMinerTransportError";
+    this.code = code;
+  }
+}
+
+export class ExternalMinerHttpsTransport {
+  constructor({
+    tlsOptions,
+    maxBuckets = 10_000,
+    burst = 30,
+    refillPerSecond = 10,
+  } = {}) {
+    if (tlsOptions === null || typeof tlsOptions !== "object" ||
+        typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
+        typeof tlsOptions.cert !== "string" || tlsOptions.cert.length === 0) {
+      throw new ExternalMinerTransportError("MINER_TLS_REQUIRED", "A dedicated HTTPS key and certificate are required.");
+    }
+    if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 ||
+        !Number.isSafeInteger(burst) || burst < 1 ||
+        !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1) {
+      throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
+    }
+    this.tlsOptions = { ...tlsOptions, ...TLS_OPTIONS, requestCert: false, rejectUnauthorized: true };
+    this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
+    this.active = null;
+    this.server = null;
+    this.closed = false;
+    this.provider = this.provider.bind(this);
+  }
+
+  provider(job, { signal } = {}) {
+    if (this.closed) return Promise.reject(new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport is closed."));
+    if (this.active !== null) return Promise.reject(new ExternalMinerTransportError("MINER_JOB_BUSY", "This proposer already has an active mining job."));
+    if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean" ||
+        typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
+      return Promise.reject(new ExternalMinerTransportError("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid."));
+    }
+    return new Promise((resolve, reject) => {
+      const entry = { job, resolve, reject, signal, onAbort: null };
+      const finish = (fn, value) => {
+        if (this.active !== entry) return;
+        this.active = null;
+        signal?.removeEventListener("abort", entry.onAbort);
+        fn(value);
+      };
+      entry.finish = finish;
+      entry.onAbort = () => finish(reject, new ExternalMinerTransportError("MINER_JOB_CANCELLED", "Mining job was cancelled by its proposer."));
+      if (signal?.aborted) {
+        entry.onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", entry.onAbort, { once: true });
+      this.active = entry;
+    });
+  }
+
+  handler = async (req, res) => {
+    const remote = req.socket.remoteAddress ?? "unknown";
+    if (!this.allow(remote)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    const url = new URL(req.url, "https://miner.invalid");
+    if (req.method === "GET" && url.pathname === "/job") {
+      const active = this.active;
+      if (!active) return send(res, 204, null);
+      if (active.job.expiresAt <= Date.now()) {
+        active.finish(reject => reject(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired.")));
+        return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
+      }
+      return send(res, 200, active.job);
+    }
+    if (req.method === "POST" && url.pathname === "/solution") {
+      let submission;
+      try {
+        submission = await readSubmission(req);
+      } catch (error) {
+        const status = error.code === "MINER_BODY_TOO_LARGE" ? 413 : 400;
+        return send(res, status, { error: error.message, code: error.code ?? "MINER_BAD_REQUEST" });
+      }
+      const active = this.active;
+      if (!active || active.job.jobId !== submission.jobId) {
+        return send(res, 409, { error: "unknown or stale mining job", code: "JOB_NOT_ACTIVE" });
+      }
+      if (active.job.expiresAt <= Date.now()) {
+        active.finish(reject => reject(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired.")));
+        return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
+      }
+      try {
+        const job = active.job;
+        validateWork({
+          chainId: job.chainId,
+          height: job.height,
+          parentHash: job.parentHash,
+          merkleRoot: job.merkleRoot,
+          timestamp: job.timestamp,
+          target: BigInt("0x" + job.target),
+          nonce: submission.nonce,
+        }, BigInt("0x" + job.target), job.chainId);
+      } catch (error) {
+        const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
+        return send(res, 400, { error: "proof of work is invalid", code });
+      }
+      active.finish(resolve => resolve({ nonce: submission.nonce }));
+      return send(res, 200, { accepted: true, jobId: submission.jobId });
+    }
+    return send(res, 404, { error: "not found", code: "NOT_FOUND" });
+  };
+
+  listen({ port, host = "0.0.0.0" }) {
+    if (this.closed) throw new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport is closed.");
+    if (this.server) throw new ExternalMinerTransportError("MINER_TRANSPORT_ALREADY_LISTENING", "Mining transport is already listening.");
+    if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || typeof host !== "string" || host.length === 0) {
+      throw new ExternalMinerTransportError("MINER_LISTEN_CONFIG_INVALID", "Mining transport listen address is invalid.");
+    }
+    this.server = https.createServer(this.tlsOptions, this.handler);
+    this.server.on("clientError", (_error, socket) => socket.destroy());
+    this.server.listen(port, host);
+    return this.server;
+  }
+
+  address() {
+    return this.server?.address() ?? null;
+  }
+
+  close() {
+    this.closed = true;
+    if (this.active) {
+      this.active.finish(reject => reject(new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport closed while a job was active.")));
+    }
+    if (!this.server) return Promise.resolve();
+    const server = this.server;
+    this.server = null;
+    return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}

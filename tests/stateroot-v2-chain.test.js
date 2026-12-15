@@ -197,7 +197,7 @@ test("V2 block with a mismatched root is rejected", async () => {
 
 test("Genesis rejects unknown and conflicting state-root versions", async () => {
   const unknown = await setup();
-  unknown.config.stateRootVersion = 3;
+  unknown.config.stateRootVersion = 4;
   assert.throws(() => validateGenesis(unknown.config), (err) => err.code === "BAD_GENESIS");
   const conflict = await setup();
   conflict.config.stateRootV1 = true;

@@ -11,6 +11,7 @@ import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf } from "./weights.j
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
+import { compositeStateRootV3, createValidatorRegistryV3, appendValidatorEvidenceRootV3 } from "./stateroot-v3.js";
 import { EvmAccounts } from "../evm/state.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { EVM_CHAIN_IDS } from "../evm/params.js";
@@ -242,8 +243,8 @@ export function validateGenesis(config) {
     }
   }
   if (config.stateRootVersion !== undefined) {
-    if (config.stateRootVersion !== 2 || config.stateRootV1 !== undefined || config.rules !== RULES_HYBRID) {
-      throw bad("إصدار جذر الحالة يجب أن يكون 2 حصراً، دون اختيار V1، وعلى قواعد hybrid-v1.");
+    if (![2, 3].includes(config.stateRootVersion) || config.stateRootV1 !== undefined || config.rules !== RULES_HYBRID) {
+      throw bad("إصدار جذر الحالة يجب أن يكون 2 أو 3، دون اختيار V1، وعلى قواعد hybrid-v1.");
     }
   }
   const evmConfigured = config.evmChainId !== undefined || config.evmAllocations !== undefined;
@@ -303,6 +304,7 @@ export function genesisState(config) {
   }
   const stakes = new Map(config.validators.map((v) => [v.publicKey, BigInt(v.stake)]));
   const state = { ledger, stakes, jailed: new Set() };
+  if (config.stateRootVersion === 3) state.validatorRegistry = createValidatorRegistryV3(stakes);
   // EVM accounts exist only on chains with an explicit state-root version. Their genesis funding is separate from SNN allocations.
   if (hasStateRoot(config)) state.evm = EvmAccounts.fromAllocations(config.evmAllocations ?? {});
   if (config.economics !== undefined) {
@@ -315,7 +317,7 @@ export function genesisState(config) {
 // ---------- State and validator set ----------
 
 // State roots and EVM accounts are opt-in per Genesis. V1 remains the default for existing chains.
-export const hasStateRoot = (config) => config?.stateRootV1 === true || config?.stateRootVersion === 2;
+export const hasStateRoot = (config) => config?.stateRootV1 === true || config?.stateRootVersion === 2 || config?.stateRootVersion === 3;
 
 // ---------- Economics: fees, validator shares and issuance (only on chains whose genesis names `economics`) ----------
 // Values are strings in genesis so the config stays canonical JSON. Rules are in econ/rules.js.
@@ -581,6 +583,7 @@ export async function cloneState(state) {
     ledger: await Ledger.fromSnapshot(JSON.parse(JSON.stringify(state.ledger)), state.ledger.chainId),
     stakes: new Map(state.stakes),
     jailed: new Set(state.jailed),
+    ...(state.validatorRegistry !== undefined ? { validatorRegistry: new Map([...state.validatorRegistry].map(([key, record]) => [key, { ...record }])) } : {}),
     ...(state.evm !== undefined ? { evm: state.evm.clone() } : {}),
   };
 }
@@ -746,6 +749,9 @@ export async function applyBlock(state, block, parent, config, chain = null) {
 // Chains with stateRootV1 require a root equal to the state reached after this block.
 // Other chains refuse blocks that carry one, so the current Testnet is unaffected.
 export function stateRootOf(state, config) {
+  if (config.stateRootVersion === 3) {
+    return compositeStateRootV3(state.ledger, state.stakes, state.jailed, state.validatorRegistry, state.evm.root());
+  }
   if (config.stateRootVersion === 2) {
     return compositeStateRootV2(state.ledger, state.stakes, state.jailed, state.evm.root());
   }
@@ -819,8 +825,18 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // Checked against `next`, so a second piece of evidence for the same validator in this block fails.
     await verifyEvidence(ev, config.chainId, next);
     const stake = next.stakes.get(ev.validator);
-    next.stakes.set(ev.validator, stake - (stake * SLASH_PERCENT) / 100n);
+    const burned = (stake * SLASH_PERCENT) / 100n;
+    next.stakes.set(ev.validator, stake - burned);
     next.jailed.add(ev.validator);
+    if (next.validatorRegistry !== undefined) {
+      const record = next.validatorRegistry.get(ev.validator);
+      next.validatorRegistry.set(ev.validator, {
+        ...record,
+        status: "jailed",
+        slashedTotal: record.slashedTotal + burned,
+        evidenceRoot: appendValidatorEvidenceRootV3(record.evidenceRoot, ev),
+      });
+    }
   }
 
   const fee = feeOf(parent, config);

@@ -253,6 +253,7 @@ test("standalone signer CLI refuses a mock Witness verifier without a valid loca
   ];
   const env = {
     ...process.env,
+    NODE_ENV: "test",
     SNN_VALIDATOR_PASSPHRASE: validatorPassphrase,
     SNN_SIGNER_IDENTITY_PASSPHRASE: identityPassphrase,
     SNN_WITNESS_CLIENT_IDENTITY_PASSPHRASE: identityPassphrase,

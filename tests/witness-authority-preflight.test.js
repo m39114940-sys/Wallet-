@@ -323,3 +323,29 @@ test("preflight rejects hidden and symbol-keyed client-map entries", () => {
     persistHighestAcceptedSequences: async () => true,
   }), TypeError);
 });
+
+test("preflight supplies identity-bound signed-statement checkpoints to the persistence backend", async () => {
+  let checkpointWrite;
+  const coordinator = createWitnessAuthorityPreflight({
+    authoritySet,
+    clients: clientsFor((index, request) => statement(index, request, 7), [3]),
+    loadHighestAcceptedSequences: async () => Object.fromEntries(authorityIds.map((id) => [id, 6])),
+    persistHighestAcceptedSequences: async (value) => {
+      checkpointWrite = value;
+      return true;
+    },
+  });
+  await coordinator.preflight(operation);
+  assert.equal(checkpointWrite.authoritySetVersion, authoritySet.version);
+  assert.deepEqual(checkpointWrite.authorityBindings.map((entry) => entry.authorityId).sort(), [...authorityIds].sort());
+  assert.equal(checkpointWrite.nextCheckpoints.length, 3);
+  for (const checkpoint of checkpointWrite.nextCheckpoints) {
+    const authority = authoritySet.authorities.find((entry) => entry.authorityId === checkpoint.authorityId);
+    assert.equal(checkpoint.version, 1);
+    assert.equal(checkpoint.authoritySetVersion, authoritySet.version);
+    assert.equal(checkpoint.authorityKeyId, authority.keyId);
+    assert.equal(checkpoint.authorityPublicKey, authority.publicKey);
+    assert.equal(checkpoint.statementSequence, 7);
+    assert.match(checkpoint.statementDigest, /^[0-9a-f]{64}$/);
+  }
+});

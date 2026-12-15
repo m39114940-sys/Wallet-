@@ -437,6 +437,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       });
       const authoritySet = {
         version: 1,
+        communityAuthorityId: authorities[0].authorityId,
         authorities: authorities.map(({ privateKey, ...authority }) => ({ ...authority, revoked: false })),
       };
       const domain = Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8");

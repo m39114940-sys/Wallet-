@@ -135,20 +135,22 @@ export class ExternalMinerHttpsTransport {
     }
     return new Promise((resolve, reject) => {
       const entry = { job, resolve, reject, signal, onAbort: null };
-      const finish = (fn, value) => {
-        if (this.active !== entry) return;
+      const finish = (error, result) => {
+        if (this.active !== entry) return false;
         this.active = null;
         signal?.removeEventListener("abort", entry.onAbort);
-        fn(value);
+        if (error) reject(error);
+        else resolve(result);
+        return true;
       };
       entry.finish = finish;
-      entry.onAbort = () => finish(reject, new ExternalMinerTransportError("MINER_JOB_CANCELLED", "Mining job was cancelled by its proposer."));
+      entry.onAbort = () => finish(new ExternalMinerTransportError("MINER_JOB_CANCELLED", "Mining job was cancelled by its proposer."));
+      this.active = entry;
       if (signal?.aborted) {
         entry.onAbort();
         return;
       }
       signal?.addEventListener("abort", entry.onAbort, { once: true });
-      this.active = entry;
     });
   }
 
@@ -160,7 +162,7 @@ export class ExternalMinerHttpsTransport {
       const active = this.active;
       if (!active) return send(res, 204, null);
       if (active.job.expiresAt <= Date.now()) {
-        active.finish(reject => reject(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired.")));
+        active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));
         return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
       }
       return send(res, 200, active.job);
@@ -196,7 +198,7 @@ export class ExternalMinerHttpsTransport {
         const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
         return send(res, 400, { error: "proof of work is invalid", code });
       }
-      active.finish(resolve => resolve({ nonce: submission.nonce }));
+      active.finish(null, { nonce: submission.nonce });
       return send(res, 200, { accepted: true, jobId: submission.jobId });
     }
     return send(res, 404, { error: "not found", code: "NOT_FOUND" });
@@ -208,7 +210,11 @@ export class ExternalMinerHttpsTransport {
     if (!Number.isSafeInteger(port) || port < 0 || port > 65535 || typeof host !== "string" || host.length === 0) {
       throw new ExternalMinerTransportError("MINER_LISTEN_CONFIG_INVALID", "Mining transport listen address is invalid.");
     }
-    this.server = https.createServer(this.tlsOptions, this.handler);
+    this.server = https.createServer({ ...this.tlsOptions, maxHeaderSize: 8_192 }, this.handler);
+    this.server.headersTimeout = 10_000;
+    this.server.requestTimeout = 10_000;
+    this.server.keepAliveTimeout = 5_000;
+    this.server.maxHeadersCount = 32;
     this.server.on("clientError", (_error, socket) => socket.destroy());
     this.server.listen(port, host);
     return this.server;
@@ -221,7 +227,7 @@ export class ExternalMinerHttpsTransport {
   close() {
     this.closed = true;
     if (this.active) {
-      this.active.finish(reject => reject(new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport closed while a job was active.")));
+      this.active.finish(new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport closed while a job was active."));
     }
     if (!this.server) return Promise.resolve();
     const server = this.server;

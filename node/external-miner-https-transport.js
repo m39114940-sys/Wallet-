@@ -107,6 +107,7 @@ export class ExternalMinerHttpsTransport {
     maxBuckets = 10_000,
     burst = 30,
     refillPerSecond = 10,
+    maxConnections = 1_000,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
         typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
@@ -115,7 +116,8 @@ export class ExternalMinerHttpsTransport {
     }
     if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 ||
         !Number.isSafeInteger(burst) || burst < 1 ||
-        !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1) {
+        !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1 ||
+        !Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 100_000) {
       throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
     }
     this.tlsOptions = {
@@ -130,6 +132,7 @@ export class ExternalMinerHttpsTransport {
       rejectUnauthorized: true,
     };
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
+    this.maxConnections = maxConnections;
     this.active = null;
     this.server = null;
     this.closed = false;
@@ -225,6 +228,9 @@ export class ExternalMinerHttpsTransport {
     this.server.requestTimeout = 10_000;
     this.server.keepAliveTimeout = 5_000;
     this.server.maxHeadersCount = 32;
+    this.server.maxConnections = this.maxConnections;
+    this.server.maxRequestsPerSocket = 100;
+    this.server.timeout = 15_000;
     this.server.on("clientError", (_error, socket) => socket.destroy());
     this.server.listen(port, host);
     return this.server;

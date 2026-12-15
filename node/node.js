@@ -357,7 +357,6 @@ export class ChainNode {
   async initializeConsensusSafety({ allowInitialize = false } = {}) {
     if (!this.validator) return;
     this.storageLock.assertHeld();
-    this.storageLock.assertHeld();
     this.consensusSafety = new ConsensusSafetyStore({
       dataDir: this.dataDir,
       chainId: this.genesis.chainId,

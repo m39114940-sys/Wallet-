@@ -1,6 +1,7 @@
 // Signer-side challenge/preflight coordinator for four independent Witness authorities.
 // The caller must supply rollback-resistant high-water checkpoint callbacks.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { canonicalizeWitnessReceiptPayload } from "./witness-authority-receipts.js";
 import { verifyWitnessAuthorityStateQuorum } from "./witness-authority-state.js";
 import { clonePlainData, readOwnDataProperty, readDataMethod } from "./witness-safe-record.js";
 
@@ -143,11 +144,42 @@ export function createWitnessAuthorityPreflight({
       for (const statement of quorum.statements) {
         nextHighWater[statement.authorityId] = statement.statementSequence;
       }
+      // Supply the checkpoint backend with the complete pinned authority identity
+      // and a digest of each exact signed statement. A numeric sequence alone cannot
+      // detect authority-key rotation, set-version changes, or same-sequence equivocation.
+      const authorityBindings = Object.freeze(pinnedSet.authorities.map((authority) =>
+        Object.freeze({
+          authorityId: authority.authorityId,
+          authorityKeyId: authority.keyId,
+          authorityPublicKey: authority.publicKey,
+          authoritySetVersion: pinnedSet.version,
+        }),
+      ));
+      const nextCheckpoints = Object.freeze(quorum.statements.map((verified) => {
+        const authority = pinnedSet.authorities.find((entry) => entry.authorityId === verified.authorityId);
+        const original = statements.find((entry) => entry.payload.authorityId === verified.authorityId);
+        const statementDigest = createHash("sha256")
+          .update(canonicalizeWitnessReceiptPayload(original.payload))
+          .update(Buffer.from(original.signature, "hex"))
+          .digest("hex");
+        return Object.freeze({
+          version: 1,
+          authorityId: verified.authorityId,
+          authorityKeyId: authority.keyId,
+          authorityPublicKey: authority.publicKey,
+          authoritySetVersion: pinnedSet.version,
+          statementSequence: verified.statementSequence,
+          statementDigest,
+        });
+      }));
       let persisted;
       try {
         persisted = await persistHighestAcceptedSequences({
           expected: highestAcceptedSequences,
           next: Object.freeze({ ...nextHighWater }),
+          authoritySetVersion: pinnedSet.version,
+          authorityBindings,
+          nextCheckpoints,
         });
       } catch {
         fail("WITNESS_AUTHORITY_SEQUENCE_CHECKPOINT_FAILED");

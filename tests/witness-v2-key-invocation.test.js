@@ -74,7 +74,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false, skipResultCheckpoint = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false, skipResultCheckpoint = false, tamperResultCheckpoint = null } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -132,6 +132,10 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
             resultAuthorityIds: certificate.authorityIds,
             resultReceipts: certificate.receipts,
           };
+          if (tamperResultCheckpoint === "operation") checkpoint.operation = { ...operation, operationId: "f".repeat(64) };
+          if (tamperResultCheckpoint === "signature") checkpoint.signature = "0".repeat(128);
+          if (tamperResultCheckpoint === "digest") checkpoint.resultDigest = "d".repeat(64);
+          if (tamperResultCheckpoint === "receipt") checkpoint.resultReceipts[0].signature = "0".repeat(128);
         }
         return certificate;
       },
@@ -374,6 +378,19 @@ test("a valid RESULT certificate without a durable final checkpoint never releas
   );
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
   assert.equal(state.getInvocations(), 1);
+});
+
+test("a durable RESULT checkpoint must bind the exact operation, signature, digest and receipts", async (t) => {
+  for (const tamperResultCheckpoint of ["operation", "signature", "digest", "receipt"]) {
+    await t.test(tamperResultCheckpoint, async () => {
+      const state = setup({ tamperResultCheckpoint });
+      await assert.rejects(
+        state.gate.invoke({ operation, message }),
+        /WITNESS_V2_RESULT_CHECKPOINT_(?:NOT_DURABLE|INVALID)/,
+      );
+      assert.equal(state.getInvocations(), 1);
+    });
+  }
 });
 
 test("signature is withheld until the RESULT authorization gate succeeds", async () => {

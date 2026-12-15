@@ -153,6 +153,7 @@ export function createWitnessAuthorityPreflight({
           authorityKeyId: authority.keyId,
           authorityPublicKey: authority.publicKey,
           authoritySetVersion: pinnedSet.version,
+          communityAuthorityId: pinnedSet.communityAuthorityId,
         }),
       ));
       const nextCheckpoints = Object.freeze(quorum.statements.map((verified) => {
@@ -168,6 +169,7 @@ export function createWitnessAuthorityPreflight({
           authorityKeyId: authority.keyId,
           authorityPublicKey: authority.publicKey,
           authoritySetVersion: pinnedSet.version,
+          communityAuthorityId: pinnedSet.communityAuthorityId,
           statementSequence: verified.statementSequence,
           statementDigest,
         });
@@ -178,6 +180,7 @@ export function createWitnessAuthorityPreflight({
           expected: highestAcceptedSequences,
           next: Object.freeze({ ...nextHighWater }),
           authoritySetVersion: pinnedSet.version,
+          communityAuthorityId: pinnedSet.communityAuthorityId,
           authorityBindings,
           nextCheckpoints,
         });

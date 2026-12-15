@@ -106,16 +106,12 @@ test("validator peer server applies bounded HTTP and TLS resource settings", asy
   const identity = createTlsIdentity("snn-test-peer-server-bounds");
   const stub = { pins: new Set(), status: () => ({ ok: true }) };
   const server = createHttpServer(stub, { key: identity.key, cert: identity.cert });
-  try {
-    assert.equal(server.headersTimeout, 10_000);
-    assert.equal(server.requestTimeout, 15_000);
-    assert.equal(server.keepAliveTimeout, 5_000);
-    assert.equal(server.maxHeaderSize, 16 * 1024);
-    assert.equal(server.maxHeadersCount, 32);
-    assert.equal(server.maxConnections, 1_024);
-    assert.equal(server.maxRequestsPerSocket, 100);
-    assert.equal(server.handshakeTimeout, 10_000);
-  } finally {
-    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  }
+  assert.equal(server.headersTimeout, 10_000);
+  assert.equal(server.requestTimeout, 15_000);
+  assert.equal(server.keepAliveTimeout, 5_000);
+  assert.equal(server.maxHeaderSize, 16 * 1024);
+  assert.equal(server.maxHeadersCount, 32);
+  assert.equal(server.maxConnections, 1_024);
+  assert.equal(server.maxRequestsPerSocket, 100);
+  assert.equal(server.handshakeTimeout, 10_000);
 });

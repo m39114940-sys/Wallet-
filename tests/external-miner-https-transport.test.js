@@ -209,3 +209,44 @@ test("reference miner client completes a real HTTPS job with normal certificate 
     await transport.close();
   }
 });
+
+test("transport bounds oversized bodies, request rates, and connection configuration", async () => {
+  const identity = createTlsIdentity("localhost");
+  assert.throws(
+    () => new ExternalMinerHttpsTransport({ tlsOptions: identity, maxConnections: 100_001 }),
+    { code: "MINER_LIMIT_CONFIG_INVALID" },
+  );
+
+  const bodyTransport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const bodyServer = bodyTransport.listen({ port: 0, host: "127.0.0.1" });
+  await once(bodyServer, "listening");
+  try {
+    const tooLarge = await request({
+      port: bodyServer.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: "00".repeat(32), nonce: 1, padding: "x".repeat(2_000) },
+    });
+    assert.equal(tooLarge.status, 413);
+    assert.equal(tooLarge.body.code, "MINER_BODY_TOO_LARGE");
+  } finally {
+    await bodyTransport.close();
+  }
+
+  const rateTransport = new ExternalMinerHttpsTransport({
+    tlsOptions: identity,
+    burst: 1,
+    refillPerSecond: 1,
+  });
+  const rateServer = rateTransport.listen({ port: 0, host: "127.0.0.1" });
+  await once(rateServer, "listening");
+  try {
+    const port = rateServer.address().port;
+    assert.equal((await request({ port, path: "/job" })).status, 204);
+    const limited = await request({ port, path: "/job" });
+    assert.equal(limited.status, 429);
+    assert.equal(limited.body.code, "RATE_LIMITED");
+  } finally {
+    await rateTransport.close();
+  }
+});

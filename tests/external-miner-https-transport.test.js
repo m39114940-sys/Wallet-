@@ -258,3 +258,37 @@ test("transport bounds oversized bodies, request rates, and connection configura
     await rateTransport.close();
   }
 });
+
+
+test("expired matching submissions reject provider work with the typed expiry error", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const pending = transport.provider({
+    version: 1,
+    chainId: config.chainId,
+    height: 5,
+    parentHash: parent.hash,
+    merkleRoot: "cd".repeat(32),
+    timestamp: parent.timestamp + 1,
+    target: target.toString(16),
+    expiresAt: Date.now() - 1,
+    jobId: "ef".repeat(32),
+  });
+  const rejected = assert.rejects(pending, { code: "MINER_JOB_EXPIRED" });
+  try {
+    const response = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: "ef".repeat(32), nonce: 1 },
+      ca: identity.cert,
+    });
+    assert.equal(response.status, 410);
+    assert.equal(response.body.code, "JOB_EXPIRED");
+    await rejected;
+  } finally {
+    await transport.close();
+  }
+});

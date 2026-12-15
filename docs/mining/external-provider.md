@@ -62,7 +62,7 @@ The HTTPS listener is independent of `createHttpServer()` and its validator mTLS
 - The transport checks the proof against the target in the active job before resolving the provider. Invalid proofs do not consume the job, allowing a valid miner to submit later.
 - A successful response means the transport accepted a valid nonce for its current job; the proposer still runs its durable replay registry, rechecks the target, attaches work to its unchanged candidate, and runs normal consensus validation.
 - Job cancellation and transport shutdown reject pending provider work. Expiry and stale-job checks are enforced at the transport and again by the proposer registry.
-- Request bodies are capped at 1 KiB; headers, request duration, and per-source-address request rates are bounded.
+- Request bodies are capped at 1 KiB; headers, request duration, concurrent connections (default 1,000, configurable), and per-source-address request rates are bounded.
 
 This first transport is intentionally anonymous and public. Per-IP rate limiting is an abuse throttle, **not** strong client identity or Sybil resistance: miners behind shared NAT may share limits, and an attacker with many source addresses can evade per-IP quotas. Operators should place the listener behind their own network-level DDoS controls where available, without making a central service mandatory. A later protocol revision needs a privacy-conscious optional miner identity/quotas design and cross-node job coordination before claiming global single-use acceptance.
 

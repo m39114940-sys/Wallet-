@@ -82,7 +82,7 @@ test("ChainNode explicitly manages a dedicated external-miner listener and close
     join(dir, "network"),
     "snn-node-managed-miner-test",
     [allocation.address],
-    { count: 1, maxShareBps: 10_000, rules: RULES_HYBRID },
+    { count: 1, maxShareBps: 10_000, rules: RULES_HYBRID, powTarget: target.toString(16), powRetargetWindow: 0 },
   );
   const peerTls = createTlsIdentity("snn-validator-peer");
   const minerTls = createTlsIdentity("snn-external-miner");

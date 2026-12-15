@@ -239,6 +239,64 @@ test("miner success acknowledgement waits for durable local replay acceptance", 
   }
 });
 
+
+test("concurrent duplicate submissions cannot cancel an in-flight durable acceptance", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  let release;
+  let enteredResolve;
+  const gate = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const block = candidate();
+  const job = {
+    version: 1,
+    chainId: config.chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target: target.toString(16),
+    expiresAt: Date.now() + 5_000,
+    jobId: "ef".repeat(32),
+  };
+  const pending = transport.provider(job, {
+    acceptSolution: async () => {
+      enteredResolve();
+      await gate;
+    },
+  });
+  try {
+    const proof = solve(job);
+    const first = request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    await entered;
+    const duplicate = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.code, "MINER_SUBMISSION_IN_PROGRESS");
+    release();
+    const accepted = await first;
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.accepted, true);
+    assert.deepEqual(await pending, { nonce: proof.nonce });
+  } finally {
+    release();
+    await transport.close();
+  }
+});
+
 test("transport rejects extra submission fields and stale job IDs", async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });

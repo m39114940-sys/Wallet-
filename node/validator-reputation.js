@@ -24,6 +24,12 @@ const WEIGHTS = [
   "tenure",
 ];
 const THRESHOLDS = ["trusted", "senior", "independentOperator"];
+const INPUT_KEYS = ["policy", "metrics", "gates"];
+const GATE_KEYS = [
+  "signerFencingVerified",
+  "securityReviewPassed",
+  "operatorIndependenceVerified",
+];
 const HASH = /^[0-9a-f]{64}$/;
 
 export class ValidatorReputationError extends Error {
@@ -38,9 +44,31 @@ function fail(code) {
   throw new ValidatorReputationError(code);
 }
 
+// Accept only ordinary data records. Reflect.ownKeys plus descriptors prevents
+// hidden, symbol, inherited, and accessor properties from being silently ignored.
 function exactKeys(value, keys) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    Object.keys(value).sort().join("|") === keys.slice().sort().join("|");
+  try {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+
+    const ownKeys = Reflect.ownKeys(value);
+    if (ownKeys.length !== keys.length ||
+        ownKeys.some((key) => typeof key !== "string" || !keys.includes(key))) {
+      return false;
+    }
+
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    return keys.every((key) => {
+      const descriptor = descriptors[key];
+      return descriptor !== undefined &&
+        descriptor.enumerable === true &&
+        Object.hasOwn(descriptor, "value");
+    });
+  } catch {
+    // Proxies and exotic objects may throw during reflection. Treat them as invalid.
+    return false;
+  }
 }
 
 function safeCounter(value, field) {
@@ -125,17 +153,20 @@ function weightedScore(components, weights) {
  * - metrics: counters derived by consensus from finalized records only.
  * - gates: independently verified security and operator-control gates.
  *
+ * Security boundary: this reference calculator validates the shape and types
+ * of gate values; it does NOT authenticate their truth. Production callers
+ * must derive them from consensus-verified evidence, never from API/client input.
+ *
  * An insufficient observation window returns scoreBps=null rather than a perfect score.
  * Proven safety violations make the validator ineligible regardless of its aggregate score.
  */
-export function calculateValidatorReputation({ policy, metrics, gates }) {
+export function calculateValidatorReputation(input) {
+  if (!exactKeys(input, INPUT_KEYS)) fail("VALIDATOR_REPUTATION_INPUT_INVALID");
+  const { policy, metrics, gates } = input;
   validatePolicy(policy);
   const values = validateMetrics(metrics);
-  if (!exactKeys(gates, [
-    "signerFencingVerified",
-    "securityReviewPassed",
-    "operatorIndependenceVerified",
-  ]) || Object.values(gates).some((value) => typeof value !== "boolean")) {
+  if (!exactKeys(gates, GATE_KEYS) ||
+      GATE_KEYS.some((key) => typeof gates[key] !== "boolean")) {
     fail("VALIDATOR_REPUTATION_GATES_INVALID");
   }
 

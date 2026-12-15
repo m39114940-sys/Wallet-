@@ -387,7 +387,6 @@ export class ChainNode {
   persistConsensusTip(blocks) {
     if (!this.consensusSafety || blocks.length < 1) return;
     this.storageLock.assertHeld();
-    this.storageLock.assertHeld();
     try {
       const tip = blocks[blocks.length - 1];
       this.consensusSafety.markCommitted(tip.height, tip.hash, blocks);

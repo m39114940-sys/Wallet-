@@ -25,7 +25,7 @@ function syncDirectory(path) {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
-function readOwner(path) {
+function readOwner(path, expectedIdentity = null) {
   const before = lstatSync(path);
   if (!before.isFile() || before.isSymbolicLink()) {
     throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً.");
@@ -33,7 +33,9 @@ function readOwner(path) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino ||
+        (expectedIdentity !== null &&
+          (opened.dev !== expectedIdentity.dev || opened.ino !== expectedIdentity.ino))) {
       throw new Error("تغير ملف مالك قفل التخزين أثناء قراءته.");
     }
     return JSON.parse(readFileSync(fd, "utf8"));
@@ -165,7 +167,7 @@ export class StorageLock {
         ownerStat.dev !== this.ownerFileIdentity.dev || ownerStat.ino !== this.ownerFileIdentity.ino) {
       throw new Error("تغير ملف مالك قفل التخزين؛ لم تعد هذه العملية تملك القفل الحالي.");
     }
-    const owner = readOwner(ownerPath);
+    const owner = readOwner(ownerPath, this.ownerFileIdentity);
     if (owner.version !== 1 || owner.token !== this.token || owner.dataDirectory !== this.dataDirectory) {
       throw new Error("ملكية قفل التخزين لا تطابق هذه العملية.");
     }

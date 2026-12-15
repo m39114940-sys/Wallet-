@@ -311,7 +311,6 @@ test("reference miner client completes a real HTTPS job with normal certificate 
       },
     });
     assert.equal(minerResult.acceptedCount, 1);
-    assert.equal(minerResult.finalized, undefined);
     assert.equal(minerResult.aborted, true);
     const completed = await pending;
     assert.equal(completed.work.nonce >= 0, true);

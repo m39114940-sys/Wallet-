@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
@@ -16,7 +16,7 @@ async function fixture() {
     dataDir, chainId: CHAIN_ID, publicKey: toHex(account.publicKey),
     privateKeyDer: toHex(account.privateKeyDer), onMissingJournal: "create",
   });
-  return { dataDir, journal, path: join(dataDir, "validator-signer-journal.json") };
+  return { dataDir, journal, publicKey: toHex(account.publicKey), path: join(dataDir, "validator-signer-journal.json") };
 }
 
 test("signer journal refuses an oversized file before allocating its contents", async () => {
@@ -27,7 +27,7 @@ test("signer journal refuses an oversized file before allocating its contents", 
     writeFileSync(f.path, JSON.stringify({ padding: "x".repeat(MAX_BYTES) }));
     assert.throws(() => new ValidatorSignerJournal({
       dataDir: f.dataDir, chainId: CHAIN_ID,
-      publicKey: JSON.parse(readFileSync(f.path, "utf8")).publicKey ?? "a".repeat(64),
+      publicKey: f.publicKey,
       privateKeyDer: "00", onMissingJournal: "halt",
     }), /SIGNER_JOURNAL_TOO_LARGE/);
   } finally {

@@ -19,6 +19,7 @@ import { peerRequest, createTlsIdentity } from "../node/tls.js";
 import { ChainNode, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
+import { createAccount } from "../js/signing.js";
 
 test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
   const node = Object.create(ChainNode.prototype);
@@ -942,7 +943,8 @@ test("node shutdown releases its storage lock and reports signer shutdown failur
 test("node refuses durable chain and consensus-safety writes after lock replacement", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-stale-node-lock-"));
   try {
-    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", {}, { count: 1, maxShareBps: 10_000 });
+    const allocation = await createAccount();
+    const { genesis } = await initNetwork(join(dir, "network"), "stale-node-lock-test", [allocation.address], { count: 1, maxShareBps: 10_000 });
     const dataDir = join(dir, "node-data");
     const node = new ChainNode({ dataDir, genesis });
     await node.init();

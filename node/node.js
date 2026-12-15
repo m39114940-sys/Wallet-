@@ -218,9 +218,10 @@ export class ChainNode {
         } else if (!this.allowed.has(url)) {
           // A discovered peer that no longer answers is removed from broadcasts and
           // returned to the bounded candidate pool so a later maintenance round can retry it.
+          const previousNodeId = this.peerBook.active.get(url);
           this.peerBook.drop(url);
           this.peers.delete(url);
-          this.peerBook.learn([url], { source: "local-retry" });
+          if (previousNodeId) this.peerBook.learn([url], { source: `retry:${previousNodeId}` });
         }
       }
     } finally { this.dialing = false; }

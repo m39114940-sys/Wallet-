@@ -35,7 +35,7 @@ export function normalizeUrl(url) {
   if (parsed.protocol !== "https:") throw new PeerBookError("BAD_URL", "address must use https");
   if (parsed.username || parsed.password) throw new PeerBookError("BAD_URL", "address must not contain credentials");
   if (parsed.search || parsed.hash) throw new PeerBookError("BAD_URL", "address must not contain a query or fragment");
-  return `https://${parsed.host}${parsed.pathname.replace(/\\/+$/, "")}`;
+  return `https://${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
 export class PeerBook {

@@ -332,8 +332,11 @@ export function createPostgresWitnessAuthorityLocalStore({
       return withTransaction(async (client) => {
         const head = await lockHead(client, input); // universal lock order: head -> operation -> audit
         const existing = await lockOperation(client, input);
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         if (existing) {
           assertSame(existing, input);
+          assertOperationAudit(existing, auditCheck.rows);
           return view(existing);
         }
         const inserted = await client.query(
@@ -368,13 +371,13 @@ export function createPostgresWitnessAuthorityLocalStore({
         const operation = await lockOperation(client, input);
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        assertOperationAudit(operation, auditCheck.rows);
         if (operation.phase === "INTENT_COMMITTED" || operation.phase === "RESULT_COMMITTED") {
           if (operation.intent_receipt_payload?.resultCode !== input.resultCode) {
             fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
           }
-          const audit = await verifyAuditChainOnClient(client, input, head);
-          if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
-          assertOperationAudit(operation, audit.rows);
           if (operation.phase === "INTENT_COMMITTED" &&
               (Number(head.generation) !== Number(operation.resulting_generation) ||
                Buffer.from(head.journal_digest).toString("hex") !==
@@ -446,6 +449,9 @@ export function createPostgresWitnessAuthorityLocalStore({
         const operation = await lockOperation(client, input);
         if (!operation) fail("WITNESS_LOCAL_OPERATION_NOT_FOUND");
         assertSame(operation, input);
+        const auditCheck = await verifyAuditChainOnClient(client, input, head);
+        if (!auditCheck.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
+        assertOperationAudit(operation, auditCheck.rows);
         if (operation.phase === "RESULT_COMMITTED") {
           if (Buffer.from(operation.result_digest).toString("hex") !== resultDigest) {
             fail("WITNESS_LOCAL_RESULT_CONFLICT");
@@ -453,6 +459,8 @@ export function createPostgresWitnessAuthorityLocalStore({
           if (operation.result_receipt_payload?.resultCode !== input.resultCode) {
             fail("WITNESS_LOCAL_RESULT_CODE_CONFLICT");
           }
+          // Audit integrity and this operation's phase bindings were verified
+          // above before either replaying or advancing the operation.
           return Object.freeze({ phase: operation.phase, receiptPayload: operation.result_receipt_payload });
         }
         if (operation.phase !== "INTENT_COMMITTED") fail("WITNESS_LOCAL_PHASE_CONFLICT");
@@ -590,6 +598,11 @@ export function createPostgresWitnessAuthorityLocalStore({
             Number(configured.authority_set_version) !== authoritySetVersion) {
           fail("WITNESS_LOCAL_DATABASE_IDENTITY_MISMATCH");
         }
+        // Verify the complete authority-local history before returning either
+        // FOUND or NOT_FOUND. Otherwise a deleted operation row could bypass
+        // audit validation and make a tampered history look like a safe miss.
+        const audit = await verifyAuditChainOnClient(client, input);
+        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         const result = await client.query(
           `SELECT * FROM witness_local_signing_operations
             WHERE chain_id=$1 AND validator_public_key=$2 AND operation_id=$3`,
@@ -602,8 +615,6 @@ export function createPostgresWitnessAuthorityLocalStore({
           return Object.freeze({ status: "NOT_FOUND" });
         }
         assertSame(row, input);
-        const audit = await verifyAuditChainOnClient(client, input);
-        if (!audit.valid) fail("WITNESS_LOCAL_AUDIT_CHAIN_INVALID");
         assertOperationAudit(row, audit.rows);
         await client.query("COMMIT");
         began = false;

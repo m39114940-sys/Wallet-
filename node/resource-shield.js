@@ -11,7 +11,7 @@ export class PeerAdmissionShield {
   constructor(options = {}) {
     this.options = { ...DEFAULTS, ...options };
     if (options.reservedCritical === undefined) {
-      this.options.reservedCritical = Math.min(DEFAULTS.reservedCritical, this.options.maxConcurrent - 1);
+      this.options.reservedCritical = Math.min(DEFAULTS.reservedCritical, Math.floor(this.options.maxConcurrent / 16));
     }
     for (const key of ["sourceRatePerSec", "sourceBurst", "identityRatePerSec", "identityBurst", "maxBuckets", "bucketIdleMs", "maxConcurrent"]) {
       if (!Number.isSafeInteger(this.options[key]) || this.options[key] < 1) throw new TypeError(`${key} must be a positive safe integer`);

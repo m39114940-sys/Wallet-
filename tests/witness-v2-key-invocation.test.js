@@ -74,7 +74,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false, skipResultCheckpoint = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -112,7 +112,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
           authorityKeyId: authoritySet.authorities[index].keyId,
           auditCheckpoint: `sha256:${String(index + 5).repeat(64)}`,
         }, index));
-        return {
+        const certificate = {
           authoritySetVersion: authoritySet.version,
           authorityIds: ["authority-1", "authority-2", "authority-3"],
           matchingReceipts: 3,
@@ -121,6 +121,19 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
           operationType: "SIGNATURE_RESULT",
           receipts,
         };
+        if (!skipResultCheckpoint) {
+          checkpoint = {
+            ...checkpoint,
+            phase: "RESULT_QUORUM_COMMITTED",
+            messageDigest,
+            signature,
+            signatureDigest: expectedResult.resultDigest,
+            resultDigest: expectedResult.resultDigest,
+            resultAuthorityIds: certificate.authorityIds,
+            resultReceipts: certificate.receipts,
+          };
+        }
+        return certificate;
       },
     },
     async loadOperationCheckpoint() { return structuredClone(checkpoint); },
@@ -138,7 +151,7 @@ test("key invocation requires a verified INTENT quorum and durably checkpoints b
   const state = setup();
   const result = await state.gate.invoke({ operation, message });
   assert.equal(result.signature.length, 128);
-  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getCheckpoint().phase, "RESULT_QUORUM_COMMITTED");
   assert.equal(state.getInvocations(), 1);
 });
 
@@ -189,7 +202,7 @@ test("unknown key outcome is recovered from an authoritative SIGNED status witho
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
   const recovered = await state.gate.invoke({ operation, message });
   assert.equal(recovered.signature, signature);
-  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getCheckpoint().phase, "RESULT_QUORUM_COMMITTED");
   assert.equal(invokeCalls, 1);
   assert.equal(statusCalls, 1);
 });
@@ -223,7 +236,7 @@ test("unknown key outcome retries only the same operation after authoritative NO
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
   const recovered = await state.gate.invoke({ operation, message });
   assert.equal(recovered.signature.length, 128);
-  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getCheckpoint().phase, "RESULT_QUORUM_COMMITTED");
   assert.equal(invokeCalls, 2);
   assert.equal(statusCalls, 1);
 });
@@ -351,6 +364,16 @@ test("key invocation releases a signature only after a real verified RESULT quor
   const second = await gate.invoke({ operation, message });
   assert.equal(second.signature, first.signature);
   assert.equal(providerCalls, 1);
+});
+
+test("a valid RESULT certificate without a durable final checkpoint never releases the signature", async () => {
+  const state = setup({ skipResultCheckpoint: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_RESULT_CHECKPOINT_NOT_DURABLE/,
+  );
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(state.getInvocations(), 1);
 });
 
 test("signature is withheld until the RESULT authorization gate succeeds", async () => {

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
+import { clonePlainData } from "./witness-safe-record.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -266,11 +267,17 @@ export function createWitnessV2KeyInvocation({
         }
         let status;
         try {
-          status = await keyProvider.getOperationStatus(providerRequest);
+          status = clonePlainData(await keyProvider.getOperationStatus(providerRequest), {
+            code: "WITNESS_V2_KEY_PROVIDER_STATUS_INVALID",
+          });
         } catch {
           fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
         }
+        const expectedStatusKeys = status?.status === "SIGNED"
+          ? "chainId|fenceEpoch|messageDigest|operationId|signature|signerInstanceId|status|validatorPublicKey"
+          : "chainId|fenceEpoch|messageDigest|operationId|signerInstanceId|status|validatorPublicKey";
         if (!status || typeof status !== "object" || Array.isArray(status) ||
+            Object.keys(status).sort().join("|") !== expectedStatusKeys ||
             status.chainId !== operation.chainId ||
             status.validatorPublicKey !== operation.validatorPublicKey ||
             status.signerInstanceId !== operation.signerInstanceId ||

@@ -170,7 +170,12 @@ export class ExternalMinerHttpsTransport {
   handler = async (req, res) => {
     const remote = req.socket.remoteAddress ?? "unknown";
     if (!this.allow(remote)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
-    const url = new URL(req.url, "https://miner.invalid");
+    let url;
+    try {
+      url = new URL(req.url, "https://miner.invalid");
+    } catch {
+      return send(res, 400, { error: "request target is invalid", code: "MINER_BAD_REQUEST_TARGET" });
+    }
     if (req.method === "GET" && url.pathname === "/job") {
       const active = this.active;
       if (!active) return send(res, 204, null);

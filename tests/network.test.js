@@ -965,3 +965,43 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("distinct peer syncs have a process-wide concurrency bound", async () => {
+  const node = Object.create(ChainNode.prototype);
+  node.closing = false;
+  node.closed = false;
+  node.activeSyncs = new Set();
+  node.syncTasks = new Map();
+  const started = [];
+  const releases = new Map();
+  node.syncInternal = async (url) => {
+    started.push(url);
+    await new Promise((resolve) => releases.set(url, resolve));
+    return { adopted: false, height: 7 };
+  };
+
+  const urls = Array.from({ length: 5 }, (_, i) => `https://peer-${i}.example`);
+  const tasks = urls.slice(0, 4).map((url) => node.sync(url));
+  await Promise.resolve();
+  assert.equal(node.activeSyncs.size, 4);
+  assert.equal(started.length, 4);
+
+  // A duplicate request to an already-running peer is coalesced, even at capacity.
+  assert.strictEqual(node.sync(urls[0]), tasks[0]);
+  await assert.rejects(node.sync(urls[4]), { code: "SYNC_BUSY" });
+  assert.equal(node.activeSyncs.size, 4, "rejected fifth peer must not allocate a task");
+
+  releases.get(urls[0])();
+  await tasks[0];
+  const fifth = node.sync(urls[4]);
+  await Promise.resolve();
+  assert.equal(node.activeSyncs.size, 4, "a slot is reusable after completion");
+  assert.ok(started.includes(urls[4]));
+
+  for (const url of urls.slice(1, 5)) releases.get(url)?.();
+  await Promise.all(tasks.slice(1));
+  await fifth;
+  assert.equal(node.activeSyncs.size, 0);
+  assert.equal(node.syncTasks.size, 0);
+});

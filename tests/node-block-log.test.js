@@ -367,38 +367,61 @@ test("storage faults cannot be hidden by peer sync or restarted consensus", asyn
   });
 });
 
-test("proposal and vote handlers propagate storage faults from automatic sync", async () => {
+test("proposal and vote handlers schedule gap sync without waiting on network I/O", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });
     await node.init();
     node.consensus.onProposal = async () => "behind";
     node.consensus.onVote = async () => "behind";
+    let release;
+    let calls = 0;
+    node.syncIfDue = async () => {
+      calls += 1;
+      await new Promise((resolve) => { release = resolve; });
+    };
+
+    const proposal = await node.receiveConsensus("proposal", {}, "https://peer.invalid");
+    assert.deepEqual(proposal, { result: "behind" });
+    const vote = await node.receiveConsensus("vote", {}, "https://peer.invalid");
+    assert.deepEqual(vote, { result: "behind" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 2, "both gaps schedule catch-up");
+    release();
+  });
+});
+
+test("storage faults from scheduled consensus sync fail-stop the node", async () => {
+  await withDir(async (dir, g) => {
+    const node = new ChainNode({ dataDir: dir, genesis: g });
+    await node.init();
+    node.consensus.onProposal = async () => "behind";
+    let stopped = false;
+    node.stop = () => { stopped = true; };
     node.syncIfDue = async () => {
       node.storageFault = new Error("simulated disk failure");
       throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" });
     };
 
-    await assert.rejects(node.receiveConsensus("proposal", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
-    node.storageFault = null;
-    await assert.rejects(node.receiveConsensus("vote", {}, "https://peer.invalid"), { code: "STORAGE_FAULT" });
+    assert.deepEqual(await node.receiveConsensus("proposal", {}, "https://peer.invalid"), { result: "behind" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stopped, true, "storage failure still fail-stops after sync is detached");
   });
 });
 
-test("block handlers propagate storage faults from both full and rate-limited sync", async () => {
+test("block handlers schedule full and rate-limited sync without awaiting the peer", async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });
     await node.init();
-    node.sync = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
-    node.syncIfDue = async () => { throw Object.assign(new Error("storage fault"), { code: "STORAGE_FAULT" }); };
-
-    await assert.rejects(
-      node.receiveBlock({ height: 0, hash: "conflicting" }, "https://peer.invalid"),
-      { code: "STORAGE_FAULT" },
-    );
-    await assert.rejects(
-      node.receiveBlock({ height: 2, hash: "future" }, "https://peer.invalid"),
-      { code: "STORAGE_FAULT" },
-    );
+    const scheduled = [];
+    node.scheduleSync = (url, options) => scheduled.push({ url, options });
+    const conflict = await node.receiveBlock({ height: 0, hash: "conflicting" }, "https://peer.invalid");
+    assert.equal(conflict.accepted, false);
+    const future = await node.receiveBlock({ height: 2, hash: "future" }, "https://peer.invalid");
+    assert.equal(future.accepted, false);
+    assert.deepEqual(scheduled, [
+      { url: "https://peer.invalid", options: { rateLimited: false } },
+      { url: "https://peer.invalid", options: undefined },
+    ]);
   });
 });
 

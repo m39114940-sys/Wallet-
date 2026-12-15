@@ -1293,7 +1293,11 @@ export function createHttpServer(node, tlsOptions = null) {
       req.socket.destroy();
       return;
     }
-    // Reserve a small share of handler capacity for consensus and block intake.\n    // Classification is local and based on the actual route, never a peer-supplied flag.\n    const requestPath = (req.url ?? "").split("?")[0];\n    const lane = ["/consensus", "/block", "/evidence"].includes(requestPath) ? "critical" : "regular";\n    const admission = shield.acquire({ source: req.socket.remoteAddress ?? "unknown", identity: fingerprint, lane });
+    // Reserve a small share of handler capacity for consensus and block intake.
+    // Classification is local and based on the actual route, never a peer-supplied flag.
+    const requestPath = (req.url ?? "").split("?")[0];
+    const lane = ["/consensus", "/block", "/evidence"].includes(requestPath) ? "critical" : "regular";
+    const admission = shield.acquire({ source: req.socket.remoteAddress ?? "unknown", identity: fingerprint, lane });
     if (!admission.allowed) {
       const overloaded = admission.reason === "global-concurrency";
       return sendJson(res, overloaded ? 503 : 429, { error: overloaded ? "node busy" : "rate limited", code: overloaded ? "NODE_BUSY" : "RATE_LIMITED" });

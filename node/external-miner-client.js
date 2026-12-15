@@ -198,7 +198,8 @@ export async function runExternalMiner({
       continue;
     }
     onStatus({ state: "mining", height: job.height, jobId: job.jobId });
-    // Spread miners across the nonce space so they do not all repeat the same first range.\n    let startNonce = randomInt(0, 2 ** 32);
+    // Spread miners across the nonce space so they do not all repeat the same first range.
+    let startNonce = randomInt(0, 2 ** 32);
     let proof;
     const header = {
       chainId: job.chainId,

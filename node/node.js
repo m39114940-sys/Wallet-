@@ -23,6 +23,7 @@ import { Handshake } from "./handshake.js";
 import { RULES_HYBRID, withWorkAsync } from "../chain/core.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
+import { PeerAdmissionShield } from "./resource-shield.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
@@ -1283,7 +1284,7 @@ export function makeLimiter({ maxBuckets = 10_000 } = {}) {
 
 // tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
 export function createHttpServer(node, tlsOptions = null) {
-  const allow = makeLimiter();
+  const shield = node.resourceShield ?? (node.resourceShield = new PeerAdmissionShield());
   const guard = node.guard ?? (node.guard = new PeerGuard());
   const handler = async (req, res) => {
     const fingerprint = peerFingerprintOf(req.socket);
@@ -1292,10 +1293,15 @@ export function createHttpServer(node, tlsOptions = null) {
       req.socket.destroy();
       return;
     }
+    const admission = shield.acquire({ source: req.socket.remoteAddress ?? "unknown", identity: fingerprint });
+    if (!admission.allowed) {
+      const overloaded = admission.reason === "global-concurrency";
+      return sendJson(res, overloaded ? 503 : 429, { error: overloaded ? "node busy" : "rate limited", code: overloaded ? "NODE_BUSY" : "RATE_LIMITED" });
+    }
+    const releaseAdmission = admission.release;
+    res.once("finish", releaseAdmission);
+    res.once("close", releaseAdmission);
     try {
-      if (!allow(req.socket.remoteAddress ?? "unknown")) {
-        return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
-      }
       const url = new URL(req.url, "http://localhost");
       const { pathname } = url;
       // Sent by peers, used only to skip them when re-gossiping. It never adds a peer.

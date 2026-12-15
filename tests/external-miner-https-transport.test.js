@@ -292,3 +292,24 @@ test("expired matching submissions reject provider work with the typed expiry er
     await transport.close();
   }
 });
+
+
+test("transport rejects malformed request targets without escaping the handler", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const response = { status: null, headers: null, body: null,
+    writeHead(status, headers) { this.status = status; this.headers = headers; },
+    end(body) { this.body = body; },
+  };
+  const request = {
+    method: "GET",
+    url: "http://[",
+    socket: { remoteAddress: "127.0.0.1" },
+    async *[Symbol.asyncIterator]() {},
+  };
+  await transport.handler(request, response);
+  assert.equal(response.status, 400);
+  assert.equal(JSON.parse(response.body).code, "MINER_BAD_REQUEST_TARGET");
+  assert.equal(transport.active, null);
+  await transport.close();
+});

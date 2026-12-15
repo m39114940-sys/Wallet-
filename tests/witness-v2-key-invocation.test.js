@@ -250,6 +250,22 @@ test("PENDING or mismatched key-provider status keeps the operation unresolved",
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_OUTCOME_UNKNOWN");
 });
 
+
+test("rejects an accessor-backed key invocation method without executing its getter", () => {
+  let getterExecuted = false;
+  const provider = {
+    get invoke() {
+      getterExecuted = true;
+      throw new Error("untrusted key provider getter");
+    },
+    async getOperationStatus() {
+      return {};
+    },
+  };
+  assert.throws(() => setup({ provider }), /operation-bound key provider/);
+  assert.equal(getterExecuted, false);
+});
+
 test("a failed durable pre-invocation checkpoint prevents key-provider access", async () => {
   const state = setup({ failSubmittingCheckpoint: true });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_CHECKPOINT_NOT_DURABLE/);

@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PeerAdmissionShield } from "../node/resource-shield.js";
+
+test("authenticated identity quota cannot be bypassed by rotating source addresses", () => {
+  const shield = new PeerAdmissionShield({
+    sourceRatePerSec: 10, sourceBurst: 10,
+    identityRatePerSec: 2, identityBurst: 2,
+    maxConcurrent: 10,
+  });
+  const first = shield.acquire({ source: "ip-a", identity: "cert-pinned-peer" });
+  const second = shield.acquire({ source: "ip-b", identity: "cert-pinned-peer" });
+  const third = shield.acquire({ source: "ip-c", identity: "cert-pinned-peer" });
+  assert.equal(first.allowed, true);
+  assert.equal(second.allowed, true);
+  assert.equal(third.allowed, false);
+  assert.equal(third.reason, "identity-rate");
+  first.release();
+  second.release();
+});
+
+test("source quota remains effective when identities differ", () => {
+  const shield = new PeerAdmissionShield({
+    sourceRatePerSec: 1, sourceBurst: 1,
+    identityRatePerSec: 10, identityBurst: 10,
+  });
+  const first = shield.acquire({ source: "shared-nat", identity: "peer-a" });
+  const second = shield.acquire({ source: "shared-nat", identity: "peer-b" });
+  assert.equal(first.allowed, true);
+  assert.equal(second.allowed, false);
+  assert.equal(second.reason, "source-rate");
+  first.release();
+});
+
+test("global in-flight cap is released exactly once", () => {
+  const shield = new PeerAdmissionShield({ maxConcurrent: 1 });
+  const first = shield.acquire({ source: "ip-a" });
+  assert.equal(first.allowed, true);
+  assert.equal(shield.acquire({ source: "ip-b" }).reason, "global-concurrency");
+  first.release();
+  first.release();
+  assert.equal(shield.active, 0);
+  assert.equal(shield.acquire({ source: "ip-b" }).allowed, true);
+});
+
+test("bucket tables are bounded and reclaim only idle oldest entries", () => {
+  let now = 1_000;
+  const shield = new PeerAdmissionShield({ maxBuckets: 2, bucketIdleMs: 100, now: () => now });
+  assert.equal(shield.acquire({ source: "a" }).allowed, true);
+  assert.equal(shield.acquire({ source: "b" }).allowed, true);
+  assert.equal(shield.acquire({ source: "c" }).reason, "source-table-full");
+  now += 101;
+  assert.equal(shield.acquire({ source: "c" }).allowed, true);
+  assert.equal(shield.sourceBuckets.size, 2);
+});
+
+test("clock rollback cannot refill buckets or move time backwards", () => {
+  let now = 1_000;
+  const shield = new PeerAdmissionShield({
+    sourceRatePerSec: 1, sourceBurst: 1, now: () => now,
+  });
+  assert.equal(shield.acquire({ source: "a" }).allowed, true);
+  now = 500;
+  assert.equal(shield.acquire({ source: "a" }).reason, "source-rate");
+});

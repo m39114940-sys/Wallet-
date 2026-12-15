@@ -266,3 +266,21 @@ test("intent receipts cannot carry a signature-result digest", () => {
     expected,
   }), /WITNESS_RECEIPT_PAYLOAD_INVALID/);
 });
+
+
+test("receipt quorum requires the pinned community authority seat", () => {
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(1), makeReceipt(2), makeReceipt(3)],
+    authoritySet,
+    expected,
+  }), /WITNESS_COMMUNITY_AUTHORITY_REQUIRED/);
+});
+
+test("receipt verifier rejects a community authority identity not present in the pinned set", () => {
+  const invalidSet = { ...authoritySet, communityAuthorityId: "unlisted-community" };
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2)],
+    authoritySet: invalidSet,
+    expected,
+  }), /WITNESS_COMMUNITY_AUTHORITY_NOT_PINNED/);
+});

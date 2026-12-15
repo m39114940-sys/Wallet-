@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import https from "node:https";
 import { once } from "node:events";
 import { buildBlock } from "../chain/core.js";
-import { mine } from "../chain/pow.js";
+import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
@@ -91,11 +91,22 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     assert.equal(fetched.body.chainId, config.chainId);
     assert.equal(fetched.body.target, target.toString(16));
 
+    const jobTarget = BigInt("0x" + fetched.body.target);
+    let invalidNonce = 0;
+    const header = {
+      chainId: fetched.body.chainId,
+      height: fetched.body.height,
+      parentHash: fetched.body.parentHash,
+      merkleRoot: fetched.body.merkleRoot,
+      timestamp: fetched.body.timestamp,
+      target: jobTarget,
+    };
+    while (workHash({ ...header, nonce: invalidNonce }) <= jobTarget) invalidNonce += 1;
     const invalid = await request({
       port,
       path: "/solution",
       method: "POST",
-      body: { jobId: fetched.body.jobId, nonce: 0 },
+      body: { jobId: fetched.body.jobId, nonce: invalidNonce },
     });
     assert.equal(invalid.status, 400);
 

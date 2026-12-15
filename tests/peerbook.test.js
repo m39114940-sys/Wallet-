@@ -68,6 +68,7 @@ test("learn rejects a non-array list", () => {
 
 test("normalizeUrl canonicalises host and trailing slash", () => {
   assert.equal(normalizeUrl("https://Host.Example:8443/"), "https://host.example:8443");
+  assert.equal(normalizeUrl("https://Host.Example:8443////"), "https://host.example:8443");
 });
 
 test("a rejected address is not learned again until the rejection expires", () => {

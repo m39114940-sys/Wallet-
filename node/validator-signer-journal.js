@@ -20,6 +20,7 @@ import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
 
+const MAX_SIGNER_JOURNAL_BYTES = 16 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 const OPERATIONS = new Set(["proposal", "prevote", "precommit"]);
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
@@ -291,7 +292,13 @@ export class ValidatorSignerJournal {
       if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
         throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
       }
-      const serialized = readBoundedFileDescriptor(fd, opened.size, "SIGNER_JOURNAL", opened.size);
+      // Bound allocation before reading attacker-controlled durable state.
+      if (opened.size > MAX_SIGNER_JOURNAL_BYTES) {
+        throw new Error("SIGNER_JOURNAL_TOO_LARGE");
+      }
+      const serialized = readBoundedFileDescriptor(
+        fd, MAX_SIGNER_JOURNAL_BYTES, "SIGNER_JOURNAL", opened.size,
+      );
       parsed = JSON.parse(serialized);
       // JSON.parse accepts duplicate keys and silently keeps the last occurrence.
       // Persisted journals are compact JSON.stringify output; require an unambiguous
@@ -301,7 +308,8 @@ export class ValidatorSignerJournal {
       }
     } catch (error) {
       if (error?.code === "ENOENT") throw new Error("SIGNER_JOURNAL_MISSING_DURING_READ");
-      if (error?.message === "SIGNER_JOURNAL_UNSAFE_FILE") throw error;
+      if (error?.message === "SIGNER_JOURNAL_UNSAFE_FILE" ||
+          error?.message === "SIGNER_JOURNAL_TOO_LARGE") throw error;
       throw new Error("SIGNER_JOURNAL_CORRUPT");
     } finally {
       if (fd !== undefined) closeSync(fd);
@@ -365,12 +373,19 @@ export class ValidatorSignerJournal {
   }
 
   persist(nextState) {
+    const serialized = JSON.stringify(nextState);
+    if (Buffer.byteLength(serialized, "utf8") > MAX_SIGNER_JOURNAL_BYTES) {
+      const error = new Error("SIGNER_JOURNAL_TOO_LARGE");
+      error.code = "SIGNER_JOURNAL_TOO_LARGE";
+      this.fault = error;
+      throw error;
+    }
     const directory = dirname(this.path);
     const temporary = join(directory, `.validator-signer-journal.${process.pid}.${randomUUID()}.tmp`);
     let fd;
     try {
       fd = openSync(temporary, "wx", 0o600);
-      writeFileSync(fd, JSON.stringify(nextState));
+      writeFileSync(fd, serialized);
       fsyncSync(fd);
       closeSync(fd);
       fd = undefined;

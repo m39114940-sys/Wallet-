@@ -67,6 +67,7 @@ const DIAL_INTERVAL_MS = 10_000;
 const DIALS_PER_ROUND = 4;
 const MAX_PEER_LIST = 50;
 const SYNC_COOLDOWN_MS = 2000; // at most one automatic sync per peer in this window
+const MAX_ACTIVE_SYNCS = 4; // bound concurrent chain downloads/replays across distinct peers
 const RATE_PER_SEC = 200; // requests per second refilled per remote address
 const RATE_BURST = 400;
 const MAX_PAGE = 200; // maximum blocks per response page
@@ -1014,8 +1015,14 @@ export class ChainNode {
     // Manual and automatic triggers can overlap. Share the same in-flight operation per peer
     // so duplicate requests cannot each download and replay a full candidate chain.
     this.syncTasks ??= new Map(); // tolerate lightweight test/embedding instances without constructor state
+    this.activeSyncs ??= new Set();
     const existing = this.syncTasks.get(url);
     if (existing) return existing;
+    // Same-peer callers share one task above. Distinct peers cannot multiply memory-heavy
+    // downloads/replays without a process-wide bound, even when each peer is individually allowed.
+    if (this.activeSyncs.size >= MAX_ACTIVE_SYNCS) {
+      return Promise.reject(new ChainError("SYNC_BUSY", "بلغت العقدة الحد الأقصى لعمليات المزامنة المتزامنة."));
+    }
     let tracked;
     const task = Promise.resolve().then(() => this.syncInternal(url));
     tracked = task.finally(() => {

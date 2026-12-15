@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
-import { clonePlainData } from "./witness-safe-record.js";
+import { clonePlainData, readDataMethod } from "./witness-safe-record.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -202,13 +202,20 @@ export function createWitnessV2KeyInvocation({
   loadOperationCheckpoint,
   persistOperationCheckpoint,
 }) {
+  let invokeKey;
+  let getKeyStatus = null;
+  try {
+    invokeKey = readDataMethod(keyProvider, "invoke");
+    try { getKeyStatus = readDataMethod(keyProvider, "getOperationStatus"); } catch {}
+  } catch {
+    throw new TypeError("four pinned authorities, an operation-bound key provider, result authorization and durable checkpoint callbacks are required");
+  }
   if (!authoritySet || !Number.isSafeInteger(authoritySet.version) ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4 ||
-      typeof keyProvider?.invoke !== "function" ||
       typeof resultAuthorization?.authorizeResult !== "function" ||
       typeof loadOperationCheckpoint !== "function" ||
       typeof persistOperationCheckpoint !== "function") {
-    throw new TypeError("four pinned authorities, key provider, result authorization and durable checkpoint callbacks are required");
+    throw new TypeError("four pinned authorities, an operation-bound key provider, result authorization and durable checkpoint callbacks are required");
   }
   const pinnedAuthoritySet = Object.freeze({
     version: authoritySet.version,
@@ -262,12 +269,12 @@ export function createWitnessV2KeyInvocation({
         // exact same operation through the provider's authoritative status API.
         // If status is NOT_FOUND, retry only the identical operation ID/digest;
         // the provider contract must atomically make signOnce idempotent.
-        if (typeof keyProvider.getOperationStatus !== "function") {
+        if (getKeyStatus === null) {
           fail("WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN");
         }
         let status;
         try {
-          status = clonePlainData(await keyProvider.getOperationStatus(providerRequest), {
+          status = clonePlainData(await getKeyStatus.call(keyProvider, providerRequest), {
             code: "WITNESS_V2_KEY_PROVIDER_STATUS_INVALID",
           });
         } catch {
@@ -323,7 +330,7 @@ export function createWitnessV2KeyInvocation({
         try {
           // For an UNKNOWN operation, this is an exact idempotent retry only
           // after authoritative NOT_FOUND. Never mint a replacement operation.
-          signature = await keyProvider.invoke(providerRequest);
+          signature = await invokeKey.call(keyProvider, providerRequest);
         } catch {
           // The outcome remains ambiguous. Persist UNKNOWN best-effort and
           // require status reconciliation on the next attempt.

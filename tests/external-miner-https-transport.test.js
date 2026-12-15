@@ -180,11 +180,60 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     });
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.accepted, true);
+    assert.equal(accepted.body.finalized, false);
 
     const completed = await pending;
     assert.equal(completed.work.nonce, proof.nonce);
     assert.equal(completed.prevHash, parent.hash);
     assert.equal(completed.merkleRoot, fetched.body.merkleRoot);
+  } finally {
+    await transport.close();
+  }
+});
+
+
+test("miner success acknowledgement waits for durable local replay acceptance", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const registry = {
+    register() {},
+    accept() {
+      const error = new Error("replay journal is full");
+      error.code = "MINING_STORE_FULL";
+      throw error;
+    },
+  };
+  const pending = mineCandidateWithProvider({
+    provider: transport.provider,
+    registry,
+    config,
+    parent,
+    chain: [],
+    block: candidate(),
+    timeoutMs: 5_000,
+  });
+  const rejected = assert.rejects(pending, { code: "MINER_DURABLE_ACCEPTANCE_FAILED" });
+  try {
+    let fetched;
+    for (let i = 0; i < 20; i += 1) {
+      fetched = await request({ port: server.address().port, path: "/job", ca: identity.cert });
+      if (fetched.status === 200) break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const proof = solve(fetched.body);
+    const response = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: fetched.body.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(response.status, 503);
+    assert.equal(response.body.code, "MINING_STORE_FULL");
+    await rejected;
+    assert.equal(transport.active, null);
   } finally {
     await transport.close();
   }
@@ -262,6 +311,7 @@ test("reference miner client completes a real HTTPS job with normal certificate 
       },
     });
     assert.equal(minerResult.acceptedCount, 1);
+    assert.equal(minerResult.finalized, undefined);
     assert.equal(minerResult.aborted, true);
     const completed = await pending;
     assert.equal(completed.work.nonce >= 0, true);

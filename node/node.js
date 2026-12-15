@@ -357,6 +357,7 @@ export class ChainNode {
   async initializeConsensusSafety({ allowInitialize = false } = {}) {
     if (!this.validator) return;
     this.storageLock.assertHeld();
+    this.storageLock.assertHeld();
     this.consensusSafety = new ConsensusSafetyStore({
       dataDir: this.dataDir,
       chainId: this.genesis.chainId,
@@ -386,6 +387,7 @@ export class ChainNode {
 
   persistConsensusTip(blocks) {
     if (!this.consensusSafety || blocks.length < 1) return;
+    this.storageLock.assertHeld();
     this.storageLock.assertHeld();
     try {
       const tip = blocks[blocks.length - 1];

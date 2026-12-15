@@ -74,3 +74,33 @@ test("identity table saturation cannot reset an existing source quota", () => {
   assert.equal(shield.acquire({ source: "ip-a", identity: "peer-b" }).reason, "identity-table-full");
   assert.equal(shield.acquire({ source: "ip-a", identity: "peer-a" }).reason, "source-rate");
 });
+
+test("regular traffic cannot consume reserved consensus handler capacity", () => {
+  const shield = new PeerAdmissionShield({
+    maxConcurrent: 4,
+    reservedCritical: 1,
+    sourceRatePerSec: 20,
+    sourceBurst: 20,
+  });
+  const regular = [
+    shield.acquire({ source: "r1" }),
+    shield.acquire({ source: "r2" }),
+    shield.acquire({ source: "r3" }),
+  ];
+  assert.ok(regular.every((entry) => entry.allowed));
+  assert.equal(shield.acquire({ source: "r4" }).reason, "global-concurrency");
+  const consensus = shield.acquire({ source: "validator", lane: "critical" });
+  assert.equal(consensus.allowed, true);
+  assert.equal(shield.active, 4);
+  regular.forEach((entry) => entry.release());
+  consensus.release();
+});
+
+test("critical traffic still respects the absolute concurrency ceiling", () => {
+  const shield = new PeerAdmissionShield({ maxConcurrent: 2, reservedCritical: 1 });
+  const first = shield.acquire({ source: "v1", lane: "critical" });
+  const second = shield.acquire({ source: "v2", lane: "critical" });
+  assert.equal(first.allowed, true);
+  assert.equal(second.allowed, true);
+  assert.equal(shield.acquire({ source: "v3", lane: "critical" }).reason, "global-concurrency");
+});

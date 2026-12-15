@@ -182,8 +182,10 @@ export class StorageLock {
         throw new Error("تغير مجلد قفل التخزين؛ لن يُحذف قفل لا نملك إثبات ملكيته.");
       }
       const ownerStat = lstatSync(ownerPath);
-      if (!ownerStat.isFile() || ownerStat.isSymbolicLink() ||
-          ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino) {
+      if (!ownerStat.isFile() || ownerStat.isSymbolicLink()) {
+        throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً؛ لن يُحذف القفل.");
+      }
+      if (ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino) {
         throw new Error("تغير ملف مالك قفل التخزين؛ لن يُحذف ملف لا نملك إثبات ملكيته.");
       }
       const owner = readOwner(ownerPath);

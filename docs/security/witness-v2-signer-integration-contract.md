@@ -4,6 +4,14 @@ Status: implementation contract; not a production enablement approval.
 
 This document defines the required signer-side ordering and recovery rules for the approved four-authority Witness v2 design. It records verified repository boundaries and the implementation gates that remain. It does not claim that the signer currently enforces this flow.
 
+
+
+## Owner-approved architecture update — per-operation randomized committees
+
+The fixed four-authority configuration described below is the repository's **current implementation baseline**, not the final target topology. The owner has since approved a broader design direction: each logical signing operation selects a fresh committee from a network-wide, Sybil-resistant registry of eligible independent authorities, using a verifiable distributed randomness beacon with a VRF-based proof interface and finalized network context. The currently approved target is a dual quorum: fixed independent group 4/3 AND per-operation network-selected group 4/3. A previously discussed 7/5 profile is not part of this target and requires separate future approval.
+
+This update does not make the current modules dynamic: their validation and persistence logic still assumes four pinned authorities and 3-of-4. The per-operation randomness source, threshold-beacon construction, Sybil-resistant admission policy, committee certificate, and generalized quorum integration remain unimplemented. Until those gates are completed, treat the four-authority flow in this document as a tested component baseline only; do not represent it as the approved long-term network topology or as production-ready.
+
 ## Current implementation boundary
 
 The repository currently has separate building blocks:
@@ -114,3 +122,23 @@ The integration is not complete until automated tests cover:
 ## Merge and activation gates
 
 This document does not authorize merging stacked security PRs or enabling production signing. Merge requires exact-head CI success, independent code review, and resolution of branch dependency order. Production activation additionally requires a concrete deployed trust anchor, provider-side idempotency/fencing, end-to-end fault-injection evidence, and an explicit owner approval.
+
+
+## Owner-approved hybrid topology update — 4 fixed + 4 per-operation network authorities
+
+The owner has approved a further target-architecture direction: every sensitive signing operation must satisfy two separate 3-of-4 quorums: three signatures from a bounded-term, identity-verified fixed independent set of four, **and** three signatures from a fresh per-operation network-selected set of four. The total is six signatures, but a pooled 6-of-8 count is not valid. The groups must be disjoint by identity and assessed for common operator/control and infrastructure failure domains.
+
+The fixed set is to be rotated gradually through multi-party governance and must not be permanent or self-appointing. Exact term length, rotation interval, governance constituencies/weights, approval threshold, identity-verification protocol, and emergency replacement rules remain open policy decisions; no values are inferred or activated here.
+
+Bitcoin is referenced only for resource-cost-based Sybil resistance in proof-of-work block production. Bitcoin does not authenticate miner identities. SmartNode's PoW/PoS consensus, the dynamic Witness admission policy, and the identity/accountability process for fixed Witness operators are separate layers. No mining rewards, stake amounts, validator weights, Genesis fields, or consensus rules are changed by this design.
+
+This topology is not implemented by the current four-authority code. The current 3-of-4 flow remains a legacy component baseline and cannot be described as satisfying the hybrid dual-quorum target.
+
+
+## Isolated dual-quorum verifier prototype (not wired to signing)
+
+A standalone verifier prototype now exists at `node/witness-dual-quorum.js`, with focused tests in `tests/witness-dual-quorum.test.js`. It reuses the existing Ed25519 receipt verifier independently for the fixed registry and the per-operation network registry, requires each registry to contain four authorities and each receipt set to independently reach 3-of-4, and rejects overlapping authority IDs, key IDs, or public keys across the two registries.
+
+The API intentionally takes `fixedReceipts` and `networkReceipts` as separate inputs. It never pools them. Tests cover valid 3+3, invalid 4+2 and 2+4 pooled totals, missing group quorum, cross-group overlap, mismatched operation binding, and duplicate signers.
+
+**Strict limitations:** this is a pure verification primitive and test prototype only. It does not establish that real-world operators are independent, validate identity evidence, select the dynamic committee, verify a beacon proof, authenticate finalized registry snapshots, implement fixed-set governance/rotation, persist dual-quorum INTENT/RESULT state, or connect to `ValidatorSignerJournal.signOne()`. It is not imported by the production signer path and must not be used as evidence that hybrid Witness signing is active or production-ready. Its registries and expected operation context must come from separately authenticated, versioned protocol state before any future integration.

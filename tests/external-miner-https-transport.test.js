@@ -7,6 +7,7 @@ import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
+import { runExternalMiner } from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
 
 const target = 1n << 250n;
@@ -167,4 +168,44 @@ test("transport requires dedicated TLS credentials and closes active work on shu
   }, { signal: controller.signal });
   await transport.close();
   await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });
+});
+
+test("reference miner client completes a real HTTPS job with normal certificate verification", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  const controller = new AbortController();
+  try {
+    const pending = mineCandidateWithProvider({
+      provider: transport.provider,
+      registry: new MiningJobRegistry(),
+      config,
+      parent,
+      chain: [],
+      block: candidate(),
+      timeoutMs: 5_000,
+    });
+    const minerResult = await runExternalMiner({
+      url: `https://127.0.0.1:${port}`,
+      signal: controller.signal,
+      pollIntervalMs: 10,
+      maxAttempts: 1_000,
+      chunkSize: 128,
+      ca: identity.cert,
+      servername: "localhost",
+      onStatus: (status) => {
+        if (status.state === "accepted") controller.abort();
+      },
+    });
+    assert.equal(minerResult.acceptedCount, 1);
+    assert.equal(minerResult.aborted, true);
+    const completed = await pending;
+    assert.equal(completed.work.nonce >= 0, true);
+    assert.equal(completed.prevHash, parent.hash);
+  } finally {
+    controller.abort();
+    await transport.close();
+  }
 });

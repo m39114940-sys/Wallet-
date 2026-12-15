@@ -126,6 +126,9 @@ async function main() {
   if (process.env.NODE_ENV === "production") {
     throw new Error("LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION: the compatibility path cannot be enabled in production");
   }
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("LEGACY_WITNESS_V1_TEST_ONLY: the compatibility path is permitted only when NODE_ENV=test");
+  }
   const host = args.host ?? "127.0.0.1";
 
   const genesis = parseJsonWithoutDuplicateKeys(

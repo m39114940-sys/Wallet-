@@ -158,6 +158,98 @@ test("unknown provider outcome is persisted and never blindly retried", async ()
   assert.equal(calls, 1);
 });
 
+
+test("unknown key outcome is recovered from an authoritative SIGNED status without a second invocation", async () => {
+  let invokeCalls = 0;
+  let statusCalls = 0;
+  const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+  const provider = {
+    async invoke() {
+      invokeCalls += 1;
+      throw new Error("response lost after provider commit");
+    },
+    async getOperationStatus(request) {
+      statusCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      assert.equal(request.requestDigest, operation.requestDigest);
+      return {
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        status: "SIGNED",
+        signature,
+      };
+    },
+  };
+  const state = setup({ provider });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  const recovered = await state.gate.invoke({ operation, message });
+  assert.equal(recovered.signature, signature);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(invokeCalls, 1);
+  assert.equal(statusCalls, 1);
+});
+
+test("unknown key outcome retries only the same operation after authoritative NOT_FOUND", async () => {
+  let invokeCalls = 0;
+  let statusCalls = 0;
+  const provider = {
+    async invoke(request) {
+      invokeCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      assert.equal(request.requestDigest, operation.requestDigest);
+      if (invokeCalls === 1) throw new Error("connection lost");
+      return sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+    },
+    async getOperationStatus(request) {
+      statusCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      return {
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        status: "NOT_FOUND",
+      };
+    },
+  };
+  const state = setup({ provider });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  const recovered = await state.gate.invoke({ operation, message });
+  assert.equal(recovered.signature.length, 128);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(invokeCalls, 2);
+  assert.equal(statusCalls, 1);
+});
+
+test("PENDING or mismatched key-provider status keeps the operation unresolved", async () => {
+  let invokeCalls = 0;
+  const provider = {
+    async invoke() { invokeCalls += 1; throw new Error("timeout"); },
+    async getOperationStatus() {
+      return {
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        status: "PENDING",
+      };
+    },
+  };
+  const state = setup({ provider });
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/);
+  assert.equal(invokeCalls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_OUTCOME_UNKNOWN");
+});
+
 test("a failed durable pre-invocation checkpoint prevents key-provider access", async () => {
   const state = setup({ failSubmittingCheckpoint: true });
   await assert.rejects(state.gate.invoke({ operation, message }), /WITNESS_V2_KEY_CHECKPOINT_NOT_DURABLE/);

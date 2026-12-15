@@ -238,7 +238,7 @@ export async function runExternalMiner({
     }
     if (result.accepted) {
       acceptedCount += 1;
-      onStatus({ state: "accepted", height: job.height, jobId: job.jobId, nonce: proof.nonce });
+      onStatus({ state: "accepted", finality: "local-durable", height: job.height, jobId: job.jobId, nonce: proof.nonce });
     } else {
       onStatus({ state: result.rateLimited ? "rate_limited" : "stale_job", height: job.height, jobId: job.jobId });
       if (result.rateLimited) await wait(pollIntervalMs, signal);

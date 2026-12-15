@@ -51,7 +51,7 @@ test("bucket tables are bounded and reclaim only idle oldest entries", () => {
   assert.equal(shield.acquire({ source: "c" }).reason, "source-table-full");
   now += 101;
   assert.equal(shield.acquire({ source: "c" }).allowed, true);
-  assert.equal(shield.sourceBuckets.size, 2);
+  assert.equal(shield.sourceBuckets.regular.size, 2);
 });
 
 test("clock rollback cannot refill buckets or move time backwards", () => {
@@ -103,4 +103,19 @@ test("critical traffic still respects the absolute concurrency ceiling", () => {
   assert.equal(first.allowed, true);
   assert.equal(second.allowed, true);
   assert.equal(shield.acquire({ source: "v3", lane: "critical" }).reason, "global-concurrency");
+});
+
+test("regular request quota exhaustion does not starve consensus lane", () => {
+  const shield = new PeerAdmissionShield({
+    sourceRatePerSec: 1, sourceBurst: 1,
+    identityRatePerSec: 1, identityBurst: 1,
+    maxConcurrent: 4, reservedCritical: 1,
+  });
+  const regular = shield.acquire({ source: "same-ip", identity: "same-cert" });
+  assert.equal(regular.allowed, true);
+  regular.release();
+  assert.equal(shield.acquire({ source: "same-ip", identity: "same-cert" }).reason, "source-rate");
+  const critical = shield.acquire({ source: "same-ip", identity: "same-cert", lane: "critical" });
+  assert.equal(critical.allowed, true);
+  critical.release();
 });

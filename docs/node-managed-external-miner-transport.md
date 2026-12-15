@@ -26,7 +26,8 @@ The node owns the listener after successful startup. `await node.close()` stops 
 
 - `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active.
 - `POST /solution`: accepts exactly `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`.
-- The listener validates the proof against the locally generated job before resolving the proposer-owned provider call.
+- The listener validates the proof, then waits for the proposer's durable single-use replay check before returning HTTP 200. If durable acceptance fails (including replay-journal capacity exhaustion), it returns an error instead of a success acknowledgement.
+- HTTP `{ accepted: true, finalized: false }` means accepted into this proposer's durable local submission journal only. It is not a network-finality claim; the block remains subject to normal validator consensus, and only a committed block is finalized.
 - The proposer still rebuilds and validates its own candidate block; miners cannot submit block contents, choose targets, sign, vote, stake, or enter validator committees.
 
 ## Security and deployment limits
@@ -35,5 +36,5 @@ The node owns the listener after successful startup. `await node.close()` stops 
 - The default bind address is loopback. Public exposure requires an explicit host choice and operator-managed network firewalling, TLS certificate rotation, and monitoring.
 - Request body size, request rate, connection count, header size, and request timeouts are bounded.
 - This listener is a single-proposer job transport, not a decentralized job coordinator.
-- Durable submission acceptance remains node-local. It does not create a cross-replica atomic replay barrier or prove global at-most-once block inclusion.
+- Durable submission acceptance remains node-local. It does not create a cross-replica atomic replay barrier. The HTTP acknowledgement is explicitly provisional until normal validator consensus commits the resulting block; it does not prove global at-most-once inclusion by itself.
 - No Genesis, consensus rules, rewards, fees, issuance, validator permissions, or Mainnet activation are changed.

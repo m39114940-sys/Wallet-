@@ -130,8 +130,8 @@ export async function submitExternalMiningSolution(baseUrl, jobId, nonce, option
     method: "POST",
     body: { jobId, nonce },
   });
-  if (response.status === 200 && response.body?.accepted === true && response.body.jobId === jobId) {
-    return { accepted: true };
+  if (response.status === 200 && response.body?.accepted === true && response.body?.finalized === false && response.body.jobId === jobId) {
+    return { accepted: true, finalized: false };
   }
   if (response.status === 409 || response.status === 410) return { accepted: false, stale: true };
   if (response.status === 429) return { accepted: false, rateLimited: true };
@@ -238,7 +238,7 @@ export async function runExternalMiner({
     }
     if (result.accepted) {
       acceptedCount += 1;
-      onStatus({ state: "accepted", height: job.height, jobId: job.jobId, nonce: proof.nonce });
+      onStatus({ state: "accepted", finality: "local-durable", height: job.height, jobId: job.jobId, nonce: proof.nonce });
     } else {
       onStatus({ state: result.rateLimited ? "rate_limited" : "stale_job", height: job.height, jobId: job.jobId });
       if (result.rateLimited) await wait(pollIntervalMs, signal);

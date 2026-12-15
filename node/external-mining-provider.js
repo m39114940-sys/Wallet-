@@ -32,7 +32,7 @@ function validateNonceResult(value) {
   return descriptors.nonce.value;
 }
 
-function requestWithDeadline(provider, job, signal, timeoutMs) {
+function requestWithDeadline(provider, job, signal, timeoutMs, acceptSolution) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const controller = new AbortController();
@@ -62,8 +62,14 @@ function requestWithDeadline(provider, job, signal, timeoutMs) {
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
+    const guardedAcceptSolution = (nonce) => {
+      if (settled || controller.signal.aborted) {
+        throw new ExternalMiningProviderError("MINING_PROVIDER_ABORTED", "Mining solution arrived after the provider deadline.");
+      }
+      return acceptSolution(nonce);
+    };
     Promise.resolve()
-      .then(() => provider(job, { signal: controller.signal }))
+      .then(() => provider(job, { signal: controller.signal, acceptSolution: guardedAcceptSolution }))
       .then((result) => finish(resolve, result), (error) => finish(reject, error));
   });
 }
@@ -101,9 +107,23 @@ export async function mineCandidateWithProvider({
   });
   registry.register(job, { now });
 
-  const response = await requestWithDeadline(provider, job, signal, timeoutMs);
+  let durablyAccepted = null;
+  const response = await requestWithDeadline(provider, job, signal, timeoutMs, (nonce) => {
+    if (durablyAccepted !== null) {
+      throw new ExternalMiningProviderError("MINING_PROVIDER_DUPLICATE_ACCEPTANCE", "Mining provider attempted to accept more than one solution." );
+    }
+    durablyAccepted = registry.accept({
+      jobId: job.jobId,
+      nonce,
+      config,
+      currentTip: parent,
+      expectedTarget: target,
+      now: Date.now(),
+    });
+    return durablyAccepted;
+  });
   const nonce = validateNonceResult(response);
-  const accepted = registry.accept({
+  const accepted = durablyAccepted ?? registry.accept({
     jobId: job.jobId,
     nonce,
     config,
@@ -111,6 +131,9 @@ export async function mineCandidateWithProvider({
     expectedTarget: target,
     now: Date.now(),
   });
+  if (accepted.work.nonce !== nonce) {
+    throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_MISMATCH", "Accepted mining nonce differs from the provider response.");
+  }
   return attachAcceptedMiningWork(block, accepted, target, config.chainId);
 }
 

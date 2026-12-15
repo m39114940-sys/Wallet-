@@ -180,12 +180,119 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     });
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.accepted, true);
+    assert.equal(accepted.body.finalized, false);
 
     const completed = await pending;
     assert.equal(completed.work.nonce, proof.nonce);
     assert.equal(completed.prevHash, parent.hash);
     assert.equal(completed.merkleRoot, fetched.body.merkleRoot);
   } finally {
+    await transport.close();
+  }
+});
+
+
+test("miner success acknowledgement waits for durable local replay acceptance", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const registry = {
+    register() {},
+    accept() {
+      const error = new Error("replay journal is full");
+      error.code = "MINING_STORE_FULL";
+      throw error;
+    },
+  };
+  const pending = mineCandidateWithProvider({
+    provider: transport.provider,
+    registry,
+    config,
+    parent,
+    chain: [],
+    block: candidate(),
+    timeoutMs: 5_000,
+  });
+  const rejected = assert.rejects(pending, { code: "MINER_DURABLE_ACCEPTANCE_FAILED" });
+  try {
+    let fetched;
+    for (let i = 0; i < 20; i += 1) {
+      fetched = await request({ port: server.address().port, path: "/job", ca: identity.cert });
+      if (fetched.status === 200) break;
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const proof = solve(fetched.body);
+    const response = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: fetched.body.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(response.status, 503);
+    assert.equal(response.body.code, "MINING_STORE_FULL");
+    await rejected;
+    assert.equal(transport.active, null);
+  } finally {
+    await transport.close();
+  }
+});
+
+
+test("concurrent duplicate submissions cannot cancel an in-flight durable acceptance", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  let release;
+  let enteredResolve;
+  const gate = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const block = candidate();
+  const job = {
+    version: 1,
+    chainId: config.chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target: target.toString(16),
+    expiresAt: Date.now() + 5_000,
+    jobId: "ef".repeat(32),
+  };
+  const pending = transport.provider(job, {
+    acceptSolution: async () => {
+      enteredResolve();
+      await gate;
+    },
+  });
+  try {
+    const proof = solve(job);
+    const first = request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    await entered;
+    const duplicate = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.code, "MINER_SUBMISSION_IN_PROGRESS");
+    release();
+    const accepted = await first;
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.accepted, true);
+    assert.deepEqual(await pending, { nonce: proof.nonce });
+  } finally {
+    release();
     await transport.close();
   }
 });

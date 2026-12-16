@@ -184,8 +184,9 @@ export function createMobilePeerSelectionVerifier({ candidatesForEpoch, minimumS
         count: challenge.sampledPeerIds.length,
         minimumStake,
       }).sort();
-      return expected.length === challenge.sampledPeerIds.length &&
-        expected.every((peerId, index) => peerId === challenge.sampledPeerIds[index]);
+      const actual = [...challenge.sampledPeerIds].sort();
+      return expected.length === actual.length &&
+        expected.every((peerId, index) => peerId === actual[index]);
     } catch {
       return false;
     }

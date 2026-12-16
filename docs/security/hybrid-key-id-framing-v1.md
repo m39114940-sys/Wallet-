@@ -36,7 +36,7 @@ A registry entry carries one identifier per suite. Ed25519 and ML-DSA-65 identif
 
 ## 4. Difference from the current prototype
 
-`node/hybrid-signature-verifier.js` currently uses `SHA-256(raw key)` with no domain, suite tag, or length. That prototype value is **not** a key identifier under this specification. Any code that stores or compares identifiers must use §3. The prototype comparison must be replaced when the verifier is wired, and the change must be covered by a test that fails on the old value.
+The earlier prototype used `SHA-256(raw key)` with no domain, suite tag, or length. That value is **not** a key identifier under this specification. The isolated verifier now uses §3 (PR #323), and a test rejects the old value.
 
 ## 5. Required test vectors
 

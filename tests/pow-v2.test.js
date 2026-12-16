@@ -77,6 +77,11 @@ test("unknown, missing, accessor, and malformed fields fail closed", () => {
   Object.defineProperty(accessor, "evidenceRoot", { enumerable: true, get() { return "33".repeat(32); } });
   assert.throws(() => powHeaderCommitmentV2(accessor), { code: "POW_V2_HEADER_INVALID" });
   assert.throws(() => powHeaderCommitmentV2(header({ evidenceRoot: "not-a-hash" })), { code: "POW_V2_HEADER_INVALID" });
+  let coercionAttempted = false;
+  const hostileHash = { toString() { coercionAttempted = true; return "33".repeat(32); } };
+  assert.throws(() => powHeaderCommitmentV2(header({ evidenceRoot: hostileHash })), { code: "POW_V2_HEADER_INVALID" });
+  assert.equal(coercionAttempted, false);
+  assert.throws(() => powHeaderCommitmentV2(header({ parentHash: Symbol("hash") })), { code: "POW_V2_HEADER_INVALID" });
 });
 
 test("v2 rejects a wrong chain, miner-selected target, invalid nonce, and insufficient work", () => {

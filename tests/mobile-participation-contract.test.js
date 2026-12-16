@@ -113,3 +113,14 @@ test("rejects a sample that is not selected by the finalized epoch seed", async 
     verifyPeerSelection: async () => false,
   }), { code: "MPM_BAD_SELECTION" });
 });
+
+test("rejects sparse and accessor-backed peer arrays", () => {
+  const hostilePeers = ["peer-a", "peer-b", "peer-c"];
+  Object.defineProperty(hostilePeers, "1", {
+    enumerable: true, configurable: true, get() { throw new Error("array getter executed"); },
+  });
+  assert.throws(() => createMobileChallenge({
+    chainId, epoch: 1, issuedAt: now, expiresAt: now + 1000,
+    sampledPeerIds: hostilePeers, selectionSeed: "cd".repeat(32), nonce,
+  }), { code: "MPM_BAD_CHALLENGE" });
+});

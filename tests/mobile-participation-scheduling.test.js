@@ -4,6 +4,7 @@ import {
   selectMobileWitnesses,
   calculateMobileRewardShares,
   createSampledMobileChallenge,
+  createMobilePeerSelectionVerifier,
 } from "../node/mobile-participation-scheduling.js";
 
 const seed = "12".repeat(32);
@@ -125,4 +126,19 @@ test("rejects accessor-backed candidate and contribution records", () => {
   assert.throws(() => calculateMobileRewardShares({
     budget: 10n, maxPerNode: 5n, contributions: [hostileContribution],
   }), { code: "MPM_BAD_CONTRIBUTION" });
+});
+
+test("peer-selection verifier recomputes sample from canonical epoch candidates", async () => {
+  const ch = createSampledMobileChallenge({
+    seed, epoch: 7, candidates, count: 3, minimumStake: 10n,
+    chainId: "snn-testnet", issuedAt: 1000, expiresAt: 2000,
+    nonce: "34".repeat(32),
+  });
+  const verifySelection = createMobilePeerSelectionVerifier({
+    candidatesForEpoch: async (epoch) => epoch === 7 ? candidates : [],
+    minimumStake: 10n,
+  });
+  assert.equal(await verifySelection(ch), true);
+  const altered = { ...ch, sampledPeerIds: ["phone-a", "phone-b", "phone-d"] };
+  assert.equal(await verifySelection(altered), false);
 });

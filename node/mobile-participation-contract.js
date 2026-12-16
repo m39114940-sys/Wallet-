@@ -127,7 +127,8 @@ export async function verifyMobileResponse({
   try {
     if (response.challengeId !== challenge.challengeId || response.chainId !== challenge.chainId ||
         response.epoch !== challenge.epoch || typeof response.nodeId !== "string" ||
-        !ID.test(response.nodeId) || !isSafeArray(response.witnesses, MAX_PEERS) ||
+        !ID.test(response.nodeId) || challenge.sampledPeerIds.includes(response.nodeId) ||
+        !isSafeArray(response.witnesses, MAX_PEERS) ||
         typeof response.signature !== "string" || response.signature.length < 1 ||
         response.witnesses.length > challenge.sampledPeerIds.length) {
       fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");

@@ -71,14 +71,22 @@ No stage authorizes the next by itself.
 - Rollback of a Testnet run means returning to the last Ed25519 genesis. The hybrid chain is not merged back.
 - Key revocation follows the emergency procedure, which still needs a governed authority and threshold (open decision).
 
-## 7. Decisions needed from the owner before any code change
+## 7. Owner decisions
 
-1. Written approval of this design as the basis for T1.
-2. Rules identifier and new-genesis strategy (§4).
-3. Node runtime minimum for Testnet validators, given that ML-DSA needs Node 24.8+.
-4. Whether reopening PRs #125 and #126 is wanted, or whether their work is replaced.
-5. Named independent reviewers for T4.
-6. Emergency revocation authority and threshold.
+**Recorded 2026-12-16 (approved by the owner):**
+
+1. **Approved** this design as the basis for T1. Activation is still not authorized.
+2. **Approved** the rules identifier `hybrid-sig-v1` and a new Testnet genesis. The current Testnet is not upgraded in place.
+3. **Approved** Node 24.8 or later as the minimum for validators on the new Testnet only. The engine range `>=20` and the current Testnet remain unchanged.
+4. **Approved** reopening PR #125 as a draft, to review and merge its security-relevant part first. PR #125 remains a draft until review and CI pass. PR #126 is not reopened in this step.
+5. **Deferred:** naming independent reviewers for T4.
+6. **Deferred:** emergency revocation authority and threshold.
+
+**Work products for T1 (proposed, not implemented):**
+- `hybrid-key-id-framing-v1.md`: canonical key bytes and identifier construction.
+- `hybrid-proof-of-possession-v1.md`: challenge, signing contexts, verification, and replay protection.
+
+**Note on the current prototype:** the identifier used in `hybrid-signature-verifier.js` does not follow framing v1. It must be replaced before the verifier is wired anywhere.
 
 ## 8. What this document does not do
 

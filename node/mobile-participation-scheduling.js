@@ -161,6 +161,6 @@ export function createSampledMobileChallenge({
     seed, epoch, candidates, count, minimumStake,
   });
   return createMobileChallenge({
-    chainId, epoch, issuedAt, expiresAt, sampledPeerIds, nonce,
+    chainId, epoch, issuedAt, expiresAt, sampledPeerIds, selectionSeed: seed, nonce,
   });
 }

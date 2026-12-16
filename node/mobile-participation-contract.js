@@ -35,6 +35,26 @@ function exactKeys(value, expected) {
     return false;
   }
 }
+function isSafeArray(value, maximumLength) {
+  try {
+    if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype ||
+        value.length > maximumLength) return false;
+    const keys = Reflect.ownKeys(value);
+    if (keys.length !== value.length + 1 || !keys.includes("length")) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    for (let index = 0; index < value.length; index += 1) {
+      const key = String(index);
+      const descriptor = descriptors[key];
+      if (!descriptor || !descriptor.enumerable ||
+          !Object.prototype.hasOwnProperty.call(descriptor, "value") ||
+          descriptor.get !== undefined || descriptor.set !== undefined) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function challengeBody({ chainId, epoch, issuedAt, expiresAt, nonce, selectionSeed, sampledPeerIds }) {
   return JSON.stringify(["SNN-MPM-CHALLENGE-v1", chainId, epoch, issuedAt, expiresAt, nonce, selectionSeed, sampledPeerIds]);
 }
@@ -53,7 +73,7 @@ export function createMobileChallenge({
       expiresAt - issuedAt > MAX_CHALLENGE_TTL_MS ||
       typeof nonce !== "string" || !HASH.test(nonce) ||
       typeof selectionSeed !== "string" || !HASH.test(selectionSeed) ||
-      !Array.isArray(sampledPeerIds) ||
+      !isSafeArray(sampledPeerIds, MAX_PEERS) ||
       sampledPeerIds.length < MIN_PEERS || sampledPeerIds.length > MAX_PEERS ||
       sampledPeerIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
       new Set(sampledPeerIds).size !== sampledPeerIds.length) {
@@ -107,7 +127,7 @@ export async function verifyMobileResponse({
   try {
     if (response.challengeId !== challenge.challengeId || response.chainId !== challenge.chainId ||
         response.epoch !== challenge.epoch || typeof response.nodeId !== "string" ||
-        !ID.test(response.nodeId) || !Array.isArray(response.witnesses) ||
+        !ID.test(response.nodeId) || !isSafeArray(response.witnesses, MAX_PEERS) ||
         typeof response.signature !== "string" || response.signature.length < 1 ||
         response.witnesses.length > challenge.sampledPeerIds.length) {
       fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");

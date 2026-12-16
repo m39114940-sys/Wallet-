@@ -1,3 +1,4 @@
+import { createMobileChallenge } from "./mobile-participation-contract.js";
 import { createHash } from "node:crypto";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -121,5 +122,22 @@ export function calculateMobileRewardShares({ budget, contributions, maxPerNode 
     unallocated: remaining,
     shares: Object.freeze(shares),
     policy: "verified-points-capped-largest-remainder",
+  });
+}
+
+/**
+ * Build a challenge from a deterministic sample. The supplied seed and candidate
+ * snapshot must already be finalized by the chain; this helper does not establish
+ * randomness finality or network-wide replay protection.
+ */
+export function createSampledMobileChallenge({
+  seed, epoch, candidates, count = 4, minimumStake,
+  chainId, issuedAt = Date.now(), expiresAt = issuedAt + 60_000, nonce,
+}) {
+  const sampledPeerIds = selectMobileWitnesses({
+    seed, epoch, candidates, count, minimumStake,
+  });
+  return createMobileChallenge({
+    chainId, epoch, issuedAt, expiresAt, sampledPeerIds, nonce,
   });
 }

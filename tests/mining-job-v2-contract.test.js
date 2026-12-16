@@ -120,3 +120,41 @@ test("submission must bind the exact job and a safe nonce", () => {
     ...data, submission: { jobId: data.job.jobId, nonce: Number.MAX_SAFE_INTEGER + 1 },
   }), { code: "MINING_SUBMISSION_V2_INVALID" });
 });
+
+
+test("parent, current tip, and chain config accessors are rejected without invocation", () => {
+  const data = fixture();
+  for (const key of ["height", "hash", "timestamp"]) {
+    let invoked = false;
+    const hostile = { ...parent };
+    Object.defineProperty(hostile, key, {
+      enumerable: true,
+      get() { invoked = true; return parent[key]; },
+    });
+    assert.throws(() => createMiningJobV2({
+      header: candidate(), parent: hostile, expectedTarget: target, now, expiresAt,
+    }), { code: "MINING_JOB_V2_PARENT_INVALID" });
+    assert.equal(invoked, false);
+
+    const hostileTip = { ...parent };
+    Object.defineProperty(hostileTip, key, {
+      enumerable: true,
+      get() { invoked = true; return parent[key]; },
+    });
+    assert.throws(() => verifyMiningSubmissionV2({ ...data, currentTip: hostileTip }), {
+      code: "MINING_JOB_V2_TIP_INVALID",
+    });
+    assert.equal(invoked, false);
+  }
+
+  let chainInvoked = false;
+  const hostileConfig = {};
+  Object.defineProperty(hostileConfig, "chainId", {
+    enumerable: true,
+    get() { chainInvoked = true; return chainId; },
+  });
+  assert.throws(() => verifyMiningSubmissionV2({ ...data, config: hostileConfig }), {
+    code: "MINING_JOB_V2_CONFIG_INVALID",
+  });
+  assert.equal(chainInvoked, false);
+});

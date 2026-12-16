@@ -99,3 +99,32 @@ test("retarget derives its input only from the ancestor window", () => {
   assert.equal(expectedTarget(config, parent, [genesis, parent], 2), target / 2n);
   assert.throws(() => expectedTarget(config, parent, [], 2), { code: "BAD_HISTORY" });
 });
+
+
+test("parallel nonce lanes are deterministic and never return the same nonce", async () => {
+  const workerCount = 8;
+  const results = await Promise.all(Array.from({ length: workerCount }, (_, workerId) =>
+    mineAsync(header, {
+      startNonce: workerId,
+      nonceStride: workerCount,
+      maxAttempts: 10_000,
+      chunkSize: 11,
+    }),
+  ));
+  const nonces = results.map(result => result.nonce);
+  assert.equal(new Set(nonces).size, workerCount);
+  for (let workerId = 0; workerId < workerCount; workerId += 1) {
+    assert.equal(nonces[workerId] % workerCount, workerId);
+    assert.ok(nonces[workerId] >= workerId);
+  }
+});
+
+test("nonce lane rejects invalid strides and arithmetic overflow before hashing", async () => {
+  await assert.rejects(mineAsync(header, { nonceStride: 0 }), { code: "POW_BAD_LIMIT" });
+  await assert.rejects(mineAsync(header, { nonceStride: 1.5 }), { code: "POW_BAD_LIMIT" });
+  await assert.rejects(mineAsync(header, {
+    startNonce: Number.MAX_SAFE_INTEGER - 2,
+    nonceStride: 2,
+    maxAttempts: 3,
+  }), { code: "POW_BAD_LIMIT" });
+});

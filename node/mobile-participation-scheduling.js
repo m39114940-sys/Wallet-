@@ -121,7 +121,7 @@ export function calculateMobileRewardShares({ budget, contributions, maxPerNode 
     // Hamilton remainder: at most one extra unit per active recipient in this round.
     const ranked = [...active].sort((a, b) =>
       a.remainder === b.remainder
-        ? a.nodeId.localeCompare(b.nodeId)
+        ? (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0)
         : a.remainder > b.remainder ? -1 : 1
     );
     let extras = 0n;

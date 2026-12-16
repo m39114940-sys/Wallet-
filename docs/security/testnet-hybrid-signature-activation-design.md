@@ -22,8 +22,8 @@ The owner chose hybrid (Ed25519 + ML-DSA-65) signatures on Testnet as the target
 
 | Blocker | Status |
 |---|---|
-| Durable proposal-intent persistence across restart (PR #125) | **Closed without merge** |
-| Strict remote validator signer protocol (PR #126) | **Closed without merge** |
+| Durable proposal-intent persistence across restart | **On `main`** (`recordProposal` and `getProposal` with tests). PR #125 is a superseded, older copy and is closed. |
+| Strict remote validator signer protocol and plan | **On `main`** (`node/validator-signer-protocol.js`, merged through #220). |
 | Key authorization against finalized state | Isolated check only; no state source wired |
 | Proof of possession for both keys | Not specified or implemented |
 | Key-ID framing and canonical public-key encoding | Open decision |
@@ -78,7 +78,7 @@ No stage authorizes the next by itself.
 1. **Approved** this design as the basis for T1. Activation is still not authorized.
 2. **Approved** the rules identifier `hybrid-sig-v1` and a new Testnet genesis. The current Testnet is not upgraded in place.
 3. **Approved** Node 24.8 or later as the minimum for validators on the new Testnet only. The engine range `>=20` and the current Testnet remain unchanged.
-4. **Approved** reopening PR #125 as a draft, to review and merge its security-relevant part first. PR #125 remains a draft until review and CI pass. PR #126 is not reopened in this step.
+4. **Approved**, then resolved by verification: reopening PR #125 to merge its security part. Checking it against `main` showed that its security work is already on `main` in a newer form, and PR #125 was about 212 commits behind. PR #125 is now closed as superseded, and nothing was merged from it. PR #126 needs no action because its protocol is on `main`.
 5. **Deferred:** naming independent reviewers for T4.
 6. **Deferred:** emergency revocation authority and threshold.
 

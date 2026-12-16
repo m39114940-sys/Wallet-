@@ -11,7 +11,7 @@ const nonce = "ab".repeat(32);
 function challenge(overrides = {}) {
   return createMobileChallenge({
     chainId, epoch: 9, issuedAt: now - 1000, expiresAt: now + 30_000,
-    sampledPeerIds: peers, nonce, ...overrides,
+    sampledPeerIds: peers, selectionSeed: "cd".repeat(32), nonce, ...overrides,
   });
 }
 function responseFor(ch) {
@@ -29,7 +29,7 @@ const verifySignature = async (_publicKey, message, signature) => signature === 
 function verify(ch, response, overrides = {}) {
   return verifyMobileResponse({
     challenge: ch, response, now, expectedChainId: chainId, minimumStake: 10n,
-    stakeOf: async () => 10n, verifySignature, ...overrides,
+    stakeOf: async () => 10n, verifySignature, verifyPeerSelection: async () => true, ...overrides,
   });
 }
 
@@ -105,4 +105,11 @@ test("rejects accessor-backed response objects before invoking getters", async (
   const response = responseFor(ch);
   Object.defineProperty(response, "nodeId", { enumerable: true, get() { throw new Error("getter executed"); } });
   await assert.rejects(verify(ch, response), { code: "MPM_BAD_INPUT" });
+});
+
+test("rejects a sample that is not selected by the finalized epoch seed", async () => {
+  const ch = challenge();
+  await assert.rejects(verify(ch, responseFor(ch), {
+    verifyPeerSelection: async () => false,
+  }), { code: "MPM_BAD_SELECTION" });
 });

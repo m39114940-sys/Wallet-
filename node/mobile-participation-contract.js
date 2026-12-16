@@ -82,58 +82,65 @@ export async function verifyMobileResponse({
     fail("MPM_CHALLENGE_INVALID", "Challenge is altered, for another chain, or outside its validity window.");
   }
   if (seenChallenges.has(challenge.challengeId)) {
-    fail("MPM_REPLAY", "This challenge was already consumed by this verifier.");
+    fail("MPM_REPLAY", "This challenge was already consumed or is being verified by this verifier.");
   }
-  if (response.challengeId !== challenge.challengeId || response.chainId !== challenge.chainId ||
-      response.epoch !== challenge.epoch || typeof response.nodeId !== "string" ||
-      !ID.test(response.nodeId) || !Array.isArray(response.witnesses) ||
-      typeof response.signature !== "string" || response.signature.length < 1 ||
-      response.witnesses.length > challenge.sampledPeerIds.length) {
-    fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");
-  }
-  let stake;
-  try { stake = await stakeOf(response.nodeId); }
-  catch { fail("MPM_STAKE_UNAVAILABLE", "Stake state could not be verified."); }
-  if (typeof stake !== "bigint" || stake < minimumStake) {
-    fail("MPM_INSUFFICIENT_STAKE", "Node does not meet the required participation stake.");
-  }
-  const witnessIds = [];
-  const witnessSet = new Set();
-  for (const witness of response.witnesses) {
-    if (!exactKeys(witness, ["peerId", "signature"]) ||
-        typeof witness.peerId !== "string" || !challenge.sampledPeerIds.includes(witness.peerId) ||
-        witnessSet.has(witness.peerId) || typeof witness.signature !== "string" ||
-        witness.signature.length < 1) {
-      fail("MPM_BAD_WITNESS", "Witness list contains an invalid, duplicate, or unselected peer.");
-    }
-    witnessSet.add(witness.peerId);
-    witnessIds.push(witness.peerId);
-  }
-  const requiredWitnesses = Math.ceil((2 * challenge.sampledPeerIds.length) / 3);
-  if (witnessIds.length < requiredWitnesses) {
-    fail("MPM_WITNESS_QUORUM", "Not enough independently signed peer witnesses.");
-  }
-  let nodeSignatureValid = false;
-  try {
-    nodeSignatureValid = await verifySignature(response.nodeId, mobileResponseMessage({
-      challengeId: response.challengeId, chainId: response.chainId, epoch: response.epoch,
-      nodeId: response.nodeId, witnessIds,
-    }), response.signature);
-  } catch { nodeSignatureValid = false; }
-  if (nodeSignatureValid !== true) fail("MPM_BAD_NODE_SIGNATURE", "Node participation signature is invalid.");
-  for (const witness of response.witnesses) {
-    let valid = false;
-    try {
-      valid = await verifySignature(witness.peerId, mobileWitnessMessage({
-        challengeId: response.challengeId, nodeId: response.nodeId, peerId: witness.peerId,
-      }), witness.signature);
-    } catch { valid = false; }
-    if (valid !== true) fail("MPM_BAD_WITNESS_SIGNATURE", "A peer witness signature is invalid.");
-  }
+  // Reserve synchronously before the first await so concurrent submissions cannot race.
   seenChallenges.add(challenge.challengeId);
-  return Object.freeze({
-    accepted: true, nodeId: response.nodeId, challengeId: challenge.challengeId,
-    epoch: challenge.epoch, verifiedWitnesses: witnessIds.length, requiredWitnesses,
-    stake, replayProtection: "local-verifier-only",
-  });
+  try {
+    if (response.challengeId !== challenge.challengeId || response.chainId !== challenge.chainId ||
+        response.epoch !== challenge.epoch || typeof response.nodeId !== "string" ||
+        !ID.test(response.nodeId) || !Array.isArray(response.witnesses) ||
+        typeof response.signature !== "string" || response.signature.length < 1 ||
+        response.witnesses.length > challenge.sampledPeerIds.length) {
+      fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");
+    }
+    let stake;
+    try { stake = await stakeOf(response.nodeId); }
+    catch { fail("MPM_STAKE_UNAVAILABLE", "Stake state could not be verified."); }
+    if (typeof stake !== "bigint" || stake < minimumStake) {
+      fail("MPM_INSUFFICIENT_STAKE", "Node does not meet the required participation stake.");
+    }
+    const witnessIds = [];
+    const witnessSet = new Set();
+    for (const witness of response.witnesses) {
+      if (!exactKeys(witness, ["peerId", "signature"]) ||
+          typeof witness.peerId !== "string" || !challenge.sampledPeerIds.includes(witness.peerId) ||
+          witnessSet.has(witness.peerId) || typeof witness.signature !== "string" ||
+          witness.signature.length < 1) {
+        fail("MPM_BAD_WITNESS", "Witness list contains an invalid, duplicate, or unselected peer.");
+      }
+      witnessSet.add(witness.peerId);
+      witnessIds.push(witness.peerId);
+    }
+    const requiredWitnesses = Math.ceil((2 * challenge.sampledPeerIds.length) / 3);
+    if (witnessIds.length < requiredWitnesses) {
+      fail("MPM_WITNESS_QUORUM", "Not enough independently signed peer witnesses.");
+    }
+    let nodeSignatureValid = false;
+    try {
+      nodeSignatureValid = await verifySignature(response.nodeId, mobileResponseMessage({
+        challengeId: response.challengeId, chainId: response.chainId, epoch: response.epoch,
+        nodeId: response.nodeId, witnessIds,
+      }), response.signature);
+    } catch { nodeSignatureValid = false; }
+    if (nodeSignatureValid !== true) fail("MPM_BAD_NODE_SIGNATURE", "Node participation signature is invalid.");
+    for (const witness of response.witnesses) {
+      let valid = false;
+      try {
+        valid = await verifySignature(witness.peerId, mobileWitnessMessage({
+          challengeId: response.challengeId, nodeId: response.nodeId, peerId: witness.peerId,
+        }), witness.signature);
+      } catch { valid = false; }
+      if (valid !== true) fail("MPM_BAD_WITNESS_SIGNATURE", "A peer witness signature is invalid.");
+    }
+    return Object.freeze({
+      accepted: true, nodeId: response.nodeId, challengeId: challenge.challengeId,
+      epoch: challenge.epoch, verifiedWitnesses: witnessIds.length, requiredWitnesses,
+      stake, replayProtection: "local-verifier-only",
+    });
+  } catch (error) {
+    // Failed verification must not permanently consume a challenge.
+    seenChallenges.delete(challenge.challengeId);
+    throw error;
+  }
 }

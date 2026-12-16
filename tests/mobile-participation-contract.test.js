@@ -124,3 +124,10 @@ test("rejects sparse and accessor-backed peer arrays", () => {
     sampledPeerIds: hostilePeers, selectionSeed: "cd".repeat(32), nonce,
   }), { code: "MPM_BAD_CHALLENGE" });
 });
+
+test("rejects a participant identity that is also in its witness sample", async () => {
+  const ch = challenge();
+  const response = responseFor(ch);
+  response.nodeId = peers[0];
+  await assert.rejects(verify(ch, response), { code: "MPM_BAD_RESPONSE" });
+});

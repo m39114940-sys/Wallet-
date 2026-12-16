@@ -164,3 +164,30 @@ export function createSampledMobileChallenge({
     chainId, epoch, issuedAt, expiresAt, sampledPeerIds, selectionSeed: seed, nonce,
   });
 }
+
+/**
+ * Build the verifier callback expected by verifyMobileResponse. candidatesForEpoch
+ * must read the canonical, finalized eligible registry for that epoch.
+ */
+export function createMobilePeerSelectionVerifier({ candidatesForEpoch, minimumStake }) {
+  if (typeof candidatesForEpoch !== "function" ||
+      typeof minimumStake !== "bigint" || minimumStake <= 0n) {
+    fail("MPM_BAD_SELECTION_VERIFIER", "Canonical candidate lookup and minimum stake are required.");
+  }
+  return async (challenge) => {
+    try {
+      const candidates = await candidatesForEpoch(challenge.epoch);
+      const expected = selectMobileWitnesses({
+        seed: challenge.selectionSeed,
+        epoch: challenge.epoch,
+        candidates,
+        count: challenge.sampledPeerIds.length,
+        minimumStake,
+      });
+      return expected.length === challenge.sampledPeerIds.length &&
+        expected.every((peerId, index) => peerId === challenge.sampledPeerIds[index]);
+    } catch {
+      return false;
+    }
+  };
+}

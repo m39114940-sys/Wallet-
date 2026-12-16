@@ -99,3 +99,10 @@ test("serializes concurrent verification attempts for the same challenge", async
   assert.equal(outcomes.filter((item) => item.status === "rejected" && item.reason.code === "MPM_REPLAY").length, 1);
   assert.equal(seenChallenges.size, 1);
 });
+
+test("rejects accessor-backed response objects before invoking getters", async () => {
+  const ch = challenge();
+  const response = responseFor(ch);
+  Object.defineProperty(response, "nodeId", { enumerable: true, get() { throw new Error("getter executed"); } });
+  await assert.rejects(verify(ch, response), { code: "MPM_BAD_INPUT" });
+});

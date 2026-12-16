@@ -41,7 +41,7 @@ create tokens merely by staying online.
 5. The verifier requires a trusted chain adapter to validate the sample against the
    finalized seed and canonical epoch candidate registry, then checks expected chain,
    time window, challenge digest, node signature, witness signatures, duplicate
-   identities, and caller-provided minimum stake.
+   identities, self-witness exclusion, and caller-provided minimum stake.
 6. A verifier-local set rejects a repeated challenge within that verifier instance.
 
 The verifier accepts a cryptographic witness quorum, not proof that a phone is a unique

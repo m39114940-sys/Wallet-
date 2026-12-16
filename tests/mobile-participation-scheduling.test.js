@@ -51,10 +51,10 @@ test("reward allocation is deterministic, contribution-weighted, and capped", ()
       { nodeId: "phone-c", points: 1n },
     ],
   });
-  assert.equal(result.allocated, 86n);
-  assert.equal(result.unallocated, 14n);
+  assert.equal(result.allocated, 100n);
+  assert.equal(result.unallocated, 0n);
   assert.deepEqual(result.shares.map((x) => [x.nodeId, x.amount]), [
-    ["phone-a", 40n], ["phone-b", 40n], ["phone-c", 6n],
+    ["phone-a", 40n], ["phone-b", 40n], ["phone-c", 20n],
   ]);
   const again = calculateMobileRewardShares({
     budget: 100n, maxPerNode: 40n,

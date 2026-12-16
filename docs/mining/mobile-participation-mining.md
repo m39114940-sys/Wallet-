@@ -21,8 +21,11 @@ create tokens merely by staying online.
 
 - node/mobile-participation-contract.js: bounded challenge creation and response
   verification using the chain's signature verifier and canonical stake-state lookup.
-- tests/mobile-participation-contract.test.js: deterministic contract tests using a
-  test-only signature verifier.
+- node/mobile-participation-scheduling.js: deterministic witness sampling from a
+  caller-supplied finalized seed, plus capped reward-share calculation.
+- tests/mobile-participation-contract.test.js and
+  tests/mobile-participation-scheduling.test.js: challenge, replay, witness, selection,
+  and reward-accounting tests using test-only signature verifiers.
 - The module is deliberately not imported by node/node.js, chain/core.js, active
   consensus, mining transport, Genesis, Testnet, or Mainnet.
 
@@ -49,8 +52,10 @@ reorg-safe replay mechanism.
   independent security weight. A single owner may control many keys and devices.
 - **Witness collusion:** witnesses can collude or share keys. Production peer sampling
   needs verifiable randomness, anti-concentration limits, network diversity, and
-  adversarial simulation. The present caller supplies the sample; it is not a
-  decentralized selection algorithm.
+  adversarial simulation. The scheduling helper now deterministically selects a sample from a caller-supplied
+  seed and candidate snapshot. It does not create or prove unbiased randomness. A
+  consensus-finalized, unpredictable, bias-resistant seed and canonical registry are
+  mandatory before production use.
 - **No device attestation dependency:** hardware attestation may be an optional signal,
   never a mandatory central gate. It is not universally available and can be spoofed
   or privacy-invasive.
@@ -63,8 +68,9 @@ reorg-safe replay mechanism.
   Sampling needs erasure coding, unpredictable sample assignment, proof verification,
   and an explicit availability threshold before influencing safety.
 - **Economics:** no reward amount, emission, validator share, or slash rule is set here.
-  Reward accounting must be deterministic, capped per epoch, funded by an approved
-  issuance/fee budget, and resistant to Sybil splitting before any token transfer.
+  The helper calculates deterministic capped shares from verified contribution points;
+  it does not mint, transfer, or mutate the ledger. Production accounting must source
+  a capped epoch budget from an approved issuance/fee policy and resist Sybil splitting.
 - **Privacy:** avoid stable device fingerprints and unnecessary location/contacts data.
   Use protocol keys and rotating network identifiers where compatible with discovery.
 
@@ -83,14 +89,17 @@ systems and real connectivity do not guarantee that.
 
 ## Required production gates
 
-1. Specify decentralized, verifiable challenge/peer selection (VRF or commit/reveal
-   with bias resistance) and epoch rules.
+1. Integrate a consensus-finalized, verifiable challenge/peer-selection seed (e.g.
+   correctly integrated VRF with bias resistance) and canonical epoch snapshots. The
+   current helper only performs deterministic ranking from a supplied seed.
 2. Define identity registration, stake lock/unlock, key rotation, recovery, and
    reorg-safe nullifiers without a central identity provider.
 3. Implement persistent, consensus-aware anti-replay across independent nodes.
 4. Define objective relay/data-sampling duties with proofs that cannot be fabricated
    by self-reporting; test withholding and witness collusion.
-5. Design capped reward distribution and bounded slashing with explicit owner approval.
+5. Connect the capped reward-share calculator to verified ledger contribution records
+   and an approved budget, with consensus-level double-claim prevention. No minting or
+   slashing is implemented by this prototype; both require explicit owner approval.
 6. Add multi-process, multi-peer, restart, partition, reorg, and Sybil simulation tests.
 7. Benchmark real low-end Android devices for CPU, RAM, storage, network, battery,
    thermal behavior, and background suspension.

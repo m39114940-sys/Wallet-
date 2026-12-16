@@ -111,6 +111,7 @@ snn-wallet-web/
 أضيفت مواصفات معمارية مستقبلية منفصلة لخدمات لا تغيّر نواة الإجماع أو Genesis. هذه وثائق تصميم فقط وليست ميزات منفذة أو مفعّلة:
 
 - [المعمارية الشاملة للخدمات المستقبلية](docs/future-services-architecture.md)
+- [سجل إكمال المشروع وبوابات الإطلاق](docs/project-completion-gates.md)
 - [SmartNode Pay — المدفوعات والتسوية](docs/services/smartnode-pay.md)
 - [DataShield — التشفير وإدارة المفاتيح](docs/services/datashield.md)
 - [التخزين اللامركزي](docs/services/decentralized-storage.md)

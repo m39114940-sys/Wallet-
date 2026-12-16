@@ -16,9 +16,24 @@ function isRecord(value) {
 }
 function exactKeys(value, expected) {
   if (!isRecord(value)) return false;
-  const keys = Object.keys(value).sort();
-  const wanted = [...expected].sort();
-  return keys.length === wanted.length && keys.every((key, i) => key === wanted[i]);
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const actual = keys.slice().sort();
+    const wanted = [...expected].sort();
+    if (actual.length !== wanted.length || !actual.every((key, i) => key === wanted[i])) return false;
+    return actual.every((key) => {
+      const descriptor = descriptors[key];
+      return descriptor && descriptor.enumerable === true &&
+        Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+        descriptor.get === undefined && descriptor.set === undefined;
+    });
+  } catch {
+    return false;
+  }
 }
 function challengeBody({ chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds }) {
   return JSON.stringify(["SNN-MPM-CHALLENGE-v1", chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds]);

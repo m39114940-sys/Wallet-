@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   selectMobileWitnesses,
   calculateMobileRewardShares,
+  createSampledMobileChallenge,
 } from "../node/mobile-participation-scheduling.js";
 
 const seed = "12".repeat(32);
@@ -93,4 +94,16 @@ test("rejects duplicate identities, negative points, and unsafe reward parameter
   assert.throws(() => calculateMobileRewardShares({
     budget: -1n, maxPerNode: 5n, contributions: [],
   }), { code: "MPM_BAD_REWARD_INPUT" });
+});
+
+test("creates a challenge from the deterministic peer sample", () => {
+  const challenge = createSampledMobileChallenge({
+    seed, epoch: 7, candidates, count: 3, minimumStake: 10n,
+    chainId: "snn-testnet", issuedAt: 1000, expiresAt: 2000,
+    nonce: "34".repeat(32),
+  });
+  assert.equal(challenge.chainId, "snn-testnet");
+  assert.equal(challenge.epoch, 7);
+  assert.equal(challenge.sampledPeerIds.length, 3);
+  assert.equal(new Set(challenge.sampledPeerIds).size, 3);
 });

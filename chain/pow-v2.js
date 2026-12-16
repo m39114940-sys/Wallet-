@@ -124,7 +124,7 @@ export function mineV2(rawHeader, { startNonce = 0, maxAttempts = 1_000_000 } = 
     fail("POW_V2_LIMIT_INVALID", "PoW v2 search bounds are invalid.");
   }
   for (let nonce = startNonce; nonce < startNonce + maxAttempts; nonce += 1) {
-    if (powWorkHashV2(header, nonce) <= header.target) return Object.freeze({ ...header, nonce });
+    if (powWorkHashV2(header, nonce) <= header.target) return Object.freeze({ header: Object.freeze({ ...header }), nonce });
   }
   fail("POW_V2_NOT_FOUND", "No PoW v2 nonce found within the configured attempt limit.");
 }

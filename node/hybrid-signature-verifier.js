@@ -3,8 +3,9 @@
 // It verifies signatures against caller-supplied public keys; validator-set authorization
 // must be performed by a separate trusted registry before this result is accepted.
 // This module is intentionally not imported by consensus or node runtime code.
-import { createHash, timingSafeEqual, webcrypto } from "node:crypto";
+import { webcrypto } from "node:crypto";
 import { Buffer } from "node:buffer";
+import { computeHybridKeyId } from "./hybrid-key-id.js";
 import {
   decodeHybridSignatureEnvelope,
   ED25519_SIGNATURE_BYTES,
@@ -17,14 +18,6 @@ export const HYBRID_MLDSA_CONTEXT = Buffer.from("SNN-CONSENSUS-HYBRID-v1", "asci
 
 function isBytes(value, length) {
   return (Buffer.isBuffer(value) || value instanceof Uint8Array) && value.byteLength === length;
-}
-
-function fingerprint(value) {
-  return createHash("sha256").update(value).digest();
-}
-
-function sameBytes(left, right) {
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 export async function verifyHybridSignatureEnvelope(input) {
@@ -41,13 +34,12 @@ export async function verifyHybridSignatureEnvelope(input) {
     const decoded = decodeHybridSignatureEnvelope(input.envelope);
     const edPublicBytes = Buffer.from(input.ed25519PublicKey);
     const mlPublicBytes = Buffer.from(input.mldsa65PublicKey);
-    const edKeyId = Buffer.from(decoded.ed25519KeyId, "hex");
-    const mlKeyId = Buffer.from(decoded.mldsa65KeyId, "hex");
 
-    // Bind the envelope's key identifiers to the exact public keys supplied by
-    // the caller. Authorization of those keys for a validator is external.
-    if (!sameBytes(fingerprint(edPublicBytes), edKeyId) ||
-        !sameBytes(fingerprint(mlPublicBytes), mlKeyId)) return false;
+    // Bind the envelope's key identifiers to the exact public keys supplied by the
+    // caller, using framing v1 (docs/security/hybrid-key-id-framing-v1.md).
+    // Authorization of those keys for a validator is external.
+    if (computeHybridKeyId("ed25519", edPublicBytes) !== decoded.ed25519KeyId ||
+        computeHybridKeyId("mldsa65", mlPublicBytes) !== decoded.mldsa65KeyId) return false;
 
     const subtle = webcrypto.subtle;
     const [edKey, mlKey] = await Promise.all([

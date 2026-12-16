@@ -51,3 +51,28 @@ test("validateGenesis rejects malformed faucetUnits values", () => {
   }
   assert.doesNotThrow(() => validateGenesis({ ...base, faucetUnits: "1000000" }));
 });
+
+test("genesis faucetMaxRecipients is written only when set, and bounds the allocations", () => {
+  const input = {
+    chainId: "snn-genesis-limit",
+    timestamp: 1_700_000_000,
+    maxShareBps: 4000,
+    allocations: [A, B],
+    validators: [{ publicKey: "1".repeat(64), stake: "1000000000" }],
+    faucetUnits: ONE_SNN,
+  };
+  assert.equal("faucetMaxRecipients" in createGenesisConfig(input), false);
+
+  const limited = createGenesisConfig({ ...input, faucetMaxRecipients: 2 });
+  assert.equal(limited.faucetMaxRecipients, 2);
+  const state = genesisState(limited);
+  assert.equal(state.ledger.faucetMaxRecipients, 2);
+  assert.equal(state.ledger.balanceOf(A), ONE_SNN);
+  assert.equal(state.ledger.balanceOf(B), ONE_SNN);
+
+  // More allocations than the limit allows: refused before any state is built.
+  assert.throws(() => validateGenesis(createGenesisConfig({ ...input, faucetMaxRecipients: 1 })), (err) => err.code === "BAD_GENESIS");
+  for (const bad of [0, -1, 1.5, "2"]) {
+    assert.throws(() => validateGenesis({ ...limited, faucetMaxRecipients: bad }), (err) => err.code === "BAD_GENESIS", String(bad));
+  }
+});

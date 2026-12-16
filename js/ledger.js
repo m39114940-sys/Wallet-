@@ -116,7 +116,7 @@ function assertRecordShape(record, expectedHeight) {
 }
 
 // Stable text form of the whole state, used to compare a stored ledger with its replayed version.
-function canonicalState({ chainId, balances, nonces, transactions, faucetUnits = TESTNET_FAUCET_UNITS.toString() }) {
+function canonicalState({ chainId, balances, nonces, transactions, faucetUnits = TESTNET_FAUCET_UNITS.toString(), faucetMaxRecipients = null }) {
   const sorted = (obj) =>
     Object.keys(obj)
       .sort()
@@ -124,6 +124,7 @@ function canonicalState({ chainId, balances, nonces, transactions, faucetUnits =
   return JSON.stringify({
     chainId,
     faucetUnits: String(faucetUnits),
+    faucetMaxRecipients: faucetMaxRecipients === null ? null : String(faucetMaxRecipients),
     balances: sorted(balances),
     nonces: sorted(nonces),
     transactions: transactions.map((tx) => [
@@ -152,23 +153,30 @@ export class Ledger {
   #logFault = null; // a failed append may have written a partial tail; this ledger becomes read-only
   #sealed = false; // true after the first transfer or protocol move; genesis mints are refused from then on
   #faucetUnits; // grant per address, fixed when the ledger is created
+  #faucetMaxRecipients; // most addresses that may ever receive the grant; null means no limit
 
   // options.faucetUnits: grant per address, in micro-SNN. Defaults to the Testnet grant.
-  constructor(chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS } = {}) {
+  // options.faucetMaxRecipients: the first N addresses to receive the grant; later claims are refused. Null means no limit.
+  constructor(chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS, faucetMaxRecipients = null } = {}) {
     if (typeof chainId !== "string" || chainId.length === 0) throw new LedgerError("INVALID_CHAIN_ID", "معرّف الشبكة غير صالح.");
     if (typeof faucetUnits !== "bigint" || faucetUnits <= 0n || faucetUnits > MAX_FAUCET_UNITS) {
       throw new LedgerError("INVALID_FAUCET_UNITS", "قيمة الصنبور غير صالحة.");
     }
+    if (faucetMaxRecipients !== null && (!Number.isSafeInteger(faucetMaxRecipients) || faucetMaxRecipients < 1)) {
+      throw new LedgerError("INVALID_FAUCET_LIMIT", "حد عدد مستلمي الصنبور غير صالح.");
+    }
     this.#chainId = chainId;
     this.#faucetUnits = faucetUnits;
+    this.#faucetMaxRecipients = faucetMaxRecipients;
   }
 
   get chainId() { return this.#chainId; }
   get faucetUnits() { return this.#faucetUnits; }
+  get faucetMaxRecipients() { return this.#faucetMaxRecipients; }
 
   // Replays records from scratch, verifying each signature, nonce and record shape.
-  static async #replay(transactions, chainId, faucetUnits) {
-    const replayed = new Ledger(chainId, { faucetUnits });
+  static async #replay(transactions, chainId, faucetUnits, faucetMaxRecipients) {
+    const replayed = new Ledger(chainId, { faucetUnits, faucetMaxRecipients });
     try {
       for (const [index, record] of transactions.entries()) {
         assertRecordShape(record, index + 1);
@@ -208,11 +216,11 @@ export class Ledger {
 
   // Rebuilds the ledger from its append-only log, then keeps appending to that log.
   // A log written with a non-default faucet grant must be reopened with the same faucetUnits.
-  static async fromLog(log, chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS } = {}) {
+  static async fromLog(log, chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS, faucetMaxRecipients = null } = {}) {
     // Read and verify the append-only log in one pass. Repeated get() calls reread
     // the containing segment and become quadratic for large ledgers.
     const transactions = log.readAll();
-    const replayed = await Ledger.#replay(transactions, chainId, faucetUnits);
+    const replayed = await Ledger.#replay(transactions, chainId, faucetUnits, faucetMaxRecipients);
     replayed.attachLog(log);
     return replayed;
   }
@@ -254,8 +262,16 @@ export class Ledger {
       // toJSON never writes the default, so an explicit default is not a canonical snapshot.
       if (faucetUnits === TESTNET_FAUCET_UNITS) throw corrupt("قيمة الصنبور الافتراضية لا تُكتب صراحة.");
     }
+    // Absent means no recipient limit. A stored limit must be a positive safe integer.
+    let faucetMaxRecipients = null;
+    if (snapshot.faucetMaxRecipients !== undefined) {
+      if (!Number.isSafeInteger(snapshot.faucetMaxRecipients) || snapshot.faucetMaxRecipients < 1) {
+        throw corrupt("حد عدد مستلمي الصنبور في السجل غير صالح.");
+      }
+      faucetMaxRecipients = snapshot.faucetMaxRecipients;
+    }
 
-    const replayed = await Ledger.#replay(snapshot.transactions, snapshot.chainId, faucetUnits);
+    const replayed = await Ledger.#replay(snapshot.transactions, snapshot.chainId, faucetUnits, faucetMaxRecipients);
     if (canonicalState(replayed.toJSON()) !== canonicalState(snapshot)) {
       throw corrupt("الأرصدة لا تطابق المعاملات المسجلة.");
     }
@@ -293,6 +309,10 @@ export class Ledger {
     }
     if (this.#faucetRecipients.has(address)) {
       throw new LedgerError("FAUCET_USED", "تم استخدام صنبور الاختبار لهذه المحفظة مسبقاً.");
+    }
+    // Replay runs these checks in record order, so "the first N" is the same on every node.
+    if (this.#faucetMaxRecipients !== null && this.#faucetRecipients.size >= this.#faucetMaxRecipients) {
+      throw new LedgerError("FAUCET_EXHAUSTED", "انتهت منح صنبور الاختبار.");
     }
     const entry = this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
     this.#balances.set(address, this.balanceOf(address) + units);
@@ -443,6 +463,7 @@ export class Ledger {
       transactions: this.#transactions.map((tx) => ({ ...tx, amount: tx.amount.toString() })),
       // Written only for a non-default grant, so every existing Testnet snapshot keeps its exact shape.
       ...(this.#faucetUnits === TESTNET_FAUCET_UNITS ? {} : { faucetUnits: this.#faucetUnits.toString() }),
+      ...(this.#faucetMaxRecipients === null ? {} : { faucetMaxRecipients: this.#faucetMaxRecipients }),
     };
   }
 }

@@ -79,3 +79,53 @@ test("malformed stored grants are rejected", async () => {
   }
 });
 
+const C = "snn1" + "c".repeat(40);
+
+test("faucetMaxRecipients refuses claims after the first N addresses", () => {
+  const ledger = new Ledger("snn-faucet-cap", { faucetUnits: ONE_SNN, faucetMaxRecipients: 2 });
+  ledger.credit(A, ONE_SNN);
+  ledger.credit(B, ONE_SNN);
+  expectCode(() => ledger.credit(C, ONE_SNN), "FAUCET_EXHAUSTED");
+  assert.equal(ledger.balanceOf(C), 0n);
+  // A repeat claim is still reported as used, not as exhausted.
+  expectCode(() => ledger.credit(A, ONE_SNN), "FAUCET_USED");
+});
+
+test("faucetMaxRecipients rejects values that are not positive safe integers", () => {
+  for (const bad of [0, -1, 1.5, "2", Number.NaN]) {
+    expectCode(() => new Ledger("snn-faucet-limit-bad", { faucetMaxRecipients: bad }), "INVALID_FAUCET_LIMIT");
+  }
+});
+
+test("toJSON writes the recipient limit only when one is set", () => {
+  assert.equal("faucetMaxRecipients" in new Ledger("snn-faucet-limit-json").toJSON(), false);
+  assert.equal(new Ledger("snn-faucet-limit-json", { faucetMaxRecipients: 2 }).toJSON().faucetMaxRecipients, 2);
+});
+
+test("a limited ledger survives a snapshot round trip", async () => {
+  const ledger = new Ledger("snn-faucet-limit-rt", { faucetUnits: ONE_SNN, faucetMaxRecipients: 2 });
+  ledger.credit(A, ONE_SNN);
+  const snapshot = JSON.parse(JSON.stringify(ledger.toJSON()));
+  const restored = await Ledger.fromSnapshot(snapshot, "snn-faucet-limit-rt");
+  assert.equal(restored.faucetMaxRecipients, 2);
+  assert.deepEqual(restored.toJSON(), ledger.toJSON());
+  restored.credit(B, ONE_SNN);
+  expectCode(() => restored.credit(C, ONE_SNN), "FAUCET_EXHAUSTED");
+});
+
+test("a snapshot whose records exceed its stored limit is rejected", async () => {
+  const ledger = new Ledger("snn-faucet-over", { faucetUnits: ONE_SNN, faucetMaxRecipients: 3 });
+  ledger.credit(A, ONE_SNN);
+  ledger.credit(B, ONE_SNN);
+  ledger.credit(C, ONE_SNN);
+  const snapshot = JSON.parse(JSON.stringify(ledger.toJSON()));
+  await expectCorrupt(Ledger.fromSnapshot({ ...snapshot, faucetMaxRecipients: 2 }));
+});
+
+test("a snapshot with an invalid stored limit is rejected", async () => {
+  const base = JSON.parse(JSON.stringify(new Ledger("snn-faucet-limit-shape").toJSON()));
+  for (const bad of [0, -1, 1.5, "2"]) {
+    await expectCorrupt(Ledger.fromSnapshot({ ...base, faucetMaxRecipients: bad }));
+  }
+});
+

@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "./crypto.js";
 
 const TWO_256 = 1n << 256n;
+const MAX_ATTEMPTS = 10_000_000;
 const HASH = /^[0-9a-f]{64}$/;
-const TARGET_HEX = /^[1-9a-f][0-9a-f]{0,63}$/;
 const HEADER_KEYS = Object.freeze([
   "powVersion", "headerSchemaVersion", "chainId", "height", "parentHash",
   "timestamp", "merkleRoot", "evidenceRoot", "evmCommitment", "stateRoot", "target",
@@ -119,7 +119,7 @@ export function validateWorkV2(rawHeader, expectedTarget, chainId, nonce) {
 export function mineV2(rawHeader, { startNonce = 0, maxAttempts = 1_000_000 } = {}) {
   const header = validateHeader(rawHeader);
   if (!Number.isSafeInteger(startNonce) || startNonce < 0 ||
-      !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
+      !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_ATTEMPTS ||
       maxAttempts - 1 > Number.MAX_SAFE_INTEGER - startNonce) {
     fail("POW_V2_LIMIT_INVALID", "PoW v2 search bounds are invalid.");
   }

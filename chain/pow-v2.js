@@ -62,7 +62,9 @@ function validateHeader(rawHeader) {
       typeof h.chainId !== "string" || h.chainId.length < 1 || h.chainId.length > 128 ||
       !Number.isSafeInteger(h.height) || h.height < 1 ||
       !Number.isSafeInteger(h.timestamp) || h.timestamp < 1 ||
-      !HASH.test(h.parentHash) || !HASH.test(h.merkleRoot) || !HASH.test(h.evidenceRoot) ||
+      typeof h.parentHash !== "string" || !HASH.test(h.parentHash) ||
+      typeof h.merkleRoot !== "string" || !HASH.test(h.merkleRoot) ||
+      typeof h.evidenceRoot !== "string" || !HASH.test(h.evidenceRoot) ||
       !(h.evmCommitment === null || (typeof h.evmCommitment === "string" && HASH.test(h.evmCommitment))) ||
       !(h.stateRoot === null || (typeof h.stateRoot === "string" && HASH.test(h.stateRoot))) ||
       typeof h.target !== "bigint" || h.target < 1n || h.target >= TWO_256) {

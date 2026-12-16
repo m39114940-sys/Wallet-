@@ -124,7 +124,7 @@ export function verifyMiningSubmissionV2({ job: rawJob, submission, config, curr
     fail("MINING_SUBMISSION_V2_INVALID", "Submission does not match this job or has an invalid nonce.");
   }
   try {
-    const workHash = validateWorkV2(header, expectedTarget, config.chainId, proof.nonce);
+    const workHash = validateWorkV2(header, expectedTarget, chainConfig.chainId, proof.nonce);
     return Object.freeze({
       version: 2,
       submissionId: sha256Hex("snn-mining-submission-v2:" + job.jobId + ":" + String(proof.nonce)),

@@ -26,7 +26,7 @@ const header = (overrides = {}) => ({
 
 test("v2 work validates only against the exact complete header commitment", () => {
   const proof = mineV2(header(), { maxAttempts: 1_000_000 });
-  assert.equal(validateWorkV2(proof, TARGET, CHAIN, proof.nonce), powWorkHashV2(proof, proof.nonce));
+  assert.equal(validateWorkV2(proof.header, TARGET, CHAIN, proof.nonce), powWorkHashV2(proof.header, proof.nonce));
 });
 
 test("each consensus-relevant header field changes the v2 commitment and work hash", () => {
@@ -42,10 +42,10 @@ test("each consensus-relevant header field changes the v2 commitment and work ha
     { stateRoot: "ee".repeat(32) },
     { target: TARGET / 2n },
   ];
-  const originalCommitment = powHeaderCommitmentV2(proof);
-  const originalWork = powWorkHashV2(proof, proof.nonce);
+  const originalCommitment = powHeaderCommitmentV2(proof.header);
+  const originalWork = powWorkHashV2(proof.header, proof.nonce);
   for (const mutation of mutations) {
-    const changed = { ...proof, ...mutation };
+    const changed = { ...proof.header, ...mutation };
     assert.notEqual(powHeaderCommitmentV2(changed), originalCommitment);
     assert.notEqual(powWorkHashV2(changed, proof.nonce), originalWork);
   }
@@ -76,10 +76,10 @@ test("unknown, missing, accessor, and malformed fields fail closed", () => {
 
 test("v2 rejects a wrong chain, miner-selected target, invalid nonce, and insufficient work", () => {
   const proof = mineV2(header(), { maxAttempts: 1_000_000 });
-  assert.throws(() => validateWorkV2(proof, TARGET, "snn-other", proof.nonce), { code: "POW_V2_WRONG_CHAIN" });
-  assert.throws(() => validateWorkV2(proof, TARGET / 2n, CHAIN, proof.nonce), { code: "POW_V2_TARGET_MISMATCH" });
-  assert.throws(() => powWorkHashV2(proof, -1), { code: "POW_V2_NONCE_INVALID" });
+  assert.throws(() => validateWorkV2(proof.header, TARGET, "snn-other", proof.nonce), { code: "POW_V2_WRONG_CHAIN" });
+  assert.throws(() => validateWorkV2(proof.header, TARGET / 2n, CHAIN, proof.nonce), { code: "POW_V2_TARGET_MISMATCH" });
+  assert.throws(() => powWorkHashV2(proof.header, -1), { code: "POW_V2_NONCE_INVALID" });
   let invalidNonce = 0;
-  while (powWorkHashV2(proof, invalidNonce) <= TARGET) invalidNonce += 1;
-  assert.throws(() => validateWorkV2(proof, TARGET, CHAIN, invalidNonce), { code: "POW_V2_INVALID" });
+  while (powWorkHashV2(proof.header, invalidNonce) <= TARGET) invalidNonce += 1;
+  assert.throws(() => validateWorkV2(proof.header, TARGET, CHAIN, invalidNonce), { code: "POW_V2_INVALID" });
 });

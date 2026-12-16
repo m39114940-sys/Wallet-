@@ -49,7 +49,10 @@ export function selectMobileWitnesses({ seed, epoch, candidates, count = 4, mini
   if (eligible.length < count) {
     fail("MPM_NOT_ENOUGH_ELIGIBLE", "Not enough eligible peers for the requested witness sample.");
   }
-  eligible.sort((a, b) => a.score.localeCompare(b.score) || a.nodeId.localeCompare(b.nodeId));
+  eligible.sort((a, b) =>
+    a.score < b.score ? -1 : a.score > b.score ? 1 :
+      a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0
+  );
   return Object.freeze(eligible.slice(0, count).map((item) => item.nodeId));
 }
 
@@ -74,7 +77,7 @@ export function calculateMobileRewardShares({ budget, contributions, maxPerNode 
     }
     seen.add(item.nodeId);
     return { nodeId: item.nodeId, points: item.points, amount: 0n, remainder: 0n };
-  }).filter((item) => item.points > 0n).sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+  }).filter((item) => item.points > 0n).sort((a, b) => (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
 
   const capacity = BigInt(rows.length) * maxPerNode;
   let remaining = budget < capacity ? budget : capacity;

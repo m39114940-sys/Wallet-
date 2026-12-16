@@ -362,6 +362,8 @@ test("reference miner client completes a real HTTPS job with normal certificate 
       pollIntervalMs: 10,
       maxAttempts: 1_000,
       chunkSize: 128,
+      workerId: 3,
+      workerCount: 4,
       ca: identity.cert,
       servername: "localhost",
       onStatus: (status) => {
@@ -372,6 +374,7 @@ test("reference miner client completes a real HTTPS job with normal certificate 
     assert.equal(minerResult.aborted, true);
     const completed = await pending;
     assert.equal(completed.work.nonce >= 0, true);
+    assert.equal(completed.work.nonce % 4, 3);
     assert.equal(completed.prevHash, parent.hash);
   } finally {
     controller.abort();

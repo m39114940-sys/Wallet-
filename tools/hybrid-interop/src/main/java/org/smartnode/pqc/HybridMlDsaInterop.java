@@ -4,12 +4,14 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.SecureRandom;
 import java.security.Security;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
 import java.util.HexFormat;
 
 import org.bouncycastle.jcajce.spec.ContextParameterSpec;
@@ -20,6 +22,7 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
  * Test-only bidirectional ML-DSA-65 interoperability helper.
  *
  * generate <message-hex> <context-hex> prints SPKI public-key hex and signature hex.
+ * keyid prints a fresh raw ML-DSA-65 public key and its framing-v1 identifier.
  * verify reads tab-separated SPKI hex, message hex, context hex, signature hex;
  * it prints true or false. Never use generated keys outside tests.
  */
@@ -40,6 +43,10 @@ public final class HybridMlDsaInterop {
             verifyInput();
             return;
         }
+        if (args.length == 1 && "keyid".equals(args[0])) {
+            printKeyId();
+            return;
+        }
         throw new IllegalArgumentException("Expected generate <messageHex> <contextHex> or verify");
     }
 
@@ -57,6 +64,22 @@ public final class HybridMlDsaInterop {
 
         System.out.println(HEX.formatHex(pair.getPublic().getEncoded()) + "\t" +
                 HEX.formatHex(signature));
+    }
+
+    // Prints a fresh Bouncy Castle ML-DSA-65 raw public key and its framing-v1 identifier,
+    // computed here with MessageDigest rather than by any SmartNode code.
+    private static void printKeyId() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("MLDSA", "BC");
+        generator.initialize(MLDSAParameterSpec.ml_dsa_65, new SecureRandom());
+        byte[] spki = generator.generateKeyPair().getPublic().getEncoded();
+        byte[] raw = Arrays.copyOfRange(spki, spki.length - 1952, spki.length);
+
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        digest.update("SNN-HYBRID-KEY-ID-v1".getBytes(StandardCharsets.US_ASCII));
+        digest.update((byte) 0x02);
+        digest.update(new byte[] {(byte) 0x07, (byte) 0xA0}); // 1952 bytes, big-endian
+        digest.update(raw);
+        System.out.println(HEX.formatHex(raw) + "\t" + HEX.formatHex(digest.digest()));
     }
 
     private static void verifyInput() throws Exception {

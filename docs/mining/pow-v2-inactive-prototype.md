@@ -27,7 +27,8 @@ All hash fields are exactly 64 lowercase hexadecimal characters. Optional EVM/st
 
 - `createMiningJobV2(...)` freezes a complete V2 header and commits to it with a short expiry.
 - `verifyMiningSubmissionV2(...)` rejects wrong-chain, stale-tip, expired, mutated, downgraded, malformed, wrong-target, and invalid-work submissions.
-- `tests/mining-job-v2-contract.test.js` covers these boundaries.
+- `tests/mining-job-v2-contract.test.js` covers these boundaries, including deterministic acceptance-record agreement across two isolated verifier snapshots, rejection on a divergent tip, expiry tampering, hostile accessors, and use of a snapshotted chain ID.
+- The replica test is a deterministic in-process simulation, not a substitute for multi-process/network partition/restart/reorg testing.
 - This prototype does not implement a global replay barrier. Node-local acceptance must not be confused with network-wide finality.
 
 ## Deliberate integration boundary

@@ -96,3 +96,16 @@ Registry state must be derived from finalized consensus state, not a mutable loc
 ## Scope boundary
 
 This proposal adds no runtime code and changes no consensus rules, Genesis, validator membership, Testnet, Mainnet, or economics. It must receive explicit design approval, independent review, and a separate implementation plan before any activation.
+
+## Implementation snapshot: isolated authorization check (not activated)
+
+`node/hybrid-key-registry.js` implements, as a pure function over a caller-supplied registry snapshot:
+
+- strict validation of each registry entry (exact fields, hex key identifiers, unsigned heights and epochs, half-open retirement interval, supported `registryVersion`); any malformed entry makes the snapshot untrusted;
+- selection of exactly one entry for `(chainId, validatorId, keyEpoch)`; duplicates are rejected as ambiguous;
+- rejection of an Ed25519 identifier and an ML-DSA-65 identifier that come from different entries or epochs;
+- rejection of `pending` and `revoked` keys, and of `active` or `retired` keys outside `[activationHeight, retirementHeight)`.
+
+Tests live in `tests/hybrid-key-registry.test.js`. The module is listed in the production-isolation guard in `tests/pqc-activation-guard.test.js`, so no production entry point may import it.
+
+Still open, and intentionally not implemented here: the key-identifier framing from the derivation section, proof-of-possession verification, finalized-state lookup for the height, validator-set authorization, emergency revocation, and the registry storage/state-root format. None of these may be treated as complete until its open decision above is closed and independently reviewed.

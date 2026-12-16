@@ -80,6 +80,8 @@ const result = await runExternalMiner({
   url: "https://your-node.example:9443",
   signal: controller.signal,
   pollIntervalMs: 2_000,
+  workerId: 0,
+  workerCount: 4,
   onStatus: (status) => process.stdout.write(JSON.stringify(status) + "\n"),
 });
 ```

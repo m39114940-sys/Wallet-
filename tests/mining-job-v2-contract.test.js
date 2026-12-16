@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mineV2 } from "../chain/pow-v2.js";
+import { mineV2, powWorkHashV2 } from "../chain/pow-v2.js";
 import {
   createMiningJobV2,
   verifyMiningSubmissionV2,
@@ -105,7 +105,6 @@ test("malformed, accessor-backed, unknown-field and downgraded jobs fail closed"
 test("invalid proof does not become an accepted mining result", () => {
   const data = fixture();
   let badNonce = 0;
-  const { powWorkHashV2 } = await import("../chain/pow-v2.js");
   while (powWorkHashV2(data.job.header, badNonce) <= target) badNonce += 1;
   assert.throws(() => verifyMiningSubmissionV2({
     ...data, submission: { jobId: data.job.jobId, nonce: badNonce },

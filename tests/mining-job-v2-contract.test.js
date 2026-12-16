@@ -158,3 +158,41 @@ test("parent, current tip, and chain config accessors are rejected without invoc
   });
   assert.equal(chainInvoked, false);
 });
+
+
+test("independent verifier replicas derive the same acceptance record from the same job", () => {
+  const issued = fixture();
+  // Model separate processes: each verifier receives its own data-only snapshot.
+  const replicaA = structuredClone(issued);
+  const replicaB = structuredClone(issued);
+  const acceptedA = verifyMiningSubmissionV2(replicaA);
+  const acceptedB = verifyMiningSubmissionV2(replicaB);
+  assert.deepEqual(acceptedA, acceptedB);
+  assert.equal(acceptedA.submissionId, acceptedB.submissionId);
+  assert.equal(acceptedA.headerCommitment, acceptedB.headerCommitment);
+});
+
+test("a replica on a divergent tip rejects the same otherwise-valid mining job", () => {
+  const issued = fixture();
+  const divergentReplica = structuredClone(issued);
+  divergentReplica.currentTip = {
+    height: parent.height,
+    hash: "99".repeat(32),
+    timestamp: parent.timestamp,
+  };
+  assert.throws(() => verifyMiningSubmissionV2(divergentReplica), {
+    code: "MINING_JOB_V2_STALE",
+  });
+});
+
+test("expiry tampering cannot extend a signed-by-identity job lifetime", () => {
+  const issued = fixture();
+  const tampered = structuredClone(issued);
+  tampered.job = {
+    ...tampered.job,
+    expiresAt: tampered.job.expiresAt + 1,
+  };
+  assert.throws(() => verifyMiningSubmissionV2(tampered), {
+    code: "MINING_JOB_V2_ID_INVALID",
+  });
+});

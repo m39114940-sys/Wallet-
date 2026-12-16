@@ -66,14 +66,14 @@ function jobDigest(header, expiresAt) {
 
 export function createMiningJobV2({ header: rawHeader, parent, expectedTarget, now = Date.now(), expiresAt }) {
   const header = normalizeHeader(rawHeader);
-  if (parent === null || typeof parent !== "object" ||
-      !Number.isSafeInteger(parent.height) || parent.height < 0 ||
-      typeof parent.hash !== "string" || !HASH.test(parent.hash) ||
-      !Number.isSafeInteger(parent.timestamp) || parent.timestamp < 1) {
+  const parentTip = snapshot(parent, ["height", "hash", "timestamp"], "MINING_JOB_V2_PARENT_INVALID");
+  if (!Number.isSafeInteger(parentTip.height) || parentTip.height < 0 ||
+      typeof parentTip.hash !== "string" || !HASH.test(parentTip.hash) ||
+      !Number.isSafeInteger(parentTip.timestamp) || parentTip.timestamp < 1) {
     fail("MINING_JOB_V2_PARENT_INVALID", "Parent tip is malformed.");
   }
-  if (header.height !== parent.height + 1 || header.parentHash !== parent.hash ||
-      header.timestamp <= parent.timestamp) {
+  if (header.height !== parentTip.height + 1 || header.parentHash !== parentTip.hash ||
+      header.timestamp <= parentTip.timestamp) {
     fail("MINING_JOB_V2_STALE", "Candidate header does not extend the supplied parent.");
   }
   if (typeof expectedTarget !== "bigint" || header.target !== expectedTarget) {
@@ -98,18 +98,19 @@ export function verifyMiningSubmissionV2({ job: rawJob, submission, config, curr
     fail("MINING_JOB_V2_INVALID", "Mining job envelope is malformed or unsupported.");
   }
   const header = normalizeHeader(job.header);
-  if (typeof config?.chainId !== "string" || config.chainId !== header.chainId) {
+  const chainConfig = snapshot(config, ["chainId"], "MINING_JOB_V2_CONFIG_INVALID");
+  if (typeof chainConfig.chainId !== "string" || chainConfig.chainId !== header.chainId) {
     fail("MINING_JOB_V2_WRONG_CHAIN", "Mining job belongs to another chain.");
   }
   if (!Number.isSafeInteger(now) || now < 0 || job.expiresAt <= now) {
     fail("MINING_JOB_V2_EXPIRED", "Mining job has expired.");
   }
-  if (currentTip === null || typeof currentTip !== "object" ||
-      !Number.isSafeInteger(currentTip.height) || currentTip.height < 0 ||
-      typeof currentTip.hash !== "string" || !HASH.test(currentTip.hash) ||
-      !Number.isSafeInteger(currentTip.timestamp) || currentTip.timestamp < 1 ||
-      header.height !== currentTip.height + 1 || header.parentHash !== currentTip.hash ||
-      header.timestamp <= currentTip.timestamp) {
+  const tip = snapshot(currentTip, ["height", "hash", "timestamp"], "MINING_JOB_V2_TIP_INVALID");
+  if (!Number.isSafeInteger(tip.height) || tip.height < 0 ||
+      typeof tip.hash !== "string" || !HASH.test(tip.hash) ||
+      !Number.isSafeInteger(tip.timestamp) || tip.timestamp < 1 ||
+      header.height !== tip.height + 1 || header.parentHash !== tip.hash ||
+      header.timestamp <= tip.timestamp) {
     fail("MINING_JOB_V2_STALE", "Mining job no longer extends the current chain tip.");
   }
   if (typeof expectedTarget !== "bigint" || header.target !== expectedTarget) {

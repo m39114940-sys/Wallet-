@@ -155,7 +155,8 @@ export async function verifyEvidence(evRaw, chainId, state) {
 // rules: optional. Absent means the current Testnet rules, and the key is then not written at all, so
 // existing Testnet genesis hashes do not change. 'hybrid-v1' adds the proof-of-work check (see docs/hybrid-consensus.md).
 // powTarget: hex target for 'hybrid-v1' blocks. Fixed for now; difficulty retargeting is not wired in yet.
-export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, stateRootVersion, evmChainId, evmAllocations, economics, blockLimits }) {
+// faucetUnits: grant per allocation, in micro-SNN, as a decimal string. Absent means the Testnet grant (100 SNN).
+export function createGenesisConfig({ chainId, timestamp, allocations, validators, maxShareBps = DEFAULT_MAX_SHARE_BPS, rules, powTarget, powRetargetWindow, powBlockTimeMs, stateRootV1, stateRootVersion, evmChainId, evmAllocations, economics, blockLimits, faucetUnits }) {
   const config = {
     chainId,
     timestamp,
@@ -175,6 +176,7 @@ export function createGenesisConfig({ chainId, timestamp, allocations, validator
   if (evmAllocations !== undefined) config.evmAllocations = evmAllocations;
   if (economics !== undefined) config.economics = economics;
   if (blockLimits !== undefined) config.blockLimits = blockLimits;
+  if (faucetUnits !== undefined) config.faucetUnits = String(faucetUnits);
   return config;
 }
 
@@ -202,8 +204,11 @@ export const evmEntryId = (entry) => sha256Hex(canonicalJson(entry));
 const GENESIS_KEYS = new Set([
   "chainId", "timestamp", "maxShareBps", "allocations", "validators", "rules",
   "powTarget", "powRetargetWindow", "powBlockTimeMs", "stateRootV1", "stateRootVersion",
-  "evmChainId", "evmAllocations", "economics", "blockLimits",
+  "evmChainId", "evmAllocations", "economics", "blockLimits", "faucetUnits",
 ]);
+
+// Decimal string of micro-SNN, 1 to 18 digits, no leading zero. Same bound as stored amounts.
+const FAUCET_UNITS_TEXT = /^[1-9][0-9]{0,17}$/;
 
 export function validateGenesis(config) {
   const bad = (msg) => new ChainError("BAD_GENESIS", msg);
@@ -212,6 +217,9 @@ export function validateGenesis(config) {
     if (!GENESIS_KEYS.has(key)) throw bad(`حقل تأسيس غير معروف: ${key}`);
   }
   if (typeof config.chainId !== "string" || config.chainId.length === 0) throw bad("معرّف الشبكة غير صالح.");
+  if (config.faucetUnits !== undefined && (typeof config.faucetUnits !== "string" || !FAUCET_UNITS_TEXT.test(config.faucetUnits))) {
+    throw bad("قيمة صنبور التأسيس يجب أن تكون عدداً صحيحاً موجباً بالوحدات الدقيقة.");
+  }
   if (!Number.isInteger(config.maxShareBps) || config.maxShareBps < 1 || config.maxShareBps > 10_000) {
     throw bad("حد الحصة يجب أن يكون عدداً صحيحاً بين 1 و 10000 نقطة أساس.");
   }
@@ -296,10 +304,12 @@ export function genesisBlock(config) {
 
 export function genesisState(config) {
   validateGenesis(config);
-  const ledger = new Ledger(config.chainId);
+  // Absent means the Testnet grant, so existing genesis files behave exactly as before.
+  const faucetUnits = config.faucetUnits === undefined ? TESTNET_FAUCET_UNITS : BigInt(config.faucetUnits);
+  const ledger = new Ledger(config.chainId, { faucetUnits });
   for (const address of config.allocations) {
     // Testnet only: every allocation gets one faucet-sized credit.
-    ledger.credit(address, TESTNET_FAUCET_UNITS);
+    ledger.credit(address, faucetUnits);
   }
   const stakes = new Map(config.validators.map((v) => [v.publicKey, BigInt(v.stake)]));
   const state = { ledger, stakes, jailed: new Set() };

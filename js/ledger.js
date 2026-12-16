@@ -8,10 +8,13 @@
 import { verifyTransferSignature } from "./signing.js";
 
 export const UNITS_PER_SNN = 1_000_000n;
+// Default faucet grant. A ledger may be created with another grant (see the faucetUnits option), so the
+// legacy Testnet ledger, its snapshots and its genesis hashes keep this value unless a genesis says otherwise.
 export const TESTNET_FAUCET_UNITS = 100n * UNITS_PER_SNN;
 export const ADDRESS_PATTERN = /^snn1[0-9a-f]{40}$/;
 
 const DIGITS_PATTERN = /^(0|[1-9][0-9]{0,17})$/; // up to 18 digits, so a stored amount can never be absurdly large
+const MAX_FAUCET_UNITS = 999_999_999_999_999_999n; // the largest value DIGITS_PATTERN accepts
 const PUBLIC_KEY_HEX = /^[0-9a-f]{64}$/;
 const SIGNATURE_HEX = /^[0-9a-f]{128}$/;
 const RECORD_FIELDS = ["height", "type", "from", "to", "amount", "nonce", "publicKey", "signature", "chainId"];
@@ -100,7 +103,7 @@ function assertRecordShape(record, expectedHeight) {
       throw corrupt("معاملة الصنبور تحتوي على حقول غير مسموحة.");
     }
     if (!isValidAddress(record.to)) throw corrupt("عنوان المستلم غير صالح.");
-    if (record.amount !== TESTNET_FAUCET_UNITS.toString()) throw corrupt("قيمة صنبور الاختبار غير مسموحة.");
+    // The amount itself is checked against this ledger's faucet grant when the record is replayed.
   } else if (record.type === "transfer") {
     if (!isValidAddress(record.from) || !isValidAddress(record.to)) throw corrupt("عنوان غير صالح.");
     if (!Number.isSafeInteger(record.nonce) || record.nonce < 0) throw corrupt("رقم المعاملة غير صالح.");
@@ -113,13 +116,14 @@ function assertRecordShape(record, expectedHeight) {
 }
 
 // Stable text form of the whole state, used to compare a stored ledger with its replayed version.
-function canonicalState({ chainId, balances, nonces, transactions }) {
+function canonicalState({ chainId, balances, nonces, transactions, faucetUnits = TESTNET_FAUCET_UNITS.toString() }) {
   const sorted = (obj) =>
     Object.keys(obj)
       .sort()
       .map((key) => [key, String(obj[key])]);
   return JSON.stringify({
     chainId,
+    faucetUnits: String(faucetUnits),
     balances: sorted(balances),
     nonces: sorted(nonces),
     transactions: transactions.map((tx) => [
@@ -147,17 +151,24 @@ export class Ledger {
   #log = null; // optional append-only log that mirrors every record
   #logFault = null; // a failed append may have written a partial tail; this ledger becomes read-only
   #sealed = false; // true after the first transfer or protocol move; genesis mints are refused from then on
+  #faucetUnits; // grant per address, fixed when the ledger is created
 
-  constructor(chainId = "snn-testnet") {
+  // options.faucetUnits: grant per address, in micro-SNN. Defaults to the Testnet grant.
+  constructor(chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS } = {}) {
     if (typeof chainId !== "string" || chainId.length === 0) throw new LedgerError("INVALID_CHAIN_ID", "معرّف الشبكة غير صالح.");
+    if (typeof faucetUnits !== "bigint" || faucetUnits <= 0n || faucetUnits > MAX_FAUCET_UNITS) {
+      throw new LedgerError("INVALID_FAUCET_UNITS", "قيمة الصنبور غير صالحة.");
+    }
     this.#chainId = chainId;
+    this.#faucetUnits = faucetUnits;
   }
 
   get chainId() { return this.#chainId; }
+  get faucetUnits() { return this.#faucetUnits; }
 
   // Replays records from scratch, verifying each signature, nonce and record shape.
-  static async #replay(transactions, chainId) {
-    const replayed = new Ledger(chainId);
+  static async #replay(transactions, chainId, faucetUnits) {
+    const replayed = new Ledger(chainId, { faucetUnits });
     try {
       for (const [index, record] of transactions.entries()) {
         assertRecordShape(record, index + 1);
@@ -196,11 +207,12 @@ export class Ledger {
   }
 
   // Rebuilds the ledger from its append-only log, then keeps appending to that log.
-  static async fromLog(log, chainId = "snn-testnet") {
+  // A log written with a non-default faucet grant must be reopened with the same faucetUnits.
+  static async fromLog(log, chainId = "snn-testnet", { faucetUnits = TESTNET_FAUCET_UNITS } = {}) {
     // Read and verify the append-only log in one pass. Repeated get() calls reread
     // the containing segment and become quadratic for large ledgers.
     const transactions = log.readAll();
-    const replayed = await Ledger.#replay(transactions, chainId);
+    const replayed = await Ledger.#replay(transactions, chainId, faucetUnits);
     replayed.attachLog(log);
     return replayed;
   }
@@ -232,8 +244,18 @@ export class Ledger {
     for (const [address, n] of Object.entries(snapshot.nonces)) {
       if (!isValidAddress(address) || !Number.isSafeInteger(n) || n < 0) throw corrupt("رقم تسلسلي غير صالح.");
     }
+    // Absent means the Testnet grant. A stored value must be a non-default, canonical decimal, so it matches toJSON().
+    let faucetUnits = TESTNET_FAUCET_UNITS;
+    if (snapshot.faucetUnits !== undefined) {
+      if (typeof snapshot.faucetUnits !== "string" || !DIGITS_PATTERN.test(snapshot.faucetUnits) || snapshot.faucetUnits === "0") {
+        throw corrupt("قيمة الصنبور في السجل غير صالحة.");
+      }
+      faucetUnits = BigInt(snapshot.faucetUnits);
+      // toJSON never writes the default, so an explicit default is not a canonical snapshot.
+      if (faucetUnits === TESTNET_FAUCET_UNITS) throw corrupt("قيمة الصنبور الافتراضية لا تُكتب صراحة.");
+    }
 
-    const replayed = await Ledger.#replay(snapshot.transactions, snapshot.chainId);
+    const replayed = await Ledger.#replay(snapshot.transactions, snapshot.chainId, faucetUnits);
     if (canonicalState(replayed.toJSON()) !== canonicalState(snapshot)) {
       throw corrupt("الأرصدة لا تطابق المعاملات المسجلة.");
     }
@@ -266,7 +288,7 @@ export class Ledger {
     if (!isValidAddress(address)) {
       throw new LedgerError("INVALID_RECIPIENT", "عنوان المحفظة غير صالح.");
     }
-    if (units !== TESTNET_FAUCET_UNITS) {
+    if (units !== this.#faucetUnits) {
       throw new LedgerError("INVALID_AMOUNT", "قيمة صنبور الاختبار غير مسموحة.");
     }
     if (this.#faucetRecipients.has(address)) {
@@ -419,6 +441,8 @@ export class Ledger {
       balances: Object.fromEntries([...this.#balances].map(([address, units]) => [address, units.toString()])),
       nonces: Object.fromEntries(this.#nonces),
       transactions: this.#transactions.map((tx) => ({ ...tx, amount: tx.amount.toString() })),
+      // Written only for a non-default grant, so every existing Testnet snapshot keeps its exact shape.
+      ...(this.#faucetUnits === TESTNET_FAUCET_UNITS ? {} : { faucetUnits: this.#faucetUnits.toString() }),
     };
   }
 }

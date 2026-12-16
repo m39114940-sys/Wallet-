@@ -22,8 +22,8 @@ The owner chose hybrid (Ed25519 + ML-DSA-65) signatures on Testnet as the target
 
 | Blocker | Status |
 |---|---|
-| Durable proposal-intent persistence across restart (PR #125) | **Closed without merge** |
-| Strict remote validator signer protocol (PR #126) | **Closed without merge** |
+| Durable proposal-intent persistence across restart | **On `main`** (`recordProposal` and `getProposal` with tests). PR #125 is a superseded, older copy and is closed. |
+| Strict remote validator signer protocol and plan | **On `main`** (`node/validator-signer-protocol.js`, merged through #220). |
 | Key authorization against finalized state | Isolated check only; no state source wired |
 | Proof of possession for both keys | Not specified or implemented |
 | Key-ID framing and canonical public-key encoding | Open decision |
@@ -71,14 +71,22 @@ No stage authorizes the next by itself.
 - Rollback of a Testnet run means returning to the last Ed25519 genesis. The hybrid chain is not merged back.
 - Key revocation follows the emergency procedure, which still needs a governed authority and threshold (open decision).
 
-## 7. Decisions needed from the owner before any code change
+## 7. Owner decisions
 
-1. Written approval of this design as the basis for T1.
-2. Rules identifier and new-genesis strategy (§4).
-3. Node runtime minimum for Testnet validators, given that ML-DSA needs Node 24.8+.
-4. Whether reopening PRs #125 and #126 is wanted, or whether their work is replaced.
-5. Named independent reviewers for T4.
-6. Emergency revocation authority and threshold.
+**Recorded 2026-12-16 (approved by the owner):**
+
+1. **Approved** this design as the basis for T1. Activation is still not authorized.
+2. **Approved** the rules identifier `hybrid-sig-v1` and a new Testnet genesis. The current Testnet is not upgraded in place.
+3. **Approved** Node 24.8 or later as the minimum for validators on the new Testnet only. The engine range `>=20` and the current Testnet remain unchanged.
+4. **Approved**, then resolved by verification: reopening PR #125 to merge its security part. Checking it against `main` showed that its security work is already on `main` in a newer form, and PR #125 was about 212 commits behind. PR #125 is now closed as superseded, and nothing was merged from it. PR #126 needs no action because its protocol is on `main`.
+5. **Deferred:** naming independent reviewers for T4.
+6. **Deferred:** emergency revocation authority and threshold.
+
+**Work products for T1 (proposed, not implemented):**
+- `hybrid-key-id-framing-v1.md`: canonical key bytes and identifier construction.
+- `hybrid-proof-of-possession-v1.md`: challenge, signing contexts, verification, and replay protection.
+
+**Note on the current prototype:** the identifier used in `hybrid-signature-verifier.js` does not follow framing v1. It must be replaced before the verifier is wired anywhere.
 
 ## 8. What this document does not do
 

@@ -22,7 +22,8 @@ create tokens merely by staying online.
 - node/mobile-participation-contract.js: bounded challenge creation and response
   verification using the chain's signature verifier and canonical stake-state lookup.
 - node/mobile-participation-scheduling.js: deterministic witness sampling from a
-  caller-supplied finalized seed, plus capped reward-share calculation.
+  caller-supplied finalized seed, challenge construction that commits to that seed,
+  plus capped reward-share calculation.
 - tests/mobile-participation-contract.test.js and
   tests/mobile-participation-scheduling.test.js: challenge, replay, witness, selection,
   and reward-accounting tests using test-only signature verifiers.
@@ -31,13 +32,16 @@ create tokens merely by staying online.
 
 ## Challenge and witness flow
 
-1. A challenge binds chain ID, epoch, issue/expiry times, a 256-bit nonce, and a
-   bounded sample of 3–7 peer identities.
-2. The challenge ID is SHA-256 over a domain-separated, fixed-order encoding.
+1. A challenge binds chain ID, epoch, issue/expiry times, a 256-bit nonce, the
+   256-bit peer-selection seed, and a bounded sample of 3–7 peer identities.
+2. The challenge ID is SHA-256 over a domain-separated, fixed-order encoding that
+   includes the selection seed and selected peer list.
 3. The participant signs a response bound to the challenge and its witness identities.
 4. At least ceil(2N/3) selected peers independently sign witness statements.
-5. The verifier checks expected chain, time window, challenge digest, node signature,
-   each witness signature, duplicate identities, and a caller-provided minimum stake.
+5. The verifier requires a trusted chain adapter to validate the sample against the
+   finalized seed and canonical epoch candidate registry, then checks expected chain,
+   time window, challenge digest, node signature, witness signatures, duplicate
+   identities, and caller-provided minimum stake.
 6. A verifier-local set rejects a repeated challenge within that verifier instance.
 
 The verifier accepts a cryptographic witness quorum, not proof that a phone is a unique
@@ -52,10 +56,11 @@ reorg-safe replay mechanism.
   independent security weight. A single owner may control many keys and devices.
 - **Witness collusion:** witnesses can collude or share keys. Production peer sampling
   needs verifiable randomness, anti-concentration limits, network diversity, and
-  adversarial simulation. The scheduling helper now deterministically selects a sample from a caller-supplied
-  seed and candidate snapshot. It does not create or prove unbiased randomness. A
-  consensus-finalized, unpredictable, bias-resistant seed and canonical registry are
-  mandatory before production use.
+  adversarial simulation. The scheduling helper deterministically ranks a candidate
+  snapshot from a supplied seed; the challenge commits to that seed, and verification
+  requires a trusted adapter to recompute the sample from the canonical registry. The
+  helper does not create or prove unbiased randomness. A consensus-finalized,
+  unpredictable, bias-resistant seed and canonical registry are mandatory.
 - **No device attestation dependency:** hardware attestation may be an optional signal,
   never a mandatory central gate. It is not universally available and can be spoofed
   or privacy-invasive.

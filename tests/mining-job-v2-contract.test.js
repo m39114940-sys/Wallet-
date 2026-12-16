@@ -196,3 +196,19 @@ test("expiry tampering cannot extend a signed-by-identity job lifetime", () => {
     code: "MINING_JOB_V2_ID_INVALID",
   });
 });
+
+
+test("verification uses the immutable chain-config snapshot rather than rereading the input", () => {
+  const issued = fixture();
+  const hostileConfig = new Proxy({ chainId }, {
+    get(target, key, receiver) {
+      if (key === "chainId") throw new Error("unexpected live config read");
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const accepted = verifyMiningSubmissionV2({
+    ...issued,
+    config: hostileConfig,
+  });
+  assert.equal(accepted.chainId, chainId);
+});

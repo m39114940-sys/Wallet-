@@ -23,9 +23,16 @@ The commitment uses the domain `SNN-POW-HEADER-v2`. The nonce is kept outside th
 
 All hash fields are exactly 64 lowercase hexadecimal characters. Optional EVM/state commitments use exactly one absent representation: `null`. Unknown, missing, accessor, malformed, or unsupported version fields fail closed.
 
+## V2 external mining-job prototype
+
+- `createMiningJobV2(...)` freezes a complete V2 header and commits to it with a short expiry.
+- `verifyMiningSubmissionV2(...)` rejects wrong-chain, stale-tip, expired, mutated, downgraded, malformed, wrong-target, and invalid-work submissions.
+- `tests/mining-job-v2-contract.test.js` covers these boundaries.
+- This prototype does not implement a global replay barrier. Node-local acceptance must not be confused with network-wide finality.
+
 ## Deliberate integration boundary
 
-This prototype does not infer the EVM commitment from raw transactions, normalize evidence, calculate the state root, or derive difficulty. Those operations must be performed by the consensus block builder/validator and passed in as independently derived values. The current external mining-job contract remains V1 and does not accept this envelope.
+This prototype does not infer the EVM commitment from raw transactions, normalize evidence, calculate the state root, or derive difficulty. Those operations must be performed by the consensus block builder/validator and passed in as independently derived values. An isolated V2 external mining-job contract now exists in `node/mining-job-v2-contract.js`. It creates a job ID from the complete PoW v2 header commitment and expiry, then verifies the exact job, current tip, locally supplied target, and submitted nonce. It is not connected to the active node transport, registry, or consensus path; the active V1 contract remains unchanged.
 
 Do not use this API to validate production blocks until:
 1. canonical EVM commitment derivation and evidence ordering are implemented in the shared block pipeline;

@@ -12,6 +12,28 @@ function fail(code, message) {
   throw error;
 }
 
+function hasExactDataKeys(value, expected) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) return false;
+    const actual = keys.slice().sort();
+    const wanted = [...expected].sort();
+    if (actual.length !== wanted.length || !actual.every((key, i) => key === wanted[i])) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    return actual.every((key) => {
+      const descriptor = descriptors[key];
+      return descriptor && descriptor.enumerable === true &&
+        Object.prototype.hasOwnProperty.call(descriptor, "value") &&
+        descriptor.get === undefined && descriptor.set === undefined;
+    });
+  } catch {
+    return false;
+  }
+}
+
 function score(seed, epoch, nodeId) {
   return createHash("sha256")
     .update(["SNN-MPM-PEER-SAMPLE-v1", seed, String(epoch), nodeId].join("|"))
@@ -34,8 +56,7 @@ export function selectMobileWitnesses({ seed, epoch, candidates, count = 4, mini
   const seen = new Set();
   const eligible = [];
   for (const candidate of candidates) {
-    if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate) ||
-        Object.keys(candidate).sort().join(",") !== "nodeId,stake" ||
+    if (!hasExactDataKeys(candidate, ["nodeId", "stake"]) ||
         typeof candidate.nodeId !== "string" || !ID.test(candidate.nodeId) ||
         typeof candidate.stake !== "bigint" || candidate.stake < 0n ||
         seen.has(candidate.nodeId)) {
@@ -69,8 +90,7 @@ export function calculateMobileRewardShares({ budget, contributions, maxPerNode 
   }
   const seen = new Set();
   const rows = contributions.map((item) => {
-    if (item === null || typeof item !== "object" || Array.isArray(item) ||
-        Object.keys(item).sort().join(",") !== "nodeId,points" ||
+    if (!hasExactDataKeys(item, ["nodeId", "points"]) ||
         typeof item.nodeId !== "string" || !ID.test(item.nodeId) ||
         typeof item.points !== "bigint" || item.points < 0n || seen.has(item.nodeId)) {
       fail("MPM_BAD_CONTRIBUTION", "Contribution list contains malformed or duplicate entries.");

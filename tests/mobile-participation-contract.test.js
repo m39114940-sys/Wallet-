@@ -83,3 +83,19 @@ test("rejects malformed response and unknown properties", async () => {
   const ch = challenge();
   await assert.rejects(verify(ch, { ...responseFor(ch), extra: true }), { code: "MPM_BAD_INPUT" });
 });
+
+test("serializes concurrent verification attempts for the same challenge", async () => {
+  const ch = challenge(); const response = responseFor(ch); const seenChallenges = new Set();
+  const slowVerify = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return verifySignature(...args);
+  };
+  const options = { seenChallenges, verifySignature: slowVerify };
+  const outcomes = await Promise.allSettled([
+    verify(ch, response, options),
+    verify(ch, response, options),
+  ]);
+  assert.equal(outcomes.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter((item) => item.status === "rejected" && item.reason.code === "MPM_REPLAY").length, 1);
+  assert.equal(seenChallenges.size, 1);
+});

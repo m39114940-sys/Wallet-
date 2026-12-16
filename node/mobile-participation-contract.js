@@ -35,8 +35,8 @@ function exactKeys(value, expected) {
     return false;
   }
 }
-function challengeBody({ chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds }) {
-  return JSON.stringify(["SNN-MPM-CHALLENGE-v1", chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds]);
+function challengeBody({ chainId, epoch, issuedAt, expiresAt, nonce, selectionSeed, sampledPeerIds }) {
+  return JSON.stringify(["SNN-MPM-CHALLENGE-v1", chainId, epoch, issuedAt, expiresAt, nonce, selectionSeed, sampledPeerIds]);
 }
 export function mobileChallengeId(challenge) {
   if (!isRecord(challenge)) fail("MPM_BAD_CHALLENGE", "Challenge must be an object.");
@@ -44,7 +44,7 @@ export function mobileChallengeId(challenge) {
 }
 export function createMobileChallenge({
   chainId, epoch, issuedAt = Date.now(), expiresAt = issuedAt + 60_000,
-  sampledPeerIds, nonce = randomBytes(32).toString("hex"),
+  sampledPeerIds, selectionSeed, nonce = randomBytes(32).toString("hex"),
 }) {
   if (typeof chainId !== "string" || chainId.length < 1 || chainId.length > 128 ||
       !Number.isSafeInteger(epoch) || epoch < 0 ||
@@ -52,6 +52,7 @@ export function createMobileChallenge({
       !Number.isSafeInteger(expiresAt) || expiresAt <= issuedAt ||
       expiresAt - issuedAt > MAX_CHALLENGE_TTL_MS ||
       typeof nonce !== "string" || !HASH.test(nonce) ||
+      typeof selectionSeed !== "string" || !HASH.test(selectionSeed) ||
       !Array.isArray(sampledPeerIds) ||
       sampledPeerIds.length < MIN_PEERS || sampledPeerIds.length > MAX_PEERS ||
       sampledPeerIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
@@ -59,7 +60,7 @@ export function createMobileChallenge({
     fail("MPM_BAD_CHALLENGE", "Mobile participation challenge parameters are invalid.");
   }
   const body = {
-    chainId, epoch, issuedAt, expiresAt, nonce,
+    chainId, epoch, issuedAt, expiresAt, nonce, selectionSeed,
     sampledPeerIds: [...sampledPeerIds].sort(),
   };
   return Object.freeze({ ...body, challengeId: mobileChallengeId(body) });
@@ -77,20 +78,22 @@ export function mobileWitnessMessage({ challengeId, nodeId, peerId }) {
  */
 export async function verifyMobileResponse({
   challenge, response, now = Date.now(), expectedChainId, minimumStake,
-  stakeOf, verifySignature, seenChallenges = new Set(),
+  stakeOf, verifySignature, verifyPeerSelection, seenChallenges = new Set(),
 }) {
-  const challengeKeys = ["chainId", "epoch", "issuedAt", "expiresAt", "nonce", "sampledPeerIds", "challengeId"];
+  const challengeKeys = ["chainId", "epoch", "issuedAt", "expiresAt", "nonce", "selectionSeed", "sampledPeerIds", "challengeId"];
   const responseKeys = ["challengeId", "chainId", "epoch", "nodeId", "witnesses", "signature"];
   if (!exactKeys(challenge, challengeKeys) || !exactKeys(response, responseKeys) ||
       !Number.isSafeInteger(now) || typeof expectedChainId !== "string" ||
       typeof minimumStake !== "bigint" || minimumStake <= 0n ||
       typeof stakeOf !== "function" || typeof verifySignature !== "function" ||
+      typeof verifyPeerSelection !== "function" ||
       !(seenChallenges instanceof Set)) {
     fail("MPM_BAD_INPUT", "Mobile participation verification input is invalid.");
   }
   const rebuilt = createMobileChallenge({
     chainId: challenge.chainId, epoch: challenge.epoch, issuedAt: challenge.issuedAt,
-    expiresAt: challenge.expiresAt, nonce: challenge.nonce, sampledPeerIds: challenge.sampledPeerIds,
+    expiresAt: challenge.expiresAt, nonce: challenge.nonce, selectionSeed: challenge.selectionSeed,
+    sampledPeerIds: challenge.sampledPeerIds,
   });
   if (rebuilt.challengeId !== challenge.challengeId || challenge.chainId !== expectedChainId ||
       now < challenge.issuedAt || now > challenge.expiresAt) {
@@ -109,6 +112,10 @@ export async function verifyMobileResponse({
         response.witnesses.length > challenge.sampledPeerIds.length) {
       fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");
     }
+    let selectionValid = false;
+    try { selectionValid = await verifyPeerSelection(challenge); }
+    catch { selectionValid = false; }
+    if (selectionValid !== true) fail("MPM_BAD_SELECTION", "Peer sample is not valid for the finalized epoch seed and candidate registry.");
     let stake;
     try { stake = await stakeOf(response.nodeId); }
     catch { fail("MPM_STAKE_UNAVAILABLE", "Stake state could not be verified."); }

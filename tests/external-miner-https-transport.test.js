@@ -478,3 +478,51 @@ test("transport rejects malformed request targets without escaping the handler",
   assert.equal(transport.active, null);
   await transport.close();
 });
+
+
+test("two independent HTTPS miner workers search disjoint lanes and only one local solution is accepted", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const controller = new AbortController();
+  const acceptedBy = [];
+  const pending = mineCandidateWithProvider({
+    provider: transport.provider,
+    registry: new MiningJobRegistry(),
+    config,
+    parent,
+    chain: [],
+    block: candidate(),
+    timeoutMs: 5_000,
+  });
+  try {
+    const workers = [0, 1].map((workerId) => runExternalMiner({
+      url: `https://127.0.0.1:${server.address().port}`,
+      signal: controller.signal,
+      pollIntervalMs: 10,
+      maxAttempts: 10_000,
+      chunkSize: 64,
+      workerId,
+      workerCount: 2,
+      ca: identity.cert,
+      servername: "localhost",
+      onStatus: (status) => {
+        if (status.state === "accepted") {
+          acceptedBy.push({ workerId, nonce: status.nonce });
+          controller.abort();
+        }
+      },
+    }));
+    const results = await Promise.all(workers);
+    assert.equal(results.reduce((sum, result) => sum + result.acceptedCount, 0), 1);
+    assert.equal(acceptedBy.length, 1);
+    assert.equal(acceptedBy[0].nonce % 2, acceptedBy[0].workerId);
+    const completed = await pending;
+    assert.equal(completed.work.nonce, acceptedBy[0].nonce);
+    assert.equal(completed.prevHash, parent.hash);
+  } finally {
+    controller.abort();
+    await transport.close();
+  }
+});

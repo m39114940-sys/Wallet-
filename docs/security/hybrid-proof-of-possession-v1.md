@@ -1,6 +1,6 @@
 # Hybrid proof of possession — v1 (proposed, for review)
 
-**Status:** proposed specification. **Not implemented in consensus, wallet, or signer code. Not activated.**
+**Status:** proposed specification. Implemented as an isolated module (`node/hybrid-pop.js`, PR #321) with tests for every item in §6. **Not used by consensus, wallet, or signer code. Not activated.**
 **Resolves:** the open item "Proof of possession" in `hybrid-validator-key-registry-proposal.md`.
 **Depends on:** `hybrid-key-id-framing-v1.md` (key identifiers).
 

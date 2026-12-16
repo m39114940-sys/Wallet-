@@ -1,6 +1,8 @@
 # Hybrid key identifier framing — v1 (proposed, for review)
 
-**Status:** proposed specification. **Not implemented in consensus or wallet code. Not activated.**
+**Status:** proposed specification. Implemented as an isolated module (`node/hybrid-key-id.js`, PR #320), with vectors computed independently with Python `hashlib`. **Not used by consensus or wallet code. Not activated.**
+
+Open: the Bouncy Castle vectors in §5 item 2 still need a real ML-DSA-65 key from the independent Java harness.
 **Resolves:** the open decision "Exact canonical public-key representation and key-ID framing" in `hybrid-validator-key-registry-proposal.md`.
 **Depends on:** `testnet-hybrid-signature-activation-design.md` (T1).
 

@@ -107,3 +107,22 @@ test("creates a challenge from the deterministic peer sample", () => {
   assert.equal(challenge.sampledPeerIds.length, 3);
   assert.equal(new Set(challenge.sampledPeerIds).size, 3);
 });
+
+test("rejects accessor-backed candidate and contribution records", () => {
+  const hostileCandidate = { stake: 20n };
+  Object.defineProperty(hostileCandidate, "nodeId", {
+    enumerable: true, get() { throw new Error("getter executed"); },
+  });
+  assert.throws(() => selectMobileWitnesses({
+    seed, epoch: 1, candidates: [hostileCandidate, ...candidates.slice(1)],
+    count: 3, minimumStake: 1n,
+  }), { code: "MPM_BAD_CANDIDATE" });
+
+  const hostileContribution = { points: 2n };
+  Object.defineProperty(hostileContribution, "nodeId", {
+    enumerable: true, get() { throw new Error("getter executed"); },
+  });
+  assert.throws(() => calculateMobileRewardShares({
+    budget: 10n, maxPerNode: 5n, contributions: [hostileContribution],
+  }), { code: "MPM_BAD_CONTRIBUTION" });
+});

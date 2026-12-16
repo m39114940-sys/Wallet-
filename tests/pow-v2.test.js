@@ -51,6 +51,11 @@ test("each consensus-relevant header field changes the v2 commitment and work ha
   }
 });
 
+test("reference miner rejects unbounded search requests", () => {
+  assert.throws(() => mineV2(header(), { maxAttempts: 10_000_001 }), { code: "POW_V2_LIMIT_INVALID" });
+  assert.throws(() => mineV2(header(), { startNonce: -1 }), { code: "POW_V2_LIMIT_INVALID" });
+});
+
 test("unknown work and schema versions are rejected rather than downgraded", () => {
   assert.throws(() => powHeaderCommitmentV2(header({ powVersion: 3 })), { code: "POW_V2_HEADER_INVALID" });
   assert.throws(() => powHeaderCommitmentV2(header({ headerSchemaVersion: 3 })), { code: "POW_V2_HEADER_INVALID" });

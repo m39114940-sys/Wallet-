@@ -177,13 +177,13 @@ export function createMobilePeerSelectionVerifier({ candidatesForEpoch, minimumS
   return async (challenge) => {
     try {
       const candidates = await candidatesForEpoch(challenge.epoch);
-      const expected = selectMobileWitnesses({
+      const expected = [...selectMobileWitnesses({
         seed: challenge.selectionSeed,
         epoch: challenge.epoch,
         candidates,
         count: challenge.sampledPeerIds.length,
         minimumStake,
-      }).sort();
+      })].sort();
       const actual = [...challenge.sampledPeerIds].sort();
       return expected.length === actual.length &&
         expected.every((peerId, index) => peerId === actual[index]);

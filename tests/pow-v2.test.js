@@ -32,8 +32,6 @@ test("v2 work validates only against the exact complete header commitment", () =
 test("each consensus-relevant header field changes the v2 commitment and work hash", () => {
   const proof = mineV2(header(), { maxAttempts: 1_000_000 });
   const mutations = [
-    { powVersion: 3 },
-    { headerSchemaVersion: 3 },
     { chainId: "snn-other-chain" },
     { height: 13 },
     { parentHash: "aa".repeat(32) },
@@ -51,6 +49,11 @@ test("each consensus-relevant header field changes the v2 commitment and work ha
     assert.notEqual(powHeaderCommitmentV2(changed), originalCommitment);
     assert.notEqual(powWorkHashV2(changed, proof.nonce), originalWork);
   }
+});
+
+test("unknown work and schema versions are rejected rather than downgraded", () => {
+  assert.throws(() => powHeaderCommitmentV2(header({ powVersion: 3 })), { code: "POW_V2_HEADER_INVALID" });
+  assert.throws(() => powHeaderCommitmentV2(header({ headerSchemaVersion: 3 })), { code: "POW_V2_HEADER_INVALID" });
 });
 
 test("optional EVM and state commitments have one explicit null representation", () => {

@@ -38,13 +38,14 @@ test("genesis faucetUnits sets the grant for every allocation", () => {
 });
 
 test("validateGenesis rejects malformed faucetUnits values", () => {
-  const base = {
+  // Built through createGenesisConfig, as real genesis files are (it sets tlsFingerprint: null on each validator).
+  const base = createGenesisConfig({
     chainId: "snn-genesis-bad",
     timestamp: 1_700_000_000,
     maxShareBps: 4000,
     allocations: [A],
     validators: [{ publicKey: "1".repeat(64), stake: "1000000000" }],
-  };
+  });
   for (const bad of ["0", "01", "100.0", "-1", "1000000000000000000", 1000000]) {
     assert.throws(() => validateGenesis({ ...base, faucetUnits: bad }), (err) => err.code === "BAD_GENESIS", String(bad));
   }

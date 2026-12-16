@@ -1,0 +1,139 @@
+import { createHash, randomBytes } from "node:crypto";
+
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9:_-]{1,128}$/;
+const MAX_PEERS = 7;
+const MIN_PEERS = 3;
+const MAX_CHALLENGE_TTL_MS = 120_000;
+
+function fail(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function exactKeys(value, expected) {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value).sort();
+  const wanted = [...expected].sort();
+  return keys.length === wanted.length && keys.every((key, i) => key === wanted[i]);
+}
+function challengeBody({ chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds }) {
+  return JSON.stringify(["SNN-MPM-CHALLENGE-v1", chainId, epoch, issuedAt, expiresAt, nonce, sampledPeerIds]);
+}
+export function mobileChallengeId(challenge) {
+  if (!isRecord(challenge)) fail("MPM_BAD_CHALLENGE", "Challenge must be an object.");
+  return createHash("sha256").update(challengeBody(challenge)).digest("hex");
+}
+export function createMobileChallenge({
+  chainId, epoch, issuedAt = Date.now(), expiresAt = issuedAt + 60_000,
+  sampledPeerIds, nonce = randomBytes(32).toString("hex"),
+}) {
+  if (typeof chainId !== "string" || chainId.length < 1 || chainId.length > 128 ||
+      !Number.isSafeInteger(epoch) || epoch < 0 ||
+      !Number.isSafeInteger(issuedAt) || issuedAt < 0 ||
+      !Number.isSafeInteger(expiresAt) || expiresAt <= issuedAt ||
+      expiresAt - issuedAt > MAX_CHALLENGE_TTL_MS ||
+      typeof nonce !== "string" || !HASH.test(nonce) ||
+      !Array.isArray(sampledPeerIds) ||
+      sampledPeerIds.length < MIN_PEERS || sampledPeerIds.length > MAX_PEERS ||
+      sampledPeerIds.some((id) => typeof id !== "string" || !ID.test(id)) ||
+      new Set(sampledPeerIds).size !== sampledPeerIds.length) {
+    fail("MPM_BAD_CHALLENGE", "Mobile participation challenge parameters are invalid.");
+  }
+  const body = {
+    chainId, epoch, issuedAt, expiresAt, nonce,
+    sampledPeerIds: [...sampledPeerIds].sort(),
+  };
+  return Object.freeze({ ...body, challengeId: mobileChallengeId(body) });
+}
+export function mobileResponseMessage({ challengeId, chainId, epoch, nodeId, witnessIds }) {
+  return ["SNN-MPM-RESPONSE-v1", challengeId, chainId, String(epoch), nodeId, [...witnessIds].sort().join(",")].join("|");
+}
+export function mobileWitnessMessage({ challengeId, nodeId, peerId }) {
+  return ["SNN-MPM-WITNESS-v1", challengeId, nodeId, peerId].join("|");
+}
+
+/**
+ * The signature verifier and stake lookup must come from the caller's trusted chain
+ * context. seenChallenges is verifier-local only, not a network-wide replay barrier.
+ */
+export async function verifyMobileResponse({
+  challenge, response, now = Date.now(), expectedChainId, minimumStake,
+  stakeOf, verifySignature, seenChallenges = new Set(),
+}) {
+  const challengeKeys = ["chainId", "epoch", "issuedAt", "expiresAt", "nonce", "sampledPeerIds", "challengeId"];
+  const responseKeys = ["challengeId", "chainId", "epoch", "nodeId", "witnesses", "signature"];
+  if (!exactKeys(challenge, challengeKeys) || !exactKeys(response, responseKeys) ||
+      !Number.isSafeInteger(now) || typeof expectedChainId !== "string" ||
+      typeof minimumStake !== "bigint" || minimumStake <= 0n ||
+      typeof stakeOf !== "function" || typeof verifySignature !== "function" ||
+      !(seenChallenges instanceof Set)) {
+    fail("MPM_BAD_INPUT", "Mobile participation verification input is invalid.");
+  }
+  const rebuilt = createMobileChallenge({
+    chainId: challenge.chainId, epoch: challenge.epoch, issuedAt: challenge.issuedAt,
+    expiresAt: challenge.expiresAt, nonce: challenge.nonce, sampledPeerIds: challenge.sampledPeerIds,
+  });
+  if (rebuilt.challengeId !== challenge.challengeId || challenge.chainId !== expectedChainId ||
+      now < challenge.issuedAt || now > challenge.expiresAt) {
+    fail("MPM_CHALLENGE_INVALID", "Challenge is altered, for another chain, or outside its validity window.");
+  }
+  if (seenChallenges.has(challenge.challengeId)) {
+    fail("MPM_REPLAY", "This challenge was already consumed by this verifier.");
+  }
+  if (response.challengeId !== challenge.challengeId || response.chainId !== challenge.chainId ||
+      response.epoch !== challenge.epoch || typeof response.nodeId !== "string" ||
+      !ID.test(response.nodeId) || !Array.isArray(response.witnesses) ||
+      typeof response.signature !== "string" || response.signature.length < 1 ||
+      response.witnesses.length > challenge.sampledPeerIds.length) {
+    fail("MPM_BAD_RESPONSE", "Mobile participation response is malformed or does not match its challenge.");
+  }
+  let stake;
+  try { stake = await stakeOf(response.nodeId); }
+  catch { fail("MPM_STAKE_UNAVAILABLE", "Stake state could not be verified."); }
+  if (typeof stake !== "bigint" || stake < minimumStake) {
+    fail("MPM_INSUFFICIENT_STAKE", "Node does not meet the required participation stake.");
+  }
+  const witnessIds = [];
+  const witnessSet = new Set();
+  for (const witness of response.witnesses) {
+    if (!exactKeys(witness, ["peerId", "signature"]) ||
+        typeof witness.peerId !== "string" || !challenge.sampledPeerIds.includes(witness.peerId) ||
+        witnessSet.has(witness.peerId) || typeof witness.signature !== "string" ||
+        witness.signature.length < 1) {
+      fail("MPM_BAD_WITNESS", "Witness list contains an invalid, duplicate, or unselected peer.");
+    }
+    witnessSet.add(witness.peerId);
+    witnessIds.push(witness.peerId);
+  }
+  const requiredWitnesses = Math.ceil((2 * challenge.sampledPeerIds.length) / 3);
+  if (witnessIds.length < requiredWitnesses) {
+    fail("MPM_WITNESS_QUORUM", "Not enough independently signed peer witnesses.");
+  }
+  let nodeSignatureValid = false;
+  try {
+    nodeSignatureValid = await verifySignature(response.nodeId, mobileResponseMessage({
+      challengeId: response.challengeId, chainId: response.chainId, epoch: response.epoch,
+      nodeId: response.nodeId, witnessIds,
+    }), response.signature);
+  } catch { nodeSignatureValid = false; }
+  if (nodeSignatureValid !== true) fail("MPM_BAD_NODE_SIGNATURE", "Node participation signature is invalid.");
+  for (const witness of response.witnesses) {
+    let valid = false;
+    try {
+      valid = await verifySignature(witness.peerId, mobileWitnessMessage({
+        challengeId: response.challengeId, nodeId: response.nodeId, peerId: witness.peerId,
+      }), witness.signature);
+    } catch { valid = false; }
+    if (valid !== true) fail("MPM_BAD_WITNESS_SIGNATURE", "A peer witness signature is invalid.");
+  }
+  seenChallenges.add(challenge.challengeId);
+  return Object.freeze({
+    accepted: true, nodeId: response.nodeId, challengeId: challenge.challengeId,
+    epoch: challenge.epoch, verifiedWitnesses: witnessIds.length, requiredWitnesses,
+    stake, replayProtection: "local-verifier-only",
+  });
+}

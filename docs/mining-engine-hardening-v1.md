@@ -10,7 +10,8 @@
 - The async miner uses the same domain-separated double-SHA-256 header preimage as the synchronous reference miner. It does not alter block hashes, targets, consensus votes, or Genesis.
 - Retarget arithmetic rejects non-BigInt values, zero/negative/out-of-range targets, and inverted target bounds before arithmetic.
 - A strict external-miner job contract binds chain ID, height, parent hash, Merkle root, timestamp, locally derived target, expiry, and a domain-separated job ID.
-- Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID.\n- A bounded process-local registry supports expiry/stale-tip pruning, capacity limits, and one accepted solution per active job.
+- Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID.
+- External mining acceptance reads the live node tip at solution acceptance and again before returning the candidate; a parent/height/hash/timestamp change rejects the result as stale instead of validating against the old captured parent.\n- A bounded process-local registry supports expiry/stale-tip pruning, capacity limits, and one accepted solution per active job.
 - Hostile accessors, symbol fields, unknown fields, stale jobs, expired jobs, cross-chain reuse, and target downgrades are rejected.
 - Hybrid node block assembly uses the cooperative async sealing path. Testnet remains on its existing non-PoW path.
 
@@ -28,7 +29,7 @@ The MiningJobRegistry provides only process-local, bounded single-use acceptance
 - This change does not prevent hash-power concentration, Sybil identities, pool concentration, or selfish-mining strategies.
 - Cooperative yielding protects node responsiveness; it does not make CPU mining fast or energy efficient.
 - The current proposer still assembles and mines its own block. A permissionless external-miner job/submission protocol is not connected to P2P or block production yet.
-- Live node assembly passes a node-lifecycle AbortSignal to the cooperative miner. Stopping or closing the node cancels the active search; a later restart creates a fresh signal. Round-change cancellation and stale-job replacement remain unimplemented.
+- Live node assembly passes a node-lifecycle AbortSignal and a live-tip reader to the external miner verifier. Stopping or closing the node cancels the active request; if the chain tip changes while the miner is working, its result is rejected at acceptance. The remote worker is not proactively interrupted on every tip change, so it may continue wasting work until it returns or reaches its deadline.
 - No reward, issuance, fee, stake, Genesis, Testnet, Mainnet, quorum, or validator policy is changed.
 
 ## Required next stages before independent mining

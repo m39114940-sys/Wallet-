@@ -16,7 +16,7 @@ import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter } from "../node/node.js";
+import { ChainNode, createHttpServer, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
@@ -963,5 +963,72 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("HTTP-triggered peer sync does not hold the serialized consensus queue during network I/O", async () => {
+  const serverIdentity = createTlsIdentity("snn-sync-route-server");
+  const clientIdentity = createTlsIdentity("snn-sync-route-client");
+  let runCalls = 0;
+  let syncUrl = null;
+  let resolveSync;
+  const node = {
+    pins: new Set([clientIdentity.fingerprint]),
+    guard: { isBanned: () => false, recordBad: () => {} },
+    run: (fn) => {
+      runCalls += 1;
+      return Promise.resolve().then(fn);
+    },
+    sync: (url) => {
+      syncUrl = url;
+      return new Promise((resolve) => { resolveSync = resolve; });
+    },
+  };
+  const server = createHttpServer(node, {
+    key: serverIdentity.key,
+    cert: serverIdentity.cert,
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+
+  try {
+    const responsePromise = new Promise((resolve, reject) => {
+      const body = Buffer.from(JSON.stringify({ url: "https://peer.example" }));
+      const req = https.request({
+        hostname: "127.0.0.1",
+        port: server.address().port,
+        path: "/sync",
+        method: "POST",
+        key: clientIdentity.key,
+        cert: clientIdentity.cert,
+        rejectUnauthorized: false,
+        minVersion: "TLSv1.3",
+        maxVersion: "TLSv1.3",
+        headers: { "content-type": "application/json", "content-length": body.length },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+
+    for (let i = 0; i < 20 && !resolveSync; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(syncUrl, "https://peer.example", "route dispatches the requested trusted-peer sync");
+    assert.equal(runCalls, 0, "network wait must not enter the serialized state/consensus queue");
+
+    resolveSync({ adopted: false, height: 0 });
+    const response = await responsePromise;
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { adopted: false, height: 0 });
+    assert.equal(runCalls, 0);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
 });

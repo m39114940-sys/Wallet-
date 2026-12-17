@@ -29,6 +29,53 @@ function signedTxOf(entry) {
   );
 }
 
+// Transaction hash of one entry: keccak over the signed legacy transaction, the same hash the wallet
+// computed for the raw transaction it sent.
+export function transactionHashOf(entry) {
+  return hexOf(keccak_256(signedTxOf(entry).serialize()));
+}
+
+// Ethereum-shaped transaction object for one entry. Mined fields are null while the entry is still
+// in the mempool. No block timestamps or base fee exist here, so no maxFeePerGas fields are offered.
+function transactionView(entry, tx, hash, where) {
+  return {
+    hash,
+    nonce: toHex(tx.nonce),
+    blockHash: where.blockHash,
+    blockNumber: where.blockNumber === null ? null : toHex(where.blockNumber),
+    transactionIndex: where.index === null ? null : toHex(where.index),
+    from: tx.getSenderAddress().toString().toLowerCase(),
+    to: entry.to,
+    value: toHex(tx.value),
+    gas: toHex(tx.gasLimit),
+    gasPrice: toHex(tx.gasPrice),
+    input: "0x",
+    type: "0x0",
+    v: toHex(tx.v),
+    r: toHex(tx.r),
+    s: toHex(tx.s),
+  };
+}
+
+// Transactions of one block's EVM entries, in block order, as [{ hash, transaction }]. Empty when none.
+// Each object carries the same blockHash/blockNumber the receipt for that hash reports.
+export function transactionsOfBlock(block) {
+  if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return [];
+  return block.evmTxs.map((entry, index) => {
+    const tx = signedTxOf(entry);
+    const hash = hexOf(keccak_256(tx.serialize()));
+    return {
+      hash,
+      transaction: transactionView(entry, tx, hash, { blockHash: block.hash, blockNumber: block.height, index }),
+    };
+  });
+}
+
+// The transaction object for an entry still waiting in the mempool: mined fields are null.
+export function pendingTransaction(entry, hash) {
+  return transactionView(entry, signedTxOf(entry), hash, { blockHash: null, blockNumber: null, index: null });
+}
+
 // Receipts for the EVM entries of one block, in block order, as [{ hash, receipt }]. Empty when the block has none.
 // Every entry in a certified block succeeded, so each receipt reports success.
 export function receiptsOfBlock(block) {

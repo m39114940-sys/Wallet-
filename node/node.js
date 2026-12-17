@@ -54,7 +54,7 @@ import {
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
 import { applyTransferEntry } from "../evm/transfer.js";
-import { receiptsOfBlock } from "../chain/receipts.js";
+import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHashOf } from "../chain/receipts.js";
 import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
@@ -154,6 +154,7 @@ export class ChainNode {
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on state-root-enabled chains
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
+    this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
@@ -815,17 +816,34 @@ export class ChainNode {
     return this.evmReceipts.get(hash) ?? null;
   }
 
+  // Transaction object for an EVM transaction hash, from a committed block or the mempool, or null.
+  // A committed transaction wins: it is final, even if an identical pending entry is still draining.
+  // The mempool is keyed by the entry's canonical-JSON id, not by the transaction hash, so the hash
+  // is derived per entry: it is keccak over the signed transaction, the same hash a wallet computes.
+  evmTransaction(hash) {
+    this.syncReceiptIndex();
+    const committed = this.evmTransactions.get(hash);
+    if (committed !== undefined) return committed;
+    if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return null;
+    for (const entry of this.evmMempool.values()) {
+      if (transactionHashOf(entry) === hash) return pendingTransaction(entry, hash);
+    }
+    return null;
+  }
+
   // The index follows the chain: new blocks are added, and it is rebuilt when a block it indexed is no longer on the chain.
   syncReceiptIndex() {
     let { height, hash } = this.receiptIndex;
     if (height >= 0 && (height >= this.blocks.length || this.blocks[height].hash !== hash)) {
       this.evmReceipts = new Map();
+      this.evmTransactions = new Map();
       height = -1;
       hash = null;
     }
     for (let h = height + 1; h < this.blocks.length; h++) {
       const block = this.blocks[h];
       for (const { hash: txHash, receipt } of receiptsOfBlock(block)) this.evmReceipts.set(txHash, receipt);
+      for (const { hash: txHash, transaction } of transactionsOfBlock(block)) this.evmTransactions.set(txHash, transaction);
       height = h;
       hash = block.hash;
     }

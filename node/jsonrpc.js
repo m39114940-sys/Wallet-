@@ -4,7 +4,7 @@
 // Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
 // Wallets also need a block header and an answer for code, accounts and sync before they sign; those are
 // header-only views, never fabricated values.
-// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions, transaction-by-hash.
+// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
@@ -236,6 +236,18 @@ const METHODS = {
         throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex");
       }
       return node.evmReceipt(hash.toLowerCase());
+    },
+  },
+  // Transaction object for a hash: from a committed block, or from the mempool with mined fields null.
+  // null for an unknown hash, exactly as eth_getTransactionReceipt answers.
+  eth_getTransactionByHash: {
+    needsEvm: true,
+    run: (node, params) => {
+      const hash = params?.[0];
+      if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+        throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex");
+      }
+      return node.evmTransaction(hash.toLowerCase());
     },
   },
   eth_getBalance: { needsEvm: true, run: (node, params) => toHex(evmView(node, params, 1).get(addressParam(params)).balance) },

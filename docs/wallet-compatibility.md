@@ -23,12 +23,13 @@
 | `eth_blockNumber`, `eth_gasPrice`, `eth_getBalance`, `eth_getTransactionCount` (`latest`/`pending`) | ✅ |
 | `eth_estimateGas`, `eth_call` | ✅ plain transfers only |
 | `eth_sendRawTransaction`, `eth_getTransactionReceipt` | ✅ |
+| `eth_getTransactionByHash` | ✅ | Committed transaction, or the mempool entry with `blockHash`/`blockNumber`/`transactionIndex` `null`; `null` for an unknown hash |
 | Batch requests (≤100), string or numeric ids | ✅ |
 | `eth_getBlockByNumber` (`latest`, `pending`, `earliest`, retained hex height) | ✅ header only | No `baseFeePerGas`, so wallets keep legacy pricing; full transaction objects are refused |
 | `eth_getBlockByHash` | ❌ `-32601` |
 | `eth_getCode` | ✅ always `0x` | Accurate while no contract code exists |
 | `eth_feeHistory`, `eth_maxPriorityFeePerGas` | ❌ `-32601` |
-| `eth_getTransactionByHash`, `eth_getLogs` | ❌ `-32601` |
+| `eth_getLogs` | ❌ `-32601` |
 | `eth_accounts` | ✅ `[]` | The node holds no keys |
 | `eth_syncing` | ✅ `false` | Startup replays a bounded local history before serving |
 
@@ -40,7 +41,7 @@
   - `eth_getCode` returning `0x`, which is accurate while contracts do not exist;
   - `eth_accounts` returning `[]`;
   - `eth_syncing` returning `false`.
-  Two gaps remain for a full MetaMask experience: `eth_getTransactionByHash` is still missing, so a wallet cannot follow its own transaction to confirmation, and an EIP-1559 transaction is still refused. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
+  A wallet can now follow its own transaction to confirmation: `eth_getTransactionByHash` answers for a pending mempool entry (with the mined fields `null`) and for a committed block, and `eth_getTransactionReceipt` takes over once the block is committed. One gap remains for a full MetaMask experience: an EIP-1559 transaction is still refused. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
 - **Smart contracts (ERC-20, ERC-721, any Solidity):** **not supported.** The node executes plain transfers only; contract execution, logs and receipts with logs do not exist. This is a product decision, not a test gap.
 
 ## Open item

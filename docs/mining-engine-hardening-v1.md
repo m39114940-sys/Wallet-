@@ -11,7 +11,8 @@
 - Retarget arithmetic rejects non-BigInt values, zero/negative/out-of-range targets, and inverted target bounds before arithmetic.
 - A strict external-miner job contract binds chain ID, height, parent hash, Merkle root, timestamp, locally derived target, expiry, and a domain-separated job ID.
 - Submission verification accepts only a job ID and safe-integer nonce, rechecks the current local tip and locally derived target, verifies PoW independently, and returns a deterministic submission ID.
-- External mining acceptance reads the live node tip at solution acceptance and again before returning the candidate; a parent/height/hash/timestamp change rejects the result as stale instead of validating against the old captured parent.\n- A bounded process-local registry supports expiry/stale-tip pruning, capacity limits, and one accepted solution per active job.
+- External mining acceptance reads the live node tip at solution acceptance and again before returning the candidate; a parent/height/hash/timestamp change rejects the result as stale instead of validating against the old captured parent.
+- A bounded process-local registry supports expiry/stale-tip pruning, capacity limits, and one accepted solution per active job.
 - Hostile accessors, symbol fields, unknown fields, stale jobs, expired jobs, cross-chain reuse, and target downgrades are rejected.
 - Hybrid node block assembly uses the cooperative async sealing path. Testnet remains on its existing non-PoW path.
 

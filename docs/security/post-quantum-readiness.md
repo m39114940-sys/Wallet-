@@ -1,6 +1,7 @@
 # SmartNode Post-Quantum Cryptography Readiness
 
 **Status:** design-only proposal; no runtime activation  
+**Stage C:** implemented and vector-verified in [pqc-ml-dsa-65-runtime.md](pqc-ml-dsa-65-runtime.md); activation stages D to F remain open.  
 **Branch:** `work/pqc-readiness-architecture`  
 **Base:** `main` at `01ef71a36001275e879b660eb71e324ea99424f0`
 

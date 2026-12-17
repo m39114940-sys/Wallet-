@@ -6,7 +6,7 @@ import { Ledger } from "../js/ledger.js";
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { signText } from "../chain/crypto.js";
 import {
-  applyBlock, applyUserTx, attachStateRoot, buildBlock, cloneState, createGenesisConfig, economicsParamsOf, feeOf,
+  applyBlock, applyUserTx, attachStateRoot, buildBlock, cloneState, createGenesisConfig, ECON_MAX_SUPPLY, economicsParamsOf, feeOf,
   genesisBlock, genesisState, lockedAt, lockedTotal, replayChain, validateGenesis, voteMessage, withWork,
 } from "../chain/core.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
@@ -203,8 +203,13 @@ test("after emission, the shortfall is minted up to the cap on circulating suppl
   const excluded = [s.pool.address, s.treasury.address, s.fee.address];
   const circulating = state2.ledger.totalBalance(excluded) - lockedTotal(s.config, 3, excluded);
   const cap = (circulating * 100n) / (10_000n * 16n);
-  const expected = cap < 250_000n ? cap : 250_000n;
+  // The hard ceiling: genesis already minted the whole 100M supply, so issuance fits only the headroom
+  // opened by the fee burn (5 units: 5% of the 100-unit quiet fee).
+  const headroom = ECON_MAX_SUPPLY > state2.ledger.totalBalance([]) ? ECON_MAX_SUPPLY - state2.ledger.totalBalance([]) : 0n;
+  assert.equal(headroom, 5n);
+  const expected = [cap, 250_000n, headroom].reduce((a, b) => (a < b ? a : b));
   assert.equal(state3.ledger.totalBalance([]) - state2.ledger.totalBalance([]), expected);
+  assert.equal(state3.ledger.totalBalance([]) <= ECON_MAX_SUPPLY, true);
   assert.equal(state3.ledger.balanceOf(s.pool.address), state2.ledger.balanceOf(s.pool.address));
 
   const signers = [s.keys[0], s.keys[1], s.keys[2]].map((k) => k.publicKey);

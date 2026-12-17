@@ -122,6 +122,30 @@ test("node cancellation aborts external work", async () => {
   await assert.rejects(pending, { code: "MINING_PROVIDER_ABORTED" });
 });
 
+test("provider response rejects exotic prototypes and proxy inspection failures", async () => {
+  const cases = [
+    Object.assign(Object.create({ inherited: true }), { nonce: 0 }),
+    Object.assign(new Date(0), { nonce: 0 }),
+    new Proxy({ nonce: 0 }, {
+      getPrototypeOf() { throw new Error("hostile prototype trap"); },
+    }),
+  ];
+  for (const response of cases) {
+    await assert.rejects(
+      mineCandidateWithProvider({
+        provider: async () => response,
+        registry: new MiningJobRegistry(),
+        config,
+        parent,
+        chain: [],
+        block: candidate(),
+        timeoutMs: 1_000,
+      }),
+      { code: "MINING_PROVIDER_RESPONSE_INVALID" },
+    );
+  }
+});
+
 test("invalid nonce and proof cannot be accepted", async () => {
   await assert.rejects(
     mineCandidateWithProvider({

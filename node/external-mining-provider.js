@@ -17,11 +17,18 @@ function validateNonceResult(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider must return a nonce record.");
   }
+  let prototype;
   let descriptors;
   try {
+    prototype = Object.getPrototypeOf(value);
     descriptors = Object.getOwnPropertyDescriptors(value);
   } catch {
     throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider response cannot be inspected.");
+  }
+  // Accept only inert data records. Exotic prototypes can carry surprising behavior
+  // across provider boundaries even when their visible own fields look harmless.
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider response must be a plain data record.");
   }
   const keys = Reflect.ownKeys(descriptors);
   if (keys.length !== 1 || keys[0] !== "nonce" ||

@@ -22,6 +22,7 @@
 - [faucet-referral-spec.md](faucet-referral-spec.md)
 - [hybrid-consensus.md](hybrid-consensus.md)
 - [hybrid-mainnet-report.md](hybrid-mainnet-report.md)
+- [mainnet-launch-plan.md](mainnet-launch-plan.md)
 - [mining-engine-hardening-v1.md](mining-engine-hardening-v1.md)
 - [network.md](network.md)
 - [node-managed-external-miner-transport.md](node-managed-external-miner-transport.md)

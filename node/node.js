@@ -596,6 +596,14 @@ export class ChainNode {
     this.loggedHash = blocks[blocks.length - 1].hash;
   }
 
+  // Invalidate work bound to the previous tip. Rotate the controller immediately so
+  // later rounds can mine, while every in-flight task keeps the now-aborted old signal.
+  invalidateMiningWork() {
+    const previous = this.miningAbortController;
+    previous?.abort();
+    if (!this.closing && !this.closed) this.miningAbortController = new AbortController();
+  }
+
   get tip() {
     return this.blocks[this.blocks.length - 1];
   }
@@ -788,6 +796,9 @@ export class ChainNode {
       : block;
     // Under hybrid rules every block carries proof of work. An optional external provider may solve the\n    // proposer-owned candidate; otherwise the node uses its cooperative local miner.
     if (this.genesis.rules !== RULES_HYBRID) return sealed;
+    // Keep the exact controller used by this candidate. A tip change aborts this
+    // controller and rotates the node to a fresh one for the next consensus round.
+    const miningSignal = this.miningAbortController.signal;
     if (this.externalMiningProvider) {
       try {
         return await mineCandidateWithProvider({
@@ -797,17 +808,16 @@ export class ChainNode {
           parent: this.tip,
           chain: this.blocks,
           block: sealed,
-          signal: this.miningAbortController.signal,
+          signal: miningSignal,
           getCurrentTip: () => this.tip,
         });
       } catch (error) {
-        // External miners are an optional work source. A timeout, unavailable transport, or
-        // invalid response must never bypass local PoW validation or halt a validator forever.
-        if (this.miningAbortController.signal.aborted || error?.code === "MINING_JOB_STALE") throw error;
+        // Never fall back using a candidate whose captured parent was invalidated mid-flight.
+        if (miningSignal.aborted || error?.code === "MINING_JOB_STALE") throw error;
         this.log("external mining provider failed; falling back to local PoW");
       }
     }
-    return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal });
+    return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: miningSignal });
   }
 
   // Receipt for an EVM transaction hash that is in a committed block, or null.
@@ -929,6 +939,7 @@ export class ChainNode {
         throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
       }
       this.blocks = candidateBlocks;
+      this.invalidateMiningWork();
       this.state = state;
       for (const tx of block.txs) this.mempool.delete(txId(tx));
       for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));

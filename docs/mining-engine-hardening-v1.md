@@ -30,7 +30,7 @@ The MiningJobRegistry provides only process-local, bounded single-use acceptance
 - This change does not prevent hash-power concentration, Sybil identities, pool concentration, or selfish-mining strategies.
 - Cooperative yielding protects node responsiveness; it does not make CPU mining fast or energy efficient.
 - The current proposer still assembles and mines its own block. A permissionless external-miner job/submission protocol is not connected to P2P or block production yet.
-- Live node assembly passes a node-lifecycle AbortSignal and a live-tip reader to the external miner verifier. Stopping or closing the node cancels the active request; if the chain tip changes while the miner is working, its result is rejected at acceptance. The remote worker is not proactively interrupted on every tip change, so it may continue wasting work until it returns or reaches its deadline.
+- Live node assembly passes a node-lifecycle AbortSignal and a live-tip reader to the external miner verifier. Stopping or closing the node cancels the active request; if the chain tip changes while the miner is working, its result is rejected at acceptance. The remote worker is not proactively interrupted on every tip change, so it may continue wasting work until it returns or reaches its deadline. A stale-tip result is not sent through the local-mining fallback; the proposer must rebuild from the new tip.
 - No reward, issuance, fee, stake, Genesis, Testnet, Mainnet, quorum, or validator policy is changed.
 
 ## Required next stages before independent mining

@@ -1201,6 +1201,7 @@ export class ChainNode {
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
       this.blocks = candidateBlocks;
+      this.invalidateMiningWork();
       this.state = state;
       for (const [key, ev] of this.evidence) {
         if (state.jailed.has(ev.validator)) {

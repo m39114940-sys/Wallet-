@@ -105,7 +105,33 @@ export function workHashV2(header) {
   return BigInt("0x" + createHash("sha256").update(first).digest("hex"));
 }
 
+// Job id for external miners. Commits to every consensus field except the nonce, under a
+// separate domain so a job id can never be replayed as a work preimage. Changing evidence,
+// EVM txs or state root changes the job id. Searching for a nonce does not.
+// Not used by the node. A future job protocol should accept only jobId + nonce and rebuild
+// the header locally.
+export const JOB_V2_DOMAIN = "snn-pow-v2-job";
+
+export function jobCommitmentV2(header) {
+  checkHeaderV2(header);
+  const encoded = canonicalJson({
+    domain: JOB_V2_DOMAIN,
+    chainId: header.chainId,
+    height: header.height,
+    parentHash: header.parentHash,
+    txRoot: header.txRoot,
+    evidenceRoot: header.evidenceRoot,
+    evmTxsRoot: header.evmTxsRoot,
+    stateRoot: header.stateRoot,
+    timestamp: header.timestamp,
+    target: header.target.toString(16),
+  });
+  return createHash("sha256").update(encoded).digest("hex");
+}
+
 // Same error codes as version 1 for wrong chain, wrong target and invalid work.
+// expectedTarget must be the target derived by the chain rules from history. The miner does
+// not choose it: a header that states any other target is rejected before the hash is trusted.
 export function validateWorkV2(header, expectedTarget, chainId) {
   const target = checkHeaderV2(header);
   if (header.chainId !== chainId) throw new PowError("POW_WRONG_CHAIN", "إثبات العمل ينتمي إلى سلسلة أخرى.");

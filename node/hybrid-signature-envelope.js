@@ -20,12 +20,31 @@ function fail(code) {
   throw error;
 }
 
-function exactKeys(value, expected) {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const keys = Reflect.ownKeys(value);
-  if (keys.length !== expected.length || keys.some((key) => typeof key !== "string")) return false;
-  const allowed = new Set(expected);
-  return keys.every((key) => allowed.has(key));
+function dataFields(value, expected) {
+  try {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      fail("HYBRID_SIGNATURE_ENVELOPE_INVALID");
+    }
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.length !== expected.length || keys.some((key) => typeof key !== "string")) {
+      fail("HYBRID_SIGNATURE_ENVELOPE_INVALID");
+    }
+    const allowed = new Set(expected);
+    const fields = Object.create(null);
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      if (!allowed.has(key) || !Object.hasOwn(descriptor, "value") ||
+          descriptor.get !== undefined || descriptor.set !== undefined || descriptor.enumerable !== true) {
+        fail("HYBRID_SIGNATURE_ENVELOPE_INVALID");
+      }
+      fields[key] = descriptor.value;
+    }
+    return fields;
+  } catch (error) {
+    if (error?.code === "HYBRID_SIGNATURE_ENVELOPE_INVALID") throw error;
+    fail("HYBRID_SIGNATURE_ENVELOPE_INVALID");
+  }
 }
 
 function bytes(value, length, code) {
@@ -48,23 +67,24 @@ function hash(value) {
 
 export function encodeHybridSignatureEnvelope(input) {
   const keys = ["payload", "ed25519KeyId", "ed25519Signature", "mldsa65KeyId", "mldsa65Signature"];
-  if (!exactKeys(input, keys)) fail("HYBRID_SIGNATURE_ENVELOPE_INVALID");
+  const fields = dataFields(input, keys);
+  const { payload: inputPayload, ed25519KeyId, ed25519Signature, mldsa65KeyId, mldsa65Signature } = fields;
 
-  if (!(Buffer.isBuffer(input.payload) || input.payload instanceof Uint8Array) ||
-      input.payload.byteLength < 1 || input.payload.byteLength > MAX_PAYLOAD_BYTES) {
+  if (!(Buffer.isBuffer(inputPayload) || inputPayload instanceof Uint8Array) ||
+      inputPayload.byteLength < 1 || inputPayload.byteLength > MAX_PAYLOAD_BYTES) {
     fail("HYBRID_SIGNATURE_PAYLOAD_INVALID");
   }
-  const payload = Buffer.from(input.payload);
+  const payload = Buffer.from(inputPayload);
   try {
     decodeHybridConsensusPayload(payload);
   } catch {
     fail("HYBRID_SIGNATURE_PAYLOAD_NOT_CANONICAL");
   }
 
-  const edKeyId = fingerprint(input.ed25519KeyId);
-  const edSignature = bytes(input.ed25519Signature, ED25519_SIGNATURE_BYTES, "HYBRID_ED25519_SIGNATURE_LENGTH");
-  const mlKeyId = fingerprint(input.mldsa65KeyId);
-  const mlSignature = bytes(input.mldsa65Signature, MLDSA65_SIGNATURE_BYTES, "HYBRID_MLDSA65_SIGNATURE_LENGTH");
+  const edKeyId = fingerprint(ed25519KeyId);
+  const edSignature = bytes(ed25519Signature, ED25519_SIGNATURE_BYTES, "HYBRID_ED25519_SIGNATURE_LENGTH");
+  const mlKeyId = fingerprint(mldsa65KeyId);
+  const mlSignature = bytes(mldsa65Signature, MLDSA65_SIGNATURE_BYTES, "HYBRID_MLDSA65_SIGNATURE_LENGTH");
 
   const header = Buffer.alloc(7);
   MAGIC.copy(header, 0);

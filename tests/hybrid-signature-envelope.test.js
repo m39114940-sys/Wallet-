@@ -81,3 +81,42 @@ test("decoder rejects an oversized envelope before copying it", () => {
     code: "HYBRID_SIGNATURE_ENCODING_LENGTH",
   });
 });
+
+
+test("encoder rejects accessor-backed fields without executing getters", () => {
+  let invoked = false;
+  const hostile = Object.defineProperties({}, {
+    payload: { enumerable: true, get() { invoked = true; throw new Error("getter executed"); } },
+    ed25519KeyId: { enumerable: true, value: sample.ed25519KeyId },
+    ed25519Signature: { enumerable: true, value: sample.ed25519Signature },
+    mldsa65KeyId: { enumerable: true, value: sample.mldsa65KeyId },
+    mldsa65Signature: { enumerable: true, value: sample.mldsa65Signature },
+  });
+  assert.throws(() => encodeHybridSignatureEnvelope(hostile), {
+    code: "HYBRID_SIGNATURE_ENVELOPE_INVALID",
+  });
+  assert.equal(invoked, false);
+});
+
+test("encoder fails closed when a proxy throws during own-property inspection", () => {
+  const hostile = new Proxy({}, {
+    ownKeys() { throw new Error("proxy trap"); },
+  });
+  assert.throws(() => encodeHybridSignatureEnvelope(hostile), {
+    code: "HYBRID_SIGNATURE_ENVELOPE_INVALID",
+  });
+});
+
+test("encoder rejects non-enumerable fields rather than silently encoding hidden data", () => {
+  const hostile = {};
+  Object.defineProperties(hostile, {
+    payload: { value: sample.payload },
+    ed25519KeyId: { enumerable: true, value: sample.ed25519KeyId },
+    ed25519Signature: { enumerable: true, value: sample.ed25519Signature },
+    mldsa65KeyId: { enumerable: true, value: sample.mldsa65KeyId },
+    mldsa65Signature: { enumerable: true, value: sample.mldsa65Signature },
+  });
+  assert.throws(() => encodeHybridSignatureEnvelope(hostile), {
+    code: "HYBRID_SIGNATURE_ENVELOPE_INVALID",
+  });
+});

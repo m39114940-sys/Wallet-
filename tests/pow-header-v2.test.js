@@ -4,7 +4,9 @@ import { headerPreimage, workHash } from "../chain/pow.js";
 import {
   HEADER_V2_DOMAIN,
   HEADER_V2_FIELDS,
+  JOB_V2_DOMAIN,
   headerPreimageV2,
+  jobCommitmentV2,
   workHashV2,
   validateWorkV2,
 } from "../chain/pow-header-v2.js";
@@ -123,4 +125,18 @@ test("validateWorkV2 reports wrong chain and wrong target with the v1 codes", ()
   const mined = mineV2(header());
   assert.throws(() => validateWorkV2(mined, EASY, "snn-other"), (err) => err.code === "POW_WRONG_CHAIN");
   assert.throws(() => validateWorkV2(mined, EASY - 1n, CHAIN), (err) => err.code === "POW_BAD_TARGET");
+});
+
+test("a mining job id ignores nonce and changes when any other committed field changes", () => {
+  const base = header();
+  const id = jobCommitmentV2(base);
+  assert.equal(jobCommitmentV2({ ...base, nonce: 99 }), id);
+  assert.equal(id.length, 64);
+  assert.match(id, /^[0-9a-f]{64}$/);
+  for (const [key, value] of Object.entries(CHANGES)) {
+    if (key === "nonce") continue;
+    assert.notEqual(jobCommitmentV2(header({ [key]: value })), id, key);
+  }
+  assert.ok(headerPreimageV2(base).toString().includes(HEADER_V2_DOMAIN));
+  assert.ok(!headerPreimageV2(base).toString().includes(JOB_V2_DOMAIN));
 });

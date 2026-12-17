@@ -100,14 +100,17 @@ export async function mineCandidateWithProvider({
     throw new ExternalMiningProviderError("MINING_PROVIDER_TIP_READER_INVALID", "Live chain-tip reader must be a function when provided.");
   }
   const readCurrentTip = () => {
-    let tip;
-    try { tip = getCurrentTip ? getCurrentTip() : parent; }
-    catch { throw new ExternalMiningProviderError("MINING_JOB_STALE", "Could not confirm the live chain tip while accepting external mining work."); }
-    if (tip === null || typeof tip !== "object" ||
-        tip.height !== parent.height || tip.hash !== parent.hash || tip.timestamp !== parent.timestamp) {
-      throw new ExternalMiningProviderError("MINING_JOB_STALE", "The chain tip advanced or changed while external mining was in progress.");
+    try {
+      const tip = getCurrentTip ? getCurrentTip() : parent;
+      if (tip === null || typeof tip !== "object" ||
+          tip.height !== parent.height || tip.hash !== parent.hash || tip.timestamp !== parent.timestamp) {
+        throw new ExternalMiningProviderError("MINING_JOB_STALE", "The chain tip advanced or changed while external mining was in progress.");
+      }
+      return tip;
+    } catch (error) {
+      if (error instanceof ExternalMiningProviderError) throw error;
+      throw new ExternalMiningProviderError("MINING_JOB_STALE", "Could not confirm the live chain tip while accepting external mining work.");
     }
-    return tip;
   };
 
   const target = expectedTarget(config, parent, chain, block.height);

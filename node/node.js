@@ -215,13 +215,14 @@ export class ChainNode {
         const res = await peerRequest({ url, path: "/peers", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS }).catch(() => null);
         if (res?.status === 200 && Array.isArray(res.body?.peers)) {
           this.peerBook.setSelf(this.selfUrl);
-          this.peerBook.learn(res.body.peers.slice(0, MAX_PEER_LIST));
+          this.peerBook.learn(res.body.peers.slice(0, MAX_PEER_LIST), { source: this.peerBook.active.get(url) ?? url });
         } else if (!this.allowed.has(url)) {
           // A discovered peer that no longer answers is removed from broadcasts and
           // returned to the bounded candidate pool so a later maintenance round can retry it.
+          const previousNodeId = this.peerBook.active.get(url);
           this.peerBook.drop(url);
           this.peers.delete(url);
-          this.peerBook.learn([url]);
+          if (previousNodeId) this.peerBook.learn([url], { source: `retry:${previousNodeId}` });
         }
       }
     } finally { this.dialing = false; }

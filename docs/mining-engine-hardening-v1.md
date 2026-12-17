@@ -14,6 +14,7 @@
 - External mining acceptance reads the live node tip at solution acceptance and again before returning the candidate; a parent/height/hash/timestamp change rejects the result as stale instead of validating against the old captured parent.
 - A bounded in-memory job registry supports expiry/stale-tip pruning and capacity limits; ChainNode also supplies a durable node-local append-only replay journal protected by the exclusive storage lock. Journal exhaustion fails closed.
 - Hostile accessors, symbol fields, unknown fields, stale jobs, expired jobs, cross-chain reuse, and target downgrades are rejected.
+- External provider responses are restricted to plain data records with exactly one safe non-negative nonce; exotic prototypes and hostile proxy inspection traps are rejected.
 - Hybrid node block assembly uses the cooperative async sealing path. Testnet remains on its existing non-PoW path.
 
 ## External miner job contract

@@ -116,18 +116,49 @@ test("transactions the node cannot execute are rejected with JSON-RPC errors and
   });
 });
 
+// A wallet asks for a block header, the recipient code, its own accounts and the sync flag before it will
+// sign anything. Each answer must be accurate or explicitly empty, never a fabricated value.
+test("the block, code, account and sync methods a wallet calls before a send answer accurately", async () => {
+  await withNode(async ({ node, rpc }) => {
+    const dataHex = (value) => (value.startsWith("0x") ? value : "0x" + value);
+    assert.deepEqual(rpc("eth_accounts").result, []);
+    assert.equal(rpc("eth_syncing").result, false);
+    assert.equal(rpc("eth_getCode", [RECIPIENT, "latest"]).result, "0x");
+
+    const block = rpc("eth_getBlockByNumber", ["latest", false]).result;
+    assert.equal(block.number, rpc("eth_blockNumber").result);
+    assert.equal(block.hash, dataHex(node.tip.hash));
+    assert.equal(block.parentHash, dataHex(node.tip.prevHash));
+    assert.equal(block.transactionsRoot, dataHex(node.tip.merkleRoot));
+    assert.equal(block.timestamp, "0x" + Math.floor(node.tip.timestamp / 1000).toString(16));
+    assert.equal(block.baseFeePerGas, undefined, "a base fee would push wallets onto unsupported EIP-1559");
+    assert.deepEqual(block.uncles, []);
+    assert.ok(Array.isArray(block.transactions));
+    assert.equal(block.gasUsed, "0x0", "the genesis block carries no EVM entries");
+
+    assert.equal(rpc("eth_getBlockByNumber", ["earliest", false]).result.number, "0x0");
+    assert.equal(rpc("eth_getBlockByNumber", ["0x0", false]).result.hash, dataHex(node.blocks[0].hash));
+    assert.equal(rpc("eth_getBlockByNumber", ["pending", false]).result.number, block.number);
+
+    for (const [method, params] of [
+      ["eth_getBlockByNumber", ["0x" + (node.tip.height + 1).toString(16), false]],
+      ["eth_getBlockByNumber", ["finalized", false]],
+      ["eth_getBlockByNumber", ["latest", true]],
+      ["eth_getCode", ["0x1234", "latest"]],
+    ]) {
+      assert.equal(rpc(method, params).error?.code, RPC_ERRORS.INVALID_PARAMS, `${method} ${JSON.stringify(params)}`);
+    }
+  });
+});
+
 // Methods common wallets call that this node does not implement yet. Pinned so that
 // adding one is a deliberate change that also updates docs/wallet-compatibility.md.
 const NOT_IMPLEMENTED = [
-  ["eth_getBlockByNumber", ["latest", false]],
   ["eth_getBlockByHash", ["0x" + "0".repeat(64), false]],
-  ["eth_getCode", [RECIPIENT, "latest"]],
   ["eth_feeHistory", ["0x1", "latest", []]],
   ["eth_maxPriorityFeePerGas", []],
   ["eth_getTransactionByHash", ["0x" + "0".repeat(64)]],
   ["eth_getLogs", [{}]],
-  ["eth_accounts", []],
-  ["eth_syncing", []],
 ];
 
 test("wallet methods that are not implemented answer METHOD_NOT_FOUND instead of a wrong value", async () => {

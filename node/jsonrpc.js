@@ -2,14 +2,17 @@
 // The only write is eth_sendRawTransaction, which adds a checked entry to the EVM mempool through node.addEvmEntry.
 // EVM methods answer only on chains with an explicitly selected state-root version.
 // Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
-// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
+// Wallets also need a block header and an answer for code, accounts and sync before they sign; those are
+// header-only views, never fabricated values.
+// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions, transaction-by-hash.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { evmChainIdOf, hasStateRoot } from "../chain/core.js";
+import { evmChainIdOf, hasStateRoot, txId } from "../chain/core.js";
+import { receiptsOfBlock } from "../chain/receipts.js";
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
@@ -130,11 +133,90 @@ function entryFromRawTx(raw, chainId) {
   return { entry, hash: "0x" + Buffer.from(keccak_256(bytes)).toString("hex") };
 }
 
+// Block hashes and Merkle roots are stored as bare hex; JSON-RPC data fields carry the 0x prefix.
+const dataHex = (value) => (typeof value === "string" && value.startsWith("0x") ? value : "0x" + value);
+const ZERO32 = "0x" + "00".repeat(32);
+const ZERO20 = "0x" + "00".repeat(20);
+const TWO_256 = 1n << 256n;
+
+// The node keeps the whole chain in memory, so any retained height can be answered. "pending" has no
+// separate candidate block: it reports the tip, exactly as eth_blockNumber does.
+function blockAt(node, tag) {
+  if (tag === undefined || tag === "latest" || tag === "pending") return node.tip;
+  if (!Array.isArray(node.blocks) || node.blocks.length === 0) {
+    throw new RpcParamError("block history is not available on this node");
+  }
+  if (tag === "earliest") return node.blocks[0];
+  if (typeof tag !== "string" || !HEX_QUANTITY.test(tag)) {
+    throw new RpcParamError("only latest, pending, earliest or a retained block number is supported");
+  }
+  const requested = Number(BigInt(tag));
+  if (!Number.isSafeInteger(requested) || requested < 0 || requested > node.tip.height || requested >= node.blocks.length) {
+    throw new RpcParamError("block not found");
+  }
+  return node.blocks[requested];
+}
+
+// Gas the committed block actually used. Receipts are derived from the block, so nothing is stored twice.
+function gasUsedOf(block) {
+  if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return 0n;
+  let total = 0n;
+  for (const { receipt } of receiptsOfBlock(block)) total += BigInt(receipt?.gasUsed ?? 0);
+  return total;
+}
+
+// Ethereum-shaped header for wallets. Fields this chain has no equivalent for (uncles, logs bloom,
+// receipts root, miner) are returned as their empty value instead of a fabricated one, and
+// baseFeePerGas is omitted on purpose: with no base fee a wallet signs a legacy transaction, the only
+// type this node accepts. Full transaction objects are refused by the caller, not approximated here.
+function blockView(block) {
+  const target = block.work ? BigInt("0x" + block.work.target) : null;
+  return {
+    number: toHex(block.height),
+    hash: dataHex(block.hash),
+    parentHash: dataHex(block.prevHash),
+    nonce: block.work ? toHex(block.work.nonce) : "0x0",
+    sha3Uncles: ZERO32,
+    logsBloom: ZERO32,
+    transactionsRoot: dataHex(block.merkleRoot),
+    stateRoot: block.stateRoot ? dataHex(block.stateRoot) : ZERO32,
+    receiptsRoot: ZERO32,
+    miner: ZERO20,
+    difficulty: target === null ? "0x0" : toHex(TWO_256 / target),
+    extraData: "0x",
+    gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
+    gasUsed: toHex(gasUsedOf(block)),
+    timestamp: toHex(Math.floor(block.timestamp / 1000)),
+    transactions: block.txs.map((tx) => dataHex(txId(tx))),
+    uncles: [],
+  };
+}
+
 const METHODS = {
   web3_clientVersion: { needsEvm: false, run: () => "SNN-EVM/0.1" },
   net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
   eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },
   eth_blockNumber: { needsEvm: true, run: (node) => toHex(node.tip.height) },
+  // Wallets call these before a send. The node holds no accounts, no contract code exists, and it is
+  // never "syncing" in the Ethereum sense: startup replays a bounded local history before serving.
+  eth_accounts: { needsEvm: false, run: () => [] },
+  eth_syncing: { needsEvm: false, run: () => false },
+  eth_getCode: {
+    needsEvm: true,
+    run: (_node, params) => {
+      addressOf(params?.[0]);
+      return "0x";
+    },
+  },
+  eth_getBlockByNumber: {
+    needsEvm: true,
+    run: (node, params) => {
+      if (params?.[1] !== undefined && params[1] !== false) {
+        throw new RpcParamError("full transaction objects are not supported; pass false");
+      }
+      return blockView(blockAt(node, params?.[0]));
+    },
+  },
   eth_gasPrice: { needsEvm: true, run: () => toHex(TESTNET_GAS_POLICY.gasPriceBase) },
   eth_estimateGas: { needsEvm: true, run: (node, params) => estimateTransferGas(node, params) },
   // Simulates a plain transfer: "0x" (no return data) when it would go through, a rejection with the reason otherwise.

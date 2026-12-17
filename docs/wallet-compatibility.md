@@ -24,20 +24,23 @@
 | `eth_estimateGas`, `eth_call` | ✅ plain transfers only |
 | `eth_sendRawTransaction`, `eth_getTransactionReceipt` | ✅ |
 | Batch requests (≤100), string or numeric ids | ✅ |
-| `eth_getBlockByNumber`, `eth_getBlockByHash` | ❌ `-32601` |
-| `eth_getCode` | ❌ `-32601` |
+| `eth_getBlockByNumber` (`latest`, `pending`, `earliest`, retained hex height) | ✅ header only | No `baseFeePerGas`, so wallets keep legacy pricing; full transaction objects are refused |
+| `eth_getBlockByHash` | ❌ `-32601` |
+| `eth_getCode` | ✅ always `0x` | Accurate while no contract code exists |
 | `eth_feeHistory`, `eth_maxPriorityFeePerGas` | ❌ `-32601` |
 | `eth_getTransactionByHash`, `eth_getLogs` | ❌ `-32601` |
-| `eth_accounts`, `eth_syncing` | ❌ `-32601` |
+| `eth_accounts` | ✅ `[]` | The node holds no keys |
+| `eth_syncing` | ✅ `false` | Startup replays a bounded local history before serving |
 
 ## What this means for wallets and contracts
 
 - **Libraries (ethers.js, viem, web3.js) with a raw signed legacy transaction:** compatible for SNN transfers, provided they set `type: 0` and use the node's gas price.
-- **Browser wallets such as MetaMask:** **not yet compatible.** When a network is added, and before a send, MetaMask calls `eth_getBlockByNumber`, which is missing; it also calls `eth_getCode` on the recipient. EIP-1559 signing would also be refused. Supporting them requires at least:
+- **Browser wallets such as MetaMask:** **network setup and legacy sends are supported.** The four calls below now answer, so a wallet can add the network and sign a legacy transfer:
   - `eth_getBlockByNumber` for `latest` (header fields with no `baseFeePerGas`, so wallets fall back to legacy pricing);
   - `eth_getCode` returning `0x`, which is accurate while contracts do not exist;
   - `eth_accounts` returning `[]`;
   - `eth_syncing` returning `false`.
+  Two gaps remain for a full MetaMask experience: `eth_getTransactionByHash` is still missing, so a wallet cannot follow its own transaction to confirmation, and an EIP-1559 transaction is still refused. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
 - **Smart contracts (ERC-20, ERC-721, any Solidity):** **not supported.** The node executes plain transfers only; contract execution, logs and receipts with logs do not exist. This is a product decision, not a test gap.
 
 ## Open item

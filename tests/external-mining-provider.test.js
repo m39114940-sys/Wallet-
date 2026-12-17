@@ -160,3 +160,30 @@ test("invalid nonce and proof cannot be accepted", async () => {
     { code: "POW_INVALID" },
   );
 });
+
+
+test("provider rejects a solution when the live chain tip advances while mining", async () => {
+  let liveTip = parent;
+  const block = candidate();
+  await assert.rejects(
+    mineCandidateWithProvider({
+      provider: async (job) => {
+        const result = solve(job);
+        liveTip = {
+          height: parent.height + 1,
+          hash: "cd".repeat(32),
+          timestamp: parent.timestamp + 2_000,
+        };
+        return { nonce: result.nonce };
+      },
+      registry: new MiningJobRegistry(),
+      config,
+      parent,
+      chain: [],
+      block,
+      getCurrentTip: () => liveTip,
+      timeoutMs: 1_000,
+    }),
+    { code: "MINING_JOB_STALE" },
+  );
+});

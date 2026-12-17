@@ -286,7 +286,15 @@ export class ChainNode {
           if (message !== this.lastSyncError) this.log("sync: " + message);
           this.lastSyncError = message;
         })
-        .finally(() => { this.syncRunning = false; });
+        .finally(() => {
+          this.syncRunning = false;
+          // Reclaim expired mining submissions once per sync cycle; a failure must not stop syncing.
+          try {
+            this.miningSubmissionStore?.compact();
+          } catch (err) {
+            this.log("mining submission journal compaction skipped: " + (err?.message ?? String(err)));
+          }
+        });
     }, this.syncIntervalMs);
     this.timer = setInterval(() => {
       this.run(() => this.consensus.tick()).catch((err) => {
@@ -316,6 +324,13 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     try {
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
+      // Reclaim the space of submissions whose jobs have already expired; without this the journal
+      // would fill its capacity and pause mining acceptance forever.
+      try {
+        this.miningSubmissionStore.compact();
+      } catch (err) {
+        this.log("mining submission journal compaction skipped: " + (err?.message ?? String(err)));
+      }
       this.miningJobRegistry = new MiningJobRegistry({ submissionStore: this.miningSubmissionStore });
       const chainPath = join(this.dataDir, "chain.json");
       if (this.storage === "log") await this.recoverBlockLog();

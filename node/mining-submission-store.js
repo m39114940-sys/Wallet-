@@ -2,16 +2,38 @@
 // The RecordLog hash chain detects edits/reordering and fsyncs each accepted record.
 // A single ChainNode StorageLock must own the containing data directory; this is not
 // a cross-replica consensus service. Capacity exhaustion fails closed.
+//
+// Compaction: the log is append-only, so without compaction an entry that has expired can never
+// leave it and the journal would eventually hit its capacity and stop mining acceptance forever.
+// compact() rewrites the journal with only the entries that have not expired, into a staged
+// directory, and swaps it in with two renames. An expired job is already refused by the job
+// contract (MINING_JOB_EXPIRED) before the submission store is consulted, so dropping an
+// expired record cannot enable a replay.
 import { RecordLog } from "../js/record-log.js";
 import { join, resolve } from "node:path";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 const HASH = /^[0-9a-f]{64}$/;
 export const MAX_DURABLE_MINING_SUBMISSIONS = 100_000;
+const LOG_DIR = "mining-submissions";
+const STAGE_DIR = "mining-submissions.compact";
+const OLD_DIR = "mining-submissions.old";
+const COMPLETE_MARKER = "compacted";
 
 function invalid(message) {
   const error = new Error(message);
   error.code = "MINING_STORE_INVALID";
   throw error;
+}
+
+function syncDirectory(path) {
+  if (process.platform === "win32") return;
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export class DurableMiningSubmissionStore {
@@ -31,8 +53,10 @@ export class DurableMiningSubmissionStore {
     this.maxEntries = maxEntries;
     this.dataDirectory = resolve(dataDirectory);
     this.storageLock = storageLock;
+    this.logDir = join(this.dataDirectory, LOG_DIR);
     this.assertLockHeld();
-    this.log = new RecordLog(join(dataDirectory, "mining-submissions"));
+    this.#recoverInterruptedCompaction();
+    this.log = new RecordLog(this.logDir);
     if (this.log.length > this.maxEntries) {
       const error = new Error("Durable mining replay journal exceeds configured capacity.");
       error.code = "MINING_STORE_FULL";
@@ -58,6 +82,25 @@ export class DurableMiningSubmissionStore {
       error.code = "MINING_STORE_FULL";
       throw error;
     }
+  }
+
+  // A compaction swap is two renames: live → old, staged → live. If the process stops between
+  // them, a staged journal marked complete is the newer state and is promoted; otherwise the old
+  // directory is the only complete copy and is restored. Leftovers of a finished swap are removed.
+  #recoverInterruptedCompaction() {
+    const stage = join(this.dataDirectory, STAGE_DIR);
+    const old = join(this.dataDirectory, OLD_DIR);
+    if (!existsSync(this.logDir)) {
+      if (existsSync(join(stage, COMPLETE_MARKER))) {
+        renameSync(stage, this.logDir);
+      } else if (existsSync(old)) {
+        renameSync(old, this.logDir);
+      }
+      syncDirectory(this.dataDirectory);
+    }
+    rmSync(stage, { recursive: true, force: true });
+    rmSync(old, { recursive: true, force: true });
+    rmSync(join(this.logDir, COMPLETE_MARKER), { force: true });
   }
 
   assertLockHeld() {
@@ -91,6 +134,8 @@ export class DurableMiningSubmissionStore {
     }
     if (this.entries.has(jobId)) return false;
     if (this.entries.size >= this.maxEntries) {
+      // Capacity exhaustion stays fail-closed. Space is reclaimed only by an explicit compact()
+      // (run by the operator or on a schedule), never implicitly inside an acceptance path.
       const error = new Error("Durable mining replay journal is full; mining acceptance is paused.");
       error.code = "MINING_STORE_FULL";
       throw error;
@@ -98,6 +143,53 @@ export class DurableMiningSubmissionStore {
     this.log.append({ version: 1, jobId, submissionId, expiresAt });
     this.entries.set(jobId, Object.freeze({ submissionId, expiresAt }));
     return true;
+  }
+
+  // Drops every record whose expiresAt is at or before `now` (the same boundary the job contract
+  // uses to refuse a job as expired), by rewriting the journal into a staged directory and
+  // swapping it in. Returns the number of records removed. With nothing to remove it does no I/O.
+  compact({ now = Date.now() } = {}) {
+    this.assertLockHeld();
+    if (!Number.isSafeInteger(now) || now < 0) invalid("Compaction time is invalid.");
+    const survivors = [];
+    for (const pair of this.entries) {
+      if (pair[1].expiresAt > now) survivors.push(pair);
+    }
+    const removed = this.entries.size - survivors.length;
+    if (removed === 0) return 0;
+
+    const stage = join(this.dataDirectory, STAGE_DIR);
+    const old = join(this.dataDirectory, OLD_DIR);
+    rmSync(stage, { recursive: true, force: true });
+    mkdirSync(stage, { mode: 0o700 });
+    try {
+      const staged = new RecordLog(stage);
+      for (const [jobId, entry] of survivors) {
+        staged.append({
+          version: 1,
+          jobId,
+          submissionId: entry.submissionId,
+          expiresAt: entry.expiresAt,
+        });
+      }
+      // The marker is written and flushed only after every record is durable, so an interrupted
+      // stage can never be mistaken for a complete one.
+      writeFileSync(join(stage, COMPLETE_MARKER), "1\n", { flag: "wx", mode: 0o600 });
+      syncDirectory(stage);
+    } catch (err) {
+      rmSync(stage, { recursive: true, force: true });
+      throw err;
+    }
+    rmSync(old, { recursive: true, force: true });
+    renameSync(this.logDir, old);
+    renameSync(stage, this.logDir);
+    syncDirectory(this.dataDirectory);
+    rmSync(old, { recursive: true, force: true });
+    syncDirectory(this.dataDirectory);
+    this.log = new RecordLog(this.logDir);
+    rmSync(join(this.logDir, COMPLETE_MARKER), { force: true });
+    this.entries = new Map(survivors);
+    return removed;
   }
 
   get size() {

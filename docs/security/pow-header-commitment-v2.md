@@ -15,6 +15,8 @@ Version 1 (`chain/pow.js`, domain `snn-pow-v1`) commits to chain id, height, par
 - Missing and unknown fields are rejected. Malformed values are rejected with `POW_V2_BAD_FIELD`.
 - Canonical JSON encoding; target written as lowercase hex.
 - Hash: double SHA-256, read as a big-endian integer, as in v1.
+- `validateWorkV2` takes the expected target from the caller. That value must come from chain history (`expectedTarget` in `chain/core.js`). A header that names a different target is rejected.
+- `jobCommitmentV2` is a SHA-256 job id over the same fields except `nonce`, domain `snn-pow-v2-job`. A future external miner protocol should accept only this id plus a nonce, then rebuild and re-check the header locally. The node does not issue these jobs yet.
 
 ## Tests
 
@@ -23,12 +25,13 @@ Version 1 (`chain/pow.js`, domain `snn-pow-v1`) commits to chain id, height, par
 - work mined for a block is rejected after its evidence, EVM or state root changes;
 - v1 and v2 preimages differ;
 - missing, unknown and malformed fields are rejected;
-- wrong chain and wrong target return the same codes as v1.
+- wrong chain and wrong target return the same codes as v1;
+- the job id is stable across nonce search and changes when evidence, EVM or state roots change.
 
 ## Not done here (remaining P0 work)
 
-- Target derivation from chain history only.
-- Binding mining jobs to this commitment.
+- Wiring target derivation: the helper already exists on v1 (`expectedTarget`); v2 is not called from block validation.
+- Issuing and accepting mining jobs on the node. The job id exists; the transport does not.
 - Reorg and restart tests on the full chain.
 - Compatibility of existing blocks and Genesis under an upgrade rule.
 - Upgrade activation decision.

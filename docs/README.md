@@ -48,6 +48,7 @@
 - [security/hybrid-validator-key-registry-proposal.md](security/hybrid-validator-key-registry-proposal.md)
 - [security/hybrid-validator-signing-design.md](security/hybrid-validator-signing-design.md)
 - [security/main-consensus-safety-journal-bounded-read-audit.md](security/main-consensus-safety-journal-bounded-read-audit.md)
+- [security/pow-header-commitment-v2.md](security/pow-header-commitment-v2.md)
 - [security/post-quantum-readiness.md](security/post-quantum-readiness.md)
 - [security/pqc-acvp-kat-report.md](security/pqc-acvp-kat-report.md)
 - [security/pqc-algorithm-study.md](security/pqc-algorithm-study.md)

@@ -11,7 +11,7 @@
 // expired record cannot enable a replay.
 import { RecordLog } from "../js/record-log.js";
 import { join, resolve } from "node:path";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 const HASH = /^[0-9a-f]{64}$/;
 export const MAX_DURABLE_MINING_SUBMISSIONS = 100_000;
@@ -19,6 +19,9 @@ const LOG_DIR = "mining-submissions";
 const STAGE_DIR = "mining-submissions.compact";
 const OLD_DIR = "mining-submissions.old";
 const COMPLETE_MARKER = "compacted";
+// Highest wall-clock time a compaction has acted on. Persisted so that after a restart or a
+// backwards clock step we can tell that `now` went backwards and refuse to delete records on it.
+const CLOCK_FILE = "mining-compaction-clock";
 
 function invalid(message) {
   const error = new Error(message);
@@ -62,6 +65,10 @@ export class DurableMiningSubmissionStore {
       error.code = "MINING_STORE_FULL";
       throw error;
     }
+    // Highest wall-clock time any compaction has acted on (0 if none has persisted one yet).
+    // A `now` below this is a backwards clock step, and deleting records on it could reopen a
+    // replay window, so compact() refuses instead.
+    this.compactedThrough = this.#readCompactionClock();
     this.entries = new Map();
     for (const record of this.log.readAll()) {
       if (record === null || typeof record !== "object" || Array.isArray(record) ||
@@ -82,6 +89,30 @@ export class DurableMiningSubmissionStore {
       error.code = "MINING_STORE_FULL";
       throw error;
     }
+  }
+
+  // The persisted compaction clock: the highest `now` a completed compaction has acted on.
+  #readCompactionClock() {
+    const path = join(this.dataDirectory, CLOCK_FILE);
+    if (!existsSync(path)) return 0;
+    const raw = readFileSync(path, "utf8").trim();
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 0) {
+      invalid("Mining compaction clock file is invalid.");
+    }
+    return value;
+  }
+
+  #writeCompactionClock(value) {
+    const path = join(this.dataDirectory, CLOCK_FILE);
+    const fd = openSync(path, "w", 0o600);
+    try {
+      writeFileSync(fd, `${value}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    syncDirectory(this.dataDirectory);
   }
 
   // A compaction swap is two renames: live → old, staged → live. If the process stops between
@@ -151,6 +182,13 @@ export class DurableMiningSubmissionStore {
   compact({ now = Date.now() } = {}) {
     this.assertLockHeld();
     if (!Number.isSafeInteger(now) || now < 0) invalid("Compaction time is invalid.");
+    // A clock step backwards must not reopen a consumed record: refuse to delete on a time
+    // earlier than one a previous compaction already acted on.
+    if (now < this.compactedThrough) {
+      const error = new Error("Compaction refused: the node clock is earlier than a compaction already applied.");
+      error.code = "MINING_COMPACTION_CLOCK_ROLLBACK";
+      throw error;
+    }
     const survivors = [];
     for (const pair of this.entries) {
       if (pair[1].expiresAt > now) survivors.push(pair);
@@ -189,6 +227,10 @@ export class DurableMiningSubmissionStore {
     this.log = new RecordLog(this.logDir);
     rmSync(join(this.logDir, COMPLETE_MARKER), { force: true });
     this.entries = new Map(survivors);
+    // Persist the high-water mark only after the swap is durable, so a failed compaction can
+    // never raise the bar a later one is measured against.
+    this.#writeCompactionClock(now);
+    this.compactedThrough = now;
     return removed;
   }
 

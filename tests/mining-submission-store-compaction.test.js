@@ -125,3 +125,23 @@ test("an incomplete staged directory is discarded and the old journal kept", () 
     lock2.release();
   });
 });
+
+test("a backwards clock step is refused and cannot reopen a consumed record", () => {
+  withDirectory((dir) => {
+    const { lock, store } = open(dir);
+    store.consume(id(1), id(101), NOW - 1); // expired at NOW
+    store.consume(id(2), id(102), NOW + 60_000);
+    assert.equal(store.compact({ now: NOW }), 1);
+    assert.equal(store.size, 1);
+    lock.release();
+
+    // Restart with a clock that has gone backwards: compaction must refuse rather than delete on it.
+    const { lock: lock2, store: reopened } = open(dir);
+    assert.throws(() => reopened.compact({ now: NOW - 1_000 }), { code: "MINING_COMPACTION_CLOCK_ROLLBACK" });
+    assert.equal(reopened.size, 1, "nothing was dropped on the rolled-back clock");
+    assert.equal(reopened.has(id(2)), true);
+    // The guard is persisted: a clock equal to or later than the last compaction is accepted.
+    assert.equal(reopened.compact({ now: NOW }), 0);
+    lock2.release();
+  });
+});

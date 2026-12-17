@@ -521,7 +521,13 @@ async function settleEconomics(next, block, parent, state, config, fee) {
       const blocksPerYear = BigInt(e.periodsPerYear) * BigInt(e.blocksPerPeriod);
       const cap = (circulating * BigInt(e.postCapBps)) / (BPS_DENOMINATOR * blocksPerYear);
       const shortfall = target > split.validators ? target - split.validators : 0n;
+      // The hard ceiling: total supply can never exceed ECON_MAX_SUPPLY. Genesis mints exactly the cap, so
+      // new units only fit in the headroom that burns left under it; the yearly cap can only narrow that.
+      // Split.burn is subtracted because this block's burn is applied below and lowers supply by that much.
+      const supply = next.ledger.totalBalance([]) - split.burn;
+      const headroom = ECON_MAX_SUPPLY > supply ? ECON_MAX_SUPPLY - supply : 0n;
       issuance = shortfall < cap ? shortfall : cap;
+      if (issuance > headroom) issuance = headroom;
     }
     // recipientsFor always sums to the amount it was given, so the validator share is paid exactly.
     for (const r of await recipientsFor(parent, state, config, split.validators)) {

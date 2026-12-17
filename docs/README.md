@@ -24,6 +24,7 @@
 - [hybrid-mainnet-report.md](hybrid-mainnet-report.md)
 - [mainnet-launch-plan.md](mainnet-launch-plan.md)
 - [mining-engine-hardening-v1.md](mining-engine-hardening-v1.md)
+- [تصميم ضغط سجل منع إعادة التعدين](mining-replay-journal-compaction-design.md)
 - [network.md](network.md)
 - [node-managed-external-miner-transport.md](node-managed-external-miner-transport.md)
 - [owner-decisions.md](owner-decisions.md)

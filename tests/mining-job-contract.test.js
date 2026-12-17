@@ -271,3 +271,36 @@ test("invalid proof does not consume an otherwise active mining job", () => {
     now: now + 1,
   }).jobId, data.job.jobId);
 });
+
+test("registry prunes expired and stale jobs before accepting further work", () => {
+  const expired = fixture().job;
+  const registry = new MiningJobRegistry({ maxJobs: 2 });
+  registry.register(expired, { now });
+  assert.equal(registry.prune({ now: expired.expiresAt }), 1);
+  assert.equal(registry.jobs.size, 0);
+
+  const stale = fixture().job;
+  registry.register(stale, { now: now + 1 });
+  assert.equal(registry.prune({
+    now: now + 2,
+    currentTip: { height: parent.height + 1, hash: "33".repeat(32), timestamp: parent.timestamp + 2_000 },
+  }), 1);
+  assert.equal(registry.jobs.size, 0);
+});
+
+test("registry capacity is enforced without evicting an active valid job", () => {
+  const first = fixture().job;
+  const secondBlock = { ...block, timestamp: block.timestamp + 1 };
+  const second = createMiningJob({
+    config, parent, block: secondBlock, expectedTarget: target,
+    now, expiresAt,
+  });
+  const registry = new MiningJobRegistry({ maxJobs: 1 });
+  registry.register(first, { now });
+  assert.throws(() => registry.register(second, { now }), {
+    code: "MINING_REGISTRY_FULL",
+  });
+  assert.equal(registry.jobs.has(first.jobId), true);
+  assert.equal(registry.jobs.has(second.jobId), false);
+});
+

@@ -142,3 +142,23 @@ test("durable store refuses operations after its lock directory is replaced", ()
     }
   });
 });
+
+
+test("expired consumed jobs remain replay-blocked after restart until safe compaction exists", () => {
+  withDirectory((dir) => {
+    const jobId = "ee".repeat(32);
+    const submissionId = "ff".repeat(32);
+    const expiredAt = now - 1;
+    const firstLock = lockDirectory(dir);
+    const first = openStore(dir, firstLock);
+    assert.equal(first.consume(jobId, submissionId, expiredAt), true);
+    firstLock.release();
+
+    const restartedLock = lockDirectory(dir);
+    const reopened = openStore(dir, restartedLock);
+    assert.equal(reopened.has(jobId), true);
+    assert.equal(reopened.consume(jobId, "aa".repeat(32), expiresAt), false);
+    assert.equal(reopened.size, 1);
+    restartedLock.release();
+  });
+});

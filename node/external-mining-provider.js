@@ -17,11 +17,18 @@ function validateNonceResult(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider must return a nonce record.");
   }
+  let prototype;
   let descriptors;
   try {
+    prototype = Object.getPrototypeOf(value);
     descriptors = Object.getOwnPropertyDescriptors(value);
   } catch {
     throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider response cannot be inspected.");
+  }
+  // Accept only inert data records. Exotic prototypes can carry surprising behavior
+  // across provider boundaries even when their visible own fields look harmless.
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new ExternalMiningProviderError("MINING_PROVIDER_RESPONSE_INVALID", "Mining provider response must be a plain data record.");
   }
   const keys = Reflect.ownKeys(descriptors);
   if (keys.length !== 1 || keys[0] !== "nonce" ||
@@ -81,6 +88,7 @@ export async function mineCandidateWithProvider({
   chain,
   block,
   signal,
+  getCurrentTip,
   now = Date.now(),
   timeoutMs = 15_000,
 }) {
@@ -95,6 +103,22 @@ export async function mineCandidateWithProvider({
       typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_SIGNAL_INVALID", "External mining cancellation signal is invalid.");
   }
+  if (getCurrentTip !== undefined && typeof getCurrentTip !== "function") {
+    throw new ExternalMiningProviderError("MINING_PROVIDER_TIP_READER_INVALID", "Live chain-tip reader must be a function when provided.");
+  }
+  const readCurrentTip = () => {
+    try {
+      const tip = getCurrentTip ? getCurrentTip() : parent;
+      if (tip === null || typeof tip !== "object" ||
+          tip.height !== parent.height || tip.hash !== parent.hash || tip.timestamp !== parent.timestamp) {
+        throw new ExternalMiningProviderError("MINING_JOB_STALE", "The chain tip advanced or changed while external mining was in progress.");
+      }
+      return tip;
+    } catch (error) {
+      if (error instanceof ExternalMiningProviderError) throw error;
+      throw new ExternalMiningProviderError("MINING_JOB_STALE", "Could not confirm the live chain tip while accepting external mining work.");
+    }
+  };
 
   const target = expectedTarget(config, parent, chain, block.height);
   const job = createMiningJob({
@@ -116,18 +140,19 @@ export async function mineCandidateWithProvider({
       jobId: job.jobId,
       nonce,
       config,
-      currentTip: parent,
+      currentTip: readCurrentTip(),
       expectedTarget: target,
       now: Date.now(),
     });
     return durablyAccepted;
   });
   const nonce = validateNonceResult(response);
+  const liveTip = readCurrentTip();
   const accepted = durablyAccepted ?? registry.accept({
     jobId: job.jobId,
     nonce,
     config,
-    currentTip: parent,
+    currentTip: liveTip,
     expectedTarget: target,
     now: Date.now(),
   });

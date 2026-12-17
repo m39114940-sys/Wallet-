@@ -164,13 +164,17 @@ export async function runExternalMiner({
   pollIntervalMs = 2_000,
   maxAttempts = 1_000_000,
   chunkSize = 2_048,
+  workerId = 0,
+  workerCount = 1,
   onStatus = () => {},
   ca,
   servername,
 } = {}) {
   if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 10 || pollIntervalMs > 60_000 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
-      !Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      !Number.isSafeInteger(chunkSize) || chunkSize < 1 ||
+      !Number.isSafeInteger(workerCount) || workerCount < 1 || workerCount > 65_536 ||
+      !Number.isSafeInteger(workerId) || workerId < 0 || workerId >= workerCount) {
     throw new ExternalMinerClientError("MINER_CLIENT_CONFIG_INVALID", "Miner polling or work limits are invalid.");
   }
   const tls = { signal, ca, servername };
@@ -198,8 +202,10 @@ export async function runExternalMiner({
       continue;
     }
     onStatus({ state: "mining", height: job.height, jobId: job.jobId });
-    // Spread miners across the nonce space so they do not all repeat the same first range.
-    let startNonce = randomInt(0, 2 ** 32);
+    // Assign each worker a disjoint residue class modulo workerCount. A random
+    // starting quotient spreads workers across the nonce space without overlap.
+    let startNonce = randomInt(0, 2 ** 32) * workerCount + workerId;
+    const nonceStride = workerCount;
     let proof;
     const header = {
       chainId: job.chainId,
@@ -211,15 +217,16 @@ export async function runExternalMiner({
     };
     while (Date.now() < job.expiresAt && !signal?.aborted) {
       try {
-        proof = await mineAsync(header, { startNonce, maxAttempts, chunkSize, signal });
+        proof = await mineAsync(header, { startNonce, maxAttempts, chunkSize, nonceStride, signal });
         break;
       } catch (error) {
         if (error?.code === "POW_ABORTED" || signal?.aborted) {
           return { acceptedCount, aborted: true };
         }
         if (error?.code !== "POW_NOT_FOUND") throw error;
-        startNonce += maxAttempts;
-        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - maxAttempts) break;
+        startNonce += maxAttempts * nonceStride;
+        if (!Number.isSafeInteger(startNonce) ||
+            maxAttempts - 1 > Math.floor((Number.MAX_SAFE_INTEGER - startNonce) / nonceStride)) break;
       }
     }
     if (signal?.aborted) return { acceptedCount, aborted: true };

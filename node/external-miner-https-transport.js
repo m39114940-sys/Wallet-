@@ -2,6 +2,8 @@
 // It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
 // One proposer owns one active job at a time; every solution is verified before it can resolve it.
 import https from "node:https";
+import { TextDecoder } from "node:util";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { validateWork, PowError } from "../chain/pow.js";
 
 const MAX_BODY_BYTES = 1024;
@@ -34,7 +36,8 @@ async function readSubmission(req) {
   }
   let body;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const jsonText = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    body = parseJsonWithoutDuplicateKeys(jsonText);
   } catch {
     const error = new Error("Request body is not valid JSON.");
     error.code = "MINER_BAD_JSON";

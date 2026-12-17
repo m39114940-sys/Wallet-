@@ -81,6 +81,7 @@ export async function mineCandidateWithProvider({
   chain,
   block,
   signal,
+  getCurrentTip,
   now = Date.now(),
   timeoutMs = 15_000,
 }) {
@@ -95,6 +96,19 @@ export async function mineCandidateWithProvider({
       typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
     throw new ExternalMiningProviderError("MINING_PROVIDER_SIGNAL_INVALID", "External mining cancellation signal is invalid.");
   }
+  if (getCurrentTip !== undefined && typeof getCurrentTip !== "function") {
+    throw new ExternalMiningProviderError("MINING_PROVIDER_TIP_READER_INVALID", "Live chain-tip reader must be a function when provided.");
+  }
+  const readCurrentTip = () => {
+    let tip;
+    try { tip = getCurrentTip ? getCurrentTip() : parent; }
+    catch { throw new ExternalMiningProviderError("MINING_JOB_STALE", "Could not confirm the live chain tip while accepting external mining work."); }
+    if (tip === null || typeof tip !== "object" ||
+        tip.height !== parent.height || tip.hash !== parent.hash || tip.timestamp !== parent.timestamp) {
+      throw new ExternalMiningProviderError("MINING_JOB_STALE", "The chain tip advanced or changed while external mining was in progress.");
+    }
+    return tip;
+  };
 
   const target = expectedTarget(config, parent, chain, block.height);
   const job = createMiningJob({
@@ -116,18 +130,19 @@ export async function mineCandidateWithProvider({
       jobId: job.jobId,
       nonce,
       config,
-      currentTip: parent,
+      currentTip: readCurrentTip(),
       expectedTarget: target,
       now: Date.now(),
     });
     return durablyAccepted;
   });
   const nonce = validateNonceResult(response);
+  const liveTip = readCurrentTip();
   const accepted = durablyAccepted ?? registry.accept({
     jobId: job.jobId,
     nonce,
     config,
-    currentTip: parent,
+    currentTip: liveTip,
     expectedTarget: target,
     now: Date.now(),
   });

@@ -798,6 +798,7 @@ export class ChainNode {
           chain: this.blocks,
           block: sealed,
           signal: this.miningAbortController.signal,
+          getCurrentTip: () => this.tip,
         });
       } catch (error) {
         // External miners are an optional work source. A timeout, unavailable transport, or

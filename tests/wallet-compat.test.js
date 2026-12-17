@@ -80,6 +80,14 @@ test("a standard wallet send flow works end to end with an independently signed 
     assert.equal(rpc("eth_getTransactionCount", [ADDRESS, "latest"]).result, "0x0");
     // Not yet committed: a wallet polls and receives null, not an error.
     assert.deepEqual(rpc("eth_getTransactionReceipt", [sent.result]), { jsonrpc: "2.0", id: 1, result: null });
+    // The same poll uses eth_getTransactionByHash to follow its own transfer: pending, with mined fields null.
+    const pending = rpc("eth_getTransactionByHash", [sent.result]).result;
+    assert.equal(pending.hash, sent.result);
+    assert.equal(pending.blockHash, null);
+    assert.equal(pending.blockNumber, null);
+    assert.equal(pending.transactionIndex, null);
+    assert.equal(pending.from, ADDRESS);
+    assert.equal(pending.to, RECIPIENT);
     assert.equal(node.evmMempool.size, 1);
   });
 });
@@ -157,7 +165,6 @@ const NOT_IMPLEMENTED = [
   ["eth_getBlockByHash", ["0x" + "0".repeat(64), false]],
   ["eth_feeHistory", ["0x1", "latest", []]],
   ["eth_maxPriorityFeePerGas", []],
-  ["eth_getTransactionByHash", ["0x" + "0".repeat(64)]],
   ["eth_getLogs", [{}]],
 ];
 

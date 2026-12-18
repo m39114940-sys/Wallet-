@@ -1,37 +1,61 @@
-# PoW header commitment v2 (isolated)
+# PoW header commitment v2 (proposal, inactive)
 
-Status: implemented as an isolated module (`chain/pow-header-v2.js`) with tests. **Not wired into block building, validation, or mining. Not active on any network.** Activation needs a protocol upgrade decision.
+**Status:** implemented behind an activation gate. Not reached from block validation.
+**Module:** `chain/pow-commitment-v2.js`. **Tests:** `tests/pow-commitment-v2.test.js`.
+**Reference:** issue #310.
 
-## Problem
+## The gap
 
-Version 1 (`chain/pow.js`, domain `snn-pow-v1`) commits to chain id, height, parent hash, Merkle root, timestamp, target and nonce. Block fields `evidenceRoot`, `evmTxs` and `stateRoot` are outside the preimage, so proof-of-work can stay valid after those fields change.
+The v1 commitment in `chain/pow.js` binds chain id, height, parent hash, Merkle root, timestamp,
+target and nonce. It does not bind `evidenceRoot`, `stateRoot` or the EVM transaction list, so work
+found for one candidate remains valid when those change. A miner holding a valid nonce could have
+that nonce reused against a different evidence set or a different state root, and two nodes could
+accept different block contents under the same proof.
 
-## Design (v2)
+## What v2 commits to
 
-- Domain `snn-pow-v2`, so a v1 proof is never a v2 proof.
-- Exactly ten fields: `chainId`, `height`, `parentHash`, `txRoot`, `evidenceRoot`, `evmTxsRoot`, `stateRoot`, `timestamp`, `target`, `nonce`.
-- Roots are passed in already computed: `txRoot` (existing Merkle root), `evidenceRoot`, `evmTxsRoot`, `stateRoot`. The module does not build them.
-- `stateRoot` must be present: a lowercase 64-hex string, or `null` for chains that carry no state root.
-- Missing and unknown fields are rejected. Malformed values are rejected with `POW_V2_BAD_FIELD`.
-- Canonical JSON encoding; target written as lowercase hex.
-- Hash: double SHA-256, read as a big-endian integer, as in v1.
-- `validateWorkV2` takes the expected target from the caller. That value must come from chain history (`expectedTarget` in `chain/core.js`). A header that names a different target is rejected.
-- `jobCommitmentV2` is a SHA-256 job id over the same fields except `nonce`, domain `snn-pow-v2-job`. A future external miner protocol should accept only this id plus a nonce, then rebuild and re-check the header locally. The node does not issue these jobs yet.
+Every consensus-relevant field, under `snn-pow-v2` with an explicit version, through canonical
+JSON so field boundaries are unambiguous whatever the chain id contains:
 
-## Tests
+- `chainId`, `height`, `prevHash`, `merkleRoot`, `evidenceRoot`, `timestamp`, `target`, `nonce`
+- `stateRoot` and `evmTxsRoot` when present, plus a presence map, so an absent optional field
+  cannot later be turned into a present one without changing the hash.
 
-`tests/pow-header-v2.test.js`:
-- each of the ten fields changes the preimage and the hash;
-- work mined for a block is rejected after its evidence, EVM or state root changes;
-- v1 and v2 preimages differ;
-- missing, unknown and malformed fields are rejected;
-- wrong chain and wrong target return the same codes as v1;
-- the job id is stable across nonce search and changes when evidence, EVM or state roots change.
+The field set is closed. A missing field, an unknown field, an inherited field or an accessor-backed
+field is refused rather than ignored, which removes the "extra field is silently dropped" class of
+malleability.
 
-## Not done here (remaining P0 work)
+## Target
 
-- Wiring target derivation: the helper already exists on v1 (`expectedTarget`); v2 is not called from block validation.
-- Issuing and accepting mining jobs on the node. The job id exists; the transport does not.
-- Reorg and restart tests on the full chain.
-- Compatibility of existing blocks and Genesis under an upgrade rule.
-- Upgrade activation decision.
+The target is always taken from the caller's chain rules, never from the header. A header stating a
+different target is a hard rejection, and the retarget function itself is unchanged: difficulty still
+comes from chain history only.
+
+## Activation
+
+`POW_V2_ACTIVATION` is `"inactive"` and `validateWorkV2` refuses to run while it is. Activating it
+requires a reviewed protocol upgrade that also states the activation height, the mining-job version
+that references the new commitment, and the compatibility window for existing blocks. Until then:
+
+- `chain/core.js` keeps importing `pow.js`, so v1 validation, existing blocks and Genesis are
+  untouched.
+- No mining job, wallet, RPC or consensus path references this module.
+- The existing consensus and activation-guard tests keep passing unchanged.
+
+## Test coverage
+
+- Changing any committed field changes the preimage, the hash and the digest.
+- An absent optional field cannot be swapped for a present one, including a zeroed root.
+- Missing, unknown, inherited and accessor-backed fields are refused.
+- Malformed values (negative height, short hash, zero timestamp, out-of-range target, fractional
+  nonce, empty chain id) are refused before hashing.
+- The preimage is deterministic and independent of property order.
+- The activation gate refuses validation while inactive.
+
+## Still required before activation
+
+1. The reviewed upgrade decision, with activation height and rollback plan.
+2. Wiring `buildBlock`, validation, the mining job contract and the external provider to the new
+   commitment in the same change, so no path validates one version and produces another.
+3. Fork, reorg and replay tests on a multi-node Testnet with both versions present.
+4. A measured cost check, since the preimage now carries two more hashes per block.

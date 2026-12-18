@@ -45,7 +45,8 @@ export class MiningJobBroker {
     if (registry === null || typeof registry !== "object" ||
         typeof registry.register !== "function" ||
         typeof registry.accept !== "function" ||
-        typeof registry.prune !== "function") {
+        typeof registry.prune !== "function" ||
+        typeof registry.hasActiveJob !== "function") {
       refuse("MINING_BROKER_REGISTRY_INVALID", "Mining broker requires the job registry contract.");
     }
     this.registry = registry;
@@ -94,7 +95,10 @@ export class MiningJobBroker {
     }
     this.registry.prune({ now, currentTip });
     for (const [jobId, owner] of this.owners) {
-      if (owner.expiresAt <= now) {
+      // Registry pruning also removes jobs made stale by a tip change. Release the
+      // matching broker reservation immediately rather than pinning peer/global
+      // capacity until the original expiry time.
+      if (owner.expiresAt <= now || !this.registry.hasActiveJob(jobId)) {
         this.owners.delete(jobId);
         this.peers.get(owner.peerId)?.jobs.delete(jobId);
       }

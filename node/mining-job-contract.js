@@ -221,6 +221,12 @@ export class MiningJobRegistry {
     this.consumed = new Map();
   }
 
+  // Expose only active membership so transport brokers can release ownership when
+  // pruning removes expired or stale jobs. The Map itself remains an implementation detail.
+  hasActiveJob(jobId) {
+    return this.jobs.has(jobId);
+  }
+
   prune({ now = Date.now(), currentTip = null } = {}) {
     if (!Number.isSafeInteger(now) || now < 0) {
       fail("MINING_REGISTRY_CLOCK_INVALID", "Mining registry clock is invalid.");

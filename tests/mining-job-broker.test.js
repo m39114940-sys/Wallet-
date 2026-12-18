@@ -16,18 +16,28 @@ function future() {
 
 function stubRegistry() {
   const calls = { register: 0, accept: 0, prune: 0 };
+  const active = new Set();
   const registry = {
     calls,
     register(job) {
       calls.register += 1;
+      active.add(job.jobId);
       return Object.freeze({ jobId: job.jobId, expiresAt: job.expiresAt });
     },
     accept(args) {
       calls.accept += 1;
+      active.delete(args.jobId);
       return Object.freeze({ submissionId: "s".repeat(64), jobId: args.jobId });
+    },
+    hasActiveJob(jobId) {
+      return active.has(jobId);
     },
     prune() {
       calls.prune += 1;
+    },
+    // Test-only hook representing the registry's expiry/tip pruning result.
+    remove(jobId) {
+      active.delete(jobId);
     },
   };
   return registry;
@@ -116,6 +126,24 @@ test("a registry refusal propagates and keeps the quota spent", () => {
   broker.issue("peer-a", { jobId: JOB_A, expiresAt: future() });
   assert.throws(() => broker.submit("peer-a", envelope(JOB_A)), { code: "MINING_JOB_INVALID" });
   assert.throws(() => broker.submit("peer-a", envelope(JOB_A)), { code: "MINING_BROKER_RATE_LIMITED" });
+  assert.equal(broker.stats().jobs, 1);
+});
+
+test("registry-pruned stale jobs release broker ownership immediately", () => {
+  const registry = stubRegistry();
+  const broker = new MiningJobBroker({ registry, maxJobsPerPeer: 1, maxJobsTotal: 1 });
+  broker.issue("peer-a", { jobId: JOB_A, expiresAt: future() });
+  assert.equal(broker.stats().jobs, 1);
+
+  // Simulate a chain-tip change: the registry removes the now-stale job before
+  // the broker performs its ownership reconciliation.
+  registry.remove(JOB_A);
+  broker.prune({ now: Date.now(), currentTip: { height: 2, hash: "e".repeat(64), timestamp: 2 } });
+  assert.equal(broker.stats().jobs, 0);
+  assert.equal(broker.stats().peers, 1);
+
+  // The released capacity is reusable immediately, without waiting for expiry.
+  broker.issue("peer-a", { jobId: JOB_B, expiresAt: future() });
   assert.equal(broker.stats().jobs, 1);
 });
 

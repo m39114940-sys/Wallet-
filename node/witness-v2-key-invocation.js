@@ -19,11 +19,10 @@ function fail(code) {
 }
 
 function snapshot(value, code) {
+  // Inspect descriptors before reading fields: structuredClone() can execute
+  // attacker-controlled getters while copying an untrusted operation.
   try {
-    const copy = structuredClone(value);
-    if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
-        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
-    return Object.freeze(copy);
+    return clonePlainData(value, { code });
   } catch {
     fail(code);
   }

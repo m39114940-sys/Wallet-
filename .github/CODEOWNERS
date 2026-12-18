@@ -1,0 +1,22 @@
+# Paths that carry consensus, keys or release authority.
+# Once branch protection requires a code owner review, a change under these paths cannot merge
+# without an explicit approval from the owner below, even by someone with write access.
+# Reference: issue #207.
+
+# Consensus, proof of work, state root, VRF and the economics rules.
+/chain/ @m39114940-sys
+/genesis/ @m39114940-sys
+
+# Node runtime, validator signing, witness authorities and the mining transport.
+/node/ @m39114940-sys
+
+# Cryptographic review surface: readiness, activation gates and audit notes.
+/docs/security/ @m39114940-sys
+
+# CI, security scans and the dependency surface.
+/.github/ @m39114940-sys
+/package.json @m39114940-sys
+/package-lock.json @m39114940-sys
+
+# Test fixtures pin vector data that correctness claims depend on.
+/tests/fixtures/ @m39114940-sys

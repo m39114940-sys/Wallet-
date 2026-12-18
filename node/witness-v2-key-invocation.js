@@ -137,11 +137,13 @@ async function authorizeAndValidateResult(
   resultAuthorization, operation, message, signature, checkpoint, authoritySet,
 ) {
   let certificate;
+  let rawCertificate;
   try {
-    certificate = await resultAuthorization.authorizeResult({ operation, message, signature });
+    rawCertificate = await resultAuthorization.authorizeResult({ operation, message, signature });
   } catch {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
   }
+  certificate = snapshot(rawCertificate, "WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
   const pinnedIds = new Set(authoritySet.authorities.map((entry) => entry.authorityId));
   if (!certificate || certificate.threshold !== 3 ||
       !Number.isSafeInteger(certificate.matchingReceipts) ||

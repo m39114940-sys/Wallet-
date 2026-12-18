@@ -73,7 +73,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false, hostileCheckpoint = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false, hostileCheckpoint = false, hostileResultCertificate = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -112,7 +112,7 @@ function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoin
           authorityKeyId: authoritySet.authorities[index].keyId,
           auditCheckpoint: `sha256:${String(index + 5).repeat(64)}`,
         }, index));
-        return {
+        const certificate = {
           authoritySetVersion: authoritySet.version,
           authorityIds: ["authority-1", "authority-2", "authority-3"],
           matchingReceipts: 3,
@@ -121,6 +121,13 @@ function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoin
           operationType: "SIGNATURE_RESULT",
           receipts,
         };
+        if (hostileResultCertificate) {
+          Object.defineProperty(certificate, "threshold", {
+            enumerable: true,
+            get() { throw new Error("untrusted result certificate getter"); },
+          });
+        }
+        return certificate;
       },
     },
     async loadOperationCheckpoint() {
@@ -527,4 +534,15 @@ test("an accessor-backed durable checkpoint is rejected before key-provider acce
     (error) => error.code === "WITNESS_V2_OPERATION_CHECKPOINT_INVALID",
   );
   assert.equal(state.getInvocations(), 0);
+});
+
+
+test("an accessor-backed RESULT certificate is rejected without executing getters", async () => {
+  const state = setup({ hostileResultCertificate: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_INVALID",
+  );
+  assert.equal(state.getInvocations(), 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
 });

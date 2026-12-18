@@ -77,6 +77,12 @@ test("pipeline refuses ambiguous OPERATION_CREATED state instead of restarting r
 test("pipeline rejects a reused operation ID with a different request", async () => {
   const state = setup({ phase: "INTENT_QUORUM_COMMITTED", operation, authoritySetVersion: 1 });
   const changed = { ...operation, consensusRound: operation.consensusRound + 1 };
+  changed.requestDigest = createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1", changed.chainId, changed.validatorPublicKey,
+    changed.signerInstanceId, changed.operationId, changed.operationType,
+    changed.consensusHeight, changed.consensusRound, changed.messageDigest,
+    changed.fenceEpoch,
+  ]), "utf8").digest("hex");
   await assert.rejects(
     state.pipeline.sign({ operation: changed, message }),
     (error) => error.code === "WITNESS_V2_OPERATION_CHECKPOINT_CONFLICT",

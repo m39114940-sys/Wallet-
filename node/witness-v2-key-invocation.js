@@ -219,6 +219,7 @@ export function createWitnessV2KeyInvocation({
   }
   const pinnedAuthoritySet = Object.freeze({
     version: authoritySet.version,
+    communityAuthorityId: authoritySet.communityAuthorityId,
     authorities: Object.freeze(authoritySet.authorities.map((entry) =>
       Object.freeze({ ...entry }))),
   });

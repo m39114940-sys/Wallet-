@@ -127,8 +127,9 @@ function authorityKey(authority) {
 }
 
 function validateAuthoritySet(authoritySet) {
-  if (!exactKeys(authoritySet, ["version", "authorities"]) ||
+  if (!exactKeys(authoritySet, ["version", "communityAuthorityId", "authorities"]) ||
       !Number.isSafeInteger(authoritySet.version) || authoritySet.version < 1 ||
+      !ID.test(authoritySet.communityAuthorityId ?? "") ||
       !Array.isArray(authoritySet.authorities) || authoritySet.authorities.length !== 4) {
     throw new Error("WITNESS_AUTHORITY_SET_INVALID");
   }
@@ -150,6 +151,9 @@ function validateAuthoritySet(authoritySet) {
     keyIds.add(authority.keyId);
     publicKeys.add(authority.publicKey);
     byId.set(authority.authorityId, authority);
+  }
+  if (!byId.has(authoritySet.communityAuthorityId)) {
+    throw new Error("WITNESS_COMMUNITY_AUTHORITY_NOT_PINNED");
   }
   return byId;
 }
@@ -189,6 +193,9 @@ export function verifyWitnessReceiptQuorum({ receipts, authoritySet, expected })
     accepted.set(payload.authorityId, true);
   }
   if (accepted.size < 3) throw new Error("WITNESS_QUORUM_NOT_REACHED");
+  if (!accepted.has(authoritySet.communityAuthorityId)) {
+    throw new Error("WITNESS_COMMUNITY_AUTHORITY_REQUIRED");
+  }
   return Object.freeze({
     authoritySetVersion: authoritySet.version,
     authorityIds: Object.freeze([...accepted.keys()].sort()),

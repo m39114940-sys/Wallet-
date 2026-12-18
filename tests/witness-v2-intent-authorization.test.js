@@ -4,6 +4,7 @@ import { createWitnessV2IntentAuthorization, assertVerifiedWitnessV2IntentAuthor
 
 const authoritySet = {
   version: 2,
+  communityAuthorityId: "authority-1",
   authorities: [1, 2, 3, 4].map((n) => ({ authorityId: `authority-${n}` })),
 };
 const operation = {
@@ -131,6 +132,7 @@ test("rejects a reservation receipt bound to a different request digest", async 
 test("pins the authority-set version against caller mutation after construction", async () => {
   const mutableSet = {
     version: 7,
+  communityAuthorityId: "authority-1",
     authorities: [1, 2, 3, 4].map((n) => ({ authorityId: `authority-${n}` })),
   };
   const checkpoints = [];

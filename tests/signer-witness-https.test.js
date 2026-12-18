@@ -281,6 +281,7 @@ test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 stateme
   const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
   const authoritySet = {
     version: 8,
+  communityAuthorityId: "authority-1",
     authorities: pairs.map((pair, index) => ({
       authorityId: `authority-${index + 1}`,
       keyId: `authority-key-${index + 1}`,

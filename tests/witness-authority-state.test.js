@@ -7,6 +7,7 @@ import { verifyWitnessAuthorityStateStatement, verifyWitnessAuthorityStateQuorum
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
   version: 3,
+  communityAuthorityId: "authority-1",
   authorities: pairs.map((pair, index) => ({
     authorityId: `authority-${index + 1}`,
     keyId: `key-${index + 1}`,
@@ -227,4 +228,20 @@ test("state quorum rejects accessor-backed sequence map and statements before re
     authoritySet, expected, highestAcceptedSequences: highWater,
   }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
   assert.equal(executed, 0);
+});
+
+
+test("state quorum requires the pinned community authority seat", () => {
+  assert.throws(() => verifyWitnessAuthorityStateQuorum({
+    statements: [makeStatement(1), makeStatement(2), makeStatement(3)],
+    authoritySet, expected,
+    highestAcceptedSequences: { "authority-2": 0, "authority-3": 0, "authority-4": 0 },
+  }), (error) => error.code === "WITNESS_COMMUNITY_AUTHORITY_REQUIRED");
+});
+
+test("state verifier rejects a community authority identity not present in the pinned set", () => {
+  const invalidSet = { ...authoritySet, communityAuthorityId: "unlisted-community" };
+  assert.throws(() => verifyWitnessAuthorityStateStatement({
+    statement: makeStatement(), authoritySet: invalidSet, expected, highestAcceptedSequence: 0,
+  }), (error) => error.code === "WITNESS_COMMUNITY_AUTHORITY_NOT_PINNED");
 });

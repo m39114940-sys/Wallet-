@@ -25,6 +25,7 @@
 - [hybrid-mainnet-report.md](hybrid-mainnet-report.md)
 - [mainnet-launch-plan.md](mainnet-launch-plan.md)
 - [mining-engine-hardening-v1.md](mining-engine-hardening-v1.md)
+- [mining/mining-job-broker.md](mining/mining-job-broker.md)
 - [network.md](network.md)
 - [node-managed-external-miner-transport.md](node-managed-external-miner-transport.md)
 - [owner-decisions.md](owner-decisions.md)

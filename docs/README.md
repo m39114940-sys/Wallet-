@@ -10,6 +10,7 @@
 - [واجهات الشبكة وحدودها](network.md)
 - [تصلّب محرك التعدين](mining-engine-hardening-v1.md)
 - [جاهزية ما بعد الكم](security/post-quantum-readiness.md)
+- [تنفيذ ML-DSA-65 والتحقق من متجهات NIST](security/pqc-ml-dsa-65-runtime.md)
 - [مصفوفة فجوات الموقّع البعيد والشاهد](security/remote-signer-integration-gap-matrix.md)
 - [توافق المحفظة وEVM](wallet-compatibility.md)
 

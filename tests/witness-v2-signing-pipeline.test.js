@@ -111,3 +111,32 @@ test("pipeline rejects accessor-backed request fields without executing getters"
   assert.equal(executed, false);
   assert.deepEqual(state.events, []);
 });
+
+test("pipeline rejects a message digest mismatch before reserving INTENT", async () => {
+  const state = setup();
+  await assert.rejects(
+    state.pipeline.sign({ operation, message: message + "|tampered" }),
+    (error) => error.code === "WITNESS_V2_MESSAGE_DIGEST_MISMATCH",
+  );
+  assert.deepEqual(state.events, []);
+});
+
+test("pipeline rejects malformed operation fields before reserving INTENT", async () => {
+  const state = setup();
+  const malformed = { ...operation, unexpected: true };
+  await assert.rejects(
+    state.pipeline.sign({ operation: malformed, message }),
+    (error) => error.code === "WITNESS_V2_OPERATION_INVALID",
+  );
+  assert.deepEqual(state.events, []);
+});
+
+test("pipeline rejects a non-canonical request digest before reserving INTENT", async () => {
+  const state = setup();
+  const malformed = { ...operation, requestDigest: "0".repeat(64) };
+  await assert.rejects(
+    state.pipeline.sign({ operation: malformed, message }),
+    (error) => error.code === "WITNESS_V2_REQUEST_DIGEST_INVALID",
+  );
+  assert.deepEqual(state.events, []);
+});

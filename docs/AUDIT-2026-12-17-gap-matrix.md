@@ -101,3 +101,25 @@
 4. **معاملات EIP-1559/2930 والعقود الذكية** — مرفوضة بقرار منتج (القسم 4).
 5. **التفعيل على Testnet/Mainnet** — يحتاج قرار المالك ومراجعة مستقلة، لا كوداً.
 6. **التدقيق الأمني المستقل** — لم يبدأ؛ بوابته الأولى في `docs/mainnet-launch-plan.md`.
+
+## 11. دفعة 2026-12-18 — ما دخل `main` فعلاً
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| تشغيل ML-DSA-65 محلياً | مدموج | `chain/pqc/mldsa65.js`، `chain/pqc/provider.js`، `tests/pqc-mldsa65.test.js`، `docs/security/pqc-ml-dsa-65-runtime.md` |
+| التزام رأس الكتلة الكامل (PoW v2) | مدموج وغير مفعّل | `chain/pow-commitment-v2.js`، `chain/pow-header-v2.js`، `docs/security/pow-header-commitment-v2.md` |
+| وسيط مهام التعدين الخارجي | مدموج | `node/mining-job-broker.js`، `tests/mining-job-broker.test.js`، `docs/mining/mining-job-broker.md` |
+| بوابة توقيع Witness v2 | مدموج وغير موصول | `node/witness-v2-signing-gate.js`، `node/witness-v2-key-invocation.js`، خط التوقيع المُركَّب `node/witness-v2-signing-pipeline.js` (#346)، `docs/security/witness-v2-signing-gate.md` |
+| مالكو المسارات الحساسة | مدموج | `.github/CODEOWNERS` |
+
+**حماية الفرع:** مفعّلة فعلاً على `main` وتشترط طلب دمج ومراجعة وفحوصاً خمسة؛ رُفض أول التزام مباشر بسببها، فكل تغيير يمرّ بطلب دمج.
+
+**ما تغيّر في التقييم:** الفجوة الأولى في القسم 3 (لا بوابة تُلزم مسار التوقيع بالنصاب) صار لها تنفيذ مُختبر: مكوّن `witness-v2-key-invocation.js` فوق مكوّني تفويض INTENT وRESULT، وخط التوقيع المُركَّب `witness-v2-signing-pipeline.js` (#346)، لكنها لا تُغلق إلا بعد توصيل خط التوقيع بمخزن نقاط حفظ دائم ونشر سلطات الشاهد. البوابة القديمة `witness-v2-signing-gate.js` لا تصلح للتركيب في `signer-cli` كما هي (انظر `docs/security/witness-v2-signing-gate.md`). PoW v2 يبقى مقيّداً بـ`inactive` حتى قرار تفعيل مستقل.
+
+**ما بقي مفتوحاً بعد هذه الدفعة:**
+
+1. مراجعة خط Witness v2 المُرَّكب (`node/witness-v2-signing-pipeline.js`، #346) ومكوّن `node/witness-v2-key-invocation.js` مع تفويضي INTENT وRESULT كحدّ تكامل البروتوكول، وإسقاط مسار الشاهد الواحد من التشغيل الإنتاجي. لا تُوصل البوابة القديمة `witness-v2-signing-gate.js` في `signer-cli` ولا تُستخدم كبوابة CLI (انظر `docs/security/witness-v2-signing-gate.md`).
+2. تغذية نتائج مصالحة بدء التشغيل في مخزن نقاط الحفظ الدائم الذي يعتمد عليه خط التوقيع، وفتح التوقيع فقط على دليل دائم.
+3. نشر أربع سلطات شاهد مستقلة على مضيفات منفصلة، بقواعد بيانات ومفاتيح ونسخ احتياطية منفصلة.
+4. VRF: موقوف بتصميم موثّق في `docs/vrf-proposer-safety-gate.md`؛ لا يُوصل بـ`proposerFor` قبل بروتوكول قائد فريد ومفاتيح منفصلة وتنفيذ ثابت الزمن.
+5. جذر الحالة الموحد، والاقتصاد، وواجهة EVM، والمدفوعات: بلا تغيير في هذه الدفعة.

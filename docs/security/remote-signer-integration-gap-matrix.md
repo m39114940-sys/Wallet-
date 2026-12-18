@@ -62,3 +62,44 @@ A fresh comparison of the two commits on `main` since PR #183's merge base ident
 **Reconciliation implication:** copying only the workflow job into PR #183 would create a failing workflow because its required test, implementation, interop script, and Java oracle are missing. The safe reconciliation unit is the complete PR #127/#128 tooling set plus its CI and dependency changes, followed by review of the one overlapping consensus test file. The current PR #183 test port addresses that test-only delta, but not the missing PQC files or commit ancestry. Do not merge or cherry-pick the workflow fragment alone.
 
 This remains isolated verifier/tooling work. It does not mean ML-DSA-65 is enabled in consensus or that validator key authorization/rotation has been implemented.
+
+
+---
+
+# Current implementation status — 2026-12-18
+
+**This section supersedes any older statement above that says PostgreSQL witness adapters or four-authority code do not exist.** The earlier sections are historical evidence from PR #183 and must not be treated as a current inventory.
+
+## What is now present on `main`
+
+- Signer-side PostgreSQL ledger adapter: `node/witness-postgres-signing-ledger.js`.
+- Authority-local PostgreSQL state machine: `node/witness-authority-postgres-local-store.js`.
+- PostgreSQL authority identity/issuer and monotonic sequence components: `node/witness-authority-postgres-issuer.js`, `node/witness-authority-postgres-sequence.js`.
+- Schema migrations `migrations/postgresql/001` through `006`, including per-operation state, authority-local journal state, immutable authority identity, and a hash-linked audit chain.
+- Four-authority quorum orchestration: `node/witness-independent-quorum-coordinator.js`.
+- Focused tests include `tests/witness-postgres-integration.test.js`, `tests/witness-four-authority-postgres.integration.test.js`, `tests/witness-independent-quorum-coordinator.test.js`, and the Witness v2 authorization/key-invocation suites.
+
+These are substantive implementations, not merely interface sketches. However, PostgreSQL adapters are not automatically production deployments: each authority still needs its own independently operated primary database, protected signing key, pinned identity, backup/restore controls, network isolation, and operational monitoring.
+
+## Current production integration boundary
+
+- `node/signer-cli.js` still explicitly blocks startup unless the legacy compatibility flag is supplied, and then permits that legacy path only under `NODE_ENV=test`. This is a fail-closed production boundary, not evidence that Witness v2 is active.
+- `node/remote-validator-signer-service.js` still delegates signing to the configured journal's `sign()` method. The current CLI wiring does not compose the Witness v2 pipeline into this service.
+- PR #346 adds `node/witness-v2-signing-pipeline.js` and focused tests, but it is a library-level composition only. It is not wired to `signer-cli.js`, `RemoteValidatorSignerService`, or `ValidatorSignerJournal.signOne()`.
+- The PR #346 pipeline requires callers to supply a durable operation-checkpoint reader and compatible intent/key gates. The PR does not itself provide or prove a shared rollback-resistant checkpoint backend, startup reconciliation across all state sources, or crash-safe recovery for every pre-INTENT and key-provider outcome.
+- Four authority clients in code and a 3-of-4 certificate verifier do not prove that four authorities are independently owned, hosted, administered, or resistant to common-mode compromise.
+
+## Integration-test and CI qualification
+
+The PostgreSQL integration test imports `pg` dynamically and skips when `WITNESS_POSTGRES_URL` is absent. The ordinary test workflow installs the lockfile dependencies and does not configure a PostgreSQL service or that environment variable. Therefore a green ordinary Test suite run must not be reported as proof that the PostgreSQL migrations and adapters ran against a live database. Run the dedicated integration suite against a fresh disposable PostgreSQL 15+ primary before claiming database-level verification.
+
+## Remaining P0 gates
+
+1. Define and implement one durable checkpoint contract shared by intent authorization, key invocation, result authorization, and the signer process. It must support compare-and-set transitions, operation-ID idempotency, fencing, and unambiguous recovery after lost acknowledgements.
+2. Wire the composed pipeline into the actual remote signer request path while preserving the current fail-closed production boundary. Do not enable signing until startup reconciliation proves local journal, signer ledger, all authority states, and the trust anchor agree.
+3. Add process-kill and fault-injection coverage at every durable transition, including commit-ack loss, provider outcome unknown, duplicate requests, restart, restore, concurrent signer instances, and authority partition.
+4. Execute migrations and four-authority tests against disposable PostgreSQL primaries in CI; retain the logs and database version as evidence.
+5. Demonstrate four separately administered authority deployments, independently controlled keys/trust roots, backup/restore drills, and rollback-resistant freshness.
+6. Obtain independent cryptographic and operational security review before any real-funds or Mainnet use.
+
+**No production signing activation, Genesis change, consensus change, PQC activation, or token-economics change is authorized by this status update.**

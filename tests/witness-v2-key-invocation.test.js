@@ -73,7 +73,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -125,6 +125,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
     async loadOperationCheckpoint() { return structuredClone(checkpoint); },
     async persistOperationCheckpoint({ expected, next }) {
       if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
+      if (failResultCheckpoint && next.phase === "KEY_INVOCATION_COMPLETED") return false;
       if (checkpoint.phase !== expected) return false;
       checkpoint = structuredClone(next);
       return true;
@@ -444,4 +445,45 @@ test("a concurrent duplicate cannot invoke the key while the first operation is 
   assert.equal(completed.signature, signature);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
   assert.equal(providerCalls, 1);
+});
+
+test("a lost durable result checkpoint recovers the provider's signed outcome without a second key call", async () => {
+  let invokeCalls = 0;
+  let statusCalls = 0;
+  const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+  const provider = {
+    async invoke(request) {
+      invokeCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      return signature;
+    },
+    async getOperationStatus(request) {
+      statusCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      assert.equal(request.requestDigest, operation.requestDigest);
+      return {
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        status: "SIGNED",
+        signature,
+      };
+    },
+  };
+  const state = setup({ provider, failResultCheckpoint: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE/,
+  );
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_SUBMITTING");
+  assert.equal(invokeCalls, 1);
+
+  const recovered = await state.gate.invoke({ operation, message });
+  assert.equal(recovered.signature, signature);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(invokeCalls, 1);
+  assert.equal(statusCalls, 1);
 });

@@ -73,7 +73,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false, hostileCheckpoint = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -123,7 +123,15 @@ function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoin
         };
       },
     },
-    async loadOperationCheckpoint() { return structuredClone(checkpoint); },
+    async loadOperationCheckpoint() {
+      if (!hostileCheckpoint) return structuredClone(checkpoint);
+      const hostile = { ...checkpoint };
+      Object.defineProperty(hostile, "phase", {
+        enumerable: true,
+        get() { throw new Error("untrusted checkpoint getter"); },
+      });
+      return hostile;
+    },
     async persistOperationCheckpoint({ expected, next }) {
       if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
       if (failResultCheckpointOnce && next.phase === "KEY_INVOCATION_COMPLETED") {
@@ -508,5 +516,15 @@ test("an accessor-backed operation is rejected without executing its getter", as
     /WITNESS_V2_OPERATION_INVALID/,
   );
   assert.equal(getterExecuted, false);
+  assert.equal(state.getInvocations(), 0);
+});
+
+
+test("an accessor-backed durable checkpoint is rejected before key-provider access", async () => {
+  const state = setup({ hostileCheckpoint: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    (error) => error.code === "WITNESS_V2_OPERATION_CHECKPOINT_INVALID",
+  );
   assert.equal(state.getInvocations(), 0);
 });

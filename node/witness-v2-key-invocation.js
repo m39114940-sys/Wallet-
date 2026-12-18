@@ -231,7 +231,10 @@ export function createWitnessV2KeyInvocation({
       const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
       if (messageDigest !== operation.messageDigest) fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");
 
-      const prior = await loadOperationCheckpoint(operation.operationId);
+      const loadedCheckpoint = await loadOperationCheckpoint(operation.operationId);
+      const prior = loadedCheckpoint === null || loadedCheckpoint === undefined
+        ? null
+        : snapshot(loadedCheckpoint, "WITNESS_V2_OPERATION_CHECKPOINT_INVALID");
       if (prior && !operationMatches(prior.operation, operation)) {
         fail("WITNESS_V2_OPERATION_CHECKPOINT_CONFLICT");
       }

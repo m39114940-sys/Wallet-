@@ -84,6 +84,7 @@ function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoin
   if (corruptIntent) checkpoint.receipts[0].signature = "0".repeat(128);
   let invocations = 0;
   let resultCalls = 0;
+  let failResultCheckpointOnce = failResultCheckpoint;
   const keyProvider = provider ?? {
     async invoke({ message: exactMessage }) {
       invocations += 1;
@@ -125,7 +126,10 @@ function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoin
     async loadOperationCheckpoint() { return structuredClone(checkpoint); },
     async persistOperationCheckpoint({ expected, next }) {
       if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
-      if (failResultCheckpoint && next.phase === "KEY_INVOCATION_COMPLETED") return false;
+      if (failResultCheckpointOnce && next.phase === "KEY_INVOCATION_COMPLETED") {
+        failResultCheckpointOnce = false;
+        return false;
+      }
       if (checkpoint.phase !== expected) return false;
       checkpoint = structuredClone(next);
       return true;

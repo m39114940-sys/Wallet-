@@ -1,9 +1,16 @@
 // Explicit composition of the Witness v2 INTENT and key/RESULT gates.
 // This is a library-level pipeline only: it does not wire the production CLI,
 // remote signer service, durable storage backend, or key-provider deployment.
+import { createHash } from "node:crypto";
 import { clonePlainData, readOwnDataProperties, readDataMethod } from "./witness-safe-record.js";
 
-const OPERATION_ID = /^[0-9a-f]{64}$/;
+const HASH = /^[0-9a-f]{64}$/;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const OPERATION_KEYS = [
+  "chainId", "validatorPublicKey", "signerInstanceId", "operationId",
+  "requestDigest", "operationType", "consensusHeight", "consensusRound",
+  "messageDigest", "fenceEpoch",
+].sort().join("|");
 const RESUMABLE_PHASES = new Set([
   "INTENT_QUORUM_COMMITTED",
   "KEY_INVOCATION_SUBMITTING",
@@ -22,8 +29,33 @@ function fail(code) {
 function snapshotOperation(value) {
   const operation = clonePlainData(value, { code: "WITNESS_V2_OPERATION_INVALID" });
   if (!operation || typeof operation !== "object" || Array.isArray(operation) ||
-      !OPERATION_ID.test(operation.operationId ?? "")) {
+      Object.keys(operation).sort().join("|") !== OPERATION_KEYS ||
+      !ID.test(operation.chainId ?? "") ||
+      !HASH.test(operation.validatorPublicKey ?? "") ||
+      !ID.test(operation.signerInstanceId ?? "") ||
+      !HASH.test(operation.operationId ?? "") ||
+      !HASH.test(operation.requestDigest ?? "") ||
+      !["proposal", "prevote", "precommit"].includes(operation.operationType) ||
+      !Number.isSafeInteger(operation.consensusHeight) || operation.consensusHeight < 1 ||
+      !Number.isSafeInteger(operation.consensusRound) || operation.consensusRound < 0 ||
+      !HASH.test(operation.messageDigest ?? "") ||
+      !Number.isSafeInteger(operation.fenceEpoch) || operation.fenceEpoch < 1) {
     fail("WITNESS_V2_OPERATION_INVALID");
+  }
+  const expectedDigest = createHash("sha256").update(JSON.stringify([
+    "SNN-WITNESS-OPERATION-v1",
+    operation.chainId,
+    operation.validatorPublicKey,
+    operation.signerInstanceId,
+    operation.operationId,
+    operation.operationType,
+    operation.consensusHeight,
+    operation.consensusRound,
+    operation.messageDigest,
+    operation.fenceEpoch,
+  ]), "utf8").digest("hex");
+  if (expectedDigest !== operation.requestDigest) {
+    fail("WITNESS_V2_REQUEST_DIGEST_INVALID");
   }
   return operation;
 }
@@ -66,6 +98,10 @@ export function createWitnessV2SigningPipeline({
       );
       const operation = snapshotOperation(request.operation);
       if (typeof request.message !== "string") fail("WITNESS_V2_MESSAGE_INVALID");
+      const messageDigest = createHash("sha256").update(request.message, "utf8").digest("hex");
+      if (messageDigest !== operation.messageDigest) {
+        fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");
+      }
 
       let loaded = await loadOperationCheckpoint(operation.operationId);
       let prior = loaded === null || loaded === undefined

@@ -373,3 +373,43 @@ test("message bytes must match the operation's precommitted message digest", asy
   await assert.rejects(state.gate.invoke({ operation, message: message + "x" }), /WITNESS_V2_MESSAGE_DIGEST_MISMATCH/);
   assert.equal(state.getInvocations(), 0);
 });
+
+
+test("a concurrent duplicate cannot invoke the key while the first operation is in flight", async () => {
+  let enteredResolve;
+  let releaseResolve;
+  const entered = new Promise((resolve) => { enteredResolve = resolve; });
+  const release = new Promise((resolve) => { releaseResolve = resolve; });
+  let providerCalls = 0;
+  const provider = {
+    async invoke({ operationId, requestDigest, message: exactMessage }) {
+      providerCalls += 1;
+      assert.equal(operationId, operation.operationId);
+      assert.equal(requestDigest, operation.requestDigest);
+      assert.equal(exactMessage, message);
+      enteredResolve();
+      await release;
+      return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+    },
+  };
+  const state = setup({ provider });
+
+  // Hold the first provider call open after its durable SUBMITTING checkpoint.
+  const first = state.gate.invoke({ operation, message });
+  await entered;
+
+  // A second process/request sees the ambiguous in-flight state. Without an
+  // authoritative provider status API it must stop, not call the key again.
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/,
+  );
+  assert.equal(providerCalls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_SUBMITTING");
+
+  releaseResolve();
+  const result = await first;
+  assert.equal(result.signature.length, 128);
+  assert.equal(providerCalls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+});

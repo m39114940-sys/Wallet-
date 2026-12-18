@@ -487,3 +487,22 @@ test("a lost durable result checkpoint recovers the provider's signed outcome wi
   assert.equal(invokeCalls, 1);
   assert.equal(statusCalls, 1);
 });
+
+test("an accessor-backed operation is rejected without executing its getter", async () => {
+  const state = setup();
+  let getterExecuted = false;
+  const hostileOperation = { ...operation };
+  Object.defineProperty(hostileOperation, "messageDigest", {
+    enumerable: true,
+    get() {
+      getterExecuted = true;
+      throw new Error("untrusted operation getter");
+    },
+  });
+  await assert.rejects(
+    state.gate.invoke({ operation: hostileOperation, message }),
+    /WITNESS_V2_OPERATION_INVALID/,
+  );
+  assert.equal(getterExecuted, false);
+  assert.equal(state.getInvocations(), 0);
+});

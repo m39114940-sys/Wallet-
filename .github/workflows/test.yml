@@ -35,6 +35,100 @@ jobs:
         run: npm test
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
+
+  witness-postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      signing-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: witness-ci-only
+          POSTGRES_DB: witness
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d witness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      authority-1-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: witness-ci-only
+          POSTGRES_DB: witness
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d witness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      authority-2-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: witness-ci-only
+          POSTGRES_DB: witness
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d witness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      authority-3-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: witness-ci-only
+          POSTGRES_DB: witness
+        ports:
+          - 5435:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d witness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      authority-4-db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: witness-ci-only
+          POSTGRES_DB: witness
+        ports:
+          - 5436:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d witness"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Install locked project dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install pinned PostgreSQL test driver without changing the project lockfile
+        run: npm install --no-save --package-lock=false --ignore-scripts pg@8.16.3
+      - name: Run real PostgreSQL signing-ledger integration
+        env:
+          WITNESS_POSTGRES_URL: postgres://postgres:witness-ci-only@127.0.0.1:5432/witness
+        run: node --test tests/witness-postgres-integration.test.js
+      - name: Run four-primary authority quorum integration
+        env:
+          WITNESS_AUTHORITY_1_URL: postgres://postgres:witness-ci-only@127.0.0.1:5433/witness
+          WITNESS_AUTHORITY_2_URL: postgres://postgres:witness-ci-only@127.0.0.1:5434/witness
+          WITNESS_AUTHORITY_3_URL: postgres://postgres:witness-ci-only@127.0.0.1:5435/witness
+          WITNESS_AUTHORITY_4_URL: postgres://postgres:witness-ci-only@127.0.0.1:5436/witness
+        run: node --test tests/witness-four-authority-postgres.integration.test.js
+
   hybrid-crypto:
     runs-on: ubuntu-latest
     timeout-minutes: 15

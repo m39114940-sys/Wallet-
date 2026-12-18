@@ -413,3 +413,35 @@ test("a concurrent duplicate cannot invoke the key while the first operation is 
   assert.equal(providerCalls, 1);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
 });
+
+test("a concurrent duplicate cannot invoke the key while the first operation is submitting", async () => {
+  let releaseProvider;
+  let announceProviderEntered;
+  const providerEntered = new Promise((resolve) => { announceProviderEntered = resolve; });
+  const providerRelease = new Promise((resolve) => { releaseProvider = resolve; });
+  let providerCalls = 0;
+  const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+  const state = setup({
+    provider: {
+      async invoke() {
+        providerCalls += 1;
+        announceProviderEntered();
+        await providerRelease;
+        return signature;
+      },
+    },
+  });
+
+  const first = state.gate.invoke({ operation, message });
+  await providerEntered;
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/,
+  );
+  assert.equal(providerCalls, 1);
+  releaseProvider();
+  const completed = await first;
+  assert.equal(completed.signature, signature);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(providerCalls, 1);
+});

@@ -6,6 +6,22 @@
 
 A future consensus version may require verifiable randomness for newly created networks, while preserving the current Testnet Genesis and proposer rule. This document records the safety conditions that must be met before that version can be implemented.
 
+## Owner-selected candidate (2026-12-19): option C
+
+The owner selected option C as the direction to specify and test: derive a future-round randomness seed from prior-block randomness/VRF outputs, then apply a deterministic ordering rule. This is a design selection, **not** authorization to wire VRF into the current consensus or to modify any existing Genesis.
+
+The selection does not resolve the critical bias and availability questions. In particular, a proposer or block producer may influence which prior-block output becomes canonical, withhold a block, or choose among otherwise valid block candidates. A seed derived naively from the immediately preceding block is therefore not assumed unbiased or unbiasable.
+
+Before implementation, the versioned protocol must specify:
+- the exact prior-block window and canonical byte encoding;
+- how the seed is committed and verified, and how proposer influence, withholding, selective publication, and reorgs are bounded;
+- whether the seed uses a threshold/commit-reveal or another bias-resistant construction, with a precise liveness fallback;
+- how all nodes derive the same seed after restart, partitions, delayed messages, and fork choice;
+- the behavior when required prior outputs are absent or invalid, without allowing local timeout differences to change the chosen leader;
+- independent cryptographic review and adversarial simulations.
+
+Do not substitute option B's weighted-threshold proposal for the selected C direction without a new owner decision.
+
 ## Why the current VRF module cannot simply be wired into proposerFor
 
 The repository's chain/vrf.js implements RFC 9381 ECVRF-EDWARDS25519-SHA512-TAI and has a reference-vector test. That is not, by itself, a complete leader-election protocol.

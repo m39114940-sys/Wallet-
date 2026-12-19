@@ -115,3 +115,16 @@ A source re-check confirms that the opt-in V2 state-root implementation is prese
 This narrows the current Issue #63 disposition: the core V2 commitment primitive and substantial chain-level regression coverage exist; the issue must not be read as meaning that no implementation exists. It remains open for protocol review, full cross-implementation vectors, broader adversarial sync/reorg testing, independent review, and an explicit activation/migration decision. This is not authorization to select V2 in current Testnet or Mainnet Genesis. The EVM component remains the project's transfer-only account root, not an Ethereum Merkle Patricia Trie commitment and not contract code/storage.
 
 The V2 code and tests are present in the repository, but this documentation update does not claim a fresh isolated test execution in this session. The current PR #359 exact-head CI results above apply to commit `bf9738766f1e6be39394226ac5210492ed5f00e2`.
+
+
+## Exact-head CI refresh — 2026-12-19 22:16 UTC
+
+The branch advanced after the earlier verification notes. The current PR #359 head before this documentation refresh was `99197aa4bc2953ce9322be8eb231ec0f5080ea5e`. GitHub check-runs attached to that exact SHA report:
+
+- Test suite: passed on both Push and Pull Request runs.
+- Witness PostgreSQL integration: passed on both runs.
+- Hybrid cryptography: passed on both runs.
+- CodeQL, Semgrep OSS / Semgrep SAST, and OSV scans: passed.
+- Benchmark: skipped on both runs; no performance result is claimed.
+
+This is exact-head automated CI evidence only. It is not an independent security review, proof of independent operator deployment, production key-custody approval, or Mainnet readiness. PR #359 remains Draft and unmerged, and its base is `security/batch-20-followup`, not `main`.

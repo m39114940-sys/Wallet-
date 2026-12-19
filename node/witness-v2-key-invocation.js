@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
-import { clonePlainData, readDataMethod } from "./witness-safe-record.js";
+import { clonePlainData, readDataMethod, readOwnDataProperties } from "./witness-safe-record.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -228,11 +228,11 @@ export function createWitnessV2KeyInvocation({
     async invoke(input) {
       // The wrapper itself is untrusted too: optional property access would execute
       // getters on { operation, message } before the nested operation snapshot.
-      const request = snapshot(input, "WITNESS_V2_REQUEST_INVALID");
-      if (!request || typeof request !== "object" || Array.isArray(request) ||
-          Object.keys(request).sort().join("|") !== "message|operation") {
-        fail("WITNESS_V2_REQUEST_INVALID");
-      }
+      // Read the envelope shallowly: deep-cloning it here would execute the
+      // operation's own getters and misreport them as a request-level failure.
+      const request = readOwnDataProperties(
+        input, ["message", "operation"], [], "WITNESS_V2_REQUEST_INVALID",
+      );
       const operation = snapshot(request.operation, "WITNESS_V2_OPERATION_INVALID");
       validateOperation(operation);
       const message = request.message;

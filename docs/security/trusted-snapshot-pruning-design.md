@@ -19,7 +19,19 @@ Related: [../snapshot-trust-and-recovery-design.md](../snapshot-trust-and-recove
 5. Failure is fail-closed: a bad, missing or stale snapshot falls back to replay from Genesis, never to partial acceptance.
 6. Adversarial sync tests are required before activation (see §6).
 
-## 3. Proposed shape (for review, not final)
+## 3. Owner-selected hybrid checkpoint direction (2026-12-19)
+
+The owner selected a **hybrid trust model** for future checkpoint authentication. This is a policy direction only; it does not activate snapshot import, checkpoint signing, pruning, or consensus behavior.
+
+The intended model has two separately administered trust domains:
+- **Fixed trust domain:** a versioned, explicitly pinned set of checkpoint authorities distributed through a separately verified release/configuration channel.
+- **Independent operator domain:** a separately enrolled set of independently operated witnesses, with identities and key custody distinct from the fixed trust domain.
+
+A checkpoint is eligible only when it satisfies the approved threshold in **both** domains. The same operator, legal entity, infrastructure administrator, or signing key must not be counted in both domains. If independence cannot be demonstrated, the checkpoint must fail closed.
+
+The owner has not selected signer identities, quorum numbers, membership-change rules, freshness limits, or emergency recovery thresholds. Those remain blockers; do not invent numeric values or treat this paragraph as a deployable policy.
+
+## 4. Proposed shape (for review, not final)
 
 | Element | Proposal |
 |---|---|
@@ -30,24 +42,24 @@ Related: [../snapshot-trust-and-recovery-design.md](../snapshot-trust-and-recove
 | Storage | Local `checkpoint.json` written with fsync before any pruning. Highest-accepted height is monotonic. |
 | Pruning | Keep headers from Genesis, keep bodies and state from the most recent N checkpoints, delete older bodies only after the newer checkpoint is durable. N is a policy parameter, not set here. |
 
-## 4. Open decisions (owner / protocol review)
+## 5. Open decisions (owner / protocol review)
 
-- Who signs checkpoints, and how many signers are required (single key vs. quorum). Ties to items 19–20 (key custody), which remain not implemented.
+- Exact membership and threshold for each of the two hybrid trust domains, evidence of operator independence, key custody, rotation, revocation, and compromise recovery. Ties to items 19–20, which remain not implemented.
 - Whether checkpoints are consensus-relevant. If they are, they need an activation height and a migration plan.
 - Retention depth N, and whether archive nodes keep full history.
 - Whether a fresh node may use a snapshot older than the latest checkpoint, and how it reconciles with peers who report higher heights.
 - Interaction with the existing fork-choice rule in `chain/forkchoice.js`: a snapshot must never be treated as a competing fork.
 
-## 5. What is explicitly not included
+## 6. What is explicitly not included
 
 - No snapshot format, export command, or import path is implemented.
 - No pruning code runs in any node.
 - No claim of rollback protection exists today. The signer-side anti-rollback work is separate and still not implemented on the signing path (see [2026-12-10-remote-signer-20-point-audit.md](2026-12-10-remote-signer-20-point-audit.md)).
 
-## 6. Gates before any activation
+## 7. Gates before any activation
 
 1. Protocol decision records for §4, reviewed and approved by the owner.
-2. Implementation behind a feature flag that defaults to off.
+2. Implementation behind a feature flag that defaults to off; both hybrid trust domains must independently meet their approved thresholds.
 3. Adversarial sync tests: forged snapshot, valid-but-old snapshot, truncated chunks, mismatched state root, checkpoint-set rollback, crash during import and during pruning.
 4. Sustained multi-node test on realistic chain length (see item 18).
 5. Independent security review (item 20).

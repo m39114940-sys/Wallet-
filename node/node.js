@@ -1424,7 +1424,16 @@ export function createHttpServer(node, tlsOptions = null) {
       });
     }
   };
-  if (!tlsOptions) return http.createServer(handler);
+  const configureServer = (server) => {
+    // Bound slow header/body delivery so unauthenticated peers cannot pin sockets
+    // indefinitely. Keep-alive is short; requestTimeout is a total request deadline.
+    server.headersTimeout = 10_000;
+    server.requestTimeout = 30_000;
+    server.keepAliveTimeout = 5_000;
+    server.maxHeadersCount = 64;
+    return server;
+  };
+  if (!tlsOptions) return configureServer(http.createServer(handler));
   // Mutual TLS: the server asks for a client certificate, and drops any connection whose
   // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
   const server = https.createServer(
@@ -1437,5 +1446,5 @@ export function createHttpServer(node, tlsOptions = null) {
   server.prependListener("secureConnection", (socket) => {
     if (!isPinnedSocket(socket, node.pins)) socket.destroy();
   });
-  return server;
+  return configureServer(server);
 }

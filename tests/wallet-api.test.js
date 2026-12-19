@@ -171,3 +171,23 @@ test("wallet API does not expose withdrawals, card, bank or payment rails", asyn
     assert.equal(body.code, "NOT_FOUND");
   }
 });
+
+
+test("wallet API does not enable cross-origin browser access or preflight", async (t) => {
+  const { base } = await setup(t);
+  const status = await fetch(`${base}/wallet-api/v1/status`, {
+    headers: { origin: "https://attacker.example" },
+  });
+  assert.equal(status.status, 200);
+  assert.equal(status.headers.get("access-control-allow-origin"), null);
+  const preflight = await fetch(`${base}/wallet-api/v1/tx`, {
+    method: "OPTIONS",
+    headers: {
+      origin: "https://attacker.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type",
+    },
+  });
+  assert.equal(preflight.status, 404);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+});

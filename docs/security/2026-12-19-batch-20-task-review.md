@@ -79,3 +79,20 @@ Verified against PR #359 head `3e12e3f5866c5bdf59ac9ce80d185e638abeac64`:
 A focused recovery regression test was added in `tests/network.test.js` for restoration when the block log is missing after an interrupted replacement, and when the replacement log is corrupt while a verified old log remains. This characterizes the existing recovery path; it does not add a new storage protocol. The test is covered by the successful complete test-suite runs above.
 
 PR #359 remains open and Draft, based on `security/batch-20-followup`; it is not merged into `main`. These CI results do not establish independent security review, long-duration distributed resilience, production key custody, VRF readiness, trusted snapshot readiness, or Mainnet readiness.
+
+## Latest-head verification follow-up — 2026-12-19 (PR #359)
+
+Verified the exact PR head `d6cf9cc37bc6edd8726b52897e6f1f7fd251c3a4`:
+
+- Push Test suite: passed, including the complete test suite and independent Python V2 reference vectors.
+- Pull-request Test suite: passed, including the complete test suite and independent Python V2 reference vectors.
+- Witness PostgreSQL integration: passed on Push and Pull Request, including real PostgreSQL signing-ledger and four-primary authority quorum integration jobs.
+- Hybrid cryptography: passed on Push and Pull Request, including actual Ed25519 + ML-DSA-65 signatures and independent Bouncy Castle cross-verification.
+- CodeQL, Semgrep and OSV: passed on the Pull Request run.
+- Benchmark: skipped on both workflows; no benchmark result is claimed.
+
+The signer production boundary remains intentionally closed. The current CLI rejects the legacy Witness v1 path by default, rejects it in production even with the compatibility flag, and permits that legacy path only with explicit opt-in under `NODE_ENV=test`. The CLI still constructs the legacy single-Witness journal path; the four-authority preflight and quorum pipeline are not wired into `ValidatorSignerJournal.signOne()` or the production CLI.
+
+Issue #239 remains a release blocker. Passing the four-primary PostgreSQL integration job validates the tested integration fixture, not independent operator deployment or a rollback-resistant external monotonic anchor. Before production signing can be enabled, the complete reservation → fresh 3-of-4 preflight → INTENT quorum → operation-bound/idempotent key invocation → RESULT quorum → durable read-back/recovery path must be integrated into every signing and cached-signature path, with an independently administered anti-rollback anchor and crash/restore fault testing.
+
+PR #359 remains open, Draft and unmerged. These CI results do not constitute an independent security audit or Mainnet approval.

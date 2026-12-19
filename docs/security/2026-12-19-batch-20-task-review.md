@@ -52,3 +52,12 @@ PR #350 must pass the complete test suite, CodeQL, Semgrep and OSV on its latest
 - Item 18: not extended. The resource test suite needs the npm dependencies, and installing them was refused by the network policy in this session, so new tests could not be run here.
 - Pre-existing: `tests/guard.test.js` and other tests that import `@ethereumjs/*` fail in environments without `node_modules`.
 - Item 14: added `tests/vrf-proposer-gate.test.js`. It checks that consensus does not import the VRF module, that no runtime code references a `proposerSelection` rule, and pins the current Testnet proposer outputs. The gate is now enforced by tests. VRF selection itself stays unimplemented: the protocol still needs a choice among the candidate designs in `docs/vrf-unique-leader-draft.md`, the timeout and threshold values, and the availability and agreement rule for proofs.
+
+
+## Owner-selected follow-up (2026-12-19)
+
+- VRF direction: owner selected option C (prior-block-derived seed plus deterministic ordering). This is a design choice only. No consensus wiring or Genesis change; proposer influence, withholding, reorg handling, deterministic availability and constant-time cryptography remain blockers.
+- Checkpoints: owner selected a hybrid trust direction requiring both a fixed pinned trust domain and a genuinely independent operator domain. No signer identities, thresholds, freshness rules or recovery policy have been approved; snapshot import and pruning remain unimplemented and disabled.
+- Wallet: owner limited scope to Testnet. Added a regression test that the public wallet API does not expose withdrawal, payment, card, bank or treasury routes.
+- Added `tests/owner-selected-security-gates.test.js` to pin the recorded decisions and ensure current consensus, checkpoint and wallet gates remain inactive/narrow.
+- No Genesis, Mainnet economics, current Testnet proposer behavior, snapshot import or pruning code was changed.

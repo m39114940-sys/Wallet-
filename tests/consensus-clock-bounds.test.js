@@ -27,12 +27,14 @@ async function withClock(offsetMs, run) {
 }
 
 async function fixture(timestamp) {
-  const key = await generateValidatorKey();
+  // The 40% share cap needs at least three validators to be satisfiable.
+  const keys = [];
+  for (let i = 0; i < 4; i++) keys.push(await generateValidatorKey());
   const config = createGenesisConfig({
     chainId: "snn-clock-bounds",
     timestamp: 1_700_000_000,
     allocations: [],
-    validators: [{ publicKey: key.publicKey, stake: DEFAULT_STAKE }],
+    validators: keys.map((k) => ({ publicKey: k.publicKey, stake: DEFAULT_STAKE })),
     maxShareBps: 4000,
   });
   const genesis = genesisBlock(config);
@@ -47,7 +49,7 @@ async function fixture(timestamp) {
     pendingEvidence: async () => [],
     assemble: async () => buildBlock({ height: 1, timestamp, prevHash: genesis.hash, txs: [] }),
   };
-  const consensus = new Consensus({ node, keys: key, roundMs: 1e9 });
+  const consensus = new Consensus({ node, keys: keys[0], roundMs: 1e9 });
   consensus.ensureHeight();
   return { consensus, sent };
 }

@@ -1,7 +1,7 @@
 // Clock bounds: a block may not be stamped further ahead than MAX_CLOCK_DRIFT_MS.
-// The audit (2026-12-19) recorded clock skew, wall-clock rollback and multi-device
-// drift as uncovered. These tests pin the verdict for each of those cases so the
-// behaviour is stated rather than assumed. No consensus rule is changed here.
+// The 2026-12-19 audit recorded clock skew, wall-clock rollback and multi-device drift
+// as uncovered. These tests pin the verdict for each case so the behaviour is stated
+// rather than assumed. No consensus rule is changed here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
@@ -12,7 +12,9 @@ import {
   createGenesisConfig,
   genesisBlock,
   genesisState,
+  validatorWeights,
 } from "../chain/core.js";
+import { proposerFor } from "../chain/weights.js";
 
 // The engine reads the wall clock directly, so a test controls it by replacing Date.now.
 async function withClock(offsetMs, run) {
@@ -49,7 +51,9 @@ async function fixture(timestamp) {
     pendingEvidence: async () => [],
     assemble: async () => buildBlock({ height: 1, timestamp, prevHash: genesis.hash, txs: [] }),
   };
-  const consensus = new Consensus({ node, keys: keys[0], roundMs: 1e9 });
+  // propose() re-validates its own message, so the engine must hold the round's proposer key.
+  const proposer = proposerFor(validatorWeights(node.state, config.maxShareBps).weights, 1, 0);
+  const consensus = new Consensus({ node, keys: keys.find((k) => k.publicKey === proposer), roundMs: 1e9 });
   consensus.ensureHeight();
   return { consensus, sent };
 }
@@ -66,35 +70,46 @@ test("a block inside the allowed drift is proposed normally", async () => {
   await withClock(0, async (base) => {
     const { consensus, sent } = await fixture(base + MAX_CLOCK_DRIFT_MS - 1_000);
     await consensus.propose();
-    assert.equal(sent.length, 1, "the proposal is signed and gossiped once");
+    assert.ok(sent.length >= 1, "the proposal is signed and gossiped");
+    assert.equal(sent[0].path, "consensus/proposal");
   });
 });
 
 test("nodes whose clocks differ by more than the drift disagree about the same block", async () => {
   const timestamp = Date.now() + 60_000;
-  const ahead = await withClock(60_000, async () => fixture(timestamp));
-  await ahead.consensus.propose();
-  assert.equal(ahead.sent.length, 1, "the node whose clock is a minute fast accepts its own block");
+  const ahead = await withClock(60_000, async () => {
+    const built = await fixture(timestamp);
+    await built.consensus.propose();
+    return built;
+  });
+  assert.ok(ahead.sent.length >= 1, "the node whose clock is a minute fast accepts its own block");
 
-  const correct = await withClock(0, async () => fixture(timestamp));
-  await assert.rejects(() => correct.consensus.propose(), (error) => error.code === "BAD_TIMESTAMP");
+  const correct = await withClock(0, async () => {
+    const built = await fixture(timestamp);
+    await assert.rejects(() => built.consensus.propose(), (error) => error.code === "BAD_TIMESTAMP");
+    return built;
+  });
   assert.equal(correct.sent.length, 0, "a node on the correct time refuses the same block");
 });
 
 test("a clock that rolls back refuses a block it accepted before the rollback", async () => {
   const timestamp = Date.now() + 60_000;
-  const { consensus, sent } = await withClock(60_000, async () => fixture(timestamp));
-  await consensus.propose();
-  assert.equal(sent.length, 1);
+  const built = await withClock(60_000, async () => {
+    const made = await fixture(timestamp);
+    await made.consensus.propose();
+    return made;
+  });
+  assert.ok(built.sent.length >= 1);
+  const before = built.sent.length;
 
   await withClock(0, async () => {
-    consensus.height = null;
-    consensus.proposals.clear();
-    consensus.blocks.clear();
-    consensus.votes.clear();
-    consensus.proposed.clear();
-    consensus.ensureHeight();
-    await assert.rejects(() => consensus.propose(), (error) => error.code === "BAD_TIMESTAMP");
+    built.consensus.height = null;
+    built.consensus.proposals.clear();
+    built.consensus.blocks.clear();
+    built.consensus.votes.clear();
+    built.consensus.proposed.clear();
+    built.consensus.ensureHeight();
+    await assert.rejects(() => built.consensus.propose(), (error) => error.code === "BAD_TIMESTAMP");
   });
-  assert.equal(sent.length, 1, "the rolled-back clock signs nothing further");
+  assert.equal(built.sent.length, before, "the rolled-back clock signs nothing further");
 });

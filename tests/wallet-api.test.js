@@ -188,6 +188,6 @@ test("wallet API does not enable cross-origin browser access or preflight", asyn
       "access-control-request-headers": "content-type",
     },
   });
-  assert.equal(preflight.status, 404);
+  assert.equal(preflight.status, 405);
   assert.equal(preflight.headers.get("access-control-allow-origin"), null);
 });

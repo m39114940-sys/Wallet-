@@ -145,6 +145,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: maven
+          cache-dependency-path: tools/hybrid-interop/pom.xml
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
       - name: Verify actual Ed25519 + ML-DSA-65 signatures

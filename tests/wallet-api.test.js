@@ -28,7 +28,6 @@ async function setup(t, { limiter } = {}) {
   const server = createWalletApiServer(node, limiter ? { limiter } : undefined);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  // The browser client uses relative URLs on the page origin; tests point them at the server.
   const fetchFn = (path, init) => fetch(`${base}${path}`, init);
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
@@ -82,7 +81,6 @@ test("wallet API lists committed transfers newest first with their block height"
   const tx1 = await signedTransfer(alice, bob.address, "2", 1);
   await node.submitTx(tx0);
   await node.submitTx(tx1);
-  // Commit the pending transfers with the node's own assemble/apply/commit path.
   const block = await node.assemble([]);
   const next = await applyBlock(node.state, block, node.tip, node.genesis, node.blocks);
   await node.commitBlock(block, next);
@@ -93,7 +91,7 @@ test("wallet API lists committed transfers newest first with their block height"
   assert.ok(history.transactions.every((x) => x.status === "confirmed" && x.height >= 1));
 });
 
-test("wallet API refuses malformed, oversized, cross-site style and extended transaction bodies", async (t) => {
+test("wallet API rejects malformed, oversized and invalid requests", async (t) => {
   const { alice, bob, base, fetchFn } = await setup(t);
   const tx = await signedTransfer(alice, bob.address, "1", 0);
   const post = (body, type = "application/json") =>
@@ -109,7 +107,7 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   const duplicateAmount = JSON.stringify(tx).replace('"nonce":', '"am\\u006funt":"99","nonce":');
   res = await post(duplicateAmount);
   assert.equal(res.status, 400);
-  assert.equal((await res.json()).code, "BAD_JSON", "escaped duplicate keys must be rejected before transaction validation");
+  assert.equal((await res.json()).code, "BAD_JSON");
   res = await post(JSON.stringify({ ...tx, pad: "x".repeat(9000) }));
   assert.equal(res.status, 413);
 
@@ -121,31 +119,51 @@ test("wallet API refuses malformed, oversized, cross-site style and extended tra
   res = await fetch(`${base}/wallet-api/v1/status`, { method: "POST" });
   assert.equal(res.status, 405);
   res = await fetch(`${base}/blocks`);
-  assert.equal(res.status, 404, "peer routes are never reachable through the wallet listener");
+  assert.equal(res.status, 404);
   assert.equal(res.headers.get("cache-control"), "no-store");
-});
 
-test("wallet API rejects malformed UTF-8 request bodies before JSON parsing", async (t) => {
-  const { base } = await setup(t);
   const malformed = new Uint8Array([
     0x7b, 0x22, 0x63, 0x68, 0x61, 0x69, 0x6e, 0x49, 0x64, 0x22, 0x3a, 0x22,
     0x73, 0x6e, 0x6e, 0x2d, 0xff, 0x22, 0x7d,
   ]);
-  const response = await fetch(`${base}/wallet-api/v1/tx`, {
+  res = await fetch(`${base}/wallet-api/v1/tx`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: malformed,
   });
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).code, "BAD_JSON");
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).code, "BAD_JSON");
 });
 
-test("wallet API caps total request rate", async (t) => {
+test("wallet API enforces rate, origin and route boundaries", async (t) => {
   let allowed = 2;
   const { base } = await setup(t, { limiter: (key) => { assert.equal(key, "wallet-api"); return allowed-- > 0; } });
   const codes = [];
   for (let i = 0; i < 3; i++) codes.push((await fetch(`${base}/wallet-api/v1/status`)).status);
   assert.deepEqual(codes, [200, 200, 429]);
+
+  const status = await fetch(`${base}/wallet-api/v1/status`, {
+    headers: { origin: "https://attacker.example" },
+  });
+  assert.equal(status.status, 200);
+  assert.equal(status.headers.get("access-control-allow-origin"), null);
+
+  const preflight = await fetch(`${base}/wallet-api/v1/tx`, {
+    method: "OPTIONS",
+    headers: {
+      origin: "https://attacker.example",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type",
+    },
+  });
+  assert.equal(preflight.status, 405);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+
+  for (const route of ["/withdraw", "/payment", "/card", "/bank", "/treasury"]) {
+    const response = await fetch(`${base}/wallet-api/v1${route}`, { method: "GET" });
+    assert.equal(response.status, 404, `${route} must remain outside the Testnet wallet API`);
+    assert.equal((await response.json()).code, "NOT_FOUND");
+  }
 });
 
 test("browser client rejects node answers that do not match what it asked for", async () => {
@@ -159,35 +177,4 @@ test("browser client rejects node answers that do not match what it asked for", 
   await assert.rejects(fetchAccount(reply({ address, units: "1", nonce: 2, pendingNonce: 1 }), address), { code: "NODE_BAD_RESPONSE" });
   await assert.rejects(fetchNodeStatus(reply({ error: "busy", code: "RATE_LIMITED" }, 429)), { code: "RATE_LIMITED" });
   await assert.rejects(fetchNodeStatus(async () => { throw new TypeError("offline"); }), { code: "NODE_UNREACHABLE" });
-});
-
-
-test("wallet API does not expose withdrawals, card, bank or payment rails", async (t) => {
-  const { base } = await setup(t);
-  for (const route of ["/withdraw", "/payment", "/card", "/bank", "/treasury"]) {
-    const response = await fetch(`${base}/wallet-api/v1${route}`, { method: "GET" });
-    assert.equal(response.status, 404, `${route} must remain outside the Testnet wallet API`);
-    const body = await response.json();
-    assert.equal(body.code, "NOT_FOUND");
-  }
-});
-
-
-test("wallet API does not enable cross-origin browser access or preflight", async (t) => {
-  const { base } = await setup(t);
-  const status = await fetch(`${base}/wallet-api/v1/status`, {
-    headers: { origin: "https://attacker.example" },
-  });
-  assert.equal(status.status, 200);
-  assert.equal(status.headers.get("access-control-allow-origin"), null);
-  const preflight = await fetch(`${base}/wallet-api/v1/tx`, {
-    method: "OPTIONS",
-    headers: {
-      origin: "https://attacker.example",
-      "access-control-request-method": "POST",
-      "access-control-request-headers": "content-type",
-    },
-  });
-  assert.equal(preflight.status, 405);
-  assert.equal(preflight.headers.get("access-control-allow-origin"), null);
 });

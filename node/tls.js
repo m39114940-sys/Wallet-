@@ -11,6 +11,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainError } from "../chain/core.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { TextDecoder } from "node:util";
 
 const MAX_RESPONSE_BYTES = 8_000_000;
 
@@ -91,20 +93,20 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         timeout: timeoutMs,
       },
       (res) => {
-        let data = "";
+        const chunks = [];
         let dataBytes = 0;
-        res.setEncoding("utf8");
         res.on("data", (chunk) => {
-          dataBytes += Buffer.byteLength(chunk, "utf8");
+          dataBytes += chunk.length;
           if (dataBytes > MAX_RESPONSE_BYTES) {
             req.destroy(new ChainError("TOO_LARGE", "استجابة النظير أكبر من الحد."));
             return;
           }
-          data += chunk;
+          chunks.push(chunk);
         });
         res.on("end", () => {
           try {
-            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null, peerFingerprint: peerFingerprintOf(res.socket) });
+            const source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+            resolve({ status: res.statusCode, body: source ? parseJsonWithoutDuplicateKeys(source) : null, peerFingerprint: peerFingerprintOf(res.socket) });
           } catch {
             reject(new ChainError("BAD_JSON", "استجابة النظير ليست JSON صالحاً."));
           }

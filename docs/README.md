@@ -111,6 +111,7 @@
 - [security/witness-v2-signing-gate.md](security/witness-v2-signing-gate.md)
 - [security/witness-v3-security-review-2026-12-11.md](security/witness-v3-security-review-2026-12-11.md)
 - [security/trusted-snapshot-pruning-design.md](security/trusted-snapshot-pruning-design.md)
+- [security/2026-12-19-owner-selected-security-scope.md](security/2026-12-19-owner-selected-security-scope.md)
 
 ## محاكي EVM والمحفظة (docs/evm)
 

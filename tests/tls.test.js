@@ -26,6 +26,25 @@ test("a pinned request succeeds, and a request with a wrong or missing pin never
   }
 });
 
+test("pinned peer responses reject duplicate keys and malformed UTF-8", async () => {
+  const identity = createTlsIdentity("snn-test-strict-peer-json");
+  let response = '{"ok":true}';
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(response);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  try {
+    response = '{"ok":true,"ok":false}';
+    await assert.rejects(peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }), { code: "BAD_JSON" });
+    response = Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0xff, 0x7d]);
+    await assert.rejects(peerRequest({ url, path: "/", pins: new Set([identity.fingerprint]) }), { code: "BAD_JSON" });
+  } finally {
+    server.close();
+  }
+});
+
 test("peer response limit counts UTF-8 bytes, not decoded characters", async () => {
   const identity = createTlsIdentity("snn-test-response-limit");
   const payload = JSON.stringify("é".repeat(4_100_000)); // >8 MB in UTF-8, but <8 million JS characters

@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, readFileSync, renameSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, renameSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
@@ -16,10 +16,18 @@ import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter } from "../node/node.js";
+import { ChainNode, createHttpServer, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
+
+test("peer HTTP servers enforce bounded headers, request and keep-alive timeouts", () => {
+  const server = createHttpServer({});
+  assert.equal(server.headersTimeout, 10_000);
+  assert.equal(server.requestTimeout, 30_000);
+  assert.equal(server.keepAliveTimeout, 5_000);
+  assert.equal(server.maxHeadersCount, 64);
+});
 
 test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
   const node = Object.create(ChainNode.prototype);
@@ -265,6 +273,41 @@ test("rate limiter rejects an invalid capacity", () => {
 });
 
 
+
+test("peer HTTP rejects duplicate JSON keys and malformed UTF-8 before dispatch", async (t) => {
+  const node = {
+    run: async (operation) => operation(),
+    submitTx: async (body) => ({ accepted: body }),
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/tx`;
+
+  const duplicate = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: '{"nonce":1,"nonce":2}',
+  });
+  assert.equal(duplicate.status, 400);
+  assert.equal((await duplicate.json()).code, "BAD_JSON");
+
+  const malformed = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: new Uint8Array([0x7b, 0x22, 0x78, 0x22, 0x3a, 0xff, 0x7d]),
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).code, "BAD_JSON");
+
+  const valid = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: '{"nonce":3}',
+  });
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { accepted: { nonce: 3 } });
+});
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";
@@ -965,3 +1008,36 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("log storage restores a missing or corrupt replacement from the verified old chain", async () => {
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const dataDir = join(dir, "block-log-crash-recovery");
+  const original = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await original.init();
+  const expectedTip = original.tip.hash;
+  await original.close();
+
+  const logDir = join(dataDir, "blocks-log");
+  const oldDir = join(dataDir, "blocks-log.old");
+  const corruptDir = join(dataDir, "blocks-log.corrupt");
+
+  // Crash after the old log was moved aside but before the candidate became canonical.
+  renameSync(logDir, oldDir);
+  const restoredMissing = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await restoredMissing.init();
+  assert.equal(restoredMissing.tip.hash, expectedTip, "a missing active log is restored from the verified old copy");
+  await restoredMissing.close();
+
+  // Crash after a replacement directory appeared, but its records do not replay as this chain.
+  renameSync(logDir, oldDir);
+  const invalidCandidate = new RecordLog(join(dataDir, "candidate-log"));
+  invalidCandidate.append({ not: "a valid block" });
+  renameSync(join(dataDir, "candidate-log"), logDir);
+
+  const restoredCorrupt = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await restoredCorrupt.init();
+  assert.equal(restoredCorrupt.tip.hash, expectedTip, "an invalid replacement never displaces the verified old chain");
+  assert.equal(existsSync(corruptDir), true, "the invalid replacement is preserved for diagnosis");
+  await restoredCorrupt.close();
+});
+

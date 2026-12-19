@@ -43,3 +43,12 @@ PR #350 must pass the complete test suite, CodeQL, Semgrep and OSV on its latest
 ## Release decision
 
 **Testnet / development only. Not Mainnet-ready.** Do not activate PoW commitment v2 or VRF consensus, change Genesis/economics, or accept real funds based on this review. Required before Mainnet: protocol decisions and migration plans, production signer/checkpoint deployment with atomic anti-rollback guarantees, HSM or equivalent key custody, sustained multi-node adversarial testing, and an independent security audit.
+
+## Follow-up in this session (2026-12-19)
+
+- Item 16: added `tests/evm-gas-bounds.test.js`, which pins the Testnet per-transaction, per-block and gas-used boundaries using only `evm/gas.js` and `evm/params.js`. Still Testnet-only; Mainnet parameters and economic approval remain gates.
+- Item 17: added `security/trusted-snapshot-pruning-design.md` as a design proposal only, listed in `docs/README.md`. No snapshot or pruning code was added, so the item stays "Not implemented".
+- Items 14, 19 and 20: unchanged. Their gates are protocol decisions, external integrations or organisational work, not code changes in this batch.
+- Item 18: not extended. The resource test suite needs the npm dependencies, and installing them was refused by the network policy in this session, so new tests could not be run here.
+- Pre-existing: `tests/guard.test.js` and other tests that import `@ethereumjs/*` fail in environments without `node_modules`.
+- Item 14: added `tests/vrf-proposer-gate.test.js`. It checks that consensus does not import the VRF module, that no runtime code references a `proposerSelection` rule, and pins the current Testnet proposer outputs. The gate is now enforced by tests. VRF selection itself stays unimplemented: the protocol still needs a choice among the candidate designs in `docs/vrf-unique-leader-draft.md`, the timeout and threshold values, and the availability and agreement rule for proofs.

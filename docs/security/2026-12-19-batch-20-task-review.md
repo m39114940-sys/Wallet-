@@ -1,0 +1,45 @@
+# SmartNode security batch review — 2026-12-19
+
+## Scope and evidence
+
+This review is against the repository's current `main` implementation plus the focused Witness v2 and PeerBook changes in PR #350. It is a code-review and test-coverage record, not an external audit, formal verification, or Mainnet approval.
+
+## Twenty work items and disposition
+
+| # | Work item | Disposition | Evidence / remaining gate |
+|---:|---|---|---|
+| 1 | Reject hostile accessor-backed Witness operation input | Implemented in PR #350 | Descriptor-safe plain-data snapshot; regression test rejects before provider access. |
+| 2 | Validate durable Witness checkpoints before use | Implemented in PR #350 | Loaded checkpoint is snapshotted before fields are read; hostile getter test. |
+| 3 | Validate RESULT authorization certificates as inert data | Implemented in PR #350 | Certificate snapshot before threshold/receipt fields are consumed; accessor regression test. |
+| 4 | Prevent duplicate signing during in-flight operation | Implemented with bounded claim | Concurrent duplicate tests prove one provider call in the tested shared checkpoint fixture. Cross-process production behavior still depends on the durable store's atomic compare-and-set/uniqueness guarantees. |
+| 5 | Recover ambiguous signer outcomes without blind re-signing | Implemented with provider contract | Recovery queries authoritative operation status; test covers SIGNED recovery and no second key call. Provider-side idempotency/fencing must be verified in deployment. |
+| 6 | Bound and authenticate peer discovery | Implemented on main | `PeerBook`, trust-list identity binding, TLS pinning and challenge-response; `tests/discovery.test.js`. |
+| 7 | Harden local peer-address bookkeeping | Implemented in PR #350 | Validate constructor limits and remove prior self-address when the advertised local address changes; regression tests. |
+| 8 | Limit repeated invalid peer traffic | Implemented on main | `PeerGuard` counts selected cryptographic/proof errors by pinned TLS fingerprint and disconnects banned peers; `tests/guard.test.js`. |
+| 9 | Enforce timestamp and round bounds | Implemented, coverage not exhaustive | Consensus rejects excessive future timestamps and distant future rounds. Clock skew, wall-clock rollback and multi-device drift still need extended simulation. |
+| 10 | Test message loss and multi-node agreement | Implemented for a bounded scenario | Four-node lossy integration test uses 30% outbound loss and checks committed-height/hash agreement. It is not a sustained Internet-scale test. |
+| 11 | Bind PoW to all consensus-relevant header fields | Implemented behind an inactive upgrade gate | PoW header/commitment v2 modules and mutation tests exist. Activation is deliberately blocked pending a reviewed protocol upgrade, activation height and migration plan. |
+| 12 | Secure external-miner transport | Implemented for the reference transport | Dedicated TLS listener, bounded body/response sizes, rate limits, nonce validation and abort/deadline handling; integration tests exist. Production deployment and abuse testing remain required. |
+| 13 | Ensure miner acknowledgement follows durable acceptance | Implemented in the provider/registry path | Integration tests cover durable replay acceptance failure and stale/invalid submissions. Production persistence configuration must be validated. |
+| 14 | Replace predictable proposer selection with VRF | Not implemented; correctly gated | RFC 9381 TAI module and vectors exist, but consensus still uses deterministic `proposerFor`. Do not activate by wiring a VRF output into the old selector: the safety gate requires a versioned protocol design, bias resistance, fallback and restart semantics. |
+| 15 | Validate post-quantum/hybrid signatures | Implemented as a verification prototype | Ed25519 + ML-DSA-65 tests and independent Bouncy Castle cross-verification exist in CI. This is not yet a full network-wide key lifecycle or migration. |
+| 16 | Review EVM isolation and gas bounds | Partial, Testnet-only | Separate EVM account/state layer and gas checks exist. Mainnet parameters are intentionally absent; production fee accounting, block-level execution integration and economic approval remain gates. |
+| 17 | Add trusted snapshots and pruning | Not implemented | Current sync uses bounded pages and replay from Genesis; no trusted snapshot/pruning protocol is enabled. Needs authenticated checkpoint design, rollback protection and adversarial sync tests. |
+| 18 | Perform sustained distributed DoS and resource testing | Partial | Request/body/rate/mempool/sync limits and unit/integration tests exist. Distributed load, long-duration memory/CPU, connection churn and adversarial network fuzzing remain outstanding. |
+| 19 | Complete wallet-to-node and payment-rail integration | Not implemented | Browser wallet connectivity, bank/card integrations and external payment compliance are not part of the current validated network implementation. Do not represent Visa/Mastercard compatibility as available. |
+| 20 | Production key custody and independent security review | Not implemented | Encrypted key files and remote Witness architecture are not substitutes for deployed HSM/OS keystore, operational key ceremony, independent audit, incident response and multi-region disaster recovery. |
+
+## Changes in this batch
+
+- Hardened Witness v2 operation/checkpoint/result-certificate boundaries against accessor-backed objects.
+- Made the lost-result-checkpoint recovery fixture fail only once, so it accurately models a transient durable-write failure and subsequent recovery.
+- Hardened PeerBook constructor option validation and local-address rotation.
+- Added regression tests for the above.
+
+## CI gate
+
+PR #350 must pass the complete test suite, CodeQL, Semgrep and OSV on its latest head. A passing CI run proves only that the configured checks passed; it does not close the remaining production gates above.
+
+## Release decision
+
+**Testnet / development only. Not Mainnet-ready.** Do not activate PoW commitment v2 or VRF consensus, change Genesis/economics, or accept real funds based on this review. Required before Mainnet: protocol decisions and migration plans, production signer/checkpoint deployment with atomic anti-rollback guarantees, HSM or equivalent key custody, sustained multi-node adversarial testing, and an independent security audit.

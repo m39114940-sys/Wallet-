@@ -1008,3 +1008,36 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("log storage restores a missing or corrupt replacement from the verified old chain", async () => {
+  const genesis = JSON.parse(readFileSync(join(dir, "genesis.json"), "utf8"));
+  const dataDir = join(dir, "block-log-crash-recovery");
+  const original = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await original.init();
+  const expectedTip = original.tip.hash;
+  await original.close();
+
+  const logDir = join(dataDir, "blocks-log");
+  const oldDir = join(dataDir, "blocks-log.old");
+  const corruptDir = join(dataDir, "blocks-log.corrupt");
+
+  // Crash after the old log was moved aside but before the candidate became canonical.
+  renameSync(logDir, oldDir);
+  const restoredMissing = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await restoredMissing.init();
+  assert.equal(restoredMissing.tip.hash, expectedTip, "a missing active log is restored from the verified old copy");
+  await restoredMissing.close();
+
+  // Crash after a replacement directory appeared, but its records do not replay as this chain.
+  renameSync(logDir, oldDir);
+  const invalidCandidate = new RecordLog(join(dataDir, "candidate-log"));
+  invalidCandidate.append({ not: "a valid block" });
+  renameSync(join(dataDir, "candidate-log"), logDir);
+
+  const restoredCorrupt = new ChainNode({ dataDir, genesis, validator: null, storage: "log" });
+  await restoredCorrupt.init();
+  assert.equal(restoredCorrupt.tip.hash, expectedTip, "an invalid replacement never displaces the verified old chain");
+  assert.equal(existsSync(corruptDir), true, "the invalid replacement is preserved for diagnosis");
+  await restoredCorrupt.close();
+});
+

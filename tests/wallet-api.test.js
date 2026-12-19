@@ -160,3 +160,14 @@ test("browser client rejects node answers that do not match what it asked for", 
   await assert.rejects(fetchNodeStatus(reply({ error: "busy", code: "RATE_LIMITED" }, 429)), { code: "RATE_LIMITED" });
   await assert.rejects(fetchNodeStatus(async () => { throw new TypeError("offline"); }), { code: "NODE_UNREACHABLE" });
 });
+
+
+test("wallet API does not expose withdrawals, card, bank or payment rails", async (t) => {
+  const { base } = await setup(t);
+  for (const route of ["/withdraw", "/payment", "/card", "/bank", "/treasury"]) {
+    const response = await fetch(`${base}/wallet-api/v1${route}`, { method: "GET" });
+    assert.equal(response.status, 404, `${route} must remain outside the Testnet wallet API`);
+    const body = await response.json();
+    assert.equal(body.code, "NOT_FOUND");
+  }
+});

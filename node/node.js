@@ -17,6 +17,7 @@ const BLOCK_LOG_DIR = "blocks-log";
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
+import { TextDecoder } from "node:util";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
 import { Handshake } from "./handshake.js";
@@ -27,6 +28,7 @@ import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 import { LedgerError } from "../js/ledger.js";
@@ -1264,7 +1266,10 @@ async function readJson(req) {
     chunks.push(chunk);
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    // Reject malformed UTF-8 and duplicate object keys before dispatch. In particular,
+    // peer-signed payloads must not be interpreted differently by intermediaries and nodes.
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    return parseJsonWithoutDuplicateKeys(source || "null");
   } catch {
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً.");
   }

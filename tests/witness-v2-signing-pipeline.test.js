@@ -146,3 +146,53 @@ test("pipeline rejects a non-canonical request digest before reserving INTENT", 
   );
   assert.deepEqual(state.events, []);
 });
+
+
+test("pipeline fails closed when durable checkpoint lookup fails before INTENT", async () => {
+  let intentCalls = 0;
+  let keyCalls = 0;
+  const pipeline = createWitnessV2SigningPipeline({
+    intentAuthorization: {
+      async authorizeIntent() { intentCalls += 1; },
+    },
+    keyInvocation: {
+      async invoke() { keyCalls += 1; },
+    },
+    async loadOperationCheckpoint() {
+      throw new Error("checkpoint backend unavailable");
+    },
+  });
+
+  await assert.rejects(
+    pipeline.sign({ operation, message }),
+    /checkpoint backend unavailable/,
+  );
+  assert.equal(intentCalls, 0);
+  assert.equal(keyCalls, 0);
+});
+
+test("pipeline withholds key invocation if INTENT returns without a durable checkpoint", async () => {
+  let reads = 0;
+  let intentCalls = 0;
+  let keyCalls = 0;
+  const pipeline = createWitnessV2SigningPipeline({
+    intentAuthorization: {
+      async authorizeIntent() { intentCalls += 1; },
+    },
+    keyInvocation: {
+      async invoke() { keyCalls += 1; },
+    },
+    async loadOperationCheckpoint() {
+      reads += 1;
+      return null;
+    },
+  });
+
+  await assert.rejects(
+    pipeline.sign({ operation, message }),
+    (error) => error.code === "WITNESS_V2_INTENT_CHECKPOINT_MISSING",
+  );
+  assert.equal(reads, 2);
+  assert.equal(intentCalls, 1);
+  assert.equal(keyCalls, 0);
+});

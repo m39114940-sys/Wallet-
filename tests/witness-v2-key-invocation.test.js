@@ -73,7 +73,7 @@ const intentReceipts = [0, 1, 2].map((index) => receipt({
   auditCheckpoint: `sha256:${String(index + 1).repeat(64)}`,
 }, index));
 
-function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = false, failResultAuthorization = false } = {}) {
+function setup({ provider, failSubmittingCheckpoint = false, failResultCheckpoint = false, corruptIntent = false, failResultAuthorization = false, hostileCheckpoint = false, hostileResultCertificate = false } = {}) {
   let checkpoint = {
     phase: "INTENT_QUORUM_COMMITTED",
     operation,
@@ -84,6 +84,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
   if (corruptIntent) checkpoint.receipts[0].signature = "0".repeat(128);
   let invocations = 0;
   let resultCalls = 0;
+  let failResultCheckpointOnce = failResultCheckpoint;
   const keyProvider = provider ?? {
     async invoke({ message: exactMessage }) {
       invocations += 1;
@@ -111,7 +112,7 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
           authorityKeyId: authoritySet.authorities[index].keyId,
           auditCheckpoint: `sha256:${String(index + 5).repeat(64)}`,
         }, index));
-        return {
+        const certificate = {
           authoritySetVersion: authoritySet.version,
           authorityIds: ["authority-1", "authority-2", "authority-3"],
           matchingReceipts: 3,
@@ -120,11 +121,30 @@ function setup({ provider, failSubmittingCheckpoint = false, corruptIntent = fal
           operationType: "SIGNATURE_RESULT",
           receipts,
         };
+        if (hostileResultCertificate) {
+          Object.defineProperty(certificate, "threshold", {
+            enumerable: true,
+            get() { throw new Error("untrusted result certificate getter"); },
+          });
+        }
+        return certificate;
       },
     },
-    async loadOperationCheckpoint() { return structuredClone(checkpoint); },
+    async loadOperationCheckpoint() {
+      if (!hostileCheckpoint) return structuredClone(checkpoint);
+      const hostile = { ...checkpoint };
+      Object.defineProperty(hostile, "phase", {
+        enumerable: true,
+        get() { throw new Error("untrusted checkpoint getter"); },
+      });
+      return hostile;
+    },
     async persistOperationCheckpoint({ expected, next }) {
       if (failSubmittingCheckpoint && next.phase === "KEY_INVOCATION_SUBMITTING") return false;
+      if (failResultCheckpointOnce && next.phase === "KEY_INVOCATION_COMPLETED") {
+        failResultCheckpointOnce = false;
+        return false;
+      }
       if (checkpoint.phase !== expected) return false;
       checkpoint = structuredClone(next);
       return true;
@@ -371,5 +391,176 @@ test("signature is withheld until the RESULT authorization gate succeeds", async
 test("message bytes must match the operation's precommitted message digest", async () => {
   const state = setup();
   await assert.rejects(state.gate.invoke({ operation, message: message + "x" }), /WITNESS_V2_MESSAGE_DIGEST_MISMATCH/);
+  assert.equal(state.getInvocations(), 0);
+});
+
+
+test("a concurrent duplicate cannot invoke the key while the first operation is in flight", async () => {
+  let enteredResolve;
+  let releaseResolve;
+  const entered = new Promise((resolve) => { enteredResolve = resolve; });
+  const release = new Promise((resolve) => { releaseResolve = resolve; });
+  let providerCalls = 0;
+  const provider = {
+    async invoke({ operationId, requestDigest, message: exactMessage }) {
+      providerCalls += 1;
+      assert.equal(operationId, operation.operationId);
+      assert.equal(requestDigest, operation.requestDigest);
+      assert.equal(exactMessage, message);
+      enteredResolve();
+      await release;
+      return sign(null, Buffer.from(exactMessage, "utf8"), validator.privateKey).toString("hex");
+    },
+  };
+  const state = setup({ provider });
+
+  // Hold the first provider call open after its durable SUBMITTING checkpoint.
+  const first = state.gate.invoke({ operation, message });
+  await entered;
+
+  // A second process/request sees the ambiguous in-flight state. Without an
+  // authoritative provider status API it must stop, not call the key again.
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/,
+  );
+  assert.equal(providerCalls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_SUBMITTING");
+
+  releaseResolve();
+  const result = await first;
+  assert.equal(result.signature.length, 128);
+  assert.equal(providerCalls, 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+});
+
+test("a concurrent duplicate cannot invoke the key while the first operation is submitting", async () => {
+  let releaseProvider;
+  let announceProviderEntered;
+  const providerEntered = new Promise((resolve) => { announceProviderEntered = resolve; });
+  const providerRelease = new Promise((resolve) => { releaseProvider = resolve; });
+  let providerCalls = 0;
+  const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+  const state = setup({
+    provider: {
+      async invoke() {
+        providerCalls += 1;
+        announceProviderEntered();
+        await providerRelease;
+        return signature;
+      },
+    },
+  });
+
+  const first = state.gate.invoke({ operation, message });
+  await providerEntered;
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_INVOCATION_OUTCOME_UNKNOWN/,
+  );
+  assert.equal(providerCalls, 1);
+  releaseProvider();
+  const completed = await first;
+  assert.equal(completed.signature, signature);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(providerCalls, 1);
+});
+
+test("a lost durable result checkpoint recovers the provider's signed outcome without a second key call", async () => {
+  let invokeCalls = 0;
+  let statusCalls = 0;
+  const signature = sign(null, Buffer.from(message, "utf8"), validator.privateKey).toString("hex");
+  const provider = {
+    async invoke(request) {
+      invokeCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      return signature;
+    },
+    async getOperationStatus(request) {
+      statusCalls += 1;
+      assert.equal(request.operationId, operation.operationId);
+      assert.equal(request.requestDigest, operation.requestDigest);
+      return {
+        chainId: operation.chainId,
+        validatorPublicKey: operation.validatorPublicKey,
+        signerInstanceId: operation.signerInstanceId,
+        operationId: operation.operationId,
+        fenceEpoch: operation.fenceEpoch,
+        messageDigest,
+        status: "SIGNED",
+        signature,
+      };
+    },
+  };
+  const state = setup({ provider, failResultCheckpoint: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    /WITNESS_V2_KEY_RESULT_CHECKPOINT_NOT_DURABLE/,
+  );
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_SUBMITTING");
+  assert.equal(invokeCalls, 1);
+
+  const recovered = await state.gate.invoke({ operation, message });
+  assert.equal(recovered.signature, signature);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+  assert.equal(invokeCalls, 1);
+  assert.equal(statusCalls, 1);
+});
+
+test("an accessor-backed operation is rejected without executing its getter", async () => {
+  const state = setup();
+  let getterExecuted = false;
+  const hostileOperation = { ...operation };
+  Object.defineProperty(hostileOperation, "messageDigest", {
+    enumerable: true,
+    get() {
+      getterExecuted = true;
+      throw new Error("untrusted operation getter");
+    },
+  });
+  await assert.rejects(
+    state.gate.invoke({ operation: hostileOperation, message }),
+    /WITNESS_V2_OPERATION_INVALID/,
+  );
+  assert.equal(getterExecuted, false);
+  assert.equal(state.getInvocations(), 0);
+});
+
+
+test("an accessor-backed durable checkpoint is rejected before key-provider access", async () => {
+  const state = setup({ hostileCheckpoint: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    (error) => error.code === "WITNESS_V2_OPERATION_CHECKPOINT_INVALID",
+  );
+  assert.equal(state.getInvocations(), 0);
+});
+
+
+test("an accessor-backed RESULT certificate is rejected without executing getters", async () => {
+  const state = setup({ hostileResultCertificate: true });
+  await assert.rejects(
+    state.gate.invoke({ operation, message }),
+    (error) => error.code === "WITNESS_V2_RESULT_AUTHORIZATION_INVALID",
+  );
+  assert.equal(state.getInvocations(), 1);
+  assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
+});
+
+
+test("accessor-backed request wrapper is rejected without executing getters", async () => {
+  const state = setup();
+  let getterExecuted = false;
+  const hostileRequest = {};
+  Object.defineProperty(hostileRequest, "operation", {
+    enumerable: true,
+    get() { getterExecuted = true; throw new Error("untrusted request getter"); },
+  });
+  Object.defineProperty(hostileRequest, "message", { enumerable: true, value: message });
+  await assert.rejects(
+    state.gate.invoke(hostileRequest),
+    (error) => error.code === "WITNESS_V2_REQUEST_INVALID",
+  );
+  assert.equal(getterExecuted, false);
   assert.equal(state.getInvocations(), 0);
 });

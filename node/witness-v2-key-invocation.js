@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { verifyText } from "../chain/crypto.js";
 import { verifyWitnessReceiptQuorum } from "./witness-authority-receipts.js";
-import { clonePlainData, readDataMethod } from "./witness-safe-record.js";
+import { clonePlainData, readDataMethod, readOwnDataProperties } from "./witness-safe-record.js";
 import { deriveWitnessResultReceiptExpectation } from "./witness-authority-transition-expectation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -19,11 +19,10 @@ function fail(code) {
 }
 
 function snapshot(value, code) {
+  // Inspect descriptors before reading fields: structuredClone() can execute
+  // attacker-controlled getters while copying an untrusted operation.
   try {
-    const copy = structuredClone(value);
-    if (!copy || typeof copy !== "object" || Array.isArray(copy) ||
-        Object.getPrototypeOf(copy) !== Object.prototype) fail(code);
-    return Object.freeze(copy);
+    return clonePlainData(value, { code });
   } catch {
     fail(code);
   }
@@ -138,11 +137,13 @@ async function authorizeAndValidateResult(
   resultAuthorization, operation, message, signature, checkpoint, authoritySet,
 ) {
   let certificate;
+  let rawCertificate;
   try {
-    certificate = await resultAuthorization.authorizeResult({ operation, message, signature });
+    rawCertificate = await resultAuthorization.authorizeResult({ operation, message, signature });
   } catch {
     fail("WITNESS_V2_RESULT_AUTHORIZATION_PENDING");
   }
+  certificate = snapshot(rawCertificate, "WITNESS_V2_RESULT_AUTHORIZATION_INVALID");
   const pinnedIds = new Set(authoritySet.authorities.map((entry) => entry.authorityId));
   if (!certificate || certificate.threshold !== 3 ||
       !Number.isSafeInteger(certificate.matchingReceipts) ||
@@ -225,14 +226,24 @@ export function createWitnessV2KeyInvocation({
 
   return Object.freeze({
     async invoke(input) {
-      const operation = snapshot(input?.operation, "WITNESS_V2_OPERATION_INVALID");
+      // The wrapper itself is untrusted too: optional property access would execute
+      // getters on { operation, message } before the nested operation snapshot.
+      // Read the envelope shallowly: deep-cloning it here would execute the
+      // operation's own getters and misreport them as a request-level failure.
+      const request = readOwnDataProperties(
+        input, ["message", "operation"], [], "WITNESS_V2_REQUEST_INVALID",
+      );
+      const operation = snapshot(request.operation, "WITNESS_V2_OPERATION_INVALID");
       validateOperation(operation);
-      const message = input?.message;
+      const message = request.message;
       if (typeof message !== "string") fail("WITNESS_V2_MESSAGE_INVALID");
       const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
       if (messageDigest !== operation.messageDigest) fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");
 
-      const prior = await loadOperationCheckpoint(operation.operationId);
+      const loadedCheckpoint = await loadOperationCheckpoint(operation.operationId);
+      const prior = loadedCheckpoint === null || loadedCheckpoint === undefined
+        ? null
+        : snapshot(loadedCheckpoint, "WITNESS_V2_OPERATION_CHECKPOINT_INVALID");
       if (prior && !operationMatches(prior.operation, operation)) {
         fail("WITNESS_V2_OPERATION_CHECKPOINT_CONFLICT");
       }

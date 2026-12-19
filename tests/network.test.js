@@ -21,6 +21,14 @@ import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
 
+test("peer HTTP servers enforce bounded headers, request and keep-alive timeouts", () => {
+  const server = createHttpServer({});
+  assert.equal(server.headersTimeout, 10_000);
+  assert.equal(server.requestTimeout, 30_000);
+  assert.equal(server.keepAliveTimeout, 5_000);
+  assert.equal(server.maxHeadersCount, 64);
+});
+
 test("node shutdown awaits an attached durable validator signer before releasing storage", async () => {
   const node = Object.create(ChainNode.prototype);
   let releaseSigner;

@@ -108,3 +108,21 @@ test("one active URL cannot be rebound to a different trusted identity", () => {
   );
   assert.deepEqual(book.activeUrls(), ["https://peer.example:8443"]);
 });
+
+
+test("changing the local address removes the previous self address from candidates", () => {
+  const book = new PeerBook({ trusted: TRUSTED });
+  book.learn(["https://old-self.example", "https://new-self.example", "https://other.example"]);
+  book.setSelf("https://old-self.example/");
+  assert.equal(book.candidateUrls().includes("https://old-self.example"), false);
+  book.setSelf("https://new-self.example/");
+  assert.equal(book.candidateUrls().includes("https://new-self.example"), false);
+  assert.equal(book.candidateUrls().includes("https://old-self.example"), false);
+  assert.deepEqual(book.candidateUrls(), ["https://other.example"]);
+});
+
+test("peer book rejects invalid resource limits at construction", () => {
+  assert.throws(() => new PeerBook({ maxCandidates: -1 }), TypeError);
+  assert.throws(() => new PeerBook({ maxActive: 1.5 }), TypeError);
+  assert.throws(() => new PeerBook({ now: 1 }), TypeError);
+});

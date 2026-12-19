@@ -113,11 +113,12 @@ test("one active URL cannot be rebound to a different trusted identity", () => {
 test("changing the local address removes the previous self address from candidates", () => {
   const book = new PeerBook({ trusted: TRUSTED });
   book.learn(["https://old-self.example", "https://new-self.example", "https://other.example"]);
+  const candidateHosts = () => new Set(book.candidateUrls().map((url) => new URL(url).host));
   book.setSelf("https://old-self.example/");
-  assert.equal(book.candidateUrls().includes("https://old-self.example"), false);
+  assert.equal(candidateHosts().has("old-self.example"), false);
   book.setSelf("https://new-self.example/");
-  assert.equal(book.candidateUrls().includes("https://new-self.example"), false);
-  assert.equal(book.candidateUrls().includes("https://old-self.example"), false);
+  assert.equal(candidateHosts().has("new-self.example"), false);
+  assert.equal(candidateHosts().has("old-self.example"), false);
   assert.deepEqual(book.candidateUrls(), ["https://other.example"]);
 });
 

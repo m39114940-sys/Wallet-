@@ -226,9 +226,16 @@ export function createWitnessV2KeyInvocation({
 
   return Object.freeze({
     async invoke(input) {
-      const operation = snapshot(input?.operation, "WITNESS_V2_OPERATION_INVALID");
+      // The wrapper itself is untrusted too: optional property access would execute
+      // getters on { operation, message } before the nested operation snapshot.
+      const request = snapshot(input, "WITNESS_V2_REQUEST_INVALID");
+      if (!request || typeof request !== "object" || Array.isArray(request) ||
+          Object.keys(request).sort().join("|") !== "message|operation") {
+        fail("WITNESS_V2_REQUEST_INVALID");
+      }
+      const operation = snapshot(request.operation, "WITNESS_V2_OPERATION_INVALID");
       validateOperation(operation);
-      const message = input?.message;
+      const message = request.message;
       if (typeof message !== "string") fail("WITNESS_V2_MESSAGE_INVALID");
       const messageDigest = createHash("sha256").update(message, "utf8").digest("hex");
       if (messageDigest !== operation.messageDigest) fail("WITNESS_V2_MESSAGE_DIGEST_MISMATCH");

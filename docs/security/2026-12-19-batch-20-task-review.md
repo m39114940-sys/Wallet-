@@ -61,3 +61,21 @@ PR #350 must pass the complete test suite, CodeQL, Semgrep and OSV on its latest
 - Wallet: owner limited scope to Testnet. Added a regression test that the public wallet API does not expose withdrawal, payment, card, bank or treasury routes.
 - Added `tests/owner-selected-security-gates.test.js` to pin the recorded decisions and ensure current consensus, checkpoint and wallet gates remain inactive/narrow.
 - No Genesis, Mainnet economics, current Testnet proposer behavior, snapshot import or pruning code was changed.
+
+
+## Latest-head verification follow-up (2026-12-19)
+
+Verified against PR #359 head `3e12e3f5866c5bdf59ac9ce80d185e638abeac64`:
+
+- Push test workflow: passed. The complete test suite and independent Python V2 reference vectors passed.
+- Pull-request test workflow: passed. The complete test suite and independent Python V2 reference vectors passed.
+- PostgreSQL integration: passed on both Push and Pull Request runs, including the real PostgreSQL signing-ledger integration and four-primary authority quorum integration.
+- Hybrid cryptography: passed on both Push and Pull Request runs, including actual Ed25519 + ML-DSA-65 signatures and independent Bouncy Castle ML-DSA-65 cross-verification.
+- CodeQL JavaScript/TypeScript analysis: passed.
+- Semgrep SAST: passed.
+- OSV dependency vulnerability scan: passed.
+- Benchmark job: **skipped**, not passed; no benchmark result is claimed.
+
+A focused recovery regression test was added in `tests/network.test.js` for restoration when the block log is missing after an interrupted replacement, and when the replacement log is corrupt while a verified old log remains. This characterizes the existing recovery path; it does not add a new storage protocol. The test is covered by the successful complete test-suite runs above.
+
+PR #359 remains open and Draft, based on `security/batch-20-followup`; it is not merged into `main`. These CI results do not establish independent security review, long-duration distributed resilience, production key custody, VRF readiness, trusted snapshot readiness, or Mainnet readiness.

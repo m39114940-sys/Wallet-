@@ -136,11 +136,8 @@ test("wallet API rejects malformed, oversized and invalid requests", async (t) =
 });
 
 test("wallet API enforces rate, origin and route boundaries", async (t) => {
-  let allowed = 2;
+  let allowed = 9;
   const { base } = await setup(t, { limiter: (key) => { assert.equal(key, "wallet-api"); return allowed-- > 0; } });
-  const codes = [];
-  for (let i = 0; i < 3; i++) codes.push((await fetch(`${base}/wallet-api/v1/status`)).status);
-  assert.deepEqual(codes, [200, 200, 429]);
 
   const status = await fetch(`${base}/wallet-api/v1/status`, {
     headers: { origin: "https://attacker.example" },
@@ -164,6 +161,10 @@ test("wallet API enforces rate, origin and route boundaries", async (t) => {
     assert.equal(response.status, 404, `${route} must remain outside the Testnet wallet API`);
     assert.equal((await response.json()).code, "NOT_FOUND");
   }
+
+  const codes = [];
+  for (let i = 0; i < 3; i++) codes.push((await fetch(`${base}/wallet-api/v1/status`)).status);
+  assert.deepEqual(codes, [200, 200, 429]);
 });
 
 test("browser client rejects node answers that do not match what it asked for", async () => {

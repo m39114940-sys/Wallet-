@@ -546,3 +546,21 @@ test("an accessor-backed RESULT certificate is rejected without executing getter
   assert.equal(state.getInvocations(), 1);
   assert.equal(state.getCheckpoint().phase, "KEY_INVOCATION_COMPLETED");
 });
+
+
+test("accessor-backed request wrapper is rejected without executing getters", async () => {
+  const state = setup();
+  let getterExecuted = false;
+  const hostileRequest = {};
+  Object.defineProperty(hostileRequest, "operation", {
+    enumerable: true,
+    get() { getterExecuted = true; throw new Error("untrusted request getter"); },
+  });
+  Object.defineProperty(hostileRequest, "message", { enumerable: true, value: message });
+  await assert.rejects(
+    state.gate.invoke(hostileRequest),
+    (error) => error.code === "WITNESS_V2_REQUEST_INVALID",
+  );
+  assert.equal(getterExecuted, false);
+  assert.equal(state.getInvocations(), 0);
+});

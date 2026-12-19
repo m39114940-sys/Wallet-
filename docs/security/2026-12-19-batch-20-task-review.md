@@ -103,3 +103,15 @@ PR #359 remains open, Draft and unmerged. These CI results do not constitute an 
 The earlier summary row for task 11 is narrowed to **Partial**. Draft PR #312 (`6165e1928c99dcdd37405bd4c93e00382aa1f9b5`) contains an isolated PoW v2 commitment and V2 external mining-job prototype. Its exact-head Pull Request CI completed successfully for Test suite, CodeQL, Semgrep and OSV. This does not close issue #310: the prototype is not wired into active block validation, consensus, node transport, mining registry, Genesis or Testnet, and it does not itself derive evidence ordering, EVM commitments, state roots, difficulty or activation height. No PoW v2 activation or V1 compatibility change is authorized here.
 
 Issue #207 (main-branch protection and exact-head review/CI enforcement) also remains open. An attempt to read the GitHub branch-protection endpoint was denied by the connected integration, so this session cannot independently verify whether repository protection is enabled. Do not report this governance control as complete.
+
+## State-root V2 implementation status clarification — 2026-12-19
+
+A source re-check confirms that the opt-in V2 state-root implementation is present in this branch:
+- `chain/stateroot-v2.js` commits the SNN ledger (balances, nonces, withdrawal replay IDs and faucet replay recipients), validator identity/stake/jailed status, and the EVM account root using domain-separated canonical SHA-256 commitments.
+- `chain/core.js` selects V2 only when Genesis explicitly sets `stateRootVersion: 2`; V1 remains the default and V1/V2 selection conflicts are rejected.
+- `tests/stateroot-v2.test.js` includes fixed empty-state/hash vectors, canonical encoding checks, component mutation and insertion-order tests.
+- `tests/stateroot-v2-chain.test.js` covers missing/mismatched roots, Genesis version rejection, replay, two-node agreement, restart, real SNN/EVM transfers, and validator slashing/jailed-state commitment.
+
+This narrows the current Issue #63 disposition: the core V2 commitment primitive and substantial chain-level regression coverage exist; the issue must not be read as meaning that no implementation exists. It remains open for protocol review, full cross-implementation vectors, broader adversarial sync/reorg testing, independent review, and an explicit activation/migration decision. This is not authorization to select V2 in current Testnet or Mainnet Genesis. The EVM component remains the project's transfer-only account root, not an Ethereum Merkle Patricia Trie commitment and not contract code/storage.
+
+The V2 code and tests are present in the repository, but this documentation update does not claim a fresh isolated test execution in this session. The current PR #359 exact-head CI results above apply to commit `bf9738766f1e6be39394226ac5210492ed5f00e2`.

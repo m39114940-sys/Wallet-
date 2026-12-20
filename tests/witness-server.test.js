@@ -6,7 +6,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTlsIdentity } from "../node/tls.js";
-import { startWitnessServer, validateWitnessServerConfig } from "../node/witness-server.js";
+import { createWitnessServer, startWitnessServer, validateWitnessServerConfig } from "../node/witness-server.js";
+import { createWitnessFileBackend } from "../node/witness-file-backend.js";
 
 const chainId = "snn-witness-server-test";
 const validatorPublicKey = "a".repeat(64);
@@ -158,6 +159,21 @@ test("an incomplete or unlocked configuration refuses to serve", async () => {
       () => startWitnessServer({ config: { ...config, tls: { ...config.tls, certFile: join(root, "missing.pem") } } }),
       /WITNESS_TLS_MATERIAL_UNAVAILABLE/,
     );
+  } finally {
+    cleanup();
+  }
+});
+
+test("TLS server construction failure releases the witness state-directory lock", async () => {
+  const { config, cleanup } = fixture();
+  try {
+    writeFileSync(config.tls.certFile, "not a valid PEM certificate");
+    await assert.rejects(() => createWitnessServer(config));
+
+    // A second backend can acquire the same exclusive lock only if failed setup
+    // released the lock it acquired before constructing the HTTPS server.
+    const backend = createWitnessFileBackend({ directory: config.stateDirectory });
+    backend.close();
   } finally {
     cleanup();
   }

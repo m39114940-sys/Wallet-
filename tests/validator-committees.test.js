@@ -172,3 +172,32 @@ test("rejects accessor-backed committee groups and member score records", () => 
   }), /COMMITTEE_PENALTY_INPUT_INVALID/);
   assert.equal(scoreGetterInvoked, false);
 });
+
+
+test("penalty API rejects accessor-backed request and group records", () => {
+  const group = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: candidates(4),
+  }).groups[0];
+  const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));
+  let invoked = false;
+  const hostileRequest = {
+    currentGroupScore: 9000, memberScores: scores,
+    evidenceDigest: "d".repeat(64),
+  };
+  Object.defineProperty(hostileRequest, "group", {
+    enumerable: true,
+    get() { invoked = true; return group; },
+  });
+  assert.throws(() => applyVerifiedGroupPenalty(hostileRequest), /COMMITTEE_RECORD_INVALID/);
+  const hostileGroup = { ...group };
+  Object.defineProperty(hostileGroup, "memberTags", {
+    enumerable: true,
+    get() { invoked = true; return group.memberTags; },
+  });
+  assert.throws(() => applyVerifiedGroupPenalty({
+    group: hostileGroup, currentGroupScore: 9000, memberScores: scores,
+    evidenceDigest: "d".repeat(64),
+  }), /COMMITTEE_PENALTY_INPUT_INVALID/);
+  assert.equal(invoked, false);
+});

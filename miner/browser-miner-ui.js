@@ -8,6 +8,7 @@ const chunk = document.querySelector("#chunk");
 let worker = null;
 let battery = null;
 let batteryStopHandler = null;
+let deviceCompatible = true;
 
 function show(message, extra = "") {
   status.textContent = message;
@@ -58,6 +59,7 @@ async function inspectDevice() {
   ];
   deviceInfo.textContent = parts.join(" • ");
   if (missing.length) {
+    deviceCompatible = false;
     start.disabled = true;
     show("هذا الجهاز أو المتصفح لا يستوفي متطلبات التشغيل.", `المتطلبات الناقصة: ${missing.join(", ")}. لا نطلب أذونات كاميرا أو موقع أو ميكروفون؛ التعدين لا يحتاجها.`);
   }
@@ -86,7 +88,7 @@ const profilePromise = inspectDevice();
 function cleanup() {
   worker?.terminate();
   worker = null;
-  start.disabled = false;
+  start.disabled = !deviceCompatible || Boolean(battery && battery.level <= 0.10 && !battery.charging);
   stop.disabled = true;
   if (battery && batteryStopHandler) battery.removeEventListener("levelchange", batteryStopHandler);
   batteryStopHandler = null;
@@ -144,6 +146,7 @@ start.addEventListener("click", async () => {
         worker.postMessage({ type: "stop" });
         show("أوقفنا التعدين لأن البطارية وصلت إلى 10%.", "يمكنك استئنافه بعد الشحن؛ ستبقى نقطة الحفظ متاحة ما دام المتصفح لم يمسح بياناته.");
       }
+      if (!worker) start.disabled = !deviceCompatible || (battery.level <= 0.10 && !battery.charging);
     };
     battery.addEventListener("levelchange", batteryStopHandler);
   }

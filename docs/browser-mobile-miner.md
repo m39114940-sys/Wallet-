@@ -21,7 +21,7 @@ The worker deliberately rejects cross-origin endpoints: this avoids wildcard COR
 The worker is a module worker. A custom host page can also start it with:
 
 ```js
-const worker = new Worker("/miner/browser-miner-worker.js", { type: "module" });
+const worker = new Worker("/browser-miner-worker.js", { type: "module" });
 worker.onmessage = ({ data }) => console.log(data);
 worker.postMessage({
   type: "start",

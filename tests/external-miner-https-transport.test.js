@@ -512,7 +512,10 @@ test("external miner HTTPS listener serves a same-origin browser miner with rest
     assert.equal(page.status, 200);
     assert.match(page.headers["content-type"], /text\/html/);
     assert.match(page.headers["content-security-policy"], /default-src 'none'/);
-    assert.match(page.body, /browser-miner-worker\.js/);
+    assert.match(page.body, /browser-miner-ui\.js/);
+    const ui = await requestText({ port, path: "/browser-miner-ui.js", ca: identity.cert });
+    assert.equal(ui.status, 200);
+    assert.match(ui.body, /browser-miner-worker\.js/);
     const worker = await requestText({ port, path: "/browser-miner-worker.js", ca: identity.cert });
     assert.equal(worker.status, 200);
     assert.match(worker.headers["content-type"], /javascript/);

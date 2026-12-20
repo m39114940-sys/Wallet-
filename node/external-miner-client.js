@@ -286,16 +286,81 @@ export async function runExternalMiner({
   onStatus = () => {},
   ca,
   servername,
+  minerId: requestedMinerId,
+  checkpointStore = null,
 } = {}) {
   if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 10 || pollIntervalMs > 60_000 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
       !Number.isSafeInteger(chunkSize) || chunkSize < 1) {
     throw new ExternalMinerClientError("MINER_CLIENT_CONFIG_INVALID", "Miner polling or work limits are invalid.");
   }
-  const minerId = randomBytes(16).toString("hex");
+  if (checkpointStore !== null && (
+    typeof checkpointStore !== "object" ||
+    typeof checkpointStore.load !== "function" ||
+    typeof checkpointStore.save !== "function" ||
+    typeof checkpointStore.delete !== "function"
+  )) {
+    throw new ExternalMinerClientError("MINER_CHECKPOINT_STORE_INVALID", "Checkpoint store must implement load, save, and delete.");
+  }
+  let minerId = requestedMinerId;
+  if (minerId === undefined && typeof checkpointStore?.getMinerId === "function") {
+    minerId = await checkpointStore.getMinerId();
+  }
+  if (minerId === undefined) minerId = randomBytes(16).toString("hex");
+  if (typeof minerId !== "string" || !MINER_ID.test(minerId)) {
+    throw new ExternalMinerClientError("MINER_ID_INVALID", "Miner ID must be 128-bit lowercase hex.");
+  }
   const tls = { signal, ca, servername, minerId };
   let acceptedCount = 0;
   let renewLease = false;
+
+  // Resolve saved proofs before requesting new work. This is essential when the prior POST
+  // was accepted but its HTTP response was lost and the server no longer advertises that job.
+  if (typeof checkpointStore?.listPending === "function") {
+    let pending = [];
+    try { pending = await checkpointStore.listPending(); }
+    catch (error) { onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" }); }
+    for (const saved of pending) {
+      let backoff = 1_000;
+      while (!signal?.aborted && Date.now() < saved.expiresAt) {
+        try {
+          const result = await submitExternalMiningSolution(url, saved.jobId, saved.pendingProof.nonce, {
+            ...tls,
+            minerId: saved.minerId,
+            leaseId: saved.leaseId,
+          });
+          if (result.accepted) {
+            await checkpointStore.delete(saved.jobId);
+            acceptedCount += 1;
+            onStatus({ state: "accepted", recovered: true, finality: "local-durable", jobId: saved.jobId, nonce: saved.pendingProof.nonce });
+            break;
+          }
+          if (result.unknown) {
+            onStatus({ state: "submission_unknown", jobId: saved.jobId, code: result.code });
+            return { acceptedCount, outcomeUnknown: true };
+          }
+          if (result.retry || result.rateLimited) {
+            await wait(backoff, signal);
+            backoff = Math.min(backoff * 2, 15_000);
+            continue;
+          }
+          if (result.stale) {
+            await checkpointStore.delete(saved.jobId);
+            onStatus({ state: "stale_job", jobId: saved.jobId });
+            break;
+          }
+        } catch (error) {
+          if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+            return { acceptedCount, aborted: true };
+          }
+          onStatus({ state: "submission_unknown", jobId: saved.jobId, code: error.code || "MINER_NETWORK_ERROR" });
+          await wait(backoff, signal);
+          backoff = Math.min(backoff * 2, 15_000);
+        }
+      }
+    }
+  }
+
   while (!signal?.aborted) {
     let job;
     try {
@@ -320,11 +385,25 @@ export async function runExternalMiner({
     }
     renewLease = false;
     onStatus({ state: "mining", height: job.height, jobId: job.jobId });
-    // The HTTPS listener allocates disjoint bounded nonce ranges per miner identity.
     const hasLease = typeof job.leaseId === "string";
     const leaseEnd = hasLease ? job.nonceStart + job.nonceCount : Number.MAX_SAFE_INTEGER;
-    let startNonce = hasLease ? job.nonceStart : randomInt(0, 2 ** 32);
-    let proof;
+    let checkpoint = null;
+    if (checkpointStore) {
+      try { checkpoint = await checkpointStore.load(job.jobId); }
+      catch (error) { onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" }); }
+    }
+    const checkpointMatchesLease = checkpoint && hasLease &&
+      checkpoint.minerId === minerId && checkpoint.leaseId === job.leaseId &&
+      checkpoint.nonceStart === job.nonceStart && checkpoint.nonceCount === job.nonceCount;
+    if (checkpoint?.pendingProof && !checkpointMatchesLease) {
+      onStatus({ state: "submission_unknown", jobId: job.jobId, code: "SAVED_PROOF_LEASE_MISMATCH" });
+      return { acceptedCount, outcomeUnknown: true };
+    }
+    let startNonce = checkpointMatchesLease && checkpoint.nextNonce >= job.nonceStart &&
+      checkpoint.nextNonce <= leaseEnd ? checkpoint.nextNonce : (hasLease ? job.nonceStart : randomInt(0, 2 ** 32));
+    let proof = checkpointMatchesLease && checkpoint?.pendingProof
+      ? { nonce: checkpoint.pendingProof.nonce }
+      : null;
     const header = {
       chainId: job.chainId,
       height: job.height,
@@ -333,17 +412,31 @@ export async function runExternalMiner({
       timestamp: job.timestamp,
       target: BigInt("0x" + job.target),
     };
-    while (Date.now() < job.expiresAt && !signal?.aborted && startNonce < leaseEnd) {
+    while (!proof && Date.now() < job.expiresAt && !signal?.aborted && startNonce < leaseEnd) {
       try {
-        proof = await mineAsync(header, { startNonce, maxAttempts: Math.min(maxAttempts, leaseEnd - startNonce), chunkSize, signal });
+        proof = await mineAsync(header, {
+          startNonce,
+          maxAttempts: Math.min(maxAttempts, leaseEnd - startNonce),
+          chunkSize,
+          signal,
+          onProgress: async ({ nextNonce }) => {
+            startNonce = nextNonce;
+            if (checkpointStore && hasLease) {
+              try {
+                await checkpointStore.save(job.jobId, {
+                  minerId, leaseId: job.leaseId, nonceStart: job.nonceStart,
+                  nonceCount: job.nonceCount, nextNonce, expiresAt: job.expiresAt,
+                });
+              } catch (error) {
+                onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+              }
+            }
+          },
+        });
         break;
       } catch (error) {
-        if (error?.code === "POW_ABORTED" || signal?.aborted) {
-          return { acceptedCount, aborted: true };
-        }
+        if (error?.code === "POW_ABORTED" || signal?.aborted) return { acceptedCount, aborted: true };
         if (error?.code !== "POW_NOT_FOUND") throw error;
-        startNonce += Math.min(maxAttempts, leaseEnd - startNonce);
-        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - 1) break;
       }
     }
     if (signal?.aborted) return { acceptedCount, aborted: true };
@@ -352,24 +445,62 @@ export async function runExternalMiner({
         renewLease = true;
         continue;
       }
+      if (checkpointStore) await checkpointStore.delete(job.jobId);
       onStatus({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
     }
-    let result;
-    try {
-      result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, { ...tls, leaseId: job.leaseId });
-    } catch (error) {
-      if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
-        return { acceptedCount, aborted: true };
+    if (checkpointStore && hasLease) {
+      try {
+        await checkpointStore.save(job.jobId, {
+          minerId, leaseId: job.leaseId, nonceStart: job.nonceStart,
+          nonceCount: job.nonceCount, nextNonce: proof.nonce,
+          expiresAt: Math.max(job.expiresAt, Date.now() + 60_000),
+          pendingProof: { nonce: proof.nonce },
+        });
+      } catch (error) {
+        onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
       }
-      throw error;
     }
-    if (result.accepted) {
+    let result = null;
+    let backoff = 1_000;
+    while (!signal?.aborted && Date.now() < job.expiresAt + 60_000) {
+      try {
+        result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, {
+          ...tls,
+          leaseId: job.leaseId,
+        });
+        if (result.accepted) break;
+        if (result.unknown) {
+          onStatus({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: result.code });
+          return { acceptedCount, outcomeUnknown: true };
+        }
+        if (result.retry || result.rateLimited) {
+          onStatus({ state: result.rateLimited ? "rate_limited" : "submission_pending", height: job.height, jobId: job.jobId });
+          await wait(backoff, signal);
+          backoff = Math.min(backoff * 2, 15_000);
+          continue;
+        }
+        if (result.stale) break;
+      } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
+          return { acceptedCount, aborted: true };
+        }
+        onStatus({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: error.code || "MINER_NETWORK_ERROR" });
+        await wait(backoff, signal);
+        backoff = Math.min(backoff * 2, 15_000);
+      }
+    }
+    if (signal?.aborted) return { acceptedCount, aborted: true };
+    if (result?.accepted) {
+      if (checkpointStore) await checkpointStore.delete(job.jobId);
       acceptedCount += 1;
       onStatus({ state: "accepted", finality: "local-durable", height: job.height, jobId: job.jobId, nonce: proof.nonce });
+    } else if (result?.stale) {
+      if (checkpointStore) await checkpointStore.delete(job.jobId);
+      onStatus({ state: "stale_job", height: job.height, jobId: job.jobId });
     } else {
-      onStatus({ state: result.rateLimited ? "rate_limited" : "stale_job", height: job.height, jobId: job.jobId });
-      if (result.rateLimited) await wait(pollIntervalMs, signal);
+      onStatus({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: "MINER_SUBMISSION_OUTCOME_UNKNOWN" });
+      return { acceptedCount, outcomeUnknown: true };
     }
   }
   return { acceptedCount, aborted: true };

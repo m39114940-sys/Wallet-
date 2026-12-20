@@ -465,10 +465,8 @@ export async function runExternalMiner({
     let backoff = 1_000;
     while (!signal?.aborted && Date.now() < job.expiresAt + 60_000) {
       try {
-        result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, {
-          ...tls,
-          leaseId: job.leaseId,
-        });
+        const submitOptions = hasLease ? { ...tls, leaseId: job.leaseId } : { signal, ca, servername };
+        result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, submitOptions);
         if (result.accepted) break;
         if (result.unknown) {
           onStatus({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: result.code });

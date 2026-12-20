@@ -44,6 +44,12 @@ The page checks HTTPS/secure-context availability, Web Crypto SHA-256, BigInt, W
 
 The page selects conservative work batches for low-capability devices and uses one worker only. It stops at 10% battery when the Battery Status API is available and the device is not charging. It does not request camera, microphone, location, contacts, notifications, or other unrelated permissions. Mining needs a trusted HTTPS origin; browser/OS compatibility is determined by required APIs rather than trusting a user-agent OS-version string. There is no standard browser API for reliable CPU temperature, thermal throttling, or exact battery health, so users must stop if the device becomes hot.
 
+## Multiple phones and external miners
+
+Each browser tab supplies a random per-tab miner ID. The proposer returns a one-million-nonce lease with a distinct range for each ID; repeated polls reuse the same lease, and an exhausted range can be renewed without overlapping another active lease. The reference Node.js external miner also requests and submits against a lease. The server rejects lease-aware submissions whose nonce is outside the assigned range.
+
+This reduces accidental duplicate work among cooperating devices. It is not Sybil protection or proof of device identity: miner IDs can be copied or regenerated, and malicious clients can bypass client-side scheduling. The server remains responsible for proof verification. Lease state is in memory and is lost on proposer restart. The current transport is still a single-proposer scheduler, not a globally distributed pool coordinator. IP-based rate limiting can also affect multiple phones sharing one carrier NAT or router.
+
 ## Interruption recovery
 
 The browser worker stores its next nonce checkpoint in IndexedDB after completed chunks. Before submitting a found proof, it stores the exact pending nonce and hash. If the tab reloads while the same job is still active and the browser retains site data, the worker can resume the saved range or retry the same pending solution. The HTTPS transport remembers accepted job/nonce pairs in a bounded in-memory idempotency cache, so repeating the exact POST while that server process is alive returns the original acceptance rather than accepting it twice.

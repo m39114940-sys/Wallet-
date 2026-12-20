@@ -62,6 +62,7 @@ function validateRecord(record, expectedSequence, previousHash) {
 export class DurableAdmissionReplayLedger {
   #fd;
   #closed = false;
+  #failed = false;
   #sequence = 0;
   #lastHash = ZERO_HASH;
   #nonces = new Set();
@@ -103,6 +104,7 @@ export class DurableAdmissionReplayLedger {
 
   consume(untrustedInput) {
     if (this.#closed) fail("ADMISSION_LEDGER_CLOSED");
+    if (this.#failed) fail("ADMISSION_LEDGER_POISONED");
     if (!untrustedInput || typeof untrustedInput !== "object" || Array.isArray(untrustedInput) ||
         Object.getPrototypeOf(untrustedInput) !== Object.prototype) fail("ADMISSION_LEDGER_INPUT_INVALID");
     const keys = Reflect.ownKeys(untrustedInput);
@@ -131,13 +133,20 @@ export class DurableAdmissionReplayLedger {
     const record = { ...body, recordHash: recordHash(body) };
     const line = canonical(record).slice(0, -1) +
       `,"recordHash":"${record.recordHash}"}\n`;
-    let offset = 0;
-    while (offset < line.length) {
-      const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
-      if (written <= 0) fail("ADMISSION_LEDGER_WRITE_FAILED");
-      offset += written;
+    try {
+      let offset = 0;
+      while (offset < line.length) {
+        const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
+        if (written <= 0) fail("ADMISSION_LEDGER_WRITE_FAILED");
+        offset += written;
+      }
+      fsyncSync(this.#fd);
+    } catch (error) {
+      // A partial append or uncertain fsync result makes in-memory state unsafe.
+      // Require restart and full ledger reconciliation before another consume.
+      this.#failed = true;
+      throw error;
     }
-    fsyncSync(this.#fd);
     this.#nonces.add(input.challengeNonce);
     this.#sequence = record.sequence;
     this.#lastHash = record.recordHash;

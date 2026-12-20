@@ -1387,6 +1387,14 @@ export function createHttpServer(node, tlsOptions = null) {
             typeof body?.nonce !== "string" || !/^[0-9a-f]{64}$/.test(body.nonce)) {
           throw new ChainError("BAD_PROOF_REQUEST", "طلب إثبات هوية النظير غير صالح.");
         }
+        const authenticated = node.authenticatedPeers?.get(body.verifierId);
+        if (!authenticated) {
+          throw new ChainError("PEER_NOT_AUTHENTICATED", "يجب إثبات هوية النظير قبل إصدار إثبات عكسي.");
+        }
+        if (fingerprint === null ||
+            node.authenticatedPeerCertificates?.get(fingerprint) !== body.verifierId) {
+          throw new ChainError("PEER_CERTIFICATE_MISMATCH", "شهادة TLS الحالية غير مرتبطة بهوية النظير المثبتة.");
+        }
         const signature = await signHello(node.nodeIdentity, {
           chainId: node.genesis.chainId,
           verifierId: body.verifierId,

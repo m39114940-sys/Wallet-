@@ -90,7 +90,7 @@ function validateJob(job, now = Date.now()) {
         typeof job.leaseId !== "string" || !/^[0-9a-f]{32}$/.test(job.leaseId) ||
         !Number.isSafeInteger(job.nonceStart) || job.nonceStart < 0 ||
         !Number.isSafeInteger(job.nonceCount) || job.nonceCount < 1 ||
-        job.nonceCount - 1 > Number.MAX_SAFE_INTEGER - job.nonceStart)) ||
+        job.nonceCount > Number.MAX_SAFE_INTEGER - job.nonceStart)) ||
       job.version !== 1 ||
       typeof job.chainId !== "string" || job.chainId.length < 1 || job.chainId.length > 128 ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||

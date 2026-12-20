@@ -68,12 +68,12 @@ test("excludes ineligible and low-score validators", () => {
 test("rejects duplicate pseudonyms and malformed seed", () => {
   const input = candidates(4);
   input[1].memberTag = input[0].memberTag;
-  assert.throws(() => buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: input }), /COMMITTEE_CANDIDATE_INVALID/);
+  assert.throws(() => buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: input }), /COMMITTEE_CANDIDATE_INVALID/);
   assert.throws(() => buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: "bad", candidates: candidates(4) }), /COMMITTEE_RANDOMNESS_INVALID/);
 });
 
 test("verified group fault reduces group and every member reputation but does not auto-slash stake", () => {
-  const group = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: candidates(4) }).groups[0];
+  const group = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(4) }).groups[0];
   const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));
   const result = applyVerifiedGroupPenalty({
     group, currentGroupScore: 9000, memberScores: scores, evidenceDigest: "d".repeat(64),

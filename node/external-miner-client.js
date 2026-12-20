@@ -234,7 +234,13 @@ export async function submitExternalMiningSolution(baseUrl, jobId, nonce, option
   if (response.status === 200 && response.body?.accepted === true && response.body?.finalized === false && response.body.jobId === jobId) {
     return { accepted: true, finalized: false };
   }
-  if (response.status === 409 || response.status === 410) return { accepted: false, stale: true };
+  if (response.status === 409 && response.body?.code === "JOB_NOT_ACTIVE") {
+    return { accepted: false, unknown: true, code: response.body.code };
+  }
+  if (response.status === 409 && response.body?.code === "MINER_SUBMISSION_IN_PROGRESS") {
+    return { accepted: false, retry: true, code: response.body.code };
+  }
+  if (response.status === 409 || response.status === 410) return { accepted: false, stale: true, code: response.body?.code };
   if (response.status === 429) return { accepted: false, rateLimited: true };
   throw new ExternalMinerClientError("MINER_SUBMIT_FAILED", "Mining server rejected the solution.", response.status);
 }

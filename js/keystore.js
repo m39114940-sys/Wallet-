@@ -43,23 +43,30 @@ async function deriveWrappingKey(passphrase, salt, iterations) {
 
 export async function createKeystore(passphrase, iterations = DEFAULT_ITERATIONS) {
   const account = await createAccount();
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveWrappingKey(passphrase, salt, iterations);
-  const cipher = new Uint8Array(
-    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
-  );
-  return {
-    keystore: {
-      format: "snn-keystore",
-      version: 2,
-      address: account.address,
-      publicKey: toHex(account.publicKey),
-      kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
-      cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
-    },
-    privateKeyDer: account.privateKeyDer,
-  };
+  try {
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveWrappingKey(passphrase, salt, iterations);
+    const cipher = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
+    );
+    // Import the encrypted account into a non-extractable session key before returning.
+    // The exported PKCS#8 byte buffer is wiped on both success and failure.
+    const signingKey = await importSigningKey(account.privateKeyDer);
+    return {
+      keystore: {
+        format: "snn-keystore",
+        version: 2,
+        address: account.address,
+        publicKey: toHex(account.publicKey),
+        kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+        cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
+      },
+      signingKey,
+    };
+  } finally {
+    account.privateKeyDer.fill(0);
+  }
 }
 
 // Strict validation of an uploaded file: exact key sets, exact hex lengths, bounded iterations, bounded size.
@@ -136,9 +143,14 @@ export async function unlockKeystore(keystore, passphrase) {
     throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
   }
 
-  const signingKey = await importSigningKey(privateKeyDer);
-  if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
-    throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+  try {
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
+      throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    }
+    return { signingKey, publicKey, address: parsed.address };
+  } finally {
+    // WebCrypto retains the imported non-extractable key; clear the temporary decrypted bytes.
+    privateKeyDer.fill(0);
   }
-  return { signingKey, publicKey, address: parsed.address };
 }

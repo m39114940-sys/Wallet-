@@ -140,7 +140,8 @@ export function verifyAdmissionProof(untrustedInput) {
   const expectedMac = Buffer.from(macFor(expected.secret, body), "hex");
   const suppliedMac = Buffer.from(mac, "hex");
   if (!timingSafeEqual(expectedMac, suppliedMac)) reject("ADMISSION_MAC_INVALID");
-  const digest = admissionWorkDigest(challenge, expected.solutionNonce);
+  // Convert the validated null-prototype snapshot to a fresh plain own-data record.
+  const digest = admissionWorkDigest({ ...challenge }, expected.solutionNonce);
   if (!hasLeadingZeroBits(digest, body.difficultyBits)) reject("ADMISSION_WORK_INSUFFICIENT");
   return Object.freeze({ valid: true, digest, difficultyBits: body.difficultyBits });
 }

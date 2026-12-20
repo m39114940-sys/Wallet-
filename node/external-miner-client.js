@@ -1,7 +1,7 @@
 // Reference Node.js miner client for the standalone HTTPS job/solution protocol.
 // Uses normal TLS certificate verification; never disables certificate validation.
 import https from "node:https";
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 import { mineAsync } from "../chain/pow.js";
 
@@ -81,8 +81,16 @@ function requestJson(baseUrl, path, { method = "GET", body, signal, timeoutMs = 
 
 function validateJob(job, now = Date.now()) {
   const keys = ["version", "chainId", "height", "parentHash", "merkleRoot", "timestamp", "target", "expiresAt", "jobId"];
+  const leaseKeys = ["leaseId", "nonceStart", "nonceCount"];
+  const hasLease = job !== null && typeof job === "object" && leaseKeys.some(key => Object.hasOwn(job, key));
   if (job === null || typeof job !== "object" || Array.isArray(job) ||
-      Object.keys(job).length !== keys.length || keys.some(key => !Object.hasOwn(job, key)) ||
+      keys.some(key => !Object.hasOwn(job, key)) ||
+      Object.keys(job).some(key => !keys.includes(key) && !leaseKeys.includes(key)) ||
+      (hasLease && (leaseKeys.some(key => !Object.hasOwn(job, key)) ||
+        typeof job.leaseId !== "string" || !/^[0-9a-f]{32}$/.test(job.leaseId) ||
+        !Number.isSafeInteger(job.nonceStart) || job.nonceStart < 0 ||
+        !Number.isSafeInteger(job.nonceCount) || job.nonceCount < 1 ||
+        job.nonceCount - 1 > Number.MAX_SAFE_INTEGER - job.nonceStart)) ||
       job.version !== 1 ||
       typeof job.chainId !== "string" || job.chainId.length < 1 || job.chainId.length > 128 ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||
@@ -113,7 +121,10 @@ function validateJob(job, now = Date.now()) {
 }
 
 export async function fetchExternalMiningJob(baseUrl, options = {}) {
-  const response = await requestJson(baseUrl, "/job", options);
+  const jobUrl = new URL("/job", endpoint(baseUrl, "/"));
+  if (options.minerId) jobUrl.searchParams.set("minerId", options.minerId);
+  if (options.renewLease) jobUrl.searchParams.set("renew", "1");
+  const response = await requestJson(baseUrl, jobUrl.pathname + jobUrl.search, options);
   if (response.status === 204) return null;
   if (response.status !== 200) {
     throw new ExternalMinerClientError("MINER_FETCH_FAILED", "Mining server did not provide a job.", response.status);
@@ -173,12 +184,14 @@ export async function runExternalMiner({
       !Number.isSafeInteger(chunkSize) || chunkSize < 1) {
     throw new ExternalMinerClientError("MINER_CLIENT_CONFIG_INVALID", "Miner polling or work limits are invalid.");
   }
-  const tls = { signal, ca, servername };
+  const minerId = randomBytes(16).toString("hex");
+  const tls = { signal, ca, servername, minerId };
   let acceptedCount = 0;
+  let renewLease = false;
   while (!signal?.aborted) {
     let job;
     try {
-      job = await fetchExternalMiningJob(url, tls);
+      job = await fetchExternalMiningJob(url, { ...tls, renewLease });
     } catch (error) {
       if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
         return { acceptedCount, aborted: true };
@@ -197,9 +210,12 @@ export async function runExternalMiner({
       }
       continue;
     }
+    renewLease = false;
     onStatus({ state: "mining", height: job.height, jobId: job.jobId });
-    // Spread miners across the nonce space so they do not all repeat the same first range.
-    let startNonce = randomInt(0, 2 ** 32);
+    // The HTTPS listener allocates disjoint bounded nonce ranges per miner identity.
+    const hasLease = typeof job.leaseId === "string";
+    const leaseEnd = hasLease ? job.nonceStart + job.nonceCount : Number.MAX_SAFE_INTEGER;
+    let startNonce = hasLease ? job.nonceStart : randomInt(0, 2 ** 32);
     let proof;
     const header = {
       chainId: job.chainId,
@@ -209,21 +225,25 @@ export async function runExternalMiner({
       timestamp: job.timestamp,
       target: BigInt("0x" + job.target),
     };
-    while (Date.now() < job.expiresAt && !signal?.aborted) {
+    while (Date.now() < job.expiresAt && !signal?.aborted && startNonce < leaseEnd) {
       try {
-        proof = await mineAsync(header, { startNonce, maxAttempts, chunkSize, signal });
+        proof = await mineAsync(header, { startNonce, maxAttempts: Math.min(maxAttempts, leaseEnd - startNonce), chunkSize, signal });
         break;
       } catch (error) {
         if (error?.code === "POW_ABORTED" || signal?.aborted) {
           return { acceptedCount, aborted: true };
         }
         if (error?.code !== "POW_NOT_FOUND") throw error;
-        startNonce += maxAttempts;
-        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - maxAttempts) break;
+        startNonce += Math.min(maxAttempts, leaseEnd - startNonce);
+        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - 1) break;
       }
     }
     if (signal?.aborted) return { acceptedCount, aborted: true };
     if (!proof) {
+      if (hasLease && startNonce >= leaseEnd && Date.now() < job.expiresAt) {
+        renewLease = true;
+        continue;
+      }
       onStatus({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
     }

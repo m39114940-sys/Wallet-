@@ -583,6 +583,15 @@ test("browser and external devices receive stable non-overlapping nonce leases",
     const renewed = await request({ port: server.address().port, path: `/job?minerId=${firstId}&renew=1`, ca: identity.cert });
     assert.notEqual(renewed.body.leaseId, first.body.leaseId);
     assert.equal(renewed.body.nonceStart, second.body.nonceStart + second.body.nonceCount);
+    const wrongLease = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: first.body.nonceStart, minerId: firstId, leaseId: second.body.leaseId },
+      ca: identity.cert,
+    });
+    assert.equal(wrongLease.status, 409);
+    assert.equal(wrongLease.body.code, "MINER_LEASE_INVALID");
   } finally {
     await transport.close();
     await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });

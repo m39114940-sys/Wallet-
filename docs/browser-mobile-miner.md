@@ -1,0 +1,46 @@
+# Browser/mobile external miner compatibility
+
+**Status:** Browser-side PoW v1 reference worker. It does not change consensus, Genesis, rewards, or network activation.
+
+## Why this exists
+
+The existing reference external miner is a Node.js client. This adds a dependency-free browser implementation for phones and desktops that support Web Workers, Web Crypto SHA-256, BigInt, Fetch, and module workers.
+
+## Files
+
+- `miner/browser-pow.js`: Web Crypto implementation of the exact `snn-pow-v1` canonical header and double-SHA-256 calculation, plus mining-job commitment validation.
+- `miner/browser-miner-worker.js`: background worker that polls jobs, searches bounded nonce ranges, submits only `{jobId, nonce}`, and reports progress.
+- `tests/browser-miner-compat.test.js`: cross-checks browser hashing and nonce results against the Node reference.
+
+## Hosting and compatibility
+
+Serve the miner page/worker and the node's `/job` and `/solution` endpoints on the **same HTTPS origin**, normally using an operator-configured reverse proxy. The worker deliberately rejects cross-origin endpoints: this avoids wildcard CORS and keeps the browser's normal TLS certificate validation. No TLS verification is disabled and no custom CA bypass is supported.
+
+The worker is a module worker. A host page can start it with:
+
+```js
+const worker = new Worker("/miner/browser-miner-worker.js", { type: "module" });
+worker.onmessage = ({ data }) => console.log(data);
+worker.postMessage({
+  type: "start",
+  baseUrl: location.origin,
+  pollIntervalMs: 2000,
+  maxAttempts: 100000,
+  chunkSize: 128,
+});
+```
+
+Stop it with `worker.postMessage({ type: "stop" })` or `worker.terminate()`.
+
+Older browsers without Web Crypto SHA-256, BigInt, Fetch, or module workers are rejected rather than silently using a different hash. Android 9 device/browser combinations must be tested on the actual handset; OS version alone does not guarantee browser API support.
+
+## Performance and power
+
+Web Crypto is asynchronous and runs in a worker so the page's main thread remains responsive. It is not equivalent in speed or energy use to native Node.js hashing or specialized mining hardware. Small phones may produce very low hashrate, heat up, throttle, or drain battery. Keep work ranges bounded and allow the operator/user to stop the worker. Do not advertise phone mining as profitable or as a way to earn guaranteed rewards.
+
+## Security boundaries
+
+- The server remains authoritative: it verifies every submitted nonce against the active job and expected target.
+- A miner receives no validator key, voting rights, stake, or block-approval authority.
+- HTTP acceptance is local durable submission acceptance only; it is not network finality or a reward.
+- This is PoW v1 compatibility only. It does not enable PoW on the current non-PoW Testnet and does not activate PoW commitment v2.

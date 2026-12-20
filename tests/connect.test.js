@@ -39,12 +39,33 @@ function dialer(identity, client, trusted) {
   return {
     genesis: { chainId: CHAIN },
     nodeIdentity: identity,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: identity.nodeId }),
+    authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
     tlsIdentity: { key: client.key, cert: client.cert },
     pins: new Set([...trusted.values()].map((e) => e.tlsFingerprint)),
     peers: new Set(),
     peerBook: new PeerBook({ trusted }),
   };
 }
+
+
+test("peer admission requires and records the reverse challenge proof", async () => {
+  const { server, node: remote, identity: serverId, tls, url, client } = await startServer();
+  try {
+    const me = await createNodeIdentity();
+    const trusted = new Map([[serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: tls.fingerprint }]]);
+    const d = dialer(me, client, trusted);
+    assert.equal(d.authenticatedPeers.size, 0);
+    const peerId = await ChainNode.prototype.connectPeer.call(d, url);
+    assert.equal(peerId, serverId.nodeId);
+    assert.equal(d.authenticatedPeers.get(serverId.nodeId).publicKey, serverId.publicKey);
+    assert.equal(d.authenticatedPeerCertificates.get(tls.fingerprint), serverId.nodeId);
+    assert.equal(remote.authenticatedPeers.get(me.nodeId).publicKey, me.publicKey);
+  } finally {
+    server.close();
+  }
+});
 
 test("a peer in the trust list is admitted after the challenge-response", async () => {
   const { server, identity: serverId, tls, url, client } = await startServer();
@@ -56,6 +77,8 @@ test("a peer in the trust list is admitted after the challenge-response", async 
     assert.equal(peerId, serverId.nodeId);
     assert.equal(d.peerBook.isActive(url), true);
     assert.ok(d.peers.has(url));
+    assert.deepEqual(d.authenticatedPeers.get(serverId.nodeId).publicKey, serverId.publicKey);
+    assert.equal(d.authenticatedPeerCertificates.get(tls.fingerprint), serverId.nodeId);
   } finally {
     server.close();
   }

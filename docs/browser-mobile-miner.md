@@ -9,7 +9,7 @@ The existing reference external miner is a Node.js client. This adds a dependenc
 ## Files
 
 - `miner/browser-pow.js`: Web Crypto implementation of the exact `snn-pow-v1` canonical header and double-SHA-256 calculation, plus mining-job commitment validation.
-- `miner/browser-miner-worker.js`: background worker that polls jobs, searches bounded nonce ranges, submits only `{jobId, nonce}`, and reports progress.
+- `miner/browser-miner-worker.js`: background worker that polls jobs, searches bounded nonce ranges, submits a verified nonce together with its assigned lease identity, and reports progress.
 - `tests/browser-miner-compat.test.js`: cross-checks browser hashing and nonce results against the Node reference.
 
 ## Hosting and compatibility

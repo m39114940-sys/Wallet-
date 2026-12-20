@@ -121,6 +121,13 @@ start.addEventListener("click", async () => {
   startPending = true;
   try {
   const profile = await profilePromise;
+  // The tab may have been backgrounded while asynchronous capability checks ran.
+  // Do not start CPU work in the background; the visibility handler resumes it.
+  if (document.hidden) {
+    autoPausedForBackground = true;
+    show("أوقفنا بدء التعدين مؤقتاً لأن الصفحة أصبحت في الخلفية.", "سيبدأ التعدين عند العودة إلى الصفحة إذا بقي الجهاز متوافقاً.");
+    return;
+  }
   if (battery && battery.level <= 0.10 && !battery.charging) {
     show("التعدين متوقف لحماية البطارية.", "اشحن الجهاز قبل البدء.");
     return;

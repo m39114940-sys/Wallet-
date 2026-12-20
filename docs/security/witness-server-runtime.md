@@ -50,6 +50,10 @@ Transactions on one key are serialized in-process, so a lost HTTP response can b
 retried and resolved by the service as an exact idempotent retry rather than a second
 generation advance.
 
+Closing the backend while any transaction is queued or in flight is refused with
+`WITNESS_BACKEND_BUSY`; the exclusive directory lock remains held until the caller
+retries close after those transactions settle.
+
 ## 3. Configuration
 
 A single JSON file, strict about unknown fields:

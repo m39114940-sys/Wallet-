@@ -156,3 +156,92 @@ E. Add restart-safe, cross-node replay/high-water storage and a real anti-rollba
 F. Benchmark hybrid PQC on representative low-end phones before selecting activation policy.
 
 **Owner decisions still required:** exact PoW activation scope and parameters, acceptable phone battery/thermal defaults, whether persistent observer identity is opt-in, and the required independent-peer threshold for warning versus quarantine. Until approved, this document is design-only.
+
+
+## Peer-to-peer work distribution: concrete message protocol
+
+This section defines a proposed transport-independent gossip contract. It is not active consensus code. A node may expose the same messages over its existing authenticated peer channel; it must not introduce a new mandatory pool endpoint.
+
+### Message envelope
+
+Every gossip message is encoded canonically and carries:
+
+- `protocol`: fixed domain string `snn-mobile-work-gossip-v1`.
+- `chainId` and `genesisHash`: exact network binding.
+- `messageType`: one of `WORK_ANNOUNCE`, `WORK_REQUEST`, `WORK_RESPONSE`, `WORK_SOLUTION`, `WORK_STATUS`, `WORK_REJECT`.
+- `senderNodeId`: identity derived from the authenticated node key, not a caller-provided miner ID.
+- `messageId`: domain-separated hash of the canonical envelope body.
+- `sequence` and `expiresAt`: replay/freshness controls.
+- `hopLimit`: bounded gossip forwarding budget.
+- `bodyHash` and node signature: signature covers the protocol domain, chain/genesis, message type, sender, sequence, expiry, hop limit, and body hash.
+
+A mobile miner may remain anonymous to the P2P layer if it connects through a peer, but the peer must rate-limit that local session. Do not mistake a miner session ID for a cryptographic node identity.
+
+### Work announcement
+
+A valid `WORK_ANNOUNCE` contains the complete immutable job commitment and the consensus proof that the candidate is eligible under the currently active protocol. The receiver checks:
+
+1. chain ID and Genesis hash match its locally configured network;
+2. sender identity and signature are valid for the authenticated peer;
+3. message sequence is fresh and message expiry/hop limit are within policy;
+4. job fields and commitment recompute exactly;
+5. height, parent hash, timestamp, and target match locally derived chain state;
+6. the candidate/proposer authorization is valid under the existing consensus rules;
+7. the job is not stale, expired, or for a different fork.
+
+A receiver must reject an announcement if any check fails. It must not accept a target supplied solely by the announcing peer. If the receiver is behind or partitioned, it requests the missing certified chain context and does not start mining on an unverified candidate.
+
+### Gossip and discovery
+
+- An authenticated peer forwards a valid announcement to a bounded, rotating subset of authenticated peers, excluding the sender and peers that already acknowledged the same message ID.
+- Each node keeps a bounded, expiring seen-message cache keyed by message ID. The cache is an optimization only; all cryptographic and chain checks still run on receipt.
+- Forwarding decrements hopLimit. A message with zero remaining hops may be processed locally but is not forwarded.
+- A node must not forward an invalid, expired, wrong-chain, or unverified candidate.
+- Peer selection should rotate across independently configured identities and network paths where possible. Do not treat different IPs as proof of different operators.
+- A phone asks any authenticated peer for currently eligible work. It may query several peers and compare identical job IDs and chain context. It should not mine if peers disagree on the parent or target; it switches to observer mode and reports a conflict with evidence.
+- Bootstrap peers are optional discovery hints only. A node must be able to add peers manually and continue through authenticated gossip if every public bootstrap disappears.
+
+### Work request and response
+
+A `WORK_REQUEST` contains only supported protocol versions, local chain ID/Genesis hash, last verified height/hash, device capability class, and a bounded request nonce. It must not include a hardware fingerprint, location, contacts, or a stable phone identifier.
+
+A `WORK_RESPONSE` may contain one or more already validated announcements and the minimum certified chain context needed to verify them. It must not ask the phone to trust a server-supplied target, reward, or claimed finality. Response size and item count are bounded.
+
+### Solution propagation and duplicate handling
+
+- A miner sends `WORK_SOLUTION` to one or more authenticated peers, carrying the exact job ID, nonce, and proof hash. The miner's transport identity is not part of the PoW result and must not affect validity.
+- Each receiving node independently checks the job commitment, current parent, consensus eligibility, expiry, canonical PoW hash, and target. It does not trust a remote acceptance acknowledgement.
+- A valid proof is converted into the ordinary candidate-block path and gossiped as a candidate for independent validation. Existing consensus/finality rules decide whether it is accepted.
+- The same valid solution arriving from multiple peers is a duplicate delivery, not evidence of fraud. Deduplicate by the domain-separated submission ID and candidate block hash; return the same local acknowledgement where possible.
+- Do not require a globally shared mutable nonce-lease database. Duplicate search wastes some energy but avoids making a central lease allocator or shared database a safety dependency.
+- A local durable store may reduce duplicate work after restart, but it is not global truth. If local state is lost, peers still verify the proof from the job and candidate data.
+- If two different valid candidates compete for the same height, do not punish their miners automatically. Resolve the conflict using the already approved consensus fork-choice/finality rules; retain both signed evidence records for auditors.
+
+### Failure and adversarial cases
+
+| Scenario | Required behavior |
+|---|---|
+| One peer lies about target | Reject: target must be locally derived from consensus context. |
+| Peer sends an old job | Reject as stale/expired; do not penalize unless the message is provably malicious rather than delayed. |
+| Peer replays a solution | Idempotently identify the same submission; never pay/credit twice. |
+| Peer floods fake work | Signature/schema/rate/size checks before expensive PoW verification; bounded queues and per-identity limits. |
+| Malicious bootstrap eclipses a phone | Warn on single-source view; compare independent authenticated peers and retain manual peer entry. |
+| Peers disagree on parent hash | Stop mining on that job, verify certified ancestry, and report the conflicting signed statements. |
+| One node goes offline | Another authenticated peer can serve the same announcement; no single scheduler is required. |
+| All peers are offline | Pause mining. Never continue on an unverified stale job or invent a new target. |
+| Many phones share one carrier NAT | Prefer authenticated peer/session quotas over a strict global IP-only quota; retain coarse network abuse limits. |
+| Attacker creates many miner IDs | Do not grant trust or priority from IDs; apply bounded anonymous-session quotas and verify every proof. |
+
+### Why this is not a mining pool
+
+There is no pool operator deciding valid work, calculating rewards, or holding user balances. A node may relay a job or proof, but it cannot make invalid work valid. The phone computes the PoW locally. Every receiving node recomputes the proof and checks the same chain rules. Rewards, if any are later approved, are derived only by the existing deterministic consensus/state-transition rules and never by a pool's private ledger.
+
+### Activation gate
+
+This protocol must remain design-only until there is a reviewed, interoperable P2P message implementation and multi-node tests proving:
+- two or more independently operated nodes can originate/relay the same eligible job without a central coordinator;
+- phones can query multiple peers and detect conflicting chain contexts;
+- replay, duplicate, malformed, expired, wrong-chain, and target-tampering cases are rejected or handled idempotently;
+- valid solutions are independently verified after node restart without a global lease database;
+- partitions and peer churn do not cause a phone to mine on stale or unverified work;
+- the existing consensus layer, not the mining transport, determines proposal eligibility and finality.

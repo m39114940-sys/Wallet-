@@ -2,7 +2,7 @@
 // Serve the miner page and /job + /solution through the same HTTPS origin (for example via a
 // reverse proxy). This deliberately avoids wildcard CORS and does not weaken TLS validation.
 import { mineBrowserJob, validateBrowserMiningJob } from "./browser-pow.js";
-import { deleteMiningCheckpoint, loadMiningCheckpoint, saveMiningCheckpoint } from "./browser-miner-checkpoint.js";
+import { deleteMiningCheckpoint, listPendingMiningCheckpoints, loadMiningCheckpoint, saveMiningCheckpoint } from "./browser-miner-checkpoint.js";
 
 let controller = null;
 
@@ -42,6 +42,63 @@ const delay = (ms, signal) => new Promise((resolve, reject) => {
   signal.addEventListener("abort", abort, { once: true });
 });
 
+async function recoverPendingSolutions(base, signal) {
+  let pending;
+  try {
+    pending = await listPendingMiningCheckpoints();
+  } catch (error) {
+    report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+    return true;
+  }
+  for (const checkpoint of pending) {
+    let backoff = 1_000;
+    while (!signal.aborted && Date.now() < checkpoint.expiresAt) {
+      try {
+        const response = await fetchBounded(new URL("/solution", base), {
+          method: "POST",
+          cache: "no-store",
+          credentials: "omit",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ jobId: checkpoint.jobId, nonce: checkpoint.pendingProof.nonce }),
+        }, signal);
+        if (response.status >= 500 || response.status === 429) {
+          await delay(backoff, signal);
+          backoff = Math.min(backoff * 2, 15_000);
+          continue;
+        }
+        const body = await response.json().catch(() => null);
+        if (response.status === 200 && body?.accepted === true && body.jobId === checkpoint.jobId) {
+          await deleteMiningCheckpoint(checkpoint.jobId);
+          report({ state: "accepted", finality: "local-durable", jobId: checkpoint.jobId, nonce: checkpoint.pendingProof.nonce, recovered: true });
+          break;
+        }
+        if (response.status === 409 && body?.code === "MINER_SUBMISSION_IN_PROGRESS") {
+          await delay(backoff, signal);
+          backoff = Math.min(backoff * 2, 15_000);
+          continue;
+        }
+        if (response.status === 409 && body?.code === "JOB_NOT_ACTIVE") {
+          report({ state: "submission_unknown", jobId: checkpoint.jobId, code: "JOB_NOT_ACTIVE_AFTER_RELOAD" });
+          return false;
+        }
+        if (response.status === 410 || (response.status === 409 && body?.code === "JOB_ALREADY_ACCEPTED")) {
+          await deleteMiningCheckpoint(checkpoint.jobId);
+          report({ state: "stale_job", jobId: checkpoint.jobId });
+          break;
+        }
+        report({ state: "submission_unknown", jobId: checkpoint.jobId, code: body?.code || "PENDING_PROOF_RECOVERY_UNCONFIRMED" });
+        return false;
+      } catch (error) {
+        if (signal.aborted || error?.name === "AbortError") return false;
+        report({ state: "submission_unknown", jobId: checkpoint.jobId, code: error.code || "MINER_NETWORK_ERROR" });
+        await delay(backoff, signal);
+        backoff = Math.min(backoff * 2, 15_000);
+      }
+    }
+  }
+  return !signal.aborted;
+}
+
 async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chunkSize = 128 }) {
   const base = new URL(baseUrl, self.location.href);
   if (base.protocol !== "https:" || base.origin !== self.location.origin ||
@@ -56,6 +113,11 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
   const signal = controller.signal;
   let acceptedCount = 0;
   let reconnectDelay = 1_000;
+  const recovered = await recoverPendingSolutions(base, signal);
+  if (!recovered) {
+    report({ state: "stopped", acceptedCount });
+    return;
+  }
   while (!signal.aborted) {
     let response;
     try {

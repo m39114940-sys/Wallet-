@@ -7,11 +7,15 @@ import { toHex, createAccount, addressFromPublicKey } from "../js/signing.js";
 const TEST_ITERATIONS = 100_000;
 const PASS = "right-passphrase-1";
 
-test("a new keystore is version 2 with an Ed25519 public key and a matching address", async () => {
-  const { keystore } = await createKeystore(PASS, TEST_ITERATIONS);
+test("a new keystore is version 2 and returns only a non-extractable session signer", async () => {
+  const result = await createKeystore(PASS, TEST_ITERATIONS);
+  const { keystore, signingKey } = result;
   assert.equal(keystore.version, 2);
   assert.equal(keystore.publicKey.length, 64);
   assert.equal(keystore.address, await addressFromPublicKey(Uint8Array.from(Buffer.from(keystore.publicKey, "hex"))));
+  assert.equal(signingKey.type, "private");
+  assert.equal(signingKey.extractable, false);
+  assert.equal(Object.hasOwn(result, "privateKeyDer"), false);
 });
 
 test("unlock restores a signing key whose public key matches the stored one", async () => {
@@ -21,9 +25,10 @@ test("unlock restores a signing key whose public key matches the stored one", as
   assert.equal(toHex(unlocked.publicKey), keystore.publicKey);
 });
 
-test("the stored keystore never contains the plaintext private key", async () => {
-  const { keystore, privateKeyDer } = await createKeystore(PASS, TEST_ITERATIONS);
-  assert.equal(JSON.stringify(keystore).includes(toHex(privateKeyDer)), false);
+test("the keystore API never returns exported plaintext private-key bytes", async () => {
+  const result = await createKeystore(PASS, TEST_ITERATIONS);
+  assert.equal(Object.hasOwn(result, "privateKeyDer"), false);
+  assert.equal(JSON.stringify(result.keystore).includes("privateKeyDer"), false);
 });
 
 test("a wrong passphrase is rejected with a generic error", async () => {

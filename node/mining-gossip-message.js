@@ -7,6 +7,7 @@ import { nodeIdOf } from "./identity.js";
 export const MINING_GOSSIP_PROTOCOL = "snn-mining-gossip-v1";
 export const MINING_GOSSIP_MAX_TTL_MS = 60_000;
 export const MINING_GOSSIP_MAX_BODY_BYTES = 64 * 1024;
+export const MINING_GOSSIP_SEQUENCE_WINDOW = 128;
 export const MINING_GOSSIP_TYPES = Object.freeze([
   "WORK_ANNOUNCE",
   "WORK_REQUEST",
@@ -125,7 +126,8 @@ function validateContext({ chainId, genesisHash, sequence, now, ttlMs }) {
   }
   if (!Number.isSafeInteger(sequence) || sequence < 1 ||
       !Number.isSafeInteger(now) || now < 0 ||
-      !Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MINING_GOSSIP_MAX_TTL_MS) {
+      !Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MINING_GOSSIP_MAX_TTL_MS ||
+      !Number.isSafeInteger(now + ttlMs)) {
     fail("MINING_GOSSIP_TIME_INVALID", "Mining gossip sequence or time bounds are invalid.");
   }
 }
@@ -260,8 +262,35 @@ export class MiningGossipReplayCache {
       if (expiry <= now) this.seen.delete(id);
     }
     if (verifiedMessage.expiresAt <= now || this.seen.has(verifiedMessage.messageId)) return false;
+    const senderId = verifiedMessage.senderNodeId;
+    const sequence = verifiedMessage.sequence;
+    if (typeof senderId !== "string" || !HASH.test(senderId) ||
+        !Number.isSafeInteger(sequence) || sequence < 1) {
+      fail("MINING_GOSSIP_CACHE_INPUT_INVALID", "Verified message sender sequence is invalid.");
+    }
+    let sender = this.senders.get(senderId);
+    if (!sender) {
+      if (this.senders.size >= this.maxEntries) {
+        fail("MINING_GOSSIP_CACHE_FULL", "Mining gossip sender cache is full; backpressure is required.");
+      }
+      sender = { highWater: 0, sequences: new Map() };
+      this.senders.set(senderId, sender);
+    }
+    const previous = sender.sequences.get(sequence);
+    if (previous) {
+      if (previous === verifiedMessage.messageId) return false;
+      fail("MINING_GOSSIP_EQUIVOCATION", "A sender signed different mining gossip messages with the same sequence.");
+    }
+    if (sequence <= sender.highWater - MINING_GOSSIP_SEQUENCE_WINDOW) {
+      fail("MINING_GOSSIP_SEQUENCE_STALE", "Mining gossip sequence is outside the accepted replay window.");
+    }
     if (this.seen.size >= this.maxEntries) {
       fail("MINING_GOSSIP_CACHE_FULL", "Mining gossip replay cache is full; backpressure is required.");
+    }
+    sender.highWater = Math.max(sender.highWater, sequence);
+    sender.sequences.set(sequence, verifiedMessage.messageId);
+    for (const oldSequence of sender.sequences.keys()) {
+      if (oldSequence <= sender.highWater - MINING_GOSSIP_SEQUENCE_WINDOW) sender.sequences.delete(oldSequence);
     }
     this.seen.set(verifiedMessage.messageId, verifiedMessage.expiresAt);
     return true;

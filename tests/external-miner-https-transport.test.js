@@ -206,6 +206,24 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     assert.equal(accepted.body.accepted, true);
     assert.equal(accepted.body.finalized, false);
 
+    const duplicate = await request({
+      port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: fetched.body.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.duplicate, true);
+    const status = await request({
+      port,
+      path: `/solution-status?jobId=${fetched.body.jobId}`,
+      ca: identity.cert,
+    });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.status, "accepted");
+    assert.equal(status.body.nonce, proof.nonce);
+
     const completed = await pending;
     assert.equal(completed.work.nonce, proof.nonce);
     assert.equal(completed.prevHash, parent.hash);
@@ -523,6 +541,9 @@ test("external miner HTTPS listener serves a same-origin browser miner with rest
     const pow = await requestText({ port, path: "/browser-pow.js", ca: identity.cert });
     assert.equal(pow.status, 200);
     assert.match(pow.body, /browserWorkHash/);
+    const checkpoint = await requestText({ port, path: "/browser-miner-checkpoint.js", ca: identity.cert });
+    assert.equal(checkpoint.status, 200);
+    assert.match(checkpoint.body, /saveMiningCheckpoint/);
     const unknown = await requestText({ port, path: "/package.json", ca: identity.cert });
     assert.equal(unknown.status, 404);
   } finally {

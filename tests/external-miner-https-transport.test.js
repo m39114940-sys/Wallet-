@@ -35,6 +35,30 @@ function candidate() {
   });
 }
 
+function requestText({ port, path, ca, servername = "localhost" }) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname: "127.0.0.1",
+      port,
+      path,
+      method: "GET",
+      ca,
+      servername,
+      rejectUnauthorized: true,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", chunk => chunks.push(chunk));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 function request({ port, path, method = "GET", body, ca, servername = "localhost" }) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : JSON.stringify(body);
@@ -474,4 +498,31 @@ test("transport rejects malformed request targets without escaping the handler",
   assert.equal(JSON.parse(response.body).code, "MINER_BAD_REQUEST_TARGET");
   assert.equal(transport.active, null);
   await transport.close();
+});
+
+
+test("external miner HTTPS listener serves a same-origin browser miner with restrictive security headers", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  try {
+    const page = await requestText({ port, path: "/", ca: identity.cert });
+    assert.equal(page.status, 200);
+    assert.match(page.headers["content-type"], /text\/html/);
+    assert.match(page.headers["content-security-policy"], /default-src 'none'/);
+    assert.match(page.body, /browser-miner-worker\.js/);
+    const worker = await requestText({ port, path: "/browser-miner-worker.js", ca: identity.cert });
+    assert.equal(worker.status, 200);
+    assert.match(worker.headers["content-type"], /javascript/);
+    assert.match(worker.body, /browser-pow\.js/);
+    const pow = await requestText({ port, path: "/browser-pow.js", ca: identity.cert });
+    assert.equal(pow.status, 200);
+    assert.match(pow.body, /browserWorkHash/);
+    const unknown = await requestText({ port, path: "/package.json", ca: identity.cert });
+    assert.equal(unknown.status, 404);
+  } finally {
+    await transport.close();
+  }
 });

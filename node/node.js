@@ -27,6 +27,7 @@ import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { buildAuditCheckpoint } from "./audit-checkpoint.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 import { LedgerError } from "../js/ledger.js";
@@ -1335,6 +1336,9 @@ export function createHttpServer(node, tlsOptions = null) {
       const fromUrl = req.headers["x-peer-url"] || null;
 
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
+      if (req.method === "GET" && pathname === "/audit/checkpoint") {
+        return sendJson(res, 200, buildAuditCheckpoint({ chainId: node.genesis.chainId, blocks: node.blocks }));
+      }
       if (req.method === "GET" && pathname === "/identity") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey });

@@ -54,7 +54,7 @@ export async function loadMiningCheckpoint(jobId, now = Date.now()) {
   }
 }
 
-export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendingProof = null }) {
+export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendingProof = null, leaseId = null, nonceStart = null, nonceCount = null }) {
   if (typeof jobId !== "string" || !Number.isSafeInteger(nextNonce) || nextNonce < 0 ||
       !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
     throw Object.assign(new Error("Mining checkpoint fields are invalid."), { code: "MINER_CHECKPOINT_INVALID" });
@@ -62,7 +62,17 @@ export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendin
   if (pendingProof !== null && (!Number.isSafeInteger(pendingProof.nonce) || pendingProof.nonce < 0 || typeof pendingProof.hash !== "string" || !/^[0-9a-f]{64}$/.test(pendingProof.hash))) {
     throw Object.assign(new Error("Pending mining proof is invalid."), { code: "MINER_CHECKPOINT_INVALID" });
   }
-  return transact("readwrite", (store) => store.put({ jobId, nextNonce, expiresAt, ...(pendingProof ? { pendingProof } : {}), updatedAt: Date.now() }));
+  const hasLease = leaseId !== null || nonceStart !== null || nonceCount !== null;
+  if (hasLease && (typeof leaseId !== "string" || !/^[0-9a-f]{32}$/.test(leaseId) ||
+      !Number.isSafeInteger(nonceStart) || nonceStart < 0 ||
+      !Number.isSafeInteger(nonceCount) || nonceCount < 1 ||
+      nonceCount - 1 > Number.MAX_SAFE_INTEGER - nonceStart)) {
+    throw Object.assign(new Error("Mining nonce lease checkpoint is invalid."), { code: "MINER_CHECKPOINT_INVALID" });
+  }
+  return transact("readwrite", (store) => store.put({
+    jobId, nextNonce, expiresAt, ...(pendingProof ? { pendingProof } : {}),
+    ...(hasLease ? { leaseId, nonceStart, nonceCount } : {}), updatedAt: Date.now(),
+  }));
 }
 
 export async function deleteMiningCheckpoint(jobId) {
@@ -89,9 +99,17 @@ export async function listPendingMiningCheckpoints(now = Date.now()) {
 }
 
 export async function getOrCreateMinerId() {
+  try {
+    const tabId = sessionStorage.getItem("smartnode-miner-id");
+    if (typeof tabId === "string" && /^[0-9a-f]{32}$/.test(tabId)) return tabId;
+  } catch {}
   const random = new Uint8Array(16);
   crypto.getRandomValues(random);
   const generated = Array.from(random, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  try {
+    sessionStorage.setItem("smartnode-miner-id", generated);
+    return generated;
+  } catch {}
   const db = await openDatabase();
   try {
     const existing = await new Promise((resolve, reject) => {

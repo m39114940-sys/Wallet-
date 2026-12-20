@@ -177,6 +177,8 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
     crypto.getRandomValues(random);
     let proof = null;
     let checkpoint = null;
+    let totalAttempts = 0;
+    const searchStartedAt = Date.now();
     try {
       checkpoint = await loadMiningCheckpoint(job.jobId);
     } catch (error) {
@@ -193,11 +195,14 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
       report({ state: "resume_pending_solution", height: job.height, jobId: job.jobId });
     }
     while (!proof && Date.now() < job.expiresAt && !signal.aborted && startNonce < leaseEnd) {
+      let lastBatchAttempts = 0;
       try {
         const remaining = leaseEnd - startNonce;
         proof = await mineBrowserJob(job, {
           startNonce, maxAttempts: Math.min(maxAttempts, remaining), chunkSize, signal,
           onProgress: async ({ attempts, nextNonce }) => {
+            totalAttempts += attempts - lastBatchAttempts;
+            lastBatchAttempts = attempts;
             startNonce = nextNonce;
             try {
               await saveMiningCheckpoint({
@@ -207,7 +212,12 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
             } catch (error) {
               report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
             }
-            report({ state: "progress", height: job.height, attempts });
+            report({
+              state: "progress",
+              height: job.height,
+              attempts: totalAttempts,
+              hashRate: Math.round(totalAttempts * 1000 / Math.max(1, Date.now() - searchStartedAt)),
+            });
           },
         });
         break;

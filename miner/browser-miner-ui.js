@@ -2,18 +2,105 @@ const start = document.querySelector("#start");
 const stop = document.querySelector("#stop");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
+const deviceInfo = document.querySelector("#device-info");
 const attempts = document.querySelector("#attempts");
 const chunk = document.querySelector("#chunk");
 let worker = null;
+let battery = null;
+let batteryStopHandler = null;
 
 function show(message, extra = "") {
   status.textContent = message;
   if (extra) detail.textContent = extra;
 }
-start.addEventListener("click", () => {
+
+function deviceProfile() {
+  const cores = Number.isSafeInteger(navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : null;
+  const memory = Number.isFinite(navigator.deviceMemory) ? navigator.deviceMemory : null;
+  const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  const saveData = connection?.saveData === true;
+  const slowNetwork = ["slow-2g", "2g"].includes(connection?.effectiveType);
+  const lowCompute = (cores !== null && cores <= 2) || (memory !== null && memory <= 2);
+  const highCompute = cores !== null && cores >= 8 && memory !== null && memory >= 6;
+  const tier = lowCompute || saveData || slowNetwork ? "low" : highCompute ? "high" : "balanced";
+  return { cores, memory, saveData, slowNetwork, tier };
+}
+
+async function inspectDevice() {
+  const profile = deviceProfile();
+  const required = {
+    secureContext: globalThis.isSecureContext === true,
+    webCrypto: Boolean(globalThis.crypto?.subtle),
+    bigInt: typeof BigInt === "function",
+    workers: typeof Worker === "function",
+    fetch: typeof fetch === "function",
+    indexedDB: Boolean(globalThis.indexedDB),
+  };
+  let batteryText = "حالة البطارية غير متاحة من هذا المتصفح";
+  try {
+    if (typeof navigator.getBattery === "function") {
+      battery = await navigator.getBattery();
+      const percent = Math.round(battery.level * 100);
+      batteryText = `البطارية ${percent}% — ${battery.charging ? "قيد الشحن" : "غير موصولة بالشاحن"}`;
+    }
+  } catch {
+    batteryText = "تعذر قراءة حالة البطارية؛ سيعمل التعدين بإعداد محافظ";
+  }
+  const missing = Object.entries(required).filter(([key, value]) => !value).map(([key]) => key);
+  const parts = [
+    `فئة الأداء: ${profile.tier === "low" ? "منخفضة" : profile.tier === "high" ? "مرتفعة تقديرياً" : "متوسطة تقديرياً"}`,
+    `المعالجات المنطقية: ${profile.cores ?? "غير معروفة"}`,
+    `الذاكرة التقريبية: ${profile.memory ? profile.memory + " GB" : "غير معروفة"}`,
+    batteryText,
+    `حفظ البيانات: ${profile.saveData ? "مفعّل" : "غير مفعّل/غير مدعوم"}`,
+    `الاتصال: ${profile.slowNetwork ? "بطيء" : "غير مصنف كبطيء"}`,
+    `استئناف العمل: ${required.indexedDB ? "التخزين المحلي متاح" : "غير متاح؛ قد يضيع التقدم عند الانقطاع"}`,
+  ];
+  deviceInfo.textContent = parts.join(" • ");
+  if (missing.length) {
+    start.disabled = true;
+    show("هذا الجهاز أو المتصفح لا يستوفي متطلبات التشغيل.", `المتطلبات الناقصة: ${missing.join(", ")}. لا نطلب أذونات كاميرا أو موقع أو ميكروفون؛ التعدين لا يحتاجها.`);
+  }
+  if (battery && battery.level <= 0.10 && !battery.charging) {
+    start.disabled = true;
+    show("التعدين متوقف لحماية البطارية.", "اشحن الجهاز قبل البدء.");
+  }
+  if (profile.tier === "low") {
+    attempts.value = "10000";
+    chunk.value = "32";
+  } else if (profile.tier === "balanced") {
+    attempts.value = "10000";
+    chunk.value = "64";
+  } else {
+    attempts.value = "50000";
+    chunk.value = "128";
+  }
+  if (!required.indexedDB) {
+    detail.textContent = "التعدين ممكن، لكن الاستئناف بعد إغلاق المتصفح غير مضمون لأن IndexedDB غير متاح.";
+  }
+  return profile;
+}
+
+const profilePromise = inspectDevice();
+
+function cleanup() {
+  worker?.terminate();
+  worker = null;
+  start.disabled = false;
+  stop.disabled = true;
+  if (battery && batteryStopHandler) battery.removeEventListener("levelchange", batteryStopHandler);
+  batteryStopHandler = null;
+}
+
+start.addEventListener("click", async () => {
   if (worker) return;
-  if (!globalThis.crypto?.subtle || typeof BigInt !== "function" || typeof Worker !== "function") {
-    show("هذا المتصفح لا يدعم متطلبات التعدين.", "يلزم Web Crypto وBigInt وModule Workers. حدّث المتصفح إن كان ذلك متاحاً.");
+  const profile = await profilePromise;
+  if (battery && battery.level <= 0.10 && !battery.charging) {
+    show("التعدين متوقف لحماية البطارية.", "اشحن الجهاز قبل البدء.");
+    return;
+  }
+  if (!globalThis.crypto?.subtle || typeof BigInt !== "function" || typeof Worker !== "function" || !globalThis.isSecureContext) {
+    show("هذا المتصفح لا يدعم متطلبات التعدين.", "يلزم HTTPS وWeb Crypto وBigInt وModule Workers.");
     return;
   }
   try {
@@ -25,16 +112,18 @@ start.addEventListener("click", () => {
   }
   start.disabled = true;
   stop.disabled = false;
-  show("جارٍ الاتصال بعقدة التعدين…");
+  show("جارٍ الاتصال بعقدة التعدين…", "يستخدم الجهاز عاملاً واحداً فقط لتجنب الضغط المفرط على الهاتف.");
   worker.onmessage = ({ data }) => {
     if (data.state === "mining") show(`جارٍ التعدين على الارتفاع ${data.height}`, `معرّف المهمة: ${data.jobId}`);
-    else if (data.state === "progress") show(`جارٍ البحث… ${data.attempts.toLocaleString()} محاولة`);
+    else if (data.state === "progress") show(`جارٍ البحث… ${data.attempts.toLocaleString()} محاولة في الدفعة`, "يتم حفظ موضع البحث دورياً لاستئناف المهمة إذا انقطع المتصفح.");
     else if (data.state === "accepted") show("قُبل الحل محلياً", `الارتفاع ${data.height} — nonce: ${data.nonce}. هذا ليس اعتماداً نهائياً.`);
+    else if (data.state === "resume_pending_solution") show("استعادة حل سابق غير مكتمل الإرسال…", "سيعاد إرسال نفس الحل بمعرّف المهمة نفسه، وليس إنشاء حل جديد.");
+    else if (data.state === "checkpoint_unavailable") show("التعدين مستمر دون ضمان حفظ التقدم.", "تعذر حفظ نقطة الاستئناف. قد يعاد جزء من العمل بعد الانقطاع.");
     else if (data.state === "job_expired") show("انتهت صلاحية المهمة؛ ننتظر مهمة جديدة.");
     else if (data.state === "stale_job") show("المهمة قديمة؛ ننتظر المهمة التالية.");
     else if (data.state === "rate_limited") show("تم تحديد سرعة الطلبات؛ ننتظر قبل إعادة المحاولة.");
     else if (data.state === "reconnecting") show("انقطع الاتصال مؤقتاً؛ ستتم إعادة المحاولة تدريجياً.");
-    else if (data.state === "submission_unknown") show("نتيجة إرسال الحل غير مؤكدة؛ لن نعيد إرسال الطلب نفسه حمايةً من التكرار.");
+    else if (data.state === "submission_unknown") show("نتيجة إرسال الحل غير مؤكدة.", "لن نبدأ مهمة جديدة قبل توضيح نتيجة هذا الحل؛ قد يكون الخادم قبله قبل انقطاع الرد.");
     else if (data.state === "error") show(`توقف بسبب خطأ: ${data.code}`, data.message);
     else if (data.state === "stopped") cleanup();
   };
@@ -45,19 +134,24 @@ start.addEventListener("click", () => {
   worker.postMessage({
     type: "start",
     baseUrl: location.origin,
-    pollIntervalMs: 2000,
+    pollIntervalMs: profile.tier === "low" ? 5000 : 2500,
     maxAttempts: Number(attempts.value),
     chunkSize: Number(chunk.value),
   });
+  if (battery) {
+    batteryStopHandler = () => {
+      if (battery.level <= 0.10 && !battery.charging && worker) {
+        worker.postMessage({ type: "stop" });
+        show("أوقفنا التعدين لأن البطارية وصلت إلى 10%.", "يمكنك استئنافه بعد الشحن؛ ستبقى نقطة الحفظ متاحة ما دام المتصفح لم يمسح بياناته.");
+      }
+    };
+    battery.addEventListener("levelchange", batteryStopHandler);
+  }
 });
+
 stop.addEventListener("click", () => {
   if (worker) worker.postMessage({ type: "stop" });
   show("جارٍ إيقاف التعدين بأمان…");
 });
-function cleanup() {
-  worker?.terminate();
-  worker = null;
-  start.disabled = false;
-  stop.disabled = true;
-}
+
 window.addEventListener("pagehide", () => worker?.terminate());

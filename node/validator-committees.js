@@ -127,7 +127,12 @@ export function selectParallelValidatorGroups({
     if (!exactKeys(group, ["groupId", "label", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
         !HASH.test(group.groupId ?? "") || group.epoch !== epoch ||
         !Array.isArray(group.memberTags) || group.memberTags.length !== group.size ||
-        !Number.isSafeInteger(group.threshold) || group.threshold < Math.floor((2 * group.size) / 3) + 1 ||
+        group.size < 4 || group.size > 31 ||
+        group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
+        new Set(group.memberTags).size !== group.memberTags.length ||
+        !Number.isSafeInteger(group.threshold) ||
+        group.threshold !== Math.floor((2 * group.size) / 3) + 1 ||
+        !Number.isSafeInteger(group.groupScore) || group.groupScore < 0 || group.groupScore > 10_000 ||
         seen.has(group.groupId)) fail("COMMITTEE_GROUP_INVALID");
     seen.add(group.groupId);
   }
@@ -154,14 +159,19 @@ export function selectParallelValidatorGroups({
 export function applyVerifiedGroupPenalty({
   group, currentGroupScore, memberScores, evidenceDigest, groupPenalty = 1_000, memberPenalty = 100,
 }) {
-  if (!group || !Array.isArray(group.memberTags) || !HASH.test(evidenceDigest ?? "") ||
+  if (!group || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
+      group.memberTags.length > 31 || group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
+      new Set(group.memberTags).size !== group.memberTags.length ||
+      !HASH.test(evidenceDigest ?? "") ||
       !Number.isSafeInteger(currentGroupScore) || currentGroupScore < 0 || currentGroupScore > 10_000 ||
       !Number.isSafeInteger(groupPenalty) || groupPenalty < 1 || groupPenalty > 10_000 ||
       !Number.isSafeInteger(memberPenalty) || memberPenalty < 0 || memberPenalty > 500 ||
       !exactKeys(memberScores, group.memberTags)) fail("COMMITTEE_PENALTY_INPUT_INVALID");
   const nextMemberScores = {};
   for (const tag of group.memberTags) {
-    const score = memberScores[tag];
+    const descriptor = Object.getOwnPropertyDescriptor(memberScores, tag);
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) fail("COMMITTEE_MEMBER_SCORE_INVALID");
+    const score = descriptor.value;
     if (!Number.isSafeInteger(score) || score < 0 || score > 10_000) fail("COMMITTEE_MEMBER_SCORE_INVALID");
     nextMemberScores[tag] = Math.max(0, score - memberPenalty);
   }

@@ -169,3 +169,22 @@ test("a sender cannot equivocate with two signed messages at the same sequence",
     { code: "MINING_GOSSIP_EQUIVOCATION" },
   );
 });
+
+test("replay cache permits bounded out-of-order delivery but rejects stale sequences", async () => {
+  const identity = await createNodeIdentity();
+  const make = async (sequence) => createMiningGossipMessage({
+    identity, chainId: CHAIN, genesisHash: GENESIS, type: "WORK_STATUS",
+    sequence, body: { sequence }, now: NOW,
+  });
+  const messages = await Promise.all([make(200), make(100), make(71)]);
+  const verified = await Promise.all(messages.map((message) => verifyMiningGossipMessage({
+    message, expectedChainId: CHAIN, expectedGenesisHash: GENESIS, now: NOW + 1,
+  })));
+  const cache = new MiningGossipReplayCache();
+  assert.equal(cache.accept(verified[0], { now: NOW + 1 }), true);
+  assert.equal(cache.accept(verified[1], { now: NOW + 1 }), true);
+  assert.throws(
+    () => cache.accept(verified[2], { now: NOW + 1 }),
+    { code: "MINING_GOSSIP_SEQUENCE_STALE" },
+  );
+});

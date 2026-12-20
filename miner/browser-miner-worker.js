@@ -48,7 +48,9 @@ async function recoverPendingSolutions(base, signal) {
     pending = await listPendingMiningCheckpoints();
   } catch (error) {
     report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
-    return true;
+    // If storage is unavailable entirely, mine without resume guarantees. If an existing
+    // store failed to read, stop rather than risk forgetting a pending accepted solution.
+    return error.code === "MINER_CHECKPOINT_UNAVAILABLE";
   }
   for (const checkpoint of pending) {
     let backoff = 1_000;

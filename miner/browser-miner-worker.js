@@ -255,7 +255,7 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
       await saveMiningCheckpoint({
         jobId: job.jobId,
         nextNonce: proof.nonce,
-        expiresAt: job.expiresAt,
+        expiresAt: Math.max(job.expiresAt, Date.now() + 60_000),
         ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
         pendingProof: { nonce: proof.nonce, hash: proof.hash },
       });

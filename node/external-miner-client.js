@@ -1,6 +1,8 @@
 // Reference Node.js miner client for the standalone HTTPS job/solution protocol.
 // Uses normal TLS certificate verification; never disables certificate validation.
 import https from "node:https";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 import { mineAsync } from "../chain/pow.js";
@@ -10,6 +12,88 @@ const MAX_JOB_TTL_MS = 60_000;
 const MAX_RESPONSE_BYTES = 8_192;
 const HASH = /^[0-9a-f]{64}$/;
 const TARGET = /^(?:[1-9a-f][0-9a-f]{0,63})$/;
+
+const CHECKPOINT_ID = /^[0-9a-f]{64}$/;
+const MINER_ID = /^[0-9a-f]{32}$/;
+
+function validCheckpoint(jobId, value) {
+  if (!value || value.jobId !== jobId || !Number.isSafeInteger(value.expiresAt) ||
+      value.expiresAt <= Date.now() || !Number.isSafeInteger(value.nextNonce) || value.nextNonce < 0 ||
+      !MINER_ID.test(value.minerId || "") || !MINER_ID.test(value.leaseId || "") ||
+      !Number.isSafeInteger(value.nonceStart) || value.nonceStart < 0 ||
+      !Number.isSafeInteger(value.nonceCount) || value.nonceCount < 1 ||
+      value.nonceCount > Number.MAX_SAFE_INTEGER - value.nonceStart) return false;
+  if (value.pendingProof !== undefined &&
+      (!Number.isSafeInteger(value.pendingProof?.nonce) || value.pendingProof.nonce < value.nonceStart ||
+       value.pendingProof.nonce >= value.nonceStart + value.nonceCount)) return false;
+  return true;
+}
+
+// Optional durable store for an external miner process. Use a private directory per miner instance.
+export function createFileMinerCheckpointStore(directory) {
+  if (typeof directory !== "string" || directory.length === 0) {
+    throw new ExternalMinerClientError("MINER_CHECKPOINT_DIRECTORY_INVALID", "A private checkpoint directory is required.");
+  }
+  const ensureDirectory = () => mkdir(directory, { recursive: true, mode: 0o700 });
+  const checkpointPath = (jobId) => {
+    if (typeof jobId !== "string" || !CHECKPOINT_ID.test(jobId)) {
+      throw new ExternalMinerClientError("MINER_CHECKPOINT_ID_INVALID", "Mining checkpoint job ID is invalid.");
+    }
+    return join(directory, jobId + ".json");
+  };
+  return {
+    async getMinerId() {
+      await ensureDirectory();
+      const path = join(directory, ".miner-id");
+      try {
+        const existing = (await readFile(path, "utf8")).trim();
+        if (MINER_ID.test(existing)) return existing;
+        throw new ExternalMinerClientError("MINER_CHECKPOINT_ID_INVALID", "Stored miner identity is malformed.");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+      const generated = randomBytes(16).toString("hex");
+      try {
+        await writeFile(path, generated, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        return generated;
+      } catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+        const existing = (await readFile(path, "utf8")).trim();
+        if (!MINER_ID.test(existing)) throw new ExternalMinerClientError("MINER_CHECKPOINT_ID_INVALID", "Stored miner identity is malformed.");
+        return existing;
+      }
+    },
+    async load(jobId) {
+      const path = checkpointPath(jobId);
+      try {
+        const value = JSON.parse(await readFile(path, "utf8"));
+        return validCheckpoint(jobId, value) ? value : null;
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }
+    },
+    async save(jobId, state) {
+      await ensureDirectory();
+      const value = { jobId, ...state };
+      if (!validCheckpoint(jobId, value)) {
+        throw new ExternalMinerClientError("MINER_CHECKPOINT_INVALID", "Mining checkpoint state is invalid.");
+      }
+      const path = checkpointPath(jobId);
+      const temporary = path + "." + randomBytes(8).toString("hex") + ".tmp";
+      try {
+        await writeFile(temporary, JSON.stringify(value), { encoding: "utf8", mode: 0o600, flag: "wx" });
+        await rename(temporary, path);
+      } finally {
+        await rm(temporary, { force: true }).catch(() => {});
+      }
+    },
+    async delete(jobId) {
+      await rm(checkpointPath(jobId), { force: true });
+    },
+  };
+}
 
 export class ExternalMinerClientError extends Error {
   constructor(code, message, status = null) {

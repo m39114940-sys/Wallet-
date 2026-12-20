@@ -250,7 +250,6 @@ export class ExternalMinerHttpsTransport {
         return send(res, 503, { error: "nonce lease capacity is exhausted", code: "MINER_LEASE_CAPACITY" });
       }
       lease = {
-        minerId,
         leaseId: randomBytes(16).toString("hex"),
         nonceStart: active.nextNonce,
         nonceCount: NONCE_LEASE_SIZE,

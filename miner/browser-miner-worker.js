@@ -157,6 +157,20 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
       try {
         const response = await submitRequest();
         if (response.status >= 500) throw Object.assign(new Error("Mining server is temporarily unavailable."), { code: "MINER_SERVER_UNAVAILABLE" });
+        if (response.status === 429) {
+          report({ state: "rate_limited", height: job.height, jobId: job.jobId });
+          await delay(submitDelay, signal);
+          submitDelay = Math.min(submitDelay * 2, 15_000);
+          continue;
+        }
+        if (response.status === 409) {
+          const conflict = await response.clone().json().catch(() => null);
+          if (conflict?.code === "MINER_SUBMISSION_IN_PROGRESS") {
+            await delay(submitDelay, signal);
+            submitDelay = Math.min(submitDelay * 2, 15_000);
+            continue;
+          }
+        }
         submitted = response;
       } catch (error) {
         if (signal.aborted || error?.name === "AbortError") break;

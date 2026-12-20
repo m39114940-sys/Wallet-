@@ -10,7 +10,7 @@ import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
-import { createFileMinerCheckpointStore, runExternalMiner } from "../node/external-miner-client.js";
+import { createFileMinerCheckpointStore, detectExternalMinerProfile, runExternalMiner } from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
 import { ChainNode } from "../node/node.js";
 import { initNetwork } from "../node/tools.js";
@@ -625,4 +625,15 @@ test("external Node miner checkpoint store survives client reconstruction", asyn
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test("native external miner profile selects a conservative single-worker batch", () => {
+  const profile = detectExternalMinerProfile();
+  assert.ok(profile.logicalCores >= 1);
+  assert.ok(profile.memoryGb > 0);
+  assert.equal(profile.workerCount, 1);
+  assert.ok([256, 1_024, 2_048].includes(profile.recommendedChunkSize));
+  assert.equal(profile.thermalStatus, "not-measured");
+  assert.equal(profile.batteryStatus, "unavailable-in-node-runtime");
 });

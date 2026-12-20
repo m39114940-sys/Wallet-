@@ -40,6 +40,7 @@
 
 ## الأمان والتوقيع والشهود (docs/security)
 
+- [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/2026-12-19-batch-20-task-review.md](security/2026-12-19-batch-20-task-review.md)
 - [security/2026-12-19-clock-bounds-coverage.md](security/2026-12-19-clock-bounds-coverage.md)
 - [security/2026-12-10-remote-signer-20-point-audit.md](security/2026-12-10-remote-signer-20-point-audit.md)

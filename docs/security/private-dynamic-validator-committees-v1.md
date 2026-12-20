@@ -14,7 +14,7 @@ Status: protocol design + deterministic reference primitives. Not wired into con
 
 ## 2. Dynamic groups
 
-- Validators are deterministically partitioned into groups per epoch from a verified unpredictable randomness output (VRF or agreed beacon).
+- Validators are deterministically partitioned into groups per chain, committee purpose and epoch from a verified unpredictable randomness output (VRF or agreed beacon). Chain ID and purpose are domain-separated in assignment, group IDs and operation routing to prevent cross-chain/cross-purpose replay.
 - The caller must verify the VRF/beacon proof before passing its 32-byte seed to the reference module. The module does not verify proofs.
 - The number of groups grows with the eligible population. Initial group size is 4–7; groups smaller than four are not formed.
 - A 4-member group requires 3 approvals. General member threshold is floor(2n/3)+1.
@@ -56,4 +56,4 @@ Do not allow a malicious minority to frame a group: penalties require independen
 
 ## 6. Reference code scope
 
-`node/validator-committees.js` provides deterministic pseudonymous partitioning, operation-specific multi-group routing and bounded reputation penalties after evidence has already been verified. It does not verify VRF proofs, membership proofs, signatures, evidence, stake, HSM custody, or network messages. It must not be used as a production consensus authorization gate until those integrations and adversarial tests exist.
+`node/validator-committees.js` provides chain- and purpose-bound deterministic pseudonymous partitioning, operation-specific multi-group routing and bounded reputation penalties after evidence has already been verified. It does not verify VRF proofs, membership proofs, signatures, evidence, stake, HSM custody, or network messages. It must not be used as a production consensus authorization gate until those integrations and adversarial tests exist.

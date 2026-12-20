@@ -47,6 +47,8 @@
 - [security/2026-12-19-clock-bounds-coverage.md](security/2026-12-19-clock-bounds-coverage.md)
 - [security/2026-12-10-remote-signer-20-point-audit.md](security/2026-12-10-remote-signer-20-point-audit.md)
 - [security/decentralized-hybrid-witness-architecture.md](security/decentralized-hybrid-witness-architecture.md)
+- [security/user-device-distributed-anchor-proposal.md](security/user-device-distributed-anchor-proposal.md)
+- [security/auditor-checkpoint-endpoint.md](security/auditor-checkpoint-endpoint.md)
 - [security/external-checkpoint-design.md](security/external-checkpoint-design.md)
 - [security/external-signer-integration-assessment.md](security/external-signer-integration-assessment.md)
 - [security/external-signer-witness-integration-gate-2026-12-12.md](security/external-signer-witness-integration-gate-2026-12-12.md)

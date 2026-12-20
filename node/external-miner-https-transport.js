@@ -28,6 +28,7 @@ const MINER_ASSETS = new Map([
   ["/browser-miner-ui.js", ["../miner/browser-miner-ui.js", "text/javascript; charset=utf-8"]],
   ["/browser-miner-worker.js", ["../miner/browser-miner-worker.js", "text/javascript; charset=utf-8"]],
   ["/browser-pow.js", ["../miner/browser-pow.js", "text/javascript; charset=utf-8"]],
+  ["/browser-miner-checkpoint.js", ["../miner/browser-miner-checkpoint.js", "text/javascript; charset=utf-8"]],
 ]);
 
 function sendMinerAsset(res, asset) {
@@ -159,6 +160,7 @@ export class ExternalMinerHttpsTransport {
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
     this.maxConnections = maxConnections;
     this.active = null;
+    this.completed = new Map();
     this.server = null;
     this.closed = false;
     this.provider = this.provider.bind(this);
@@ -207,6 +209,18 @@ export class ExternalMinerHttpsTransport {
     if (req.method === "GET" && MINER_ASSETS.has(url.pathname)) {
       return sendMinerAsset(res, MINER_ASSETS.get(url.pathname));
     }
+    if (req.method === "GET" && url.pathname === "/solution-status") {
+      const jobId = url.searchParams.get("jobId");
+      if (typeof jobId !== "string" || !JOB_ID.test(jobId)) {
+        return send(res, 400, { error: "job ID is invalid", code: "MINER_BAD_JOB_ID" });
+      }
+      const completed = this.completed.get(jobId);
+      if (completed && completed.expiresAt > Date.now()) {
+        return send(res, 200, { status: "accepted", jobId, nonce: completed.nonce, finalized: false });
+      }
+      if (completed) this.completed.delete(jobId);
+      return send(res, 404, { status: "unknown", jobId });
+    }
     if (req.method === "GET" && url.pathname === "/job") {
       const active = this.active;
       if (!active) return send(res, 204, null);
@@ -224,6 +238,14 @@ export class ExternalMinerHttpsTransport {
         const status = error.code === "MINER_BODY_TOO_LARGE" ? 413 : 400;
         return send(res, status, { error: error.message, code: error.code ?? "MINER_BAD_REQUEST" });
       }
+      const completed = this.completed.get(submission.jobId);
+      if (completed && completed.expiresAt > Date.now()) {
+        if (completed.nonce === submission.nonce) {
+          return send(res, 200, { accepted: true, finalized: false, jobId: submission.jobId, duplicate: true });
+        }
+        return send(res, 409, { error: "a different solution was already accepted for this job", code: "JOB_ALREADY_ACCEPTED" });
+      }
+      if (completed) this.completed.delete(submission.jobId);
       const active = this.active;
       if (!active || active.job.jobId !== submission.jobId) {
         return send(res, 409, { error: "unknown or stale mining job", code: "JOB_NOT_ACTIVE" });
@@ -276,6 +298,12 @@ export class ExternalMinerHttpsTransport {
         ));
         return send(res, status, { error: "solution could not be durably accepted", code });
       }
+      // Keep a bounded idempotency record so a miner can safely retry after a lost HTTP response.
+      this.completed.set(submission.jobId, {
+        nonce: submission.nonce,
+        expiresAt: Math.max(active.job.expiresAt, Date.now() + 60_000),
+      });
+      while (this.completed.size > 10_000) this.completed.delete(this.completed.keys().next().value);
       active.finish(null, { nonce: submission.nonce });
       return send(res, 200, { accepted: true, finalized: false, jobId: submission.jobId });
     }

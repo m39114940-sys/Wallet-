@@ -69,3 +69,21 @@ export async function deleteMiningCheckpoint(jobId) {
   if (typeof jobId !== "string") return;
   return transact("readwrite", (store) => store.delete(jobId));
 }
+
+export async function listPendingMiningCheckpoints(now = Date.now()) {
+  const db = await openDatabase();
+  try {
+    const values = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const request = tx.objectStore(STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result ?? []);
+      request.onerror = () => reject(Object.assign(new Error("Could not list pending mining checkpoints."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    });
+    return values.filter((value) =>
+      value && value.expiresAt > now && typeof value.jobId === "string" &&
+      value.pendingProof && Number.isSafeInteger(value.pendingProof.nonce) &&
+      typeof value.pendingProof.hash === "string" && /^[0-9a-f]{64}$/.test(value.pendingProof.hash));
+  } finally {
+    db.close();
+  }
+}

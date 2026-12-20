@@ -139,3 +139,23 @@ test("quorum verifier rejects high-water entries for identities outside the pinn
     },
   }), (error) => error.code === "WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
 });
+
+test("verifier requires an exact expected-request schema", () => {
+  const valid = statement();
+  assert.throws(() => verifyWitnessAuthorityStateStatement({
+    statement: valid,
+    authoritySet,
+    expected: { ...expected, unboundField: "must-not-be-ignored" },
+    highestAcceptedSequence: 0,
+  }), (error) => error.code === "WITNESS_AUTHORITY_STATE_EXPECTATION_INVALID");
+
+  const missing = { ...expected };
+  delete missing.requestDigest;
+  assert.throws(() => verifyWitnessAuthorityStateStatement({
+    statement: valid,
+    authoritySet,
+    expected: missing,
+    highestAcceptedSequence: 0,
+  }), (error) => error.code === "WITNESS_AUTHORITY_STATE_EXPECTATION_INVALID");
+});
+

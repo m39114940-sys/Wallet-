@@ -143,33 +143,41 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     } catch (error) {
       report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
     }
-    let submitted;
-    try {
-      submitted = await fetchBounded(new URL("/solution", base), {
-        method: "POST",
-        cache: "no-store",
-        credentials: "omit",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ jobId: job.jobId, nonce: proof.nonce }),
-      }, signal);
-    } catch (error) {
-      if (signal.aborted || error?.name === "AbortError") break;
-      // The server may have accepted the solution before its response was lost. Never blindly resend this POST.
-      report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: error.code });
-      await delay(reconnectDelay, signal);
-      continue;
+    const submitRequest = () => fetchBounded(new URL("/solution", base), {
+      method: "POST",
+      cache: "no-store",
+      credentials: "omit",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ jobId: job.jobId, nonce: proof.nonce }),
+    }, signal);
+    let submitted = null;
+    let submitDelay = 1_000;
+    while (!submitted && !signal.aborted && Date.now() < job.expiresAt) {
+      try {
+        const response = await submitRequest();
+        if (response.status >= 500) throw Object.assign(new Error("Mining server is temporarily unavailable."), { code: "MINER_SERVER_UNAVAILABLE" });
+        submitted = response;
+      } catch (error) {
+        if (signal.aborted || error?.name === "AbortError") break;
+        report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: error.code || "MINER_NETWORK_ERROR" });
+        await delay(submitDelay, signal);
+        submitDelay = Math.min(submitDelay * 2, 15_000);
+      }
     }
-    if (submitted.status >= 500) {
-      report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: "MINER_SERVER_UNAVAILABLE" });
-      await delay(reconnectDelay, signal);
-      continue;
+    if (!submitted) {
+      if (!signal.aborted) report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: "MINER_SUBMISSION_OUTCOME_UNKNOWN" });
+      break;
     }
     const body = submitted.status === 204 ? null : await submitted.json().catch(() => null);
     if (submitted.status === 200 && body?.accepted === true && body?.finalized === false && body.jobId === job.jobId) {
       try { await deleteMiningCheckpoint(job.jobId); } catch {}
       acceptedCount += 1;
       report({ state: "accepted", finality: "local-durable", height: job.height, jobId: job.jobId, nonce: proof.nonce, acceptedCount });
+    } else if (submitted.status === 409 && body?.code === "JOB_NOT_ACTIVE") {
+      report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: "JOB_NOT_ACTIVE_AFTER_RECONNECT" });
+      break;
     } else if (submitted.status === 409 || submitted.status === 410) {
+      try { await deleteMiningCheckpoint(job.jobId); } catch {}
       report({ state: "stale_job", height: job.height, jobId: job.jobId });
     } else if (submitted.status === 429) {
       report({ state: "rate_limited", height: job.height, jobId: job.jobId });

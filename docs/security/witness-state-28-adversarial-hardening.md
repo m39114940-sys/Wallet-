@@ -10,7 +10,7 @@
 1. The verifier now requires an exact expected-request schema. Unknown or missing expectation fields fail closed.
 2. Authority public-key parsing errors are normalized to `WITNESS_AUTHORITY_SET_INVALID` rather than leaking raw crypto-library exceptions.
 3. Quorum verification rejects high-water sequence entries for identities outside the pinned authority set.
-4. Added 28 named adversarial test cases in `tests/witness-authority-state-adversarial.test.js`, plus a focused extra test for an unrecognized sequence-store identity.
+4. Added 28 named adversarial test cases in `tests/witness-authority-state-adversarial.test.js`, plus focused guard tests for exact expected-request keys and unrecognized sequence-store identities.
 
 ## The 28 adversarial cases
 

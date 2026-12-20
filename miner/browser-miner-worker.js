@@ -59,7 +59,11 @@ async function recoverPendingSolutions(base, signal) {
           cache: "no-store",
           credentials: "omit",
           headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ jobId: checkpoint.jobId, nonce: checkpoint.pendingProof.nonce }),
+          body: JSON.stringify({
+            jobId: checkpoint.jobId,
+            nonce: checkpoint.pendingProof.nonce,
+            ...(checkpoint.minerId && checkpoint.leaseId ? { minerId: checkpoint.minerId, leaseId: checkpoint.leaseId } : {}),
+          }),
         }, signal);
         if (response.status >= 500 || response.status === 429) {
           await delay(backoff, signal);
@@ -196,7 +200,7 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
             try {
               await saveMiningCheckpoint({
                 jobId: job.jobId, nextNonce, expiresAt: job.expiresAt,
-                ...(hasLease ? { leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
+                ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
               });
             } catch (error) {
               report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
@@ -228,7 +232,7 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
         jobId: job.jobId,
         nextNonce: proof.nonce,
         expiresAt: job.expiresAt,
-        ...(hasLease ? { leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
+        ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
         pendingProof: { nonce: proof.nonce, hash: proof.hash },
       });
     } catch (error) {
@@ -239,7 +243,11 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
       cache: "no-store",
       credentials: "omit",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ jobId: job.jobId, nonce: proof.nonce }),
+      body: JSON.stringify({
+        jobId: job.jobId,
+        nonce: proof.nonce,
+        ...(hasLease ? { minerId, leaseId: job.leaseId } : {}),
+      }),
     }, signal);
     let submitted = null;
     let submitDelay = 1_000;

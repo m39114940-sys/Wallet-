@@ -66,6 +66,8 @@
 - [security/remote-signer-anti-rollback-crash-recovery-protocol.md](security/remote-signer-anti-rollback-crash-recovery-protocol.md)
 - [security/remote-signer-history-api.md](security/remote-signer-history-api.md)
 - [security/remote-signer-integration-gap-matrix.md](security/remote-signer-integration-gap-matrix.md)
+- [security/private-dynamic-validator-committees-v1.md](security/private-dynamic-validator-committees-v1.md)
+- [security/anti-sybil-vrf-hardening-v1.md](security/anti-sybil-vrf-hardening-v1.md)
 - [security/remote-signer-readiness-audit-2026-12-11.md](security/remote-signer-readiness-audit-2026-12-11.md)
 - [security/remote-signer-runtime-gate.md](security/remote-signer-runtime-gate.md)
 - [security/remote-signer-startup-reconciliation-protocol.md](security/remote-signer-startup-reconciliation-protocol.md)

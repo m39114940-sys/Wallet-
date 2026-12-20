@@ -39,7 +39,12 @@ function plainArray(value, maxLength = MAX_MEMBERS) {
     const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
     if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) return false;
   }
-  return keys.every((key) => key === "length" || /^(0|[1-9][0-9]*)$/.test(key));
+  return keys.every((key) => {
+    if (key === "length") return true;
+    if (!/^(0|[1-9][0-9]*)$/.test(key)) return false;
+    const index = Number(key);
+    return Number.isSafeInteger(index) && index < value.length;
+  });
 }
 function validateScope(chainId, committeePurpose) {
   if (typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||

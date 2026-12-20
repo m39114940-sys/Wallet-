@@ -13,7 +13,7 @@ const block = {
   merkleRoot: "22".repeat(32),
   timestamp: parent.timestamp + 1_000,
 };
-const target = 1n << 255n;
+const target = (1n << 256n) - 1n;
 const now = 1_700_000_001_000;
 
 function job() {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
@@ -36,13 +36,11 @@ test("fails closed on partial tail, altered record and duplicate persisted nonce
     const ledger = new DurableAdmissionReplayLedger(f.path);
     ledger.consume(item(1));
     ledger.close();
-    const valid = (awaitRead => awaitRead)(null);
-    const contents = (await import("node:fs")).readFileSync(f.path, "utf8");
+    const contents = readFileSync(f.path, "utf8");
     writeFileSync(f.path, contents + "{partial");
     assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_PARTIAL_TAIL/);
     writeFileSync(f.path, contents.replace('"expiresAt":5000', '"expiresAt":5001'));
     assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_CORRUPT/);
-    void valid;
   } finally { f.cleanup(); }
 });
 

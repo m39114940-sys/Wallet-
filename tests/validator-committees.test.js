@@ -72,6 +72,18 @@ test("rejects duplicate pseudonyms and malformed seed", () => {
   assert.throws(() => buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: "bad", candidates: candidates(4) }), /COMMITTEE_RANDOMNESS_INVALID/);
 });
 
+
+test("rejects committee groups from another chain or purpose", () => {
+  const groups = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    randomnessSeed: seed, candidates: candidates(16),
+  }).groups;
+  assert.throws(() => selectParallelValidatorGroups({
+    chainId: "snn-mainnet", committeePurpose: "block-vote", epoch: 2,
+    operationId: tag(44), randomnessSeed: "c".repeat(64), groups,
+  }), /COMMITTEE_GROUP_INVALID/);
+});
+
 test("verified group fault reduces group and every member reputation but does not auto-slash stake", () => {
   const group = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(4) }).groups[0];
   const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));

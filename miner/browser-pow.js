@@ -73,7 +73,7 @@ export async function browserWorkHash(header, cryptoImpl) {
 export async function validateBrowserMiningJob(job, { now = Date.now(), cryptoImpl } = {}) {
   const keys = ["version", "chainId", "height", "parentHash", "merkleRoot", "timestamp", "target", "expiresAt", "jobId"];
   if (job === null || typeof job !== "object" || Array.isArray(job) ||
-      Object.keys(job).length !== keys.length || keys.some((key) => !Object.hasOwn(job, key)) ||
+      Object.keys(job).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(job, key)) ||
       job.version !== 1 ||
       typeof job.chainId !== "string" || job.chainId.length < 1 || job.chainId.length > 128 ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||
@@ -115,6 +115,12 @@ export async function mineBrowserJob(job, {
       !Number.isSafeInteger(chunkSize) || chunkSize < 1 ||
       maxAttempts - 1 > Number.MAX_SAFE_INTEGER - startNonce) {
     fail("MINER_SEARCH_LIMIT_INVALID", "Mining search bounds are invalid.");
+  }
+  if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean")) {
+    fail("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid.");
+  }
+  if (typeof now !== "function" || typeof onProgress !== "function") {
+    fail("MINER_CALLBACK_INVALID", "Mining callbacks are invalid.");
   }
   const provider = cryptoProvider(cryptoImpl);
   await validateBrowserMiningJob(job, { now: now(), cryptoImpl: provider });

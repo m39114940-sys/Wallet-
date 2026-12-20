@@ -48,7 +48,7 @@ The page selects conservative work batches for low-capability devices and uses o
 
 Each browser tab supplies a random per-tab miner ID. The proposer returns a one-million-nonce lease with a distinct range for each ID; repeated polls reuse the same lease, and an exhausted range can be renewed without overlapping another active lease. The reference Node.js external miner also requests and submits against a lease. The server rejects lease-aware submissions whose nonce is outside the assigned range.
 
-This reduces accidental duplicate work among cooperating devices. It is not Sybil protection or proof of device identity: miner IDs can be copied or regenerated, and malicious clients can bypass client-side scheduling. The server remains responsible for proof verification. Lease state is in memory and is lost on proposer restart. The current transport is still a single-proposer scheduler, not a globally distributed pool coordinator. IP-based rate limiting can also affect multiple phones sharing one carrier NAT or router.
+This reduces accidental duplicate work among cooperating devices. It is not Sybil protection or proof of device identity: miner IDs can be copied or regenerated, and malicious clients can bypass client-side scheduling. The server remains responsible for proof verification. Lease state is in memory and is lost on proposer restart. The current transport is still a single-proposer scheduler, not a globally distributed pool coordinator. Polling is rate-limited by the pseudonymous miner ID, while solution submissions and static assets retain IP-based limits; many phones behind one carrier NAT can still share those latter limits.
 
 ## Interruption recovery
 

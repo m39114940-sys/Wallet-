@@ -1,4 +1,4 @@
-# User-device distributed rollback-anchor proposal
+# Validator-device distributed rollback-anchor proposal
 
 **Status:** owner-approved direction for design work; proposal only. Not implemented, deployed, or activated.
 **Scope:** distributed storage, gossip, freshness checking, and anti-rollback evidence for signer/Witness safety state.
@@ -6,9 +6,9 @@
 
 ## 1. Owner direction
 
-Use participating users' devices as the broad, decentralized replication and verification layer for checkpoint evidence. Do not make one company, cloud account, server, or fixed operator group the sole holder of the newest security state.
+Reuse the devices already participating as SmartNode transaction/block auditors (validators or audit-capable nodes) as the decentralized replication and verification layer for checkpoint evidence. Do not create a separate standalone phone network, separate membership system, or parallel consensus network. Do not make one company, cloud account, server, or fixed operator group the sole holder of the newest security state.
 
-A user's phone, laptop, desktop, or independently operated node may:
+An already enrolled audit-capable participant's phone, laptop, desktop, or independently operated node may:
 - retain signed checkpoint history and its predecessor links;
 - verify checkpoint signatures and chain/genesis/policy bindings locally;
 - gossip checkpoint bytes and signed observations to peers;
@@ -33,15 +33,15 @@ Therefore, local device state is evidence/cache, not an independent anti-rollbac
 
 ## 3. Three-layer architecture
 
-### Layer A — broad user-device replica mesh
+### Layer A — reuse the existing auditor/validator peer network
 
-All eligible participating devices may store and verify the same canonical, signed checkpoint chain. They exchange checkpoint objects over authenticated peer connections and can use multiple replaceable transports.
+The existing SmartNode auditor/validator peer network carries canonical, signed checkpoint objects alongside ordinary audit duties. Eligible audit participants store and verify the same checkpoint chain using their existing peer identities, authenticated connections, peer discovery, and lifecycle. This is an added audit responsibility, not a second overlay with separate enrollment or a separate phone-only network.
 
 Replica peers are untrusted sources. A client must verify every checkpoint and signature locally; receiving a checkpoint from many peers does not make it valid. Peers must not be able to rewrite, truncate, or silently replace a signed history.
 
-### Layer B — rotating device attestation committee (future gate)
+### Layer B — derive audit evidence from existing participants (future gate)
 
-A bounded, rotating subset of eligible devices may attest to checkpoint transitions only after the project has specified and reviewed:
+If the protocol later requires a threshold attestation, select a bounded, rotating subset from the existing eligible auditor/validator set—not from arbitrary newly created phone identities. This requires the project to specify and review:
 - Sybil-resistant admission and the unit of independence (person, operator, device, or another measurable entity);
 - committee selection using unpredictable, publicly verifiable randomness;
 - a threshold and fault model with quorum-intersection proof;
@@ -107,7 +107,7 @@ The current SmartNode VRF work is not, by itself, proof that a production-safe c
 
 ## 7. Network, storage, and device constraints
 
-- Support phones as lightweight replicas/relays first; do not require phones to stay online continuously.
+- Use phones already admitted to SmartNode auditing as lightweight checkpoint verifiers/replicas where their hardware and uptime permit; do not require phones to stay online continuously. Keep the existing auditor membership and peer network as the source of eligibility.
 - Allow laptops, desktops, and full nodes to retain larger histories and serve repair data.
 - Bound disk use with authenticated snapshots plus a verifiable checkpoint chain; snapshots never replace signature and predecessor verification.
 - Use encrypted local storage where available, but do not mistake encryption at rest for anti-rollback protection.
@@ -145,8 +145,8 @@ The current single-host Witness file backend is not a distributed device mesh an
 ### Phase 0 — design (this proposal)
 Document roles, threats, data formats, privacy constraints, and unresolved policy choices. No runtime changes.
 
-### Phase 1 — passive Testnet replica prototype
-Implement canonical checkpoint parsing/verification and peer exchange in observer mode. Devices store and gossip already-authorized checkpoints; they do not vote, attest, or authorize signatures. Test stale snapshots, malicious peers, replay, malformed data, offline/rejoin, storage exhaustion, and privacy leakage.
+### Phase 1 — passive Testnet auditor integration prototype
+Extend the existing auditor/validator node path to receive, store, verify, and gossip already-authorized checkpoint objects using existing peer identities and transport. No new phone network, enrollment registry, committee voting, or signer authorization is introduced. Test stale snapshots, malicious auditors, replay, malformed data, offline/rejoin, storage exhaustion, and privacy leakage.
 
 ### Phase 2 — controlled attestation experiment
 Only after explicit approval of Sybil admission, independence measurement, randomness, committee size, threshold, key lifecycle, and quorum proof. Use disposable Testnet keys and no real funds. Run independent implementations and adversarial simulations.
@@ -170,4 +170,4 @@ Do not claim the user-device anchor is production-ready until:
 8. the actual signer entry points require the verified checkpoint quorum;
 9. independent reviewers approve the protocol and implementation.
 
-**Current result:** owner direction captured as a design proposal. No device is enrolled, no committee is active, no production signing path is changed, and no Testnet/Mainnet behavior is activated.
+**Current result:** owner direction refined to reuse the existing SmartNode auditor/validator network. This remains a design proposal. No new device is enrolled, no separate network or committee is active, no production signing path is changed, and no Testnet/Mainnet behavior is activated.

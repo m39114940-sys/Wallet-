@@ -206,6 +206,9 @@ export function createWitnessFileBackend({ directory }) {
 
   function close() {
     if (closed) return;
+    // Keep the exclusive directory lock until every queued/in-flight transaction
+    // has settled; otherwise another process could enter while this instance writes.
+    if (tails.size > 0) throw fail("WITNESS_BACKEND_BUSY");
     closed = true;
     try {
       fs.unlinkSync(lockPath);

@@ -25,11 +25,18 @@ The node owns the listener after successful startup. `await node.close()` stops 
 ## Protocol
 
 - `GET /` and the allowlisted `/browser-miner.*` assets: serve the optional same-origin browser/mobile miner page and its Web Worker; these files are read from fixed repository paths, never from a caller-supplied filesystem path.
-- `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active.
-- `POST /solution`: accepts exactly `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`.
+- `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active. A caller may add a random 128-bit `minerId`; the server then assigns a bounded one-million-nonce lease. Repeated requests with the same ID reuse the same lease; `renew=1` requests a new disjoint range.
+- `POST /solution`: legacy clients may send `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`. Lease-aware clients send the same fields plus `minerId` and `leaseId`; the server checks that the nonce belongs to that miner's currently assigned range.
 - The listener validates the proof, then waits for the proposer's durable single-use replay check before returning HTTP 200. If durable acceptance fails (including replay-journal capacity exhaustion), it returns an error instead of a success acknowledgement.
 - HTTP `{ accepted: true, finalized: false }` means accepted into this proposer's durable local submission journal only. It is not a network-finality claim; the block remains subject to normal validator consensus, and only a committed block is finalized.
 - The proposer still rebuilds and validates its own candidate block; miners cannot submit block contents, choose targets, sign, vote, stake, or enter validator committees.
+
+
+## Multi-device coordination
+
+Nonce leases prevent accidental overlap between cooperating browser tabs and reference Node clients that use distinct miner IDs. Browser tabs use a per-tab session identifier; the Node reference client uses a random identifier for its process. The server allocates disjoint ranges within one active job, remembers leases only in memory, and bounds the number of active leases. This is scheduling efficiency, not identity or Sybil resistance: IDs are pseudonymous and can be copied or regenerated, and a malicious client can ignore the assigned range. The server still verifies every submitted proof.
+
+The current listener is one proposer and one in-memory job coordinator. It is not yet a distributed scheduler for thousands of independent proposers, and leases are lost when the proposer process restarts. The rate limiter is IP-based; phones behind the same carrier NAT or Wi-Fi router share an IP bucket and may throttle one another. Operators serving many devices must tune limits carefully and should not expose the listener publicly without firewalling and monitoring.
 
 ## Security and deployment limits
 

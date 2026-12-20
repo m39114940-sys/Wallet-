@@ -30,7 +30,7 @@ test("issues authenticated, scoped challenge and verifies valid proof of work", 
   const challenge = createAdmissionChallenge({ ...scope, secret, difficultyBits: 8, nowMs: 1000 });
   const solutionNonce = solve(challenge);
   assert.equal(verifyAdmissionProof({
-    secret, challenge, solutionNonce, ...scope, expectedChainId: scope.chainId,
+    secret, challenge, solutionNonce, expectedChainId: scope.chainId,
     expectedPurpose: scope.purpose, expectedPayloadDigest: scope.payloadDigest, nowMs: 1100,
   }).valid, true);
 });
@@ -58,7 +58,7 @@ test("rejects expired, future, overlong and malformed challenges", () => {
   const solutionNonce = solve(challenge);
   const verify = (overrides = {}) => verifyAdmissionProof({
     secret, challenge, solutionNonce, expectedChainId: scope.chainId,
-    expectedPurpose: scope.purpose, expectedPayloadDigest: payload, nowMs: 1100, ...overrides,
+    expectedPurpose: scope.purpose, expectedPayloadDigest: payload, ...overrides,
   });
   assert.throws(() => verify({ nowMs: 2000 }), /ADMISSION_CHALLENGE_INVALID/);
   assert.throws(() => verify({ nowMs: 900 }), /ADMISSION_CHALLENGE_INVALID/);

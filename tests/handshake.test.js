@@ -149,3 +149,33 @@ test("one pinned TLS certificate cannot register multiple node identities", asyn
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("reverse proof endpoint refuses callers not previously authenticated over the same pinned TLS identity", async () => {
+  const serverId = await createNodeIdentity();
+  const serverTls = createTlsIdentity("snn-reverse-proof-server");
+  const clientTls = createTlsIdentity("snn-reverse-proof-client");
+  const node = {
+    genesis: { chainId: CHAIN },
+    nodeIdentity: serverId,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: serverId.nodeId }),
+    authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
+    pins: new Set([clientTls.fingerprint]),
+  };
+  const server = createHttpServer(node, { key: serverTls.key, cert: serverTls.cert });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const response = await peerRequest({
+      url: `https://127.0.0.1:${server.address().port}`,
+      method: "POST",
+      path: "/prove",
+      body: { verifierId: "ab".repeat(32), nonce: "cd".repeat(32) },
+      pins: new Set([serverTls.fingerprint]),
+      identity: clientTls,
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.code, "PEER_NOT_AUTHENTICATED");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

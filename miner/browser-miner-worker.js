@@ -6,6 +6,26 @@ import { mineBrowserJob, validateBrowserMiningJob } from "./browser-pow.js";
 let controller = null;
 
 const report = (state) => self.postMessage(state);
+
+async function fetchBounded(url, options, parentSignal, timeoutMs = 8_000) {
+  const requestController = new AbortController();
+  const abortParent = () => requestController.abort();
+  if (parentSignal.aborted) throw new DOMException("Aborted", "AbortError");
+  parentSignal.addEventListener("abort", abortParent, { once: true });
+  const timer = setTimeout(() => requestController.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: requestController.signal });
+  } catch (error) {
+    if (parentSignal.aborted) throw new DOMException("Aborted", "AbortError");
+    throw Object.assign(new Error("Mining server request failed or timed out."), {
+      code: error?.name === "AbortError" ? "MINER_REQUEST_TIMEOUT" : "MINER_NETWORK_ERROR",
+    });
+  } finally {
+    clearTimeout(timer);
+    parentSignal.removeEventListener("abort", abortParent);
+  }
+}
+
 const delay = (ms, signal) => new Promise((resolve, reject) => {
   if (signal.aborted) return reject(new DOMException("Aborted", "AbortError"));
   const timer = setTimeout(done, ms);
@@ -34,17 +54,39 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
   }
   const signal = controller.signal;
   let acceptedCount = 0;
+  let reconnectDelay = 1_000;
   while (!signal.aborted) {
-    const response = await fetch(new URL("/job", base), { cache: "no-store", signal, credentials: "omit" });
+    let response;
+    try {
+      response = await fetchBounded(new URL("/job", base), {
+        cache: "no-store",
+        credentials: "omit",
+      }, signal);
+    } catch (error) {
+      if (signal.aborted || error?.name === "AbortError") break;
+      report({ state: "reconnecting", code: error.code });
+      await delay(reconnectDelay, signal);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      continue;
+    }
+    if (response.status >= 500) {
+      report({ state: "reconnecting", code: "MINER_SERVER_UNAVAILABLE" });
+      await delay(reconnectDelay, signal);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      continue;
+    }
     if (response.status === 204) {
+      reconnectDelay = 1_000;
       await delay(pollIntervalMs, signal);
       continue;
     }
     if (response.status === 429) {
-      await delay(Math.max(pollIntervalMs, 1_000), signal);
+      await delay(Math.max(pollIntervalMs, reconnectDelay), signal);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
       continue;
     }
     if (response.status !== 200) throw Object.assign(new Error("Mining job request failed."), { code: "MINER_FETCH_FAILED", status: response.status });
+    reconnectDelay = 1_000;
     const job = await response.json();
     await validateBrowserMiningJob(job);
     report({ state: "mining", height: job.height, jobId: job.jobId });
@@ -72,14 +114,22 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
       report({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
     }
-    const submitted = await fetch(new URL("/solution", base), {
-      method: "POST",
-      cache: "no-store",
-      credentials: "omit",
-      signal,
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ jobId: job.jobId, nonce: proof.nonce }),
-    });
+    let submitted;
+    try {
+      submitted = await fetchBounded(new URL("/solution", base), {
+        method: "POST",
+        cache: "no-store",
+        credentials: "omit",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ jobId: job.jobId, nonce: proof.nonce }),
+      }, signal);
+    } catch (error) {
+      if (signal.aborted || error?.name === "AbortError") break;
+      // The server may have accepted the solution before its response was lost. Never blindly resend this POST.
+      report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: error.code });
+      await delay(reconnectDelay, signal);
+      continue;
+    }
     const body = submitted.status === 204 ? null : await submitted.json().catch(() => null);
     if (submitted.status === 200 && body?.accepted === true && body?.finalized === false && body.jobId === job.jobId) {
       acceptedCount += 1;

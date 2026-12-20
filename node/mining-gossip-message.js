@@ -261,6 +261,12 @@ export class MiningGossipReplayCache {
     for (const [id, expiry] of this.seen) {
       if (expiry <= now) this.seen.delete(id);
     }
+    for (const [senderId, senderState] of this.senders) {
+      for (const [sequence, record] of senderState.sequences) {
+        if (record.expiresAt <= now) senderState.sequences.delete(sequence);
+      }
+      if (senderState.sequences.size === 0) this.senders.delete(senderId);
+    }
     if (verifiedMessage.expiresAt <= now || this.seen.has(verifiedMessage.messageId)) return false;
     const senderId = verifiedMessage.senderNodeId;
     const sequence = verifiedMessage.sequence;
@@ -278,7 +284,7 @@ export class MiningGossipReplayCache {
     }
     const previous = sender.sequences.get(sequence);
     if (previous) {
-      if (previous === verifiedMessage.messageId) return false;
+      if (previous.messageId === verifiedMessage.messageId) return false;
       fail("MINING_GOSSIP_EQUIVOCATION", "A sender signed different mining gossip messages with the same sequence.");
     }
     if (sequence <= sender.highWater - MINING_GOSSIP_SEQUENCE_WINDOW) {
@@ -288,7 +294,7 @@ export class MiningGossipReplayCache {
       fail("MINING_GOSSIP_CACHE_FULL", "Mining gossip replay cache is full; backpressure is required.");
     }
     sender.highWater = Math.max(sender.highWater, sequence);
-    sender.sequences.set(sequence, verifiedMessage.messageId);
+    sender.sequences.set(sequence, { messageId: verifiedMessage.messageId, expiresAt: verifiedMessage.expiresAt });
     for (const oldSequence of sender.sequences.keys()) {
       if (oldSequence <= sender.highWater - MINING_GOSSIP_SEQUENCE_WINDOW) sender.sequences.delete(oldSequence);
     }

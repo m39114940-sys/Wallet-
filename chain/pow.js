@@ -81,6 +81,7 @@ export async function mineAsync(header, {
   maxAttempts = 1_000_000,
   chunkSize = 2_048,
   signal,
+  onProgress = () => {},
 } = {}) {
   if (!Number.isSafeInteger(startNonce) || startNonce < 0 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
@@ -94,6 +95,9 @@ export async function mineAsync(header, {
   if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean")) {
     throw new PowError("POW_BAD_SIGNAL", "إشارة إلغاء التعدين غير صالحة.");
   }
+  if (typeof onProgress !== "function") {
+    throw new PowError("POW_BAD_PROGRESS", "دالة تقدم التعدين غير صالحة.");
+  }
 
   const endNonce = startNonce + maxAttempts;
   for (let base = startNonce; base < endNonce; base += chunkSize) {
@@ -103,6 +107,7 @@ export async function mineAsync(header, {
       const candidate = { ...header, nonce };
       if (meetsTarget(workHash(candidate), header.target)) return candidate;
     }
+    await onProgress({ nextNonce: end, attempts: end - startNonce });
     if (end < endNonce) await yieldToEventLoop();
   }
   throw new PowError("POW_NOT_FOUND", "لم يُعثر على nonce ضمن الحد الأقصى للمحاولات.");

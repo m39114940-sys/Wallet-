@@ -113,6 +113,7 @@
 - [security/witness-v2-signer-integration-contract.md](security/witness-v2-signer-integration-contract.md)
 - [security/witness-v2-signing-gate.md](security/witness-v2-signing-gate.md)
 - [security/witness-v3-security-review-2026-12-11.md](security/witness-v3-security-review-2026-12-11.md)
+- [security/trusted-snapshot-pruning-design.md](security/trusted-snapshot-pruning-design.md)
 
 ## محاكي EVM والمحفظة (docs/evm)
 

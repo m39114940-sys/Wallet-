@@ -219,10 +219,12 @@ export class ChainNode {
     if (boundNodeId !== undefined && boundNodeId !== peerId) {
       throw new PeerBookError("PEER_IDENTITY_CONFLICT", "TLS certificate is already bound to another node identity");
     }
+    // Admit first: PeerBook can reject capacity or identity conflicts. Do not publish
+    // authenticated identity state until its admission checks have completed successfully.
+    const admittedUrl = this.peerBook.admit(url, peerId);
     this.authenticatedPeerCertificates.set(peerFingerprint, peerId);
     this.authenticatedPeers.set(peerId, { publicKey: peerPublicKey, at: Date.now(), fingerprint: peerFingerprint });
-    this.peerBook.admit(url, peerId);
-    this.peers.add(this.peerBook.normalize(url));
+    this.peers.add(admittedUrl);
     return peerId;
   }
 

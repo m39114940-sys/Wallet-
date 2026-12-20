@@ -145,3 +145,27 @@ test("replay cache refuses caller-forged unverified message objects", () => {
     expiresAt: NOW + 10_000,
   }, { now: NOW }), { code: "MINING_GOSSIP_CACHE_INPUT_INVALID" });
 });
+
+test("a sender cannot equivocate with two signed messages at the same sequence", async () => {
+  const identity = await createNodeIdentity();
+  const first = await createMiningGossipMessage({
+    identity, chainId: CHAIN, genesisHash: GENESIS, type: "WORK_ANNOUNCE",
+    sequence: 11, body: { jobId: "11".repeat(32) }, now: NOW,
+  });
+  const conflicting = await createMiningGossipMessage({
+    identity, chainId: CHAIN, genesisHash: GENESIS, type: "WORK_ANNOUNCE",
+    sequence: 11, body: { jobId: "22".repeat(32) }, now: NOW,
+  });
+  const verifiedFirst = await verifyMiningGossipMessage({
+    message: first, expectedChainId: CHAIN, expectedGenesisHash: GENESIS, now: NOW + 1,
+  });
+  const verifiedConflict = await verifyMiningGossipMessage({
+    message: conflicting, expectedChainId: CHAIN, expectedGenesisHash: GENESIS, now: NOW + 1,
+  });
+  const cache = new MiningGossipReplayCache();
+  assert.equal(cache.accept(verifiedFirst, { now: NOW + 1 }), true);
+  assert.throws(
+    () => cache.accept(verifiedConflict, { now: NOW + 1 }),
+    { code: "MINING_GOSSIP_EQUIVOCATION" },
+  );
+});

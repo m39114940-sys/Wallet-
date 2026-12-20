@@ -9,6 +9,7 @@ let worker = null;
 let battery = null;
 let batteryStopHandler = null;
 let deviceCompatible = true;
+let autoPausedForBackground = false;
 
 function show(message, extra = "") {
   status.textContent = message;
@@ -35,7 +36,6 @@ async function inspectDevice() {
     bigInt: typeof BigInt === "function",
     workers: typeof Worker === "function",
     fetch: typeof fetch === "function",
-    indexedDB: Boolean(globalThis.indexedDB),
   };
   let batteryText = "حالة البطارية غير متاحة من هذا المتصفح";
   try {
@@ -55,7 +55,7 @@ async function inspectDevice() {
     batteryText,
     `حفظ البيانات: ${profile.saveData ? "مفعّل" : "غير مفعّل/غير مدعوم"}`,
     `الاتصال: ${profile.slowNetwork ? "بطيء" : "غير مصنف كبطيء"}`,
-    `استئناف العمل: ${required.indexedDB ? "التخزين المحلي متاح" : "غير متاح؛ قد يضيع التقدم عند الانقطاع"}`,
+    `استئناف العمل: ${globalThis.indexedDB ? "التخزين المحلي متاح" : "غير متاح؛ قد يضيع التقدم عند الانقطاع"}`,
   ];
   deviceInfo.textContent = parts.join(" • ");
   if (missing.length) {
@@ -77,7 +77,7 @@ async function inspectDevice() {
     attempts.value = "50000";
     chunk.value = "128";
   }
-  if (!required.indexedDB) {
+  if (!globalThis.indexedDB) {
     detail.textContent = "التعدين ممكن، لكن الاستئناف بعد إغلاق المتصفح غير مضمون لأن IndexedDB غير متاح.";
   }
   return profile;
@@ -155,6 +155,17 @@ start.addEventListener("click", async () => {
 stop.addEventListener("click", () => {
   if (worker) worker.postMessage({ type: "stop" });
   show("جارٍ إيقاف التعدين بأمان…");
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && worker) {
+    autoPausedForBackground = true;
+    worker.postMessage({ type: "stop" });
+    show("أوقفنا التعدين مؤقتاً لأن الصفحة أصبحت في الخلفية.", "سيُحفظ آخر موضع مكتمل، ويستأنف عند العودة إذا بقيت المهمة صالحة.");
+  } else if (!document.hidden && autoPausedForBackground && !worker) {
+    autoPausedForBackground = false;
+    start.click();
+  }
 });
 
 window.addEventListener("pagehide", () => worker?.terminate());

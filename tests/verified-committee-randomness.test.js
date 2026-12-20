@@ -37,3 +37,21 @@ test("rejects malformed proof and candidate commitment", () => {
   }), /COMMITTEE_VRF_PROOF_FORMAT_INVALID/);
   assert.throws(() => committeeVrfInput({ ...scope, candidateSetCommitment: "bad" }), /COMMITTEE_VRF_SCOPE_INVALID/);
 });
+
+
+test("rejects accessor-backed VRF scope and request records without invoking getters", () => {
+  let invoked = false;
+  const hostileScope = { ...scope };
+  Object.defineProperty(hostileScope, "epoch", {
+    enumerable: true,
+    get() { invoked = true; throw new Error("getter executed"); },
+  });
+  assert.throws(() => committeeVrfInput(hostileScope), /COMMITTEE_VRF_SCOPE_INVALID/);
+  const hostileRequest = { scope, publicKey: vrfPublicKey(secret), proof: "0".repeat(160) };
+  Object.defineProperty(hostileRequest, "proof", {
+    enumerable: true,
+    get() { invoked = true; throw new Error("getter executed"); },
+  });
+  assert.throws(() => verifyCommitteeRandomness(hostileRequest), /COMMITTEE_VRF_INPUT_INVALID/);
+  assert.equal(invoked, false);
+});

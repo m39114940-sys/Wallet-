@@ -1,7 +1,7 @@
 // Reference Node.js miner client for the standalone HTTPS job/solution protocol.
 // Uses normal TLS certificate verification; never disables certificate validation.
 import https from "node:https";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
@@ -91,6 +91,18 @@ export function createFileMinerCheckpointStore(directory) {
     },
     async delete(jobId) {
       await rm(checkpointPath(jobId), { force: true });
+    },
+    async listPending() {
+      await ensureDirectory();
+      const names = await readdir(directory);
+      const pending = [];
+      for (const name of names) {
+        if (!/^[0-9a-f]{64}\\.json$/.test(name)) continue;
+        const jobId = name.slice(0, -5);
+        const value = await this.load(jobId);
+        if (value?.pendingProof) pending.push(value);
+      }
+      return pending;
     },
   };
 }

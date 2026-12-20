@@ -2,12 +2,16 @@
 // It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
 // One proposer owns one active job at a time; every solution is verified before it can resolve it.
 import https from "node:https";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { validateWork, PowError } from "../chain/pow.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
 const NONCE_LIMIT = Number.MAX_SAFE_INTEGER;
+const NONCE_LEASE_SIZE = 1_000_000;
+const MAX_MINER_LEASES = 10_000;
+const MINER_ID = /^[0-9a-f]{32}$/;
 const TLS_OPTIONS = Object.freeze({ minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
 
 function send(res, status, body) {
@@ -177,7 +181,7 @@ export class ExternalMinerHttpsTransport {
       return Promise.reject(new ExternalMinerTransportError("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid."));
     }
     return new Promise((resolve, reject) => {
-      const entry = { job, resolve, reject, signal, acceptSolution, accepting: false, onAbort: null };
+      const entry = { job, resolve, reject, signal, acceptSolution, accepting: false, onAbort: null, leases: new Map(), nextNonce: 0 };
       const finish = (error, result) => {
         if (this.active !== entry) return false;
         this.active = null;
@@ -228,7 +232,32 @@ export class ExternalMinerHttpsTransport {
         active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));
         return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
       }
-      return send(res, 200, active.job);
+      const minerIds = url.searchParams.getAll("minerId");
+      const renewValues = url.searchParams.getAll("renew");
+      if (minerIds.length > 1 || renewValues.length > 1 ||
+          (minerIds.length === 1 && !MINER_ID.test(minerIds[0])) ||
+          (renewValues.length === 1 && renewValues[0] !== "1")) {
+        return send(res, 400, { error: "miner lease query is invalid", code: "MINER_LEASE_REQUEST_INVALID" });
+      }
+      if (minerIds.length === 0) return send(res, 200, active.job);
+      const minerId = minerIds[0];
+      const renew = renewValues[0] === "1";
+      let lease = active.leases.get(minerId);
+      if (lease && !renew) return send(res, 200, { ...active.job, ...lease });
+      if (lease) active.leases.delete(minerId);
+      if (active.leases.size >= MAX_MINER_LEASES ||
+          active.nextNonce > NONCE_LIMIT - NONCE_LEASE_SIZE) {
+        return send(res, 503, { error: "nonce lease capacity is exhausted", code: "MINER_LEASE_CAPACITY" });
+      }
+      lease = {
+        minerId,
+        leaseId: randomBytes(16).toString("hex"),
+        nonceStart: active.nextNonce,
+        nonceCount: NONCE_LEASE_SIZE,
+      };
+      active.nextNonce += NONCE_LEASE_SIZE;
+      active.leases.set(minerId, lease);
+      return send(res, 200, { ...active.job, ...lease });
     }
     if (req.method === "POST" && url.pathname === "/solution") {
       let submission;

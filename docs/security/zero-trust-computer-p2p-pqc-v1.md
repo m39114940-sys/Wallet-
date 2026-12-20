@@ -189,7 +189,78 @@ Do not declare decentralized network or Mainnet-ready until:
 - Android 9 and supported desktop/server targets have real-device/platform validation;
 - independent security review has no unresolved critical/high findings.
 
-## 10. References
+
+## 10. Cross-platform support and low-resource policy
+
+Compatibility is capability-based, not tied to one Android release or one operating system. Protocol serialization, hashing, signatures, state transitions, and proof verification must produce identical canonical results on every supported platform.
+
+### Support tiers
+
+- **Supported:** automated CI on the declared OS/architecture/runtime plus at least one real-device or real-host validation record for the release line.
+- **Experimental:** automated build/test coverage exists, but real-device coverage or a required capability is incomplete. Do not advertise production support.
+- **Legacy restricted:** may run a light wallet, observer, or relay only when required cryptographic and storage capabilities pass; no validator or privileged signer role.
+- **Unsupported:** required runtime, cryptographic, storage, or security properties cannot be met.
+
+### Platform and architecture targets
+
+- Desktop/server: Linux, Windows, and macOS; x86_64 and ARM64 are target architectures, not yet blanket support claims.
+- Mobile: Android and iOS as light wallet/observer/relay clients where platform APIs permit. Background execution and battery restrictions must be respected.
+- ARMv7, BSD, and older operating-system releases remain experimental until CI and physical-device evidence exists.
+- Record exact OS release, CPU architecture, Node/runtime version, OpenSSL/provider version, crypto capabilities, and test result for each supported release.
+- Do not branch consensus or canonical transaction rules by operating system, CPU, or device class.
+
+### Low-memory policy
+
+A device with 2 GB RAM is not automatically excluded from the network, but it must not be assigned full-auditor, validator, or Witness duties by default. Its safe baseline is a light observer or bounded relay. Low-duty mining is optional and allowed only after device-specific resource benchmarks. Resource limits must be configurable, conservative, and enforced before allocation: message bytes, concurrent peers, queue depth, worker count, cache size, database growth, and per-peer request rate. Resource exhaustion must cause bounded rejection/backpressure, not unbounded memory growth or process-wide crash.
+
+### Release evidence
+
+Each release must publish a compatibility matrix containing OS, version, architecture, runtime, crypto provider, role tested, peak memory, CPU utilization, storage growth, network throughput, and whether the test was CI-only or performed on physical hardware. Android 9 is one requested legacy-device test target, not the network's sole supported platform or minimum OS promise.
+
+## 11. Secure software update requirements
+
+Use The Update Framework (TUF) design principles or a conformant maintained implementation rather than inventing a bespoke updater. The update client must validate trusted root metadata, threshold signatures, delegated roles, target hashes and lengths, metadata versions, and expiry. It must detect arbitrary-file, rollback, freeze, and mix-and-match attacks.
+
+- Keep root signing keys offline and use threshold authorization for root rotation and high-risk releases.
+- Separate release authorization from the online file host/CDN; mirrors are untrusted transport.
+- Pin metadata versions and persist the highest trusted version using rollback-resistant storage where the platform provides it.
+- Reject expired, oversized, unsigned, incorrectly hashed, or older metadata/targets.
+- Stage installation and verify the package before activation; preserve a recoverable last-known-good application image where platform policy allows.
+- Application updates must not silently change Genesis, consensus, wallet derivation, chain IDs, or validator membership. Protocol upgrades require their own versioned governance/activation procedure.
+- If secure monotonic storage is unavailable, label rollback protection as limited and require an independent recovery/checkpoint mechanism.
+
+## 12. Resource isolation and device safety
+
+- Enforce independent budgets for inbound network parsing, peer queues, mining workers, database writes, cryptographic verification, and UI/API requests.
+- Apply size and schema checks before JSON parsing or expensive signature verification where possible; stream or reject oversized bodies before buffering.
+- Use bounded worker pools and backpressure. Never let peer-controlled values determine unbounded allocations, recursion, loop counts, or database retention.
+- Use OS process isolation and least-privilege accounts on desktop/server deployments. Mobile clients must use platform sandboxing and request no unrelated permissions.
+- Wallet signing must remain separate from mining and P2P relay workers. A mining job must never receive wallet seeds, private keys, passphrases, or signer handles.
+- Resource exhaustion may reduce a node's participation tier, but must never be interpreted as malicious equivocation or punished as consensus misconduct.
+
+## 13. Wallet interoperability boundary
+
+Wallet interoperability is a separate, opt-in integration layer; it must not weaken custody or silently import external wallet trust.
+
+- Keep SNN key derivation, address encoding, signing, nonce management, chain ID, and transaction serialization explicit and versioned.
+- Use adapter modules for external wallet providers and chain families. An adapter may request a signature for a clearly displayed canonical payload; it must not receive or export a seed/private key.
+- Prefer standard connection protocols where supported (for example WalletConnect for compatible EVM wallets) and explicit provider APIs for browser wallets. Do not claim universal compatibility.
+- Never reuse an Ethereum address or key as an SNN identity unless a separately reviewed, versioned cryptographic binding is approved.
+- Display chain/network, recipient, asset, amount, fee, nonce, and signing domain before user approval. Reject chain mismatch, unknown token contracts, replay, malformed payloads, and unsupported transaction types.
+- Start with watch-only address import and explicit Testnet signing; add hardware-wallet and other wallet-provider support only after adapter-specific threat review and tests.
+- No bridge, cross-chain custody, automatic asset conversion, seed import, or Mainnet transfer is included in this work package.
+
+## 14. Immediate implementation gates
+
+1. Implement and test bounded resource budgets and capability reporting without changing consensus.
+2. Add secure update metadata verification or integrate a maintained TUF client; do not write an ad-hoc signature-only updater.
+3. Add cross-platform CI and record physical-device validation separately.
+4. Complete authenticated P2P mining receiver/dispatch and key-revocation lifecycle.
+5. Complete independent PQC transport feasibility and measurements before any network activation.
+6. Only after the above foundations are reviewed, begin wallet custody hardening and provider adapters under a separate PR.
+
+
+## 15. References
 
 - Existing peer discovery contract: [docs/peer-discovery.md](../peer-discovery.md)
 - Existing PQC readiness plan: [post-quantum-readiness.md](post-quantum-readiness.md)

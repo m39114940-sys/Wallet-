@@ -130,14 +130,17 @@ test("close refuses to release the directory lock while a transaction is active"
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   let release;
+  let markEntered;
+  const entered = new Promise((resolve) => { markEntered = resolve; });
   try {
     const pending = backend.transact(KEY, async () => {
-      await new Promise((resolve) => { release = resolve; });
+      const gate = new Promise((resolve) => { release = resolve; });
+      markEntered();
+      await gate;
       return { nextState: { generation: 1 }, result: null };
     });
-    // Let the transaction enter its callback before attempting close.
-    await Promise.resolve();
-    await Promise.resolve();
+    // Wait for the transaction callback itself, not an assumed number of microtasks.
+    await entered;
     assert.throws(() => backend.close(), /WITNESS_BACKEND_BUSY/);
     assert.throws(() => createWitnessFileBackend({ directory }), /WITNESS_BACKEND_LOCKED/);
     release();

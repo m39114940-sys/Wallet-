@@ -72,8 +72,16 @@ export async function browserWorkHash(header, cryptoImpl) {
 
 export async function validateBrowserMiningJob(job, { now = Date.now(), cryptoImpl } = {}) {
   const keys = ["version", "chainId", "height", "parentHash", "merkleRoot", "timestamp", "target", "expiresAt", "jobId"];
+  const leaseKeys = ["leaseId", "nonceStart", "nonceCount"];
+  const hasLease = job !== null && typeof job === "object" && leaseKeys.some((key) => Object.prototype.hasOwnProperty.call(job, key));
   if (job === null || typeof job !== "object" || Array.isArray(job) ||
-      Object.keys(job).length !== keys.length || keys.some((key) => !Object.prototype.hasOwnProperty.call(job, key)) ||
+      keys.some((key) => !Object.prototype.hasOwnProperty.call(job, key)) ||
+      Object.keys(job).some((key) => !keys.includes(key) && !leaseKeys.includes(key)) ||
+      (hasLease && (leaseKeys.some((key) => !Object.prototype.hasOwnProperty.call(job, key)) ||
+        typeof job.leaseId !== "string" || !/^[0-9a-f]{32}$/.test(job.leaseId) ||
+        !Number.isSafeInteger(job.nonceStart) || job.nonceStart < 0 ||
+        !Number.isSafeInteger(job.nonceCount) || job.nonceCount < 1 ||
+        job.nonceCount - 1 > Number.MAX_SAFE_INTEGER - job.nonceStart)) ||
       job.version !== 1 ||
       typeof job.chainId !== "string" || job.chainId.length < 1 || job.chainId.length > 128 ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||

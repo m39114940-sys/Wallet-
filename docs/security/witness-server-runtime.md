@@ -28,6 +28,14 @@ renamed over the record file, and the directory is fsynced before the transactio
 returns. The stored envelope carries `version`, `key`, `record`, and a SHA-256 digest
 over the canonical form of the first three fields.
 
+**Security boundary:** this unkeyed SHA-256 digest detects accidental corruption and
+simple byte edits; it is not an authenticity mechanism against an attacker who can
+write the state directory, because that attacker can recompute the digest. Filesystem
+ownership and host isolation are therefore mandatory assumptions, not cryptographic
+proofs. This file backend also cannot detect restoration of an older, internally
+consistent directory snapshot. It must not be treated as the independent monotonic
+high-water anchor required by Witness v2.
+
 A record that exists but cannot be parsed, has an unexpected field set, names a
 different key, or fails its digest is reported as `WITNESS_BACKEND_STATE_INVALID`.
 It is never reported as an absent identity, because an absent identity is what

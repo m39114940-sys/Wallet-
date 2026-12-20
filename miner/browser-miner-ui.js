@@ -33,6 +33,8 @@ start.addEventListener("click", () => {
     else if (data.state === "job_expired") show("انتهت صلاحية المهمة؛ ننتظر مهمة جديدة.");
     else if (data.state === "stale_job") show("المهمة قديمة؛ ننتظر المهمة التالية.");
     else if (data.state === "rate_limited") show("تم تحديد سرعة الطلبات؛ ننتظر قبل إعادة المحاولة.");
+    else if (data.state === "reconnecting") show("انقطع الاتصال مؤقتاً؛ ستتم إعادة المحاولة تدريجياً.");
+    else if (data.state === "submission_unknown") show("نتيجة إرسال الحل غير مؤكدة؛ لن نعيد إرسال الطلب نفسه حمايةً من التكرار.");
     else if (data.state === "error") show(`توقف بسبب خطأ: ${data.code}`, data.message);
     else if (data.state === "stopped") cleanup();
   };

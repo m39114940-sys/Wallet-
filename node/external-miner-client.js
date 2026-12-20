@@ -298,9 +298,10 @@ export async function runExternalMiner({
     typeof checkpointStore !== "object" ||
     typeof checkpointStore.load !== "function" ||
     typeof checkpointStore.save !== "function" ||
-    typeof checkpointStore.delete !== "function"
+    typeof checkpointStore.delete !== "function" ||
+    typeof checkpointStore.listPending !== "function"
   )) {
-    throw new ExternalMinerClientError("MINER_CHECKPOINT_STORE_INVALID", "Checkpoint store must implement load, save, and delete.");
+    throw new ExternalMinerClientError("MINER_CHECKPOINT_STORE_INVALID", "Checkpoint store must implement load, save, delete, and listPending.");
   }
   let minerId = requestedMinerId;
   if (minerId === undefined && typeof checkpointStore?.getMinerId === "function") {
@@ -319,7 +320,10 @@ export async function runExternalMiner({
   if (typeof checkpointStore?.listPending === "function") {
     let pending = [];
     try { pending = await checkpointStore.listPending(); }
-    catch (error) { onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" }); }
+    catch (error) {
+      onStatus({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+      return { acceptedCount, outcomeUnknown: true };
+    }
     for (const saved of pending) {
       let backoff = 1_000;
       while (!signal?.aborted && Date.now() < saved.expiresAt) {

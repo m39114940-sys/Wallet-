@@ -103,7 +103,7 @@ async function recoverPendingSolutions(base, signal) {
   return !signal.aborted;
 }
 
-async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chunkSize = 128 }) {
+async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000, maxAttempts = 100_000, chunkSize = 128 }) {
   const base = new URL(baseUrl, self.location.href);
   if (base.protocol !== "https:" || base.origin !== self.location.origin ||
       base.username || base.password || base.search || base.hash) {
@@ -117,14 +117,16 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
   const signal = controller.signal;
   let acceptedCount = 0;
   let reconnectDelay = 1_000;
-  let minerId;
-  try {
-    minerId = await getOrCreateMinerId();
-  } catch {
-    const randomId = new Uint8Array(16);
-    crypto.getRandomValues(randomId);
-    minerId = Array.from(randomId, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    report({ state: "checkpoint_unavailable", code: "MINER_ID_NOT_PERSISTED" });
+  let minerId = requestedMinerId;
+  if (typeof minerId !== "string" || !/^[0-9a-f]{32}$/.test(minerId)) {
+    try {
+      minerId = await getOrCreateMinerId();
+    } catch {
+      const randomId = new Uint8Array(16);
+      crypto.getRandomValues(randomId);
+      minerId = Array.from(randomId, (byte) => byte.toString(16).padStart(2, "0")).join("");
+      report({ state: "checkpoint_unavailable", code: "MINER_ID_NOT_PERSISTED" });
+    }
   }
   let renewLease = false;
   const recovered = await recoverPendingSolutions(base, signal);

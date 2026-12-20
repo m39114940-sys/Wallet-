@@ -106,7 +106,7 @@ export function createFileMinerCheckpointStore(directory) {
       const names = await readdir(directory);
       const pending = [];
       for (const name of names) {
-        if (!/^[0-9a-f]{64}\\.json$/.test(name)) continue;
+        if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
         const jobId = name.slice(0, -5);
         const value = await this.load(jobId);
         if (value?.pendingProof) pending.push(value);

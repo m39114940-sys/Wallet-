@@ -77,7 +77,7 @@ const cases = [
   ["11 rejects malformed authority key identifiers", () => ({ set: invalidSet((s) => { s.authorities[0].keyId = "key id"; }), signed: statement() }), "WITNESS_AUTHORITY_SET_INVALID"],
   ["12 rejects revoked members in a pinned v1 authority set", () => ({ set: invalidSet((s) => { s.authorities[0].revoked = true; }), signed: statement() }), "WITNESS_AUTHORITY_SET_INVALID"],
   ["13 rejects unknown fields on authority entries", () => ({ set: invalidSet((s) => { s.authorities[0].role = "primary"; }), signed: statement() }), "WITNESS_AUTHORITY_SET_INVALID"],
-  ["14 rejects a 32-byte hex key that is not a valid Ed25519 public key encoding", () => ({ set: invalidSet((s) => { s.authorities[0].publicKey = "0".repeat(64); }), signed: statement() }), "WITNESS_AUTHORITY_SET_INVALID"],
+  ["14 rejects a valid but unauthorized authority signing key", () => ({ set: invalidSet((s) => { s.authorities[0].publicKey = pairs[4].publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("hex"); }), signed: statement() }), "WITNESS_AUTHORITY_STATE_SIGNATURE_INVALID"],
   ["15 rejects unknown signed payload fields", () => ({ set: authoritySet, signed: statement({ extraField: "must-not-be-ignored" }) }), "WITNESS_AUTHORITY_STATE_PAYLOAD_INVALID"],
   ["16 rejects missing signed payload fields", () => { const s = statement(); delete s.payload.auditCheckpoint; return { set: authoritySet, signed: s }; }, "WITNESS_AUTHORITY_STATE_PAYLOAD_INVALID"],
   ["17 rejects malformed challenge hashes", () => ({ set: authoritySet, signed: statement({ challenge: "not-a-hash" }) }), "WITNESS_AUTHORITY_STATE_PAYLOAD_INVALID"],

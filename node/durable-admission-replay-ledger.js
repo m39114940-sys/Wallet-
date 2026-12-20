@@ -155,8 +155,11 @@ export class DurableAdmissionReplayLedger {
 
   close() {
     if (this.#closed) return;
-    fsyncSync(this.#fd);
-    closeSync(this.#fd);
-    this.#closed = true;
+    try {
+      if (!this.#failed) fsyncSync(this.#fd);
+    } finally {
+      closeSync(this.#fd);
+      this.#closed = true;
+    }
   }
 }

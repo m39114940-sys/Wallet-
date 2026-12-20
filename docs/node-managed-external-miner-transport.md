@@ -24,6 +24,7 @@ The node owns the listener after successful startup. `await node.close()` stops 
 
 ## Protocol
 
+- `GET /` and the allowlisted `/browser-miner.*` assets: serve the optional same-origin browser/mobile miner page and its Web Worker; these files are read from fixed repository paths, never from a caller-supplied filesystem path.
 - `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active.
 - `POST /solution`: accepts exactly `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`.
 - The listener validates the proof, then waits for the proposer's durable single-use replay check before returning HTTP 200. If durable acceptance fails (including replay-journal capacity exhaustion), it returns an error instead of a success acknowledgement.

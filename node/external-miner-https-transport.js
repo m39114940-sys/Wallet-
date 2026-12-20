@@ -209,13 +209,19 @@ export class ExternalMinerHttpsTransport {
 
   handler = async (req, res) => {
     const remote = req.socket.remoteAddress ?? "unknown";
-    if (!this.allow(remote)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
     let url;
     try {
       url = new URL(req.url, "https://miner.invalid");
     } catch {
       return send(res, 400, { error: "request target is invalid", code: "MINER_BAD_REQUEST_TARGET" });
     }
+    const requestedMinerId = req.method === "GET" && url.pathname === "/job"
+      ? url.searchParams.get("minerId")
+      : null;
+    const rateKey = typeof requestedMinerId === "string" && MINER_ID.test(requestedMinerId)
+      ? `miner:${requestedMinerId}`
+      : remote;
+    if (!this.allow(rateKey)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
     if (req.method === "GET" && MINER_ASSETS.has(url.pathname)) {
       return sendMinerAsset(res, MINER_ASSETS.get(url.pathname));
     }

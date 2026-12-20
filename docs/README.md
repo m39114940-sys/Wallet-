@@ -133,3 +133,4 @@
 - [perf/full-block-benchmark.md](perf/full-block-benchmark.md)
 - [perf/ledger-benchmark.md](perf/ledger-benchmark.md)
 - [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
+\n- [Browser/mobile external miner compatibility](browser-mobile-miner.md)\n

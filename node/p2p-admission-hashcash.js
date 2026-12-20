@@ -17,15 +17,16 @@ function reject(code) {
   throw error;
 }
 
-function snapshot(value, keys, code) {
+function snapshot(value, keys, optional = [], code) {
+  if (typeof optional === "string") { code = optional; optional = []; }
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.getPrototypeOf(value) !== Object.prototype) reject(code);
   const own = Reflect.ownKeys(value);
-  const expected = [...keys].sort();
-  if (own.some((key) => typeof key !== "string")) reject(code);
+  const required = [...keys].sort();
+  const allowed = new Set([...keys, ...optional]);
+  if (own.some((key) => typeof key !== "string" || !allowed.has(key)) ||
+      keys.some((key) => !own.includes(key))) reject(code);
   const actual = own.sort();
-  if (actual.length !== expected.length ||
-      actual.some((key, index) => key !== expected[index])) reject(code);
   const copy = Object.create(null);
   for (const key of actual) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -114,9 +115,10 @@ export function admissionWorkDigest(challenge, solutionNonce) {
 export function verifyAdmissionProof(untrustedInput) {
   const input = snapshot(untrustedInput, [
     "secret", "challenge", "solutionNonce", "expectedChainId",
-    "expectedPurpose", "expectedPayloadDigest", "nowMs",
-  ], "ADMISSION_INPUT_INVALID");
-  const { challenge: untrusted, ...expected } = input;
+    "expectedPurpose", "expectedPayloadDigest",
+  ], ["nowMs"], "ADMISSION_INPUT_INVALID");
+  const { challenge: untrusted, ...expectedInput } = input;
+  const expected = { ...expectedInput, nowMs: expectedInput.nowMs ?? Date.now() };
   const challenge = snapshot(untrusted, [
     "chainId", "purpose", "issuedAt", "expiresAt", "difficultyBits",
     "challengeNonce", "payloadDigest", "mac",

@@ -13,6 +13,8 @@ const server = node.listenExternalMiners({
   host: "0.0.0.0",             // default is loopback (127.0.0.1)
   burst: 30,
   refillPerSecond: 10,
+  ipBurst: 300,
+  ipRefillPerSecond: 100,
   maxBuckets: 10_000,
   maxConnections: 1_000,
 });
@@ -36,7 +38,7 @@ The node owns the listener after successful startup. `await node.close()` stops 
 
 Nonce leases prevent accidental overlap between cooperating browser tabs and reference Node clients that use distinct miner IDs. Browser tabs use a per-tab session identifier; the Node reference client uses a random identifier for its process. The server allocates disjoint ranges within one active job, remembers leases only in memory, and bounds the number of active leases. This is scheduling efficiency, not identity or Sybil resistance: IDs are pseudonymous and can be copied or regenerated, and a malicious client can ignore the assigned range. The server still verifies every submitted proof.
 
-The current listener is one proposer and one in-memory job coordinator. It is not yet a distributed scheduler for thousands of independent proposers, and leases are lost when the proposer process restarts. Job polling is rate-limited by the supplied miner ID (which is pseudonymous and can be regenerated); static assets, legacy polling, and solution submissions use IP-based limits. Shared carrier NAT or Wi-Fi egress can therefore still throttle some requests. The number of limiter buckets and active leases is bounded. Operators serving many devices must tune limits carefully and should not expose the listener publicly without firewalling and monitoring.
+The current listener is one proposer and one in-memory job coordinator. It is not yet a distributed scheduler for thousands of independent proposers, and leases are lost when the proposer process restarts. Job polling has both a per-miner limit and a global per-IP abuse limit (defaults: 30/10 per miner and 300/100 per IP for burst/refill-per-second); static assets, legacy polling, and solution submissions use IP-based limits. Shared carrier NAT or Wi-Fi egress can therefore still throttle some requests. The number of limiter buckets and active leases is bounded. Operators serving many devices must tune limits carefully and should not expose the listener publicly without firewalling and monitoring.
 
 ## Security and deployment limits
 

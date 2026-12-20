@@ -137,3 +137,11 @@ test("replay cache applies bounded backpressure rather than evicting live replay
   assert.equal(cache.accept(verifiedA, { now: NOW + 1 }), true);
   assert.throws(() => cache.accept(verifiedB, { now: NOW + 1 }), { code: "MINING_GOSSIP_CACHE_FULL" });
 });
+
+test("replay cache refuses caller-forged unverified message objects", () => {
+  const cache = new MiningGossipReplayCache({ maxEntries: 2 });
+  assert.throws(() => cache.accept({
+    messageId: "aa".repeat(32),
+    expiresAt: NOW + 10_000,
+  }, { now: NOW }), { code: "MINING_GOSSIP_CACHE_INPUT_INVALID" });
+});

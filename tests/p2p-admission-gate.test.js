@@ -32,7 +32,7 @@ test("gate verifies work then durably consumes nonce before authorizing operatio
     const challenge = createAdmissionChallenge({ ...scope, secret, difficultyBits: 4, nowMs: 1000 });
     const solutionNonce = solve(challenge);
     const result = authorizeP2PAdmission({
-      secret, challenge, solutionNonce, ...scope, expectedChainId: scope.chainId,
+      secret, challenge, solutionNonce, expectedChainId: scope.chainId,
       expectedPurpose: scope.purpose, expectedPayloadDigest: scope.payloadDigest,
       ledger: f.ledger, nowMs: 1100,
     });

@@ -199,7 +199,8 @@ export function selectParallelValidatorGroups({
 export function applyVerifiedGroupPenalty({
   group, currentGroupScore, memberScores, evidenceDigest, groupPenalty = 1_000, memberPenalty = 100,
 }) {
-  if (!group || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
+  if (!exactKeys(group, ["groupId", "chainId", "committeePurpose", "label", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
+      !HASH.test(group.groupId ?? "") || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
       group.memberTags.length > 31 ||
       safeArrayValues(group.memberTags, 31).some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
       new Set(safeArrayValues(group.memberTags, 31)).size !== group.memberTags.length ||

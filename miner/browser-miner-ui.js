@@ -29,6 +29,7 @@ function show(message, extra = "") {
 }
 
 function deviceProfile() {
+  const platform = navigator.userAgentData?.platform || navigator.platform || "غير معروف";
   const cores = Number.isSafeInteger(navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : null;
   const memory = Number.isFinite(navigator.deviceMemory) ? navigator.deviceMemory : null;
   const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
@@ -37,7 +38,7 @@ function deviceProfile() {
   const lowCompute = (cores !== null && cores <= 2) || (memory !== null && memory <= 2);
   const highCompute = cores !== null && cores >= 8 && memory !== null && memory >= 6;
   const tier = lowCompute || saveData || slowNetwork ? "low" : highCompute ? "high" : "balanced";
-  return { cores, memory, saveData, slowNetwork, tier };
+  return { platform, cores, memory, saveData, slowNetwork, tier };
 }
 
 async function inspectDevice() {
@@ -64,6 +65,7 @@ async function inspectDevice() {
   }
   const missing = Object.entries(required).filter(([key, value]) => !value).map(([key]) => key);
   const parts = [
+    `النظام/المنصة: ${profile.platform} (معلومة تعريفية وليست شرط توافق)`,
     `فئة الأداء: ${profile.tier === "low" ? "منخفضة" : profile.tier === "high" ? "مرتفعة تقديرياً" : "متوسطة تقديرياً"}`,
     `المعالجات المنطقية: ${profile.cores ?? "غير معروفة"}`,
     `الذاكرة التقريبية: ${profile.memory ? profile.memory + " GB" : "غير معروفة"}`,

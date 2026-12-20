@@ -52,13 +52,17 @@ test("browser miner verifies the committed job and finds the same first nonce as
     target,
   };
   const reference = mine(header, 100);
+  const checkpoints = [];
   const browser = await mineBrowserJob(miningJob, {
     now: () => now,
     startNonce: 0,
     maxAttempts: 100,
     chunkSize: 3,
     cryptoImpl,
+    onProgress: async ({ nextNonce }) => { checkpoints.push(nextNonce); },
   });
+  assert.ok(checkpoints.length > 0);
+  assert.equal(checkpoints[0], 3);
   assert.equal(browser.nonce, reference.nonce);
   assert.equal(browser.hash, workHash({ ...header, nonce: browser.nonce }).toString(16).padStart(64, "0"));
 });

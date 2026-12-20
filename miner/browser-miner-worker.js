@@ -130,6 +130,11 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
       await delay(reconnectDelay, signal);
       continue;
     }
+    if (submitted.status >= 500) {
+      report({ state: "submission_unknown", height: job.height, jobId: job.jobId, code: "MINER_SERVER_UNAVAILABLE" });
+      await delay(reconnectDelay, signal);
+      continue;
+    }
     const body = submitted.status === 204 ? null : await submitted.json().catch(() => null);
     if (submitted.status === 200 && body?.accepted === true && body?.finalized === false && body.jobId === job.jobId) {
       acceptedCount += 1;

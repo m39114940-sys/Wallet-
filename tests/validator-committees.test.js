@@ -13,36 +13,36 @@ const candidates = (count) => Array.from({ length: count }, (_, i) => ({
 }));
 
 test("creates multiple groups as eligible validator population grows", () => {
-  const small = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: candidates(4) });
-  const large = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: candidates(24) });
+  const small = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(4) });
+  const large = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(24) });
   assert.equal(small.groupCount, 1);
   assert.equal(large.groupCount, 4);
   assert.ok(large.groups.every((group) => group.size >= 4 && group.size <= 7));
 });
 
 test("does not form a committee below minimum safe membership", () => {
-  const result = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: candidates(3) });
+  const result = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(3) });
   assert.equal(result.groupCount, 0);
   assert.equal(result.reason, "INSUFFICIENT_ELIGIBLE_VALIDATORS");
 });
 
 test("assignment is deterministic for same verified randomness and epoch", () => {
-  const input = { epoch: 7, randomnessSeed: seed, candidates: candidates(20) };
+  const input = { chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 7, randomnessSeed: seed, candidates: candidates(20) };
   assert.deepEqual(buildValidatorCommittees(input), buildValidatorCommittees(input));
 });
 
 test("different randomness changes assignment while preserving complete membership", () => {
-  const first = buildValidatorCommittees({ epoch: 3, randomnessSeed: seed, candidates: candidates(20) });
-  const second = buildValidatorCommittees({ epoch: 3, randomnessSeed: "b".repeat(64), candidates: candidates(20) });
+  const first = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 3, randomnessSeed: seed, candidates: candidates(20) });
+  const second = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 3, randomnessSeed: "b".repeat(64), candidates: candidates(20) });
   assert.notDeepEqual(first.groups.map((g) => g.memberTags), second.groups.map((g) => g.memberTags));
   const all = first.groups.flatMap((g) => g.memberTags);
   assert.equal(new Set(all).size, 20);
 });
 
 test("parallel routing selects distinct groups and requires majority approval", () => {
-  const result = buildValidatorCommittees({ epoch: 2, randomnessSeed: seed, candidates: candidates(24) });
+  const result = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2, randomnessSeed: seed, candidates: candidates(24) });
   const route = selectParallelValidatorGroups({
-    epoch: 2, operationId: tag(999), randomnessSeed: "c".repeat(64),
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2, operationId: tag(999), randomnessSeed: "c".repeat(64),
     groups: result.groups, replicationFactor: 3,
   });
   assert.equal(route.selectedGroupIds.length, 3);
@@ -51,9 +51,9 @@ test("parallel routing selects distinct groups and requires majority approval", 
 });
 
 test("routing is operation-specific and deterministic", () => {
-  const groups = buildValidatorCommittees({ epoch: 2, randomnessSeed: seed, candidates: candidates(28) }).groups;
-  const a = selectParallelValidatorGroups({ epoch: 2, operationId: tag(100), randomnessSeed: "c".repeat(64), groups });
-  const b = selectParallelValidatorGroups({ epoch: 2, operationId: tag(101), randomnessSeed: "c".repeat(64), groups });
+  const groups = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2, randomnessSeed: seed, candidates: candidates(28) }).groups;
+  const a = selectParallelValidatorGroups({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2, operationId: tag(100), randomnessSeed: "c".repeat(64), groups });
+  const b = selectParallelValidatorGroups({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2, operationId: tag(101), randomnessSeed: "c".repeat(64), groups });
   assert.notDeepEqual(a.selectedGroupIds, b.selectedGroupIds);
 });
 
@@ -61,7 +61,7 @@ test("excludes ineligible and low-score validators", () => {
   const input = candidates(12);
   input[0].eligible = false;
   input[1].score = 100;
-  const result = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: input });
+  const result = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: input });
   assert.equal(result.eligibleCount, 10);
 });
 
@@ -69,7 +69,7 @@ test("rejects duplicate pseudonyms and malformed seed", () => {
   const input = candidates(4);
   input[1].memberTag = input[0].memberTag;
   assert.throws(() => buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: input }), /COMMITTEE_CANDIDATE_INVALID/);
-  assert.throws(() => buildValidatorCommittees({ epoch: 1, randomnessSeed: "bad", candidates: candidates(4) }), /COMMITTEE_RANDOMNESS_INVALID/);
+  assert.throws(() => buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: "bad", candidates: candidates(4) }), /COMMITTEE_RANDOMNESS_INVALID/);
 });
 
 test("verified group fault reduces group and every member reputation but does not auto-slash stake", () => {

@@ -128,7 +128,7 @@
 
 | البند | الحالة | الدليل |
 |---|---|---|
-| فتح التوقيع فقط على دليل دائم (البند 2 في القسم 11) | مُنفَّذ كوحدة مُختبَرة، غير موصول بمسار الإنتاج | `node/signer-startup-evidence-gate.js`، `tests/signer-startup-evidence-gate.test.js`، `docs/security/signer-startup-evidence-gate.md` |
+| فتح التوقيع فقط على دليل دائم (البند 2 في القسم 11) | مُنفَّذ كوحدة مُختبَرة، مع مخزن ملفات مُختبَر (`node/signer-evidence-file-store.js`) وكتابة مشروطة؛ غير موصول بمسار الإنتاج | `node/signer-startup-evidence-gate.js`، `tests/signer-startup-evidence-gate.test.js`، `docs/security/signer-startup-evidence-gate.md` |
 | قياسات أداء ليلية بلا حيلة عنوان الطلب (القسم 2، البند 4) | لم يُنفَّذ: تعديل ملفات سير العمل يتطلب صلاحية `workflow` لا يملكها الموصّل؛ يحتاج سطر `schedule` واحداً في `.github/workflows/test.yml` | — |
 | تغطية حكم الساعة عند الانحراف والتراجع واختلاف النسخ | مدموج في #351 | `tests/consensus-clock-bounds.test.js` |
 

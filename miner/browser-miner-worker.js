@@ -124,12 +124,13 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
         if (error.code === "MINER_ABORTED" || signal.aborted) throw error;
         if (error.code === "MINER_JOB_EXPIRED") break;
         if (error.code !== "MINER_NOT_FOUND") throw error;
-        startNonce += maxAttempts;
-        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - maxAttempts) break;
+        // onProgress durably advanced startNonce after each completed chunk.
+        if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - 1) break;
       }
     }
     if (signal.aborted) break;
     if (!proof) {
+      try { await deleteMiningCheckpoint(job.jobId); } catch {}
       report({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
     }

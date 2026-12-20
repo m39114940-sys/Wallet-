@@ -59,7 +59,9 @@ export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendin
       !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
     throw Object.assign(new Error("Mining checkpoint fields are invalid."), { code: "MINER_CHECKPOINT_INVALID" });
   }
-  if (pendingProof !== null && (!Number.isSafeInteger(pendingProof.nonce) || pendingProof.nonce < 0 || typeof pendingProof.hash !== "string" || !/^[0-9a-f]{64}$/.test(pendingProof.hash))) {\n    throw Object.assign(new Error("Pending mining proof is invalid."), { code: "MINER_CHECKPOINT_INVALID" });\n  }\n  return transact("readwrite", (store) => store.put({ jobId, nextNonce, expiresAt, ...(pendingProof ? { pendingProof } : {}), updatedAt: Date.now() }));
+  if (pendingProof !== null && (!Number.isSafeInteger(pendingProof.nonce) || pendingProof.nonce < 0 || typeof pendingProof.hash !== "string" || !/^[0-9a-f]{64}$/.test(pendingProof.hash))) {
+    throw Object.assign(new Error("Pending mining proof is invalid."), { code: "MINER_CHECKPOINT_INVALID" });
+  }\n  return transact("readwrite", (store) => store.put({ jobId, nextNonce, expiresAt, ...(pendingProof ? { pendingProof } : {}), updatedAt: Date.now() }));
 }
 
 export async function deleteMiningCheckpoint(jobId) {

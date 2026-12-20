@@ -43,7 +43,7 @@ export function authorizeP2PAdmission(untrustedInput) {
   ]);
   const verified = verifyAdmissionProof({
     secret: input.secret,
-    challenge,
+    challenge: { ...challenge },
     solutionNonce: input.solutionNonce,
     expectedChainId: input.expectedChainId,
     expectedPurpose: input.expectedPurpose,

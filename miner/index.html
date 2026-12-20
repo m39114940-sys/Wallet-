@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>SmartNode — تعدين تجريبي</title>
+  <link rel="stylesheet" href="/browser-miner.css">
+  <script type="module" src="/browser-miner-ui.js"></script>
+</head>
+<body>
+  <main class="panel">
+    <h1>تعدين SmartNode</h1>
+    <p class="notice">هذا عميل تعدين تجريبي. لا يمنحك صلاحية التحقق أو التصويت، وقبول الحل محلياً لا يعني اعتماد كتلة أو ضمان مكافأة.</p>
+    <section class="settings" aria-label="إعدادات التعدين">
+      <label>عدد المحاولات في الدفعة
+        <select id="attempts">
+          <option value="10000">10,000 — للأجهزة الضعيفة</option>
+          <option value="50000" selected>50,000 — متوازن</option>
+          <option value="100000">100,000 — أعلى استهلاكاً</option>
+        </select>
+      </label>
+      <label>حجم الدفعة
+        <select id="chunk">
+          <option value="32">32 — استجابة أعلى</option>
+          <option value="128" selected>128 — متوازن</option>
+          <option value="256">256 — دفعات أطول</option>
+        </select>
+      </label>
+    </section>
+    <div class="actions">
+      <button id="start" type="button">ابدأ التعدين</button>
+      <button id="stop" type="button" disabled>إيقاف</button>
+    </div>
+    <p id="status" role="status" aria-live="polite">جاهز — ابدأ عند توفر اتصال مستقر.</p>
+    <p id="detail" class="detail">لا تغلق الصفحة أثناء التعدين. أوقفه إذا ارتفعت حرارة الهاتف أو انخفضت البطارية.</p>
+    <noscript>يتطلب التعدين تفعيل JavaScript.</noscript>
+  </main>
+</body>
+</html>

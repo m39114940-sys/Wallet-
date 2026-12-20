@@ -92,3 +92,23 @@ test("browser miner bounds work and observes cancellation", async () => {
     { code: "MINER_ABORTED" },
   );
 });
+
+
+test("browser miner accepts only well-formed bounded server nonce leases", async () => {
+  const valid = job();
+  const leased = {
+    ...valid,
+    leaseId: "ab".repeat(16),
+    nonceStart: 1_000_000,
+    nonceCount: 1_000_000,
+  };
+  assert.equal(await validateBrowserMiningJob(leased, { now, cryptoImpl }), leased);
+  await assert.rejects(
+    validateBrowserMiningJob({ ...leased, nonceCount: Number.MAX_SAFE_INTEGER }, { now, cryptoImpl }),
+    { code: "MINER_JOB_INVALID" },
+  );
+  await assert.rejects(
+    validateBrowserMiningJob({ ...leased, minerId: "cd".repeat(16) }, { now, cryptoImpl }),
+    { code: "MINER_JOB_INVALID" },
+  );
+});

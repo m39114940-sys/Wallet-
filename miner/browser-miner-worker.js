@@ -2,6 +2,7 @@
 // Serve the miner page and /job + /solution through the same HTTPS origin (for example via a
 // reverse proxy). This deliberately avoids wildcard CORS and does not weaken TLS validation.
 import { mineBrowserJob, validateBrowserMiningJob } from "./browser-pow.js";
+import { deleteMiningCheckpoint, loadMiningCheckpoint, saveMiningCheckpoint } from "./browser-miner-checkpoint.js";
 
 let controller = null;
 
@@ -93,12 +94,30 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     const random = new Uint32Array(1);
     crypto.getRandomValues(random);
     let proof = null;
-    let startNonce = random[0];
-    while (Date.now() < job.expiresAt && !signal.aborted) {
+    let checkpoint = null;
+    try {
+      checkpoint = await loadMiningCheckpoint(job.jobId);
+    } catch (error) {
+      report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+    }
+    let startNonce = checkpoint?.nextNonce ?? random[0];
+    if (checkpoint?.pendingProof && Number.isSafeInteger(checkpoint.pendingProof.nonce)) {
+      proof = checkpoint.pendingProof;
+      report({ state: "resume_pending_solution", height: job.height, jobId: job.jobId });
+    }
+    while (!proof && Date.now() < job.expiresAt && !signal.aborted) {
       try {
         proof = await mineBrowserJob(job, {
           startNonce, maxAttempts, chunkSize, signal,
-          onProgress: ({ attempts }) => report({ state: "progress", height: job.height, attempts }),
+          onProgress: async ({ attempts, nextNonce }) => {
+            startNonce = nextNonce;
+            try {
+              await saveMiningCheckpoint({ jobId: job.jobId, nextNonce, expiresAt: job.expiresAt });
+            } catch (error) {
+              report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+            }
+            report({ state: "progress", height: job.height, attempts });
+          },
         });
         break;
       } catch (error) {
@@ -113,6 +132,16 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     if (!proof) {
       report({ state: "job_expired", height: job.height, jobId: job.jobId });
       continue;
+    }
+    try {
+      await saveMiningCheckpoint({
+        jobId: job.jobId,
+        nextNonce: proof.nonce,
+        expiresAt: job.expiresAt,
+        pendingProof: { nonce: proof.nonce, hash: proof.hash },
+      });
+    } catch (error) {
+      report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
     }
     let submitted;
     try {
@@ -137,6 +166,7 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     }
     const body = submitted.status === 204 ? null : await submitted.json().catch(() => null);
     if (submitted.status === 200 && body?.accepted === true && body?.finalized === false && body.jobId === job.jobId) {
+      try { await deleteMiningCheckpoint(job.jobId); } catch {}
       acceptedCount += 1;
       report({ state: "accepted", finality: "local-durable", height: job.height, jobId: job.jobId, nonce: proof.nonce, acceptedCount });
     } else if (submitted.status === 409 || submitted.status === 410) {

@@ -132,7 +132,7 @@ start.addEventListener("click", async () => {
   show("جارٍ الاتصال بعقدة التعدين…", "يستخدم الجهاز عاملاً واحداً فقط لتجنب الضغط المفرط على الهاتف.");
   worker.onmessage = ({ data }) => {
     if (data.state === "mining") show(`جارٍ التعدين على الارتفاع ${data.height}`, `معرّف المهمة: ${data.jobId}`);
-    else if (data.state === "progress") show(`جارٍ البحث… ${data.attempts.toLocaleString()} محاولة في الدفعة`, "يتم حفظ موضع البحث دورياً لاستئناف المهمة إذا انقطع المتصفح.");
+    else if (data.state === "progress") show(`جارٍ البحث… ${data.attempts.toLocaleString()} محاولة — ${Number(data.hashRate || 0).toLocaleString()} hash/s`, "معدل تقريبي مقاس على هذا الجهاز؛ قد يتغير مع الحرارة والطاقة وحالة النظام.");
     else if (data.state === "accepted") show("قُبل الحل محلياً", `الارتفاع ${data.height} — nonce: ${data.nonce}. هذا ليس اعتماداً نهائياً.`);
     else if (data.state === "resume_pending_solution") show("استعادة حل سابق غير مكتمل الإرسال…", "سيعاد إرسال نفس الحل بمعرّف المهمة نفسه، وليس إنشاء حل جديد.");
     else if (data.state === "checkpoint_unavailable") show("التعدين مستمر دون ضمان حفظ التقدم.", "تعذر حفظ نقطة الاستئناف. قد يعاد جزء من العمل بعد الانقطاع.");

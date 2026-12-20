@@ -65,7 +65,15 @@ export function verifyCommitteeRandomness(untrustedInput) {
     ["chainId", "committeePurpose", "epoch", "candidateSetCommitment"],
     "COMMITTEE_VRF_SCOPE_INVALID");
   const { publicKey, proof } = input;
-  const alpha = committeeVrfInput(scope);
+  // scope is an own-data-property snapshot with a null prototype. Build the
+  // already-validated message directly instead of re-validating that snapshot.
+  const alpha = Buffer.from([
+    "SNN-COMMITTEE-VRF-v1",
+    scope.chainId,
+    scope.committeePurpose,
+    String(scope.epoch),
+    scope.candidateSetCommitment,
+  ].join("|"), "utf8").toString("hex");
   if (typeof publicKey !== "string" || !HEX32.test(publicKey) ||
       typeof proof !== "string" || !HEX80.test(proof)) {
     invalid("COMMITTEE_VRF_PROOF_FORMAT_INVALID");

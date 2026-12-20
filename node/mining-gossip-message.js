@@ -19,6 +19,7 @@ export const MINING_GOSSIP_TYPES = Object.freeze([
 const DOMAIN = "snn-mining-gossip-envelope-v1";
 const HASH = /^[0-9a-f]{64}$/;
 const SIGNATURE = /^[0-9a-f]{128}$/;
+const verifiedMessages = new WeakSet();
 const ENVELOPE_KEYS = Object.freeze([
   "version", "protocol", "chainId", "genesisHash", "type", "senderNodeId",
   "senderPublicKey", "sequence", "createdAt", "expiresAt", "body", "bodyHash",
@@ -233,7 +234,9 @@ export async function verifyMiningGossipMessage({
       !(await verifyText(message.senderPublicKey, signaturePayload(fields, expectedId), message.signature))) {
     fail("MINING_GOSSIP_SIGNATURE_INVALID", "Mining gossip signature is invalid.");
   }
-  return Object.freeze({ ...fields, messageId: expectedId, signature: message.signature });
+  const verified = Object.freeze({ ...fields, messageId: expectedId, signature: message.signature });
+  verifiedMessages.add(verified);
+  return verified;
 }
 
 // Process-local duplicate suppression only. Expiry bounds replay exposure, but this cache is
@@ -248,7 +251,7 @@ export class MiningGossipReplayCache {
   }
 
   accept(verifiedMessage, { now = Date.now() } = {}) {
-    if (verifiedMessage === null || typeof verifiedMessage !== "object" ||
+    if (verifiedMessage === null || typeof verifiedMessage !== "object" || !verifiedMessages.has(verifiedMessage) ||
         typeof verifiedMessage.messageId !== "string" || !HASH.test(verifiedMessage.messageId) ||
         !Number.isSafeInteger(verifiedMessage.expiresAt) || !Number.isSafeInteger(now) || now < 0) {
       fail("MINING_GOSSIP_CACHE_INPUT_INVALID", "Only a verified, well-formed message can enter the replay cache.");

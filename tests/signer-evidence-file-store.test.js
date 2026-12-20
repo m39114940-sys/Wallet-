@@ -1,0 +1,174 @@
+// The file-backed evidence store must honour the gate's contract across restarts and races.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile, readFile, readdir, open } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openSigningOnDurableEvidence, startupEvidenceDigest } from "../node/signer-startup-evidence-gate.js";
+import { FileEvidenceStore } from "../node/signer-evidence-file-store.js";
+
+const hex = (c) => c.repeat(64);
+const scopeOf = (r) => r.chainId + "|" + r.validator + "|" + r.signerInstanceId;
+
+function reconciliation(overrides = {}) {
+  return {
+    status: "reconciled",
+    signingAllowed: true,
+    chainId: "snn-test",
+    validator: hex("a"),
+    signerInstanceId: "signer-1",
+    reconciliationDigest: hex("b"),
+    signerDigest: hex("c"),
+    signerGeneration: 7,
+    signerRecordCount: 7,
+    witnessHeight: 42,
+    ...overrides,
+  };
+}
+
+function recordFrom(overrides = {}, openedAt = 1_000) {
+  const r = reconciliation(overrides);
+  return {
+    version: 1,
+    chainId: r.chainId,
+    validator: r.validator,
+    signerInstanceId: r.signerInstanceId,
+    reconciliationDigest: r.reconciliationDigest,
+    signerGeneration: r.signerGeneration,
+    signerRecordCount: r.signerRecordCount,
+    signerDigest: r.signerDigest,
+    witnessHeight: r.witnessHeight,
+    openedAt,
+  };
+}
+
+async function withDir(fn) {
+  const dir = await mkdtemp(join(tmpdir(), "snn-evidence-"));
+  try {
+    await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("an empty store has no latest record and accepts the first append", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const rec = recordFrom();
+    assert.equal(await store.latest(scopeOf(rec)), null);
+    await store.appendIfPrior(null, rec);
+    assert.deepEqual(await store.latest(scopeOf(rec)), rec);
+  });
+});
+
+test("appendIfPrior refuses a stale expectation and leaves the file unchanged", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const first = recordFrom({}, 1_000);
+    await store.appendIfPrior(null, first);
+    const second = recordFrom({ signerGeneration: 8, signerRecordCount: 8 }, 2_000);
+    await assert.rejects(() => store.appendIfPrior(null, second), (e) => e.code === "PRIOR_MISMATCH");
+    assert.deepEqual(await store.latest(scopeOf(first)), first);
+    await store.appendIfPrior(startupEvidenceDigest(first), second);
+    assert.deepEqual(await store.latest(scopeOf(first)), second);
+  });
+});
+
+test("records are only appended, and the file keeps every record in order", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const first = recordFrom({}, 1_000);
+    const second = recordFrom({ signerGeneration: 8, signerRecordCount: 8 }, 2_000);
+    await store.appendIfPrior(null, first);
+    await store.appendIfPrior(startupEvidenceDigest(first), second);
+    const [file] = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
+    const lines = (await readFile(join(dir, file), "utf8")).trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.deepEqual(JSON.parse(lines[0]), first);
+    assert.deepEqual(JSON.parse(lines[1]), second);
+  });
+});
+
+test("a restart on the same verdict resumes without a second record", async () => {
+  await withDir(async (dir) => {
+    const opened = await openSigningOnDurableEvidence({
+      reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000,
+    });
+    assert.equal(opened.resumed, false);
+    // A fresh store instance stands in for a restarted process.
+    const again = await openSigningOnDurableEvidence({
+      reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 9_000,
+    });
+    assert.equal(again.resumed, true);
+    assert.equal(again.evidenceDigest, opened.evidenceDigest);
+    const [file] = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
+    assert.equal((await readFile(join(dir, file), "utf8")).trim().split("\n").length, 1);
+  });
+});
+
+test("a restart with a rolled-back generation is refused against the durable file", async () => {
+  await withDir(async (dir) => {
+    await openSigningOnDurableEvidence({
+      reconciliation: reconciliation({ signerGeneration: 9, signerRecordCount: 9 }),
+      store: new FileEvidenceStore(dir),
+      now: 1_000,
+    });
+    await assert.rejects(
+      () => openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 2_000 }),
+      (e) => e.code === "STARTUP_EVIDENCE_ROLLBACK",
+    );
+  });
+});
+
+test("two stores racing on an empty directory: exactly one opener wins", async () => {
+  await withDir(async (dir) => {
+    const results = await Promise.allSettled([
+      openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000 }),
+      openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000 }),
+    ]);
+    const won = results.filter((r) => r.status === "fulfilled");
+    const lost = results.filter((r) => r.status === "rejected");
+    assert.equal(won.length, 1);
+    assert.equal(lost.length, 1);
+    assert.equal(lost[0].reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+    const [file] = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
+    assert.equal((await readFile(join(dir, file), "utf8")).trim().split("\n").length, 1);
+  });
+});
+
+test("a corrupt record in the file fails the read closed", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const rec = recordFrom();
+    await store.appendIfPrior(null, rec);
+    const [file] = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
+    await writeFile(join(dir, file), "{not json\n");
+    await assert.rejects(() => store.latest(scopeOf(rec)), (e) => e.code === "EVIDENCE_STORE_CORRUPT");
+    await assert.rejects(
+      () => openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir) }),
+      (e) => e.code === "STARTUP_EVIDENCE_READ_FAILED",
+    );
+  });
+});
+
+test("a stale lock file keeps signing closed until an operator clears it", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir, { lockAttempts: 3, lockDelayMs: 1 });
+    const rec = recordFrom();
+    const file = join(dir, (await import("node:crypto")).createHash("sha256").update(scopeOf(rec), "utf8").digest("hex") + ".jsonl");
+    const lock = await open(file + ".lock", "wx");
+    await lock.close();
+    await assert.rejects(() => store.appendIfPrior(null, rec), (e) => e.code === "EVIDENCE_STORE_LOCK_BUSY");
+    await assert.rejects(
+      () => openSigningOnDurableEvidence({ reconciliation: reconciliation(), store }),
+      (e) => e.code === "STARTUP_EVIDENCE_WRITE_FAILED",
+    );
+    await rm(file + ".lock");
+    await store.appendIfPrior(null, rec);
+    assert.deepEqual(await store.latest(scopeOf(rec)), rec);
+  });
+});
+
+test("a constructor without a directory is refused", () => {
+  assert.throws(() => new FileEvidenceStore(""), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
+});

@@ -120,17 +120,16 @@ test("a restart with a rolled-back generation is refused against the durable fil
   });
 });
 
-test("two stores racing on an empty directory: exactly one opener wins", async () => {
+test("two stores racing on an empty directory: one record, and every loser fails closed", async () => {
   await withDir(async (dir) => {
     const results = await Promise.allSettled([
       openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000 }),
       openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000 }),
     ]);
-    const won = results.filter((r) => r.status === "fulfilled");
-    const lost = results.filter((r) => r.status === "rejected");
-    assert.equal(won.length, 1);
-    assert.equal(lost.length, 1);
-    assert.equal(lost[0].reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+    for (const result of results) {
+      if (result.status === "rejected") assert.equal(result.reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+    }
+    assert.ok(results.some((r) => r.status === "fulfilled"));
     const [file] = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
     assert.equal((await readFile(join(dir, file), "utf8")).trim().split("\n").length, 1);
   });

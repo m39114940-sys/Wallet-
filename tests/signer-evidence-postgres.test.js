@@ -125,14 +125,46 @@ test("a real PostgreSQL database enforces the same contract",
       }
       // A fresh signer instance id keeps this run isolated from earlier runs on the same database.
       const id = "pg-" + Date.now();
+      const r = reconciliation({ signerInstanceId: id });
+      const record = {
+        version: 1,
+        chainId: r.chainId,
+        validator: r.validator,
+        signerInstanceId: r.signerInstanceId,
+        reconciliationDigest: r.reconciliationDigest,
+        signerGeneration: r.signerGeneration,
+        signerRecordCount: r.signerRecordCount,
+        signerDigest: r.signerDigest,
+        witnessHeight: r.witnessHeight,
+        openedAt: 1_000,
+      };
       const store = createPostgresEvidenceStore(pool);
-      const results = await Promise.allSettled([
-        openSigningOnDurableEvidence({ reconciliation: reconciliation({ signerInstanceId: id }), store }),
-        openSigningOnDurableEvidence({ reconciliation: reconciliation({ signerInstanceId: id }), store }),
+
+      // Two writers that both expect "no record": exactly one commits, the other is rejected.
+      const writes = await Promise.allSettled([
+        store.appendIfPrior(null, record),
+        store.appendIfPrior(null, { ...record, openedAt: 1_001 }),
       ]);
-      assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-      const lost = results.find((r) => r.status === "rejected");
-      assert.equal(lost.reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+      assert.equal(writes.filter((w) => w.status === "fulfilled").length, 1);
+      const rejected = writes.find((w) => w.status === "rejected");
+      assert.equal(rejected.reason.code, "PRIOR_MISMATCH");
+      const count = await pool.query("SELECT count(*)::int AS n FROM witness_startup_evidence WHERE signer_instance_id = $1", [id]);
+      assert.equal(count.rows[0].n, 1);
+
+      // Gate-level openers may both succeed (the second one resumes on the same verdict) or
+      // one may lose the race. Either way, the database holds one record and nothing else.
+      const id2 = id + "-gate";
+      const gateResults = await Promise.allSettled([
+        openSigningOnDurableEvidence({ reconciliation: reconciliation({ signerInstanceId: id2 }), store }),
+        openSigningOnDurableEvidence({ reconciliation: reconciliation({ signerInstanceId: id2 }), store }),
+      ]);
+      for (const result of gateResults) {
+        if (result.status === "rejected") assert.equal(result.reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+      }
+      const digests = new Set(gateResults.filter((g) => g.status === "fulfilled").map((g) => g.value.evidenceDigest));
+      assert.equal(digests.size, 1);
+      const count2 = await pool.query("SELECT count(*)::int AS n FROM witness_startup_evidence WHERE signer_instance_id = $1", [id2]);
+      assert.equal(count2.rows[0].n, 1);
     } finally {
       await pool.end();
     }

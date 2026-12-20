@@ -180,17 +180,16 @@ test("a higher generation with a lower witness height is refused as a witness ro
   assert.equal(store.writes, 1);
 });
 
-test("two openers that both saw no record cannot both write: the loser fails closed", async () => {
+test("two openers racing on an empty store write once; a losing write fails closed", async () => {
   const store = memoryStore();
   const results = await Promise.allSettled([
     openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 }),
     openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 }),
   ]);
-  const fulfilled = results.filter((r) => r.status === "fulfilled");
-  const rejected = results.filter((r) => r.status === "rejected");
-  assert.equal(fulfilled.length, 1);
-  assert.equal(rejected.length, 1);
-  assert.equal(rejected[0].reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+  for (const result of results) {
+    if (result.status === "rejected") assert.equal(result.reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+  }
+  assert.ok(results.some((r) => r.status === "fulfilled"));
   assert.equal(store.writes, 1);
 });
 

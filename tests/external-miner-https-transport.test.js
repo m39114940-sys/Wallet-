@@ -10,7 +10,7 @@ import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
-import { runExternalMiner } from "../node/external-miner-client.js";
+import { createFileMinerCheckpointStore, runExternalMiner } from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
 import { ChainNode } from "../node/node.js";
 import { initNetwork } from "../node/tools.js";
@@ -595,5 +595,34 @@ test("browser and external devices receive stable non-overlapping nonce leases",
   } finally {
     await transport.close();
     await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });
+  }
+});
+
+
+test("external Node miner checkpoint store survives client reconstruction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-miner-checkpoints-"));
+  const jobId = "aa".repeat(32);
+  try {
+    const first = createFileMinerCheckpointStore(dir);
+    const minerId = await first.getMinerId();
+    await first.save(jobId, {
+      minerId,
+      leaseId: "bb".repeat(16),
+      nonceStart: 0,
+      nonceCount: 1_000,
+      nextNonce: 128,
+      expiresAt: Date.now() + 60_000,
+      pendingProof: { nonce: 64 },
+    });
+    const restored = createFileMinerCheckpointStore(dir);
+    assert.equal(await restored.getMinerId(), minerId);
+    const checkpoint = await restored.load(jobId);
+    assert.equal(checkpoint.nextNonce, 128);
+    assert.equal(checkpoint.pendingProof.nonce, 64);
+    assert.equal((await restored.listPending()).length, 1);
+    await restored.delete(jobId);
+    assert.equal(await restored.load(jobId), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

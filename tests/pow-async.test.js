@@ -99,3 +99,23 @@ test("retarget derives its input only from the ancestor window", () => {
   assert.equal(expectedTarget(config, parent, [genesis, parent], 2), target / 2n);
   assert.throws(() => expectedTarget(config, parent, [], 2), { code: "BAD_HISTORY" });
 });
+
+test("cooperative miner awaits durable progress callbacks between nonce chunks", async () => {
+  const checkpoints = [];
+  await assert.rejects(
+    mineAsync({ ...header, target: 1n }, {
+      startNonce: 10,
+      maxAttempts: 5,
+      chunkSize: 2,
+      onProgress: async ({ nextNonce, attempts }) => {
+        checkpoints.push({ nextNonce, attempts });
+      },
+    }),
+    { code: "POW_NOT_FOUND" },
+  );
+  assert.deepEqual(checkpoints, [
+    { nextNonce: 12, attempts: 2 },
+    { nextNonce: 14, attempts: 4 },
+    { nextNonce: 15, attempts: 5 },
+  ]);
+});

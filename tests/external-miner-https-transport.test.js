@@ -10,7 +10,7 @@ import { mine, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
-import { runExternalMiner } from "../node/external-miner-client.js";
+import { createFileMinerCheckpointStore, detectExternalMinerProfile, runExternalMiner } from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
 import { ChainNode } from "../node/node.js";
 import { initNetwork } from "../node/tools.js";
@@ -32,6 +32,30 @@ function candidate() {
     prevHash: parent.hash,
     txs: [],
     evidence: [],
+  });
+}
+
+function requestText({ port, path, ca, servername = "localhost" }) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({
+      hostname: "127.0.0.1",
+      port,
+      path,
+      method: "GET",
+      ca,
+      servername,
+      rejectUnauthorized: true,
+    }, (res) => {
+      const chunks = [];
+      res.on("data", chunk => chunks.push(chunk));
+      res.on("end", () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString("utf8"),
+      }));
+    });
+    req.on("error", reject);
+    req.end();
   });
 }
 
@@ -181,6 +205,24 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.accepted, true);
     assert.equal(accepted.body.finalized, false);
+
+    const duplicate = await request({
+      port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: fetched.body.jobId, nonce: proof.nonce },
+      ca: identity.cert,
+    });
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.duplicate, true);
+    const status = await request({
+      port,
+      path: `/solution-status?jobId=${fetched.body.jobId}`,
+      ca: identity.cert,
+    });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.status, "accepted");
+    assert.equal(status.body.nonce, proof.nonce);
 
     const completed = await pending;
     assert.equal(completed.work.nonce, proof.nonce);
@@ -474,4 +516,124 @@ test("transport rejects malformed request targets without escaping the handler",
   assert.equal(JSON.parse(response.body).code, "MINER_BAD_REQUEST_TARGET");
   assert.equal(transport.active, null);
   await transport.close();
+});
+
+
+test("external miner HTTPS listener serves a same-origin browser miner with restrictive security headers", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  try {
+    const page = await requestText({ port, path: "/", ca: identity.cert });
+    assert.equal(page.status, 200);
+    assert.match(page.headers["content-type"], /text\/html/);
+    assert.match(page.headers["content-security-policy"], /default-src 'none'/);
+    assert.match(page.body, /browser-miner-ui\.js/);
+    const ui = await requestText({ port, path: "/browser-miner-ui.js", ca: identity.cert });
+    assert.equal(ui.status, 200);
+    assert.match(ui.body, /browser-miner-worker\.js/);
+    const worker = await requestText({ port, path: "/browser-miner-worker.js", ca: identity.cert });
+    assert.equal(worker.status, 200);
+    assert.match(worker.headers["content-type"], /javascript/);
+    assert.match(worker.body, /browser-pow\.js/);
+    const pow = await requestText({ port, path: "/browser-pow.js", ca: identity.cert });
+    assert.equal(pow.status, 200);
+    assert.match(pow.body, /browserWorkHash/);
+    const checkpoint = await requestText({ port, path: "/browser-miner-checkpoint.js", ca: identity.cert });
+    assert.equal(checkpoint.status, 200);
+    assert.match(checkpoint.body, /saveMiningCheckpoint/);
+    const unknown = await requestText({ port, path: "/package.json", ca: identity.cert });
+    assert.equal(unknown.status, 404);
+  } finally {
+    await transport.close();
+  }
+});
+
+
+test("browser and external devices receive stable non-overlapping nonce leases", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const job = {
+    version: 1,
+    chainId: config.chainId,
+    height: 5,
+    parentHash: parent.hash,
+    merkleRoot: "cd".repeat(32),
+    timestamp: parent.timestamp + 1,
+    target: target.toString(16),
+    expiresAt: Date.now() + 5_000,
+    jobId: "ef".repeat(32),
+  };
+  const pending = transport.provider(job);
+  const firstId = "11".repeat(16);
+  const secondId = "22".repeat(16);
+  try {
+    const first = await request({ port: server.address().port, path: `/job?minerId=${firstId}`, ca: identity.cert });
+    const firstAgain = await request({ port: server.address().port, path: `/job?minerId=${firstId}`, ca: identity.cert });
+    const second = await request({ port: server.address().port, path: `/job?minerId=${secondId}`, ca: identity.cert });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.leaseId, firstAgain.body.leaseId);
+    assert.equal(first.body.nonceStart, firstAgain.body.nonceStart);
+    assert.equal(first.body.nonceCount, 1_000_000);
+    assert.equal(second.body.nonceStart, first.body.nonceStart + first.body.nonceCount);
+    const renewed = await request({ port: server.address().port, path: `/job?minerId=${firstId}&renew=1`, ca: identity.cert });
+    assert.notEqual(renewed.body.leaseId, first.body.leaseId);
+    assert.equal(renewed.body.nonceStart, second.body.nonceStart + second.body.nonceCount);
+    const wrongLease = await request({
+      port: server.address().port,
+      path: "/solution",
+      method: "POST",
+      body: { jobId: job.jobId, nonce: first.body.nonceStart, minerId: firstId, leaseId: second.body.leaseId },
+      ca: identity.cert,
+    });
+    assert.equal(wrongLease.status, 409);
+    assert.equal(wrongLease.body.code, "MINER_LEASE_INVALID");
+  } finally {
+    await transport.close();
+    await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });
+  }
+});
+
+
+test("external Node miner checkpoint store survives client reconstruction", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-miner-checkpoints-"));
+  const jobId = "aa".repeat(32);
+  try {
+    const first = createFileMinerCheckpointStore(dir);
+    const minerId = await first.getMinerId();
+    await first.save(jobId, {
+      minerId,
+      leaseId: "bb".repeat(16),
+      nonceStart: 0,
+      nonceCount: 1_000,
+      nextNonce: 128,
+      expiresAt: Date.now() + 60_000,
+      pendingProof: { nonce: 64 },
+    });
+    const restored = createFileMinerCheckpointStore(dir);
+    assert.equal(await restored.getMinerId(), minerId);
+    const checkpoint = await restored.load(jobId);
+    assert.equal(checkpoint.nextNonce, 128);
+    assert.equal(checkpoint.pendingProof.nonce, 64);
+    assert.equal((await restored.listPending()).length, 1);
+    await restored.delete(jobId);
+    assert.equal(await restored.load(jobId), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("native external miner profile selects a conservative single-worker batch", () => {
+  const profile = detectExternalMinerProfile();
+  assert.ok(profile.logicalCores >= 1);
+  assert.ok(profile.memoryGb > 0);
+  assert.equal(profile.workerCount, 1);
+  assert.ok([256, 1_024, 2_048].includes(profile.recommendedChunkSize));
+  assert.equal(profile.thermalStatus, "not-measured");
+  assert.equal(profile.batteryStatus, "unavailable-in-node-runtime");
 });

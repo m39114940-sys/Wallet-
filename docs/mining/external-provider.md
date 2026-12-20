@@ -57,39 +57,40 @@ The HTTPS listener is independent of `createHttpServer()` and its validator mTLS
 
 ### HTTP contract
 
-- `GET /job`: returns the current immutable, short-lived job, or HTTP 204 when no job is active.
-- `POST /solution`: accepts exactly `{"jobId":"<64 lowercase hex>","nonce":123}`. It never accepts a block, target, transaction, signature, or validator identity.
+- `GET /job`: returns the current immutable, short-lived job, or HTTP 204 when no job is active. Lease-aware clients add a random 128-bit `minerId`; the server returns a stable `leaseId`, `nonceStart`, and `nonceCount` for a bounded non-overlapping nonce range. `renew=1` requests the next range.
+- `POST /solution`: legacy clients may send `{"jobId":"<64 lowercase hex>","nonce":123}`. Lease-aware clients add `minerId` and `leaseId`; the server rejects submissions outside that assigned nonce range. It never accepts a block, target, transaction, or signature.
 - The transport checks the proof against the target in the active job before resolving the provider. Invalid proofs do not consume the job, allowing a valid miner to submit later.
 - A successful response means the transport accepted a valid nonce for its current job; the proposer still runs its durable replay registry, rechecks the target, attaches work to its unchanged candidate, and runs normal consensus validation.
 - Job cancellation and transport shutdown reject pending provider work. Expiry and stale-job checks are enforced at the transport and again by the proposer registry.
-- Request bodies are capped at 1 KiB; headers, request duration, concurrent connections (default 1,000, configurable), and per-source-address request rates are bounded.
+- Request bodies are capped at 1 KiB; headers, request duration, concurrent connections (default 1,000, configurable), and per-miner polling rates and fallback per-source-address request rates are bounded.
 
-This first transport is intentionally anonymous and public. Per-IP rate limiting is an abuse throttle, **not** strong client identity or Sybil resistance: miners behind shared NAT may share limits, and an attacker with many source addresses can evade per-IP quotas. Operators should place the listener behind their own network-level DDoS controls where available, without making a central service mandatory. A later protocol revision needs a privacy-conscious optional miner identity/quotas design and cross-node job coordination before claiming global single-use acceptance.
+Miner IDs are pseudonymous scheduling hints, not authenticated device identities or Sybil resistance. Polling limits use the miner ID, while legacy polling, static assets, and solution submissions still use IP-based limits; devices behind shared NAT may share some limits. An attacker can regenerate IDs, and operators still need network-level DDoS controls. Nonce leases are in-memory and scoped to one proposer; this is not a global mining coordinator.
 
 The listener is opt-in and is not started automatically by `ChainNode.start()`; the operator must explicitly configure its separate certificate, port, firewall, and shutdown lifecycle. No Genesis, consensus, reward, fee, issuance, or Mainnet parameter is changed.
 
 ### Reference miner client
 
-`node/external-miner-client.js` provides a Node.js reference worker for servers and Node-capable devices. It uses normal HTTPS certificate verification, validates the job commitment, mines cooperatively in bounded event-loop slices, and submits only the nonce:
+The Node reference client exposes `detectExternalMinerProfile()` and emits a `device_profile` status before mining. It uses the operating-system CPU count and total memory for a coarse tier, chooses a conservative hash batch size, and runs one worker by default. Node does not provide a portable battery or thermal sensor here; those states are explicitly reported as unavailable/not measured, so operators should apply their own power and temperature limits. This profile is a hint, not a sustained-performance benchmark.\n\n`node/external-miner-client.js` provides a Node.js reference worker for servers and Node-capable devices. It uses normal HTTPS certificate verification, validates the job commitment, mines cooperatively in bounded event-loop slices, and submits only the nonce plus its lease identity:
 
 ```js
-import { runExternalMiner } from "./node/external-miner-client.js";
+import { createFileMinerCheckpointStore, runExternalMiner } from "./node/external-miner-client.js";
 
 const controller = new AbortController();
 const result = await runExternalMiner({
   url: "https://your-node.example:9443",
   signal: controller.signal,
   pollIntervalMs: 2_000,
+  checkpointStore: createFileMinerCheckpointStore("./private-miner-checkpoints"),
   onStatus: (status) => process.stdout.write(JSON.stringify(status) + "\n"),
 });
 ```
 
-The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same two endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
+The file checkpoint store keeps a stable miner ID and nonce progress in a private directory (directory creation mode 0700; checkpoint files mode 0600). Use a separate directory for each concurrently running miner process. It retries the same pending proof after restart where the same proposer process still has the active lease or its idempotency record. If the proposer restarts and loses its in-memory job/lease/acceptance state, the result may remain unknown; an unreadable or expired pending checkpoint stops the client rather than silently starting fresh work or inventing a new proof. The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
 
 
 ## Remaining transport limitations
 
-The standalone listener implements the initial public job/solution transport, but it does not authenticate miner identities. Per-IP rate limits do not provide Sybil resistance, and there is no global job ownership or cross-replica replay coordination. Production deployment still requires an operator-managed TLS certificate, firewall policy, and independent abuse controls.
+The standalone listener allocates bounded non-overlapping nonce leases per pseudonymous miner ID, but it does not authenticate device identities or provide Sybil resistance. Lease and idempotency state are in memory, scoped to one proposer, and are lost on process restart. There is no global job ownership or cross-replica replay coordination. Production deployment still requires an operator-managed TLS certificate, firewall policy, and independent abuse controls.
 
 The durable replay store is node-local. It does not provide global at-most-once acceptance across independent proposer replicas. The proposer/consensus lifecycle and job expiry prevent stale candidate use on this node, but a future multi-node mining protocol needs an explicit distributed job ownership/acceptance rule.
 

@@ -41,6 +41,7 @@ test("four isolated Witness PostgreSQL authorities produce an independently veri
       });
       const authoritySet = {
         version: 5,
+        communityAuthorityId: authorities[0].authorityId,
         authorities: authorities.map(({ privateKey, ...entry }) => ({ ...entry, revoked: false })),
       };
       const validator = generateKeyPairSync("ed25519");

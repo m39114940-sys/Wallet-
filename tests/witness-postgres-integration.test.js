@@ -105,6 +105,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       const preflightPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
       const preflightAuthoritySet = {
         version: 5,
+        communityAuthorityId: "preflight-authority-1",
         authorities: preflightPairs.map((pair, index) => ({
           authorityId: `preflight-authority-${index + 1}`,
           keyId: `preflight-key-${index + 1}`,
@@ -437,6 +438,7 @@ test("PostgreSQL migrations and signing ledger enforce real database invariants"
       });
       const authoritySet = {
         version: 1,
+        communityAuthorityId: authorities[0].authorityId,
         authorities: authorities.map(({ privateKey, ...authority }) => ({ ...authority, revoked: false })),
       };
       const domain = Buffer.from("SNN-WITNESS-RECEIPT-v1\n", "utf8");

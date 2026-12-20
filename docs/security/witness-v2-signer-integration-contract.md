@@ -114,3 +114,12 @@ The integration is not complete until automated tests cover:
 ## Merge and activation gates
 
 This document does not authorize merging stacked security PRs or enabling production signing. Merge requires exact-head CI success, independent code review, and resolution of branch dependency order. Production activation additionally requires a concrete deployed trust anchor, provider-side idempotency/fencing, end-to-end fault-injection evidence, and an explicit owner approval.
+
+
+## Mandatory community authority seat (authority-set migration)
+
+Every Witness v2 authority-set document must now contain exactly these top-level fields: `version`, `communityAuthorityId`, and `authorities`. The community identifier must name exactly one of the four pinned, non-revoked authorities. The identifier is part of the locally pinned authority-set trust configuration; it is not accepted from an operation request or receipt.
+
+Both state-statement quorum verification and INTENT/RESULT receipt quorum verification require the community authority's own valid signature plus at least two other distinct pinned authorities. Three non-community authorities cannot form a quorum. A missing, unknown, or unpinned community identity fails closed. Because the verifier requires the explicit field, old authority-set files without it stop working until an operator explicitly provisions the community seat and distributes the same versioned set to the signer and all four authorities. Do not infer the community seat from array position, network address, authority name, or whichever three authorities respond first.
+
+This is a protocol-policy migration, not a production activation. Authority-set version changes, key rotation, and deployment approval must be coordinated and audited. The code change does not prove that the four operators are organizationally independent, nor does it complete the Witness v2 signer integration, external monotonic anchor, or production key-provider deployment.

@@ -9,6 +9,7 @@ import { deriveWitnessResultReceiptExpectation } from "../node/witness-authority
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
   version: 5,
+  communityAuthorityId: "authority-1",
   authorities: pairs.map((pair, index) => ({
     authorityId: `authority-${index + 1}`,
     keyId: `key-${index + 1}`,

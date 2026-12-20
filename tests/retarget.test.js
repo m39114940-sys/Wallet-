@@ -90,7 +90,7 @@ test("the block at the boundary is accepted with the computed target, and refuse
 
   // Refused: mined for the old, easier target that the rules no longer allow at this height.
   const oldBlock = buildBlock({ height: 4, timestamp: T0 + 2_000, prevHash: parent.hash, txs: [] });
-  const mined = mine({ chainId: s.config.chainId, height: 4, parentHash: parent.hash, merkleRoot: oldBlock.merkleRoot, timestamp: oldBlock.timestamp, target: EASY_N, nonce: 0 });
+  const mined = mine({ chainId: s.config.chainId, height: 4, parentHash: parent.hash, merkleRoot: oldBlock.merkleRoot, timestamp: oldBlock.timestamp, target: EASY_N, nonce: 0 }, 10_000_000);
   const stale = { ...oldBlock, work: { nonce: mined.nonce, target: EASY } };
   stale.hash = blockHashOf(stale);
   await assert.rejects(applyCommitted(state, await certify(stale, s.keys, s.config.chainId), parent, s.config, chain), { code: "POW_BAD_TARGET" });

@@ -10,6 +10,7 @@ const HASH = "a".repeat(64);
 const keyPairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
 const authoritySet = {
   version: 1,
+  communityAuthorityId: "witness-1",
   authorities: keyPairs.map((pair, index) => ({
     authorityId: `witness-${index + 1}`,
     keyId: `key-${index + 1}`,
@@ -264,4 +265,22 @@ test("intent receipts cannot carry a signature-result digest", () => {
     authoritySet,
     expected,
   }), /WITNESS_RECEIPT_PAYLOAD_INVALID/);
+});
+
+
+test("receipt quorum requires the pinned community authority seat", () => {
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(1), makeReceipt(2), makeReceipt(3)],
+    authoritySet,
+    expected,
+  }), /WITNESS_COMMUNITY_AUTHORITY_REQUIRED/);
+});
+
+test("receipt verifier rejects a community authority identity not present in the pinned set", () => {
+  const invalidSet = { ...authoritySet, communityAuthorityId: "unlisted-community" };
+  assert.throws(() => verifyWitnessReceiptQuorum({
+    receipts: [makeReceipt(0), makeReceipt(1), makeReceipt(2)],
+    authoritySet: invalidSet,
+    expected,
+  }), /WITNESS_COMMUNITY_AUTHORITY_NOT_PINNED/);
 });

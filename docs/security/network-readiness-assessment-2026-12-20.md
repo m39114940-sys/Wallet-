@@ -50,7 +50,7 @@ These totals are deliberately conservative because critical security gates are c
 - The assessed main head is `e342c2a1286a7b3428851314a4c28463c9940bf5`.
 - The latest observed main-branch Test suite workflow run for that commit completed successfully.
 - The workflow includes the full Node test suite, dependency audit, independent Python state-root reference verification, PostgreSQL Witness integration, and hybrid crypto verification jobs.
-- The observed Witness PostgreSQL integration and hybrid Ed25519 + ML-DSA-65 / Bouncy Castle cross-check jobs completed successfully on the wallet hardening PR's CI run. The full test job was still running at the time of this assessment.
+- The Witness PostgreSQL integration, hybrid Ed25519 + ML-DSA-65 / Bouncy Castle cross-check, complete test suite, dependency audit, and independent Python state-root reference checks all completed successfully on the wallet hardening PR's CI run.
 - These are CI results, not independent deployment proof. CI PostgreSQL services do not establish four independent real-world operators.
 
 ### Security foundations
@@ -59,7 +59,7 @@ These totals are deliberately conservative because critical security gates are c
 - The node has bounded peer, request, synchronization and response limits.
 - The wallet node API accepts already-signed native SNN transfers and does not need the private key.
 - The wallet keystore uses PBKDF2-HMAC-SHA-256 and AES-256-GCM; the Ed25519 signing key is imported as non-extractable WebCrypto key material after unlock.
-- PR #386 reduces exposure by removing exported PKCS#8 bytes from the UI-facing keystore API and wiping temporary buffers. It remains open/unmerged and its full test job was still in progress at review time.
+- PR #386 reduces exposure by removing exported PKCS#8 bytes from the UI-facing keystore API and wiping temporary buffers. It remains open/unmerged; CodeQL, Semgrep, OSV, full tests, PostgreSQL integration, and hybrid crypto checks all passed.
 
 ## 4. Critical blockers before any Mainnet decision
 
@@ -139,7 +139,7 @@ These PRs are open and unmerged; none should be counted as deployed main-branch 
 | #379 | Unified device/PQC/trust architecture | Open; design |
 | #382 | Zero-trust computers, P2P and PQC design | Open; design |
 | #385 | Wallet custody and external-wallet integration design | Open; design |
-| #386 | Temporary wallet private-key buffer hygiene | Open; code change; CodeQL, Semgrep and OSV passed; full test job was still running |
+| #386 | Temporary wallet private-key buffer hygiene | Open; code change; CodeQL, Semgrep, OSV, full test suite, PostgreSQL integration and hybrid crypto all passed |
 
 Other open work includes #371/#375 browser mining and its start-race fix, #369/#362 Witness server work, and several consensus/security changes. They must be reviewed in dependency order; do not merge stacked or incompatible PRs independently.
 

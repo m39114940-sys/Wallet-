@@ -36,6 +36,24 @@ function exactKeys(value, expected) {
   });
 }
 
+function snapshotRecord(value, required, optional = []) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) fail("COMMITTEE_RECORD_INVALID");
+  const allowed = new Set([...required, ...optional]);
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key !== "string" || !allowed.has(key)) ||
+      required.some((key) => !keys.includes(key))) fail("COMMITTEE_RECORD_INVALID");
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
+      fail("COMMITTEE_RECORD_INVALID");
+    }
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+
 function safeArrayValues(value, maxLength = MAX_MEMBERS) {
   if (!Array.isArray(value) || value.length > maxLength) fail("COMMITTEE_ARRAY_INVALID");
   const keys = Reflect.ownKeys(value);
@@ -196,9 +214,14 @@ export function selectParallelValidatorGroups({
  * group-level fault evidence. This does NOT slash stake or prove every member
  * personally malicious. Individual financial slashing requires attributable proof.
  */
-export function applyVerifiedGroupPenalty({
-  group, currentGroupScore, memberScores, evidenceDigest, groupPenalty = 1_000, memberPenalty = 100,
-}) {
+export function applyVerifiedGroupPenalty(untrustedInput) {
+  const input = snapshotRecord(untrustedInput,
+    ["group", "currentGroupScore", "memberScores", "evidenceDigest"],
+    ["groupPenalty", "memberPenalty"]);
+  const {
+    group, currentGroupScore, memberScores, evidenceDigest,
+    groupPenalty = 1_000, memberPenalty = 100,
+  } = input;
   if (!exactKeys(group, ["groupId", "chainId", "committeePurpose", "label", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
       !HASH.test(group.groupId ?? "") || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
       group.memberTags.length > 31 ||

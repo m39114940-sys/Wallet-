@@ -69,15 +69,14 @@ function hasLeadingZeroBits(hexDigest, bits) {
   return (bytes[wholeBytes] >>> (8 - remainingBits)) === 0;
 }
 
-export function createAdmissionChallenge({
-  secret,
-  chainId,
-  purpose,
-  payloadDigest,
-  difficultyBits = 12,
-  nowMs = Date.now(),
-  ttlMs = 60_000,
-}) {
+export function createAdmissionChallenge(untrustedInput) {
+  const input = snapshot(untrustedInput,
+    ["secret", "chainId", "purpose", "payloadDigest"],
+    ["difficultyBits", "nowMs", "ttlMs"]);
+  const {
+    secret, chainId, purpose, payloadDigest,
+    difficultyBits = 12, nowMs = Date.now(), ttlMs = 60_000,
+  } = input;
   validateScope({ chainId, purpose, payloadDigest });
   if (!Buffer.isBuffer(secret) || secret.length < 32 ||
       !Number.isSafeInteger(nowMs) || nowMs < 0 ||
@@ -112,24 +111,8 @@ export function admissionWorkDigest(challenge, solutionNonce) {
     .update(solutionNonce, "hex").digest("hex");
 }
 
-export function verifyAdmissionProof({
-  secret,
-  challenge: untrustedChallenge,
-  solutionNonce,
-  expectedChainId,
-  expectedPurpose,
-  expectedPayloadDigest,
-  nowMs = Date.now(),
-}) {
-  const input = snapshot({
-    secret,
-    challenge: untrustedChallenge,
-    solutionNonce,
-    expectedChainId,
-    expectedPurpose,
-    expectedPayloadDigest,
-    nowMs,
-  }, [
+export function verifyAdmissionProof(untrustedInput) {
+  const input = snapshot(untrustedInput, [
     "secret", "challenge", "solutionNonce", "expectedChainId",
     "expectedPurpose", "expectedPayloadDigest", "nowMs",
   ], "ADMISSION_INPUT_INVALID");

@@ -91,7 +91,8 @@ export async function listPendingMiningCheckpoints(now = Date.now()) {
       request.onerror = () => reject(Object.assign(new Error("Could not list pending mining checkpoints."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
     });
     return values.filter((value) =>
-      value && value.expiresAt > now && typeof value.jobId === "string" &&
+      value && typeof value.jobId === "string" &&
+      Number.isSafeInteger(value.expiresAt) &&
       value.pendingProof && Number.isSafeInteger(value.pendingProof.nonce) &&
       typeof value.pendingProof.hash === "string" && /^[0-9a-f]{64}$/.test(value.pendingProof.hash));
   } finally {

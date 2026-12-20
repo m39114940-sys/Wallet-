@@ -143,14 +143,21 @@ export async function createWitnessServer(config) {
     backend.close();
     throw error;
   }
-  const server = createSignerWitnessHttpsServer({
-    service,
-    key,
-    cert,
-    clientCa,
-    timeoutMs: settings.timeoutMs,
-    maxRequestBytes: settings.maxRequestBytes,
-  });
+  let server;
+  try {
+    server = createSignerWitnessHttpsServer({
+      service,
+      key,
+      cert,
+      clientCa,
+      timeoutMs: settings.timeoutMs,
+      maxRequestBytes: settings.maxRequestBytes,
+    });
+  } catch (error) {
+    // Do not strand the exclusive state-directory lock when TLS/server setup fails.
+    backend.close();
+    throw error;
+  }
   let closed = false;
   async function close() {
     if (closed) return;

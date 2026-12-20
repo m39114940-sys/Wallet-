@@ -43,6 +43,9 @@ async function inspectDevice() {
       battery = await navigator.getBattery();
       const percent = Math.round(battery.level * 100);
       batteryText = `البطارية ${percent}% — ${battery.charging ? "قيد الشحن" : "غير موصولة بالشاحن"}`;
+      battery.addEventListener("levelchange", () => {
+        if (!worker) start.disabled = !deviceCompatible || (battery.level <= 0.10 && !battery.charging);
+      });
     }
   } catch {
     batteryText = "تعذر قراءة حالة البطارية؛ سيعمل التعدين بإعداد محافظ";

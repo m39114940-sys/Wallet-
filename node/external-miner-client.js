@@ -1,7 +1,7 @@
 // Reference Node.js miner client for the standalone HTTPS job/solution protocol.
 // Uses normal TLS certificate verification; never disables certificate validation.
 import https from "node:https";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes, randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
@@ -34,7 +34,10 @@ export function createFileMinerCheckpointStore(directory) {
   if (typeof directory !== "string" || directory.length === 0) {
     throw new ExternalMinerClientError("MINER_CHECKPOINT_DIRECTORY_INVALID", "A private checkpoint directory is required.");
   }
-  const ensureDirectory = () => mkdir(directory, { recursive: true, mode: 0o700 });
+  const ensureDirectory = async () => {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await chmod(directory, 0o700);
+  };
   const checkpointPath = (jobId) => {
     if (typeof jobId !== "string" || !CHECKPOINT_ID.test(jobId)) {
       throw new ExternalMinerClientError("MINER_CHECKPOINT_ID_INVALID", "Mining checkpoint job ID is invalid.");
@@ -67,10 +70,15 @@ export function createFileMinerCheckpointStore(directory) {
       const path = checkpointPath(jobId);
       try {
         const value = JSON.parse(await readFile(path, "utf8"));
-        return validCheckpoint(jobId, value) ? value : null;
+        if (!validCheckpoint(jobId, value)) {
+          throw new ExternalMinerClientError("MINER_CHECKPOINT_INVALID", "Stored mining checkpoint is malformed or expired.");
+        }
+        return value;
       } catch (error) {
         if (error?.code === "ENOENT") return null;
-        if (error instanceof SyntaxError) return null;
+        if (error instanceof SyntaxError) {
+          throw new ExternalMinerClientError("MINER_CHECKPOINT_CORRUPT", "Stored mining checkpoint cannot be decoded.");
+        }
         throw error;
       }
     },

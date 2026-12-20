@@ -38,6 +38,18 @@ The worker uses bounded request timeouts and exponential backoff for temporary p
 
 Older browsers without Web Crypto SHA-256, BigInt, Fetch, or module workers are rejected rather than silently using a different hash. Android 9 device/browser combinations must be tested on the actual handset; OS version alone does not guarantee browser API support.
 
+## Device compatibility and adaptive limits
+
+The page checks HTTPS/secure-context availability, Web Crypto SHA-256, BigInt, Web Workers, Fetch, and IndexedDB before enabling the miner. It reads hardwareConcurrency, the coarse deviceMemory hint, save-data/network hints, and (when the browser exposes it) Battery Status. These are estimates, not a benchmark: browsers may hide or round CPU/RAM values, and battery reporting is not supported everywhere.
+
+The page selects conservative work batches for low-capability devices and uses one worker only. It stops at 10% battery when the Battery Status API is available and the device is not charging. It does not request camera, microphone, location, contacts, notifications, or other unrelated permissions. Mining needs a trusted HTTPS origin; browser/OS compatibility is determined by required APIs rather than trusting a user-agent OS-version string. There is no standard browser API for reliable CPU temperature, thermal throttling, or exact battery health, so users must stop if the device becomes hot.
+
+## Interruption recovery
+
+The browser worker stores its next nonce checkpoint in IndexedDB after completed chunks. Before submitting a found proof, it stores the exact pending nonce and hash. If the tab reloads while the same job is still active and the browser retains site data, the worker can resume the saved range or retry the same pending solution. The HTTPS transport remembers accepted job/nonce pairs in a bounded in-memory idempotency cache, so repeating the exact POST while that server process is alive returns the original acceptance rather than accepting it twice.
+
+This is best-effort recovery, not durable cross-restart recovery. Browser storage can be cleared or evicted, private browsing may restrict it, and the server's idempotency cache is currently in memory. If the server restarts after accepting a proof but before the miner receives the response, the outcome can remain unknown. The client must not invent a new nonce or claim a reward in that case.
+
 ## Performance and power
 
 Web Crypto is asynchronous and runs in a worker so the page's main thread remains responsive. It is not equivalent in speed or energy use to native Node.js hashing or specialized mining hardware. Small phones may produce very low hashrate, heat up, throttle, or drain battery. Keep work ranges bounded and allow the operator/user to stop the worker. Do not advertise phone mining as profitable or as a way to earn guaranteed rewards.

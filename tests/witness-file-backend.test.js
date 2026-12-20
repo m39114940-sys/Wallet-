@@ -126,6 +126,32 @@ test("one process owns the directory and a stale lock keeps the next start out",
   }
 });
 
+test("close refuses to release the directory lock while a transaction is active", async () => {
+  const { directory, cleanup } = fixture();
+  const backend = createWitnessFileBackend({ directory });
+  let release;
+  try {
+    const pending = backend.transact(KEY, async () => {
+      await new Promise((resolve) => { release = resolve; });
+      return { nextState: { generation: 1 }, result: null };
+    });
+    // Let the transaction enter its callback before attempting close.
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.throws(() => backend.close(), /WITNESS_BACKEND_BUSY/);
+    assert.throws(() => createWitnessFileBackend({ directory }), /WITNESS_BACKEND_LOCKED/);
+    release();
+    await pending;
+    backend.close();
+    const reopened = createWitnessFileBackend({ directory });
+    reopened.close();
+  } finally {
+    if (release) release();
+    try { backend.close(); } catch { /* transaction cleanup owns the lock until settled */ }
+    cleanup();
+  }
+});
+
 test("configuration, keys, and closed backends are rejected explicitly", async () => {
   const { directory, cleanup } = fixture();
   try {

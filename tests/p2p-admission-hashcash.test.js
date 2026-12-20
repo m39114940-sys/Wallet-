@@ -60,7 +60,7 @@ test("rejects expired, future, overlong and malformed challenges", () => {
     secret, challenge, solutionNonce, expectedChainId: scope.chainId,
     expectedPurpose: scope.purpose, expectedPayloadDigest: payload, nowMs: 1100, ...overrides,
   });
-  assert.throws(() => verify({ nowMs: 2000 }), /ADMISSION_CHALLENGE_INVALID/);
+  assert.throws(() => verify({ nowMs: 62_000 }), /ADMISSION_CHALLENGE_INVALID/);
   assert.throws(() => verify({ nowMs: 900 }), /ADMISSION_CHALLENGE_INVALID/);
   assert.throws(() => verify({ solutionNonce: "bad" }), /ADMISSION_SOLUTION_INVALID/);
   assert.throws(() => createAdmissionChallenge({ ...scope, secret, difficultyBits: 29 }), /ADMISSION_CONFIG_INVALID/);

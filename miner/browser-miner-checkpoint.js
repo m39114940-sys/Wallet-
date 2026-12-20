@@ -66,7 +66,7 @@ export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendin
   if (hasLease && (typeof leaseId !== "string" || !/^[0-9a-f]{32}$/.test(leaseId) ||
       !Number.isSafeInteger(nonceStart) || nonceStart < 0 ||
       !Number.isSafeInteger(nonceCount) || nonceCount < 1 ||
-      nonceCount - 1 > Number.MAX_SAFE_INTEGER - nonceStart)) {
+      nonceCount > Number.MAX_SAFE_INTEGER - nonceStart)) {
     throw Object.assign(new Error("Mining nonce lease checkpoint is invalid."), { code: "MINER_CHECKPOINT_INVALID" });
   }
   return transact("readwrite", (store) => store.put({

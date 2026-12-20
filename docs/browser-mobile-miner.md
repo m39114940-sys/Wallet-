@@ -34,6 +34,8 @@ worker.postMessage({
 
 Stop it with `worker.postMessage({ type: "stop" })` or `worker.terminate()`.
 
+The worker uses bounded request timeouts and exponential backoff for temporary polling failures. If a solution POST times out or returns a server error, it reports an **unknown submission outcome** and does not blindly resend the same POST; the server may already have durably accepted it.
+
 Older browsers without Web Crypto SHA-256, BigInt, Fetch, or module workers are rejected rather than silently using a different hash. Android 9 device/browser combinations must be tested on the actual handset; OS version alone does not guarantee browser API support.
 
 ## Performance and power

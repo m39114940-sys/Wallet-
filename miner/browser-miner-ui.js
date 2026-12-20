@@ -107,6 +107,10 @@ function cleanup() {
   stop.disabled = true;
   if (battery && batteryStopHandler) battery.removeEventListener("levelchange", batteryStopHandler);
   batteryStopHandler = null;
+  if (autoPausedForBackground && !document.hidden) {
+    autoPausedForBackground = false;
+    start.click();
+  }
 }
 
 start.addEventListener("click", async () => {

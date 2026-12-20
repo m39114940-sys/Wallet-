@@ -53,6 +53,10 @@ async function recoverPendingSolutions(base, signal) {
     return error.code === "MINER_CHECKPOINT_UNAVAILABLE";
   }
   for (const checkpoint of pending) {
+    if (checkpoint.expiresAt <= Date.now()) {
+      report({ state: "submission_unknown", jobId: checkpoint.jobId, code: "PENDING_PROOF_RECOVERY_EXPIRED" });
+      return false;
+    }
     let backoff = 1_000;
     while (!signal.aborted && Date.now() < checkpoint.expiresAt) {
       try {

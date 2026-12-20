@@ -23,6 +23,12 @@ function exactKeys(value, expected) {
     Object.getPrototypeOf(value) === Object.prototype &&
     Object.keys(value).sort().join("|") === [...expected].sort().join("|");
 }
+function validateScope(chainId, committeePurpose) {
+  if (typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
+      typeof committeePurpose !== "string" || !/^[a-z0-9-]{1,48}$/.test(committeePurpose)) {
+    fail("COMMITTEE_SCOPE_INVALID");
+  }
+}
 function validateEpoch(epoch) {
   if (!Number.isSafeInteger(epoch) || epoch < 0) fail("COMMITTEE_EPOCH_INVALID");
 }
@@ -48,8 +54,8 @@ function validateCandidates(candidates, minScore) {
   }
   return valid;
 }
-function groupId(epoch, index, tags) {
-  return digest([DOMAIN_GROUP, epoch, index, ...tags].join("|"));
+function groupId(chainId, committeePurpose, epoch, index, tags) {
+  return digest([DOMAIN_GROUP, chainId, committeePurpose, epoch, index, ...tags].join("|"));
 }
 
 /**
@@ -58,8 +64,10 @@ function groupId(epoch, index, tags) {
  * A group of 4 uses a 3-of-4 threshold; larger groups use floor(2n/3)+1.
  */
 export function buildValidatorCommittees({
-  epoch, randomnessSeed, candidates, minScore = 5_000, minGroupSize = 4, maxGroupSize = 7,
+  chainId, committeePurpose, epoch, randomnessSeed, candidates,
+  minScore = 5_000, minGroupSize = 4, maxGroupSize = 7,
 }) {
+  validateScope(chainId, committeePurpose);
   validateEpoch(epoch);
   validateSeed(randomnessSeed);
   if (!Number.isSafeInteger(minGroupSize) || minGroupSize < 4 ||
@@ -69,7 +77,7 @@ export function buildValidatorCommittees({
   const eligible = validateCandidates(candidates, minScore);
   if (eligible.length < minGroupSize) {
     return Object.freeze({
-      epoch, groupCount: 0, eligibleCount: eligible.length,
+      chainId, committeePurpose, epoch, groupCount: 0, eligibleCount: eligible.length,
       reason: "INSUFFICIENT_ELIGIBLE_VALIDATORS", groups: Object.freeze([]),
     });
   }
@@ -80,7 +88,7 @@ export function buildValidatorCommittees({
   }
   const shuffled = eligible.map((candidate) => ({
     ...candidate,
-    sortKey: digest([DOMAIN_ASSIGN, randomnessSeed, epoch, candidate.memberTag].join("|")),
+    sortKey: digest([DOMAIN_ASSIGN, chainId, committeePurpose, randomnessSeed, epoch, candidate.memberTag].join("|")),
   })).sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.memberTag.localeCompare(b.memberTag));
 
   const buckets = Array.from({ length: groupCount }, () => []);
@@ -91,7 +99,8 @@ export function buildValidatorCommittees({
   const groups = buckets.map((members, index) => {
     const memberTags = members.map((member) => member.memberTag).sort();
     return Object.freeze({
-      groupId: groupId(epoch, index, memberTags),
+      groupId: groupId(chainId, committeePurpose, epoch, index, memberTags),
+      chainId, committeePurpose,
       label: String.fromCharCode(65 + (index % 26)) + (index >= 26 ? String(Math.floor(index / 26)) : ""),
       epoch,
       memberTags: Object.freeze(memberTags),
@@ -101,7 +110,7 @@ export function buildValidatorCommittees({
     });
   });
   return Object.freeze({
-    epoch, groupCount, eligibleCount: eligible.length, reason: "READY",
+    chainId, committeePurpose, epoch, groupCount, eligibleCount: eligible.length, reason: "READY",
     groups: Object.freeze(groups),
   });
 }
@@ -112,8 +121,9 @@ export function buildValidatorCommittees({
  * must independently satisfy its own member threshold.
  */
 export function selectParallelValidatorGroups({
-  epoch, operationId, randomnessSeed, groups, replicationFactor = 2,
+  chainId, committeePurpose, epoch, operationId, randomnessSeed, groups, replicationFactor = 2,
 }) {
+  validateScope(chainId, committeePurpose);
   validateEpoch(epoch);
   validateSeed(randomnessSeed);
   if (typeof operationId !== "string" || !HASH.test(operationId) ||
@@ -124,8 +134,9 @@ export function selectParallelValidatorGroups({
   }
   const seen = new Set();
   for (const group of groups) {
-    if (!exactKeys(group, ["groupId", "label", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
-        !HASH.test(group.groupId ?? "") || group.epoch !== epoch ||
+    if (!exactKeys(group, ["groupId", "label", "chainId", "committeePurpose", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
+        !HASH.test(group.groupId ?? "") || group.chainId !== chainId ||
+        group.committeePurpose !== committeePurpose || group.epoch !== epoch ||
         !Array.isArray(group.memberTags) || group.memberTags.length !== group.size ||
         group.size < 4 || group.size > 31 ||
         group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
@@ -137,12 +148,12 @@ export function selectParallelValidatorGroups({
     seen.add(group.groupId);
   }
   const selected = [...groups].sort((a, b) => {
-    const ka = digest([DOMAIN_ROUTE, randomnessSeed, epoch, operationId, a.groupId].join("|"));
-    const kb = digest([DOMAIN_ROUTE, randomnessSeed, epoch, operationId, b.groupId].join("|"));
+    const ka = digest([DOMAIN_ROUTE, chainId, committeePurpose, randomnessSeed, epoch, operationId, a.groupId].join("|"));
+    const kb = digest([DOMAIN_ROUTE, chainId, committeePurpose, randomnessSeed, epoch, operationId, b.groupId].join("|"));
     return ka.localeCompare(kb) || a.groupId.localeCompare(b.groupId);
   }).slice(0, replicationFactor);
   return Object.freeze({
-    epoch, operationId,
+    chainId, committeePurpose, epoch, operationId,
     selectedGroupIds: Object.freeze(selected.map((group) => group.groupId)),
     requiredGroupApprovals: Math.floor(replicationFactor / 2) + 1,
     groupThresholds: Object.freeze(selected.map((group) => Object.freeze({

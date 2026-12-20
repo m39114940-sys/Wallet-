@@ -2,7 +2,7 @@
 // Serve the miner page and /job + /solution through the same HTTPS origin (for example via a
 // reverse proxy). This deliberately avoids wildcard CORS and does not weaken TLS validation.
 import { mineBrowserJob, validateBrowserMiningJob } from "./browser-pow.js";
-import { deleteMiningCheckpoint, listPendingMiningCheckpoints, loadMiningCheckpoint, saveMiningCheckpoint } from "./browser-miner-checkpoint.js";
+import { deleteMiningCheckpoint, getOrCreateMinerId, listPendingMiningCheckpoints, loadMiningCheckpoint, saveMiningCheckpoint } from "./browser-miner-checkpoint.js";
 
 let controller = null;
 
@@ -113,6 +113,16 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
   const signal = controller.signal;
   let acceptedCount = 0;
   let reconnectDelay = 1_000;
+  let minerId;
+  try {
+    minerId = await getOrCreateMinerId();
+  } catch {
+    const randomId = new Uint8Array(16);
+    crypto.getRandomValues(randomId);
+    minerId = Array.from(randomId, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    report({ state: "checkpoint_unavailable", code: "MINER_ID_NOT_PERSISTED" });
+  }
+  let renewLease = false;
   const recovered = await recoverPendingSolutions(base, signal);
   if (!recovered) {
     report({ state: "stopped", acceptedCount });
@@ -121,7 +131,10 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
   while (!signal.aborted) {
     let response;
     try {
-      response = await fetchBounded(new URL("/job", base), {
+      const jobUrl = new URL("/job", base);
+      jobUrl.searchParams.set("minerId", minerId);
+      if (renewLease) jobUrl.searchParams.set("renew", "1");
+      response = await fetchBounded(jobUrl, {
         cache: "no-store",
         credentials: "omit",
       }, signal);
@@ -150,6 +163,7 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     }
     if (response.status !== 200) throw Object.assign(new Error("Mining job request failed."), { code: "MINER_FETCH_FAILED", status: response.status });
     reconnectDelay = 1_000;
+    renewLease = false;
     const job = await response.json();
     await validateBrowserMiningJob(job);
     report({ state: "mining", height: job.height, jobId: job.jobId });
@@ -162,19 +176,28 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
     } catch (error) {
       report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
     }
-    let startNonce = checkpoint?.nextNonce ?? random[0];
-    if (checkpoint?.pendingProof && Number.isSafeInteger(checkpoint.pendingProof.nonce)) {
+    const hasLease = typeof job.leaseId === "string";
+    const leaseEnd = hasLease ? job.nonceStart + job.nonceCount : Number.MAX_SAFE_INTEGER;
+    const checkpointMatchesLease = checkpoint && (!hasLease ||
+      (checkpoint.leaseId === job.leaseId && checkpoint.nonceStart === job.nonceStart && checkpoint.nonceCount === job.nonceCount));
+    let startNonce = checkpointMatchesLease && checkpoint.nextNonce >= (hasLease ? job.nonceStart : 0) &&
+      checkpoint.nextNonce <= leaseEnd ? checkpoint.nextNonce : (hasLease ? job.nonceStart : random[0]);
+    if (checkpointMatchesLease && checkpoint?.pendingProof && Number.isSafeInteger(checkpoint.pendingProof.nonce)) {
       proof = checkpoint.pendingProof;
       report({ state: "resume_pending_solution", height: job.height, jobId: job.jobId });
     }
-    while (!proof && Date.now() < job.expiresAt && !signal.aborted) {
+    while (!proof && Date.now() < job.expiresAt && !signal.aborted && startNonce < leaseEnd) {
       try {
+        const remaining = leaseEnd - startNonce;
         proof = await mineBrowserJob(job, {
-          startNonce, maxAttempts, chunkSize, signal,
+          startNonce, maxAttempts: Math.min(maxAttempts, remaining), chunkSize, signal,
           onProgress: async ({ attempts, nextNonce }) => {
             startNonce = nextNonce;
             try {
-              await saveMiningCheckpoint({ jobId: job.jobId, nextNonce, expiresAt: job.expiresAt });
+              await saveMiningCheckpoint({
+                jobId: job.jobId, nextNonce, expiresAt: job.expiresAt,
+                ...(hasLease ? { leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
+              });
             } catch (error) {
               report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
             }
@@ -191,6 +214,10 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
       }
     }
     if (signal.aborted) break;
+    if (!proof && hasLease && startNonce >= leaseEnd && Date.now() < job.expiresAt) {
+      renewLease = true;
+      continue;
+    }
     if (!proof) {
       try { await deleteMiningCheckpoint(job.jobId); } catch {}
       report({ state: "job_expired", height: job.height, jobId: job.jobId });
@@ -201,6 +228,7 @@ async function run({ baseUrl, pollIntervalMs = 2_000, maxAttempts = 100_000, chu
         jobId: job.jobId,
         nextNonce: proof.nonce,
         expiresAt: job.expiresAt,
+        ...(hasLease ? { leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
         pendingProof: { nonce: proof.nonce, hash: proof.hash },
       });
     } catch (error) {

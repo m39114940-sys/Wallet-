@@ -3,6 +3,7 @@
 import https from "node:https";
 import { chmod, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { cpus, totalmem, platform, arch } from "node:os";
 import { randomBytes, randomInt } from "node:crypto";
 import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 import { mineAsync } from "../chain/pow.js";
@@ -113,6 +114,25 @@ export function createFileMinerCheckpointStore(directory) {
       return pending;
     },
   };
+}
+
+// Coarse capability profile for native Node miners; it is a hint, not a benchmark.
+export function detectExternalMinerProfile() {
+  const logicalCores = Math.max(1, cpus().length);
+  const memoryGb = Math.round((totalmem() / (1024 ** 3)) * 10) / 10;
+  const tier = logicalCores <= 2 || memoryGb < 2 ? "low"
+    : logicalCores <= 4 || memoryGb < 4 ? "balanced" : "high";
+  return Object.freeze({
+    platform: platform(),
+    architecture: arch(),
+    logicalCores,
+    memoryGb,
+    tier,
+    recommendedChunkSize: tier === "low" ? 256 : tier === "balanced" ? 1_024 : 2_048,
+    workerCount: 1,
+    batteryStatus: "unavailable-in-node-runtime",
+    thermalStatus: "not-measured",
+  });
 }
 
 export class ExternalMinerClientError extends Error {
@@ -290,18 +310,21 @@ export async function runExternalMiner({
   signal,
   pollIntervalMs = 2_000,
   maxAttempts = 1_000_000,
-  chunkSize = 2_048,
+  chunkSize,
   onStatus = () => {},
   ca,
   servername,
   minerId: requestedMinerId,
   checkpointStore = null,
 } = {}) {
+  const deviceProfile = detectExternalMinerProfile();
+  const effectiveChunkSize = chunkSize === undefined ? deviceProfile.recommendedChunkSize : chunkSize;
   if (!Number.isSafeInteger(pollIntervalMs) || pollIntervalMs < 10 || pollIntervalMs > 60_000 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
-      !Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+      !Number.isSafeInteger(effectiveChunkSize) || effectiveChunkSize < 1) {
     throw new ExternalMinerClientError("MINER_CLIENT_CONFIG_INVALID", "Miner polling or work limits are invalid.");
   }
+  onStatus({ state: "device_profile", ...deviceProfile, selectedChunkSize: effectiveChunkSize });
   if (checkpointStore !== null && (
     typeof checkpointStore !== "object" ||
     typeof checkpointStore.load !== "function" ||
@@ -429,7 +452,7 @@ export async function runExternalMiner({
         proof = await mineAsync(header, {
           startNonce,
           maxAttempts: Math.min(maxAttempts, leaseEnd - startNonce),
-          chunkSize,
+          chunkSize: effectiveChunkSize,
           signal,
           onProgress: async ({ nextNonce }) => {
             startNonce = nextNonce;

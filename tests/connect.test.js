@@ -291,3 +291,24 @@ test("a discovered peer that stops answering is removed from broadcasts and retr
     server.close();
   }
 });
+
+test("failed peer-book admission leaves no authenticated peer state", async () => {
+  const { server, identity: serverId, tls, url, client } = await startServer();
+  try {
+    const me = await createNodeIdentity();
+    const trusted = new Map([[serverId.nodeId, { publicKey: serverId.publicKey, tlsFingerprint: tls.fingerprint }]]);
+    const d = dialer(me, client, trusted);
+    d.peerBook.admit = () => { throw new Error("simulated peer-book capacity rejection"); };
+
+    await assert.rejects(
+      ChainNode.prototype.connectPeer.call(d, url),
+      /simulated peer-book capacity rejection/,
+    );
+    assert.equal(d.authenticatedPeers.size, 0, "failed admission must not publish node identity");
+    assert.equal(d.authenticatedPeerCertificates.size, 0, "failed admission must not bind TLS certificate");
+    assert.equal(d.peers.size, 0, "failed admission must not enter peer broadcasts");
+    assert.equal(d.peerBook.isActive(url), false, "failed admission must not activate peer-book entry");
+  } finally {
+    server.close();
+  }
+});

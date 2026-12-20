@@ -70,7 +70,7 @@ The listener is opt-in and is not started automatically by `ChainNode.start()`; 
 
 ### Reference miner client
 
-`node/external-miner-client.js` provides a Node.js reference worker for servers and Node-capable devices. It uses normal HTTPS certificate verification, validates the job commitment, mines cooperatively in bounded event-loop slices, and submits only the nonce plus its lease identity:
+The Node reference client exposes `detectExternalMinerProfile()` and emits a `device_profile` status before mining. It uses the operating-system CPU count and total memory for a coarse tier, chooses a conservative hash batch size, and runs one worker by default. Node does not provide a portable battery or thermal sensor here; those states are explicitly reported as unavailable/not measured, so operators should apply their own power and temperature limits. This profile is a hint, not a sustained-performance benchmark.\n\n`node/external-miner-client.js` provides a Node.js reference worker for servers and Node-capable devices. It uses normal HTTPS certificate verification, validates the job commitment, mines cooperatively in bounded event-loop slices, and submits only the nonce plus its lease identity:
 
 ```js
 import { createFileMinerCheckpointStore, runExternalMiner } from "./node/external-miner-client.js";

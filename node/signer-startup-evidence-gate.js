@@ -99,7 +99,7 @@ function snapshotRecord(value) {
 
 export async function openSigningOnDurableEvidence({ reconciliation, store, now = Date.now() } = {}) {
   const source = snapshotReconciliation(reconciliation);
-  if (!store || typeof store !== "object" || typeof store.append !== "function" ||
+  if (!store || typeof store !== "object" || typeof store.appendIfPrior !== "function" ||
       typeof store.latest !== "function") {
     fail("STARTUP_EVIDENCE_STORE_INVALID");
   }
@@ -112,11 +112,18 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
   } catch {
     fail("STARTUP_EVIDENCE_READ_FAILED");
   }
+  let expectedPriorDigest = null;
   if (prior !== null && prior !== undefined) {
     const held = snapshotRecord(prior);
     if (held.signerGeneration > source.signerGeneration) fail("STARTUP_EVIDENCE_ROLLBACK");
+    if (held.witnessHeight > source.witnessHeight) fail("STARTUP_EVIDENCE_ROLLBACK");
     if (held.signerGeneration === source.signerGeneration) {
-      if (held.reconciliationDigest !== source.reconciliationDigest) fail("STARTUP_EVIDENCE_CONFLICT");
+      // Resuming requires the whole verdict to match, not only the reconciliation digest.
+      if (held.reconciliationDigest !== source.reconciliationDigest ||
+          held.signerDigest !== source.signerDigest ||
+          held.witnessHeight !== source.witnessHeight) {
+        fail("STARTUP_EVIDENCE_CONFLICT");
+      }
       return Object.freeze({
         signingOpen: true,
         resumed: true,
@@ -124,6 +131,7 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
         evidenceDigest: startupEvidenceDigest(held),
       });
     }
+    expectedPriorDigest = startupEvidenceDigest(held);
   }
 
   const record = Object.freeze({
@@ -139,9 +147,13 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
     openedAt: now,
   });
 
+  // Compare-and-append: the store must refuse the write unless its latest record for this
+  // scope is still the one this gate just read. Two openers that both saw "no record" cannot
+  // both succeed; the loser fails closed.
   try {
-    await store.append(record);
-  } catch {
+    await store.appendIfPrior(expectedPriorDigest, record);
+  } catch (error) {
+    if (error && error.code === "PRIOR_MISMATCH") fail("STARTUP_EVIDENCE_CONCURRENT_WRITE");
     fail("STARTUP_EVIDENCE_WRITE_FAILED");
   }
   let readBack;

@@ -28,8 +28,15 @@ function memoryStore({ failWrite = false, corruptWrite = false } = {}) {
   return {
     writes: 0,
     rows,
-    async append(record) {
+    async appendIfPrior(expectedPriorDigest, record) {
       if (failWrite) throw new Error("durable store unavailable");
+      const current = rows.get(scopeOf(record));
+      const currentDigest = current ? startupEvidenceDigest(current) : null;
+      if (currentDigest !== expectedPriorDigest) {
+        const error = new Error("latest record changed");
+        error.code = "PRIOR_MISMATCH";
+        throw error;
+      }
       this.writes += 1;
       const copy = JSON.parse(JSON.stringify(record));
       if (corruptWrite) copy.witnessHeight = copy.witnessHeight - 1;
@@ -136,6 +143,61 @@ test("the evidence digest binds the opening time and the verdict", async () => {
 test("a store missing the durable contract is refused", async () => {
   await assert.rejects(
     () => openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: { append: async () => {} } }),
+    (error) => error.code === "STARTUP_EVIDENCE_STORE_INVALID",
+  );
+});
+
+test("the same generation with a different signer digest is a conflict, not a resume", async () => {
+  const store = memoryStore();
+  await openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 });
+  await assert.rejects(
+    () => openSigningOnDurableEvidence({ reconciliation: reconciliation({ signerDigest: hex("9") }), store, now: 2_000 }),
+    (error) => error.code === "STARTUP_EVIDENCE_CONFLICT",
+  );
+  assert.equal(store.writes, 1);
+});
+
+test("the same generation with a different witness height is a conflict, not a resume", async () => {
+  const store = memoryStore();
+  await openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 });
+  await assert.rejects(
+    () => openSigningOnDurableEvidence({ reconciliation: reconciliation({ witnessHeight: 43 }), store, now: 2_000 }),
+    (error) => error.code === "STARTUP_EVIDENCE_CONFLICT",
+  );
+});
+
+test("a higher generation with a lower witness height is refused as a witness rollback", async () => {
+  const store = memoryStore();
+  await openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 });
+  await assert.rejects(
+    () => openSigningOnDurableEvidence({
+      reconciliation: reconciliation({ signerGeneration: 8, signerRecordCount: 8, witnessHeight: 41 }),
+      store,
+      now: 2_000,
+    }),
+    (error) => error.code === "STARTUP_EVIDENCE_ROLLBACK",
+  );
+  assert.equal(store.writes, 1);
+});
+
+test("two openers that both saw no record cannot both write: the loser fails closed", async () => {
+  const store = memoryStore();
+  const results = await Promise.allSettled([
+    openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 }),
+    openSigningOnDurableEvidence({ reconciliation: reconciliation(), store, now: 1_000 }),
+  ]);
+  const fulfilled = results.filter((r) => r.status === "fulfilled");
+  const rejected = results.filter((r) => r.status === "rejected");
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, "STARTUP_EVIDENCE_CONCURRENT_WRITE");
+  assert.equal(store.writes, 1);
+});
+
+test("a store without compare-and-append is refused even if it offers plain append", async () => {
+  const store = { append: async () => {}, latest: async () => null };
+  await assert.rejects(
+    () => openSigningOnDurableEvidence({ reconciliation: reconciliation(), store }),
     (error) => error.code === "STARTUP_EVIDENCE_STORE_INVALID",
   );
 });

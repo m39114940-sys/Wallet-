@@ -63,8 +63,11 @@ export async function browserWorkHash(header, cryptoImpl) {
     target: header.target.toString(16),
     nonce: header.nonce,
   });
-  const first = await sha256Hex(preimage, cryptoImpl);
-  return sha256Hex(first, cryptoImpl);
+  const provider = cryptoProvider(cryptoImpl);
+  const encoded = new TextEncoder().encode(preimage);
+  const first = await provider.subtle.digest("SHA-256", encoded);
+  // The second SHA-256 consumes the raw 32-byte first digest, not its hexadecimal text.
+  return hex(await provider.subtle.digest("SHA-256", first));
 }
 
 export async function validateBrowserMiningJob(job, { now = Date.now(), cryptoImpl } = {}) {

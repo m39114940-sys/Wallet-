@@ -38,6 +38,10 @@
 - [vrf-unique-leader-draft.md](vrf-unique-leader-draft.md)
 - [wallet-compatibility.md](wallet-compatibility.md)
 
+## الحوكمة
+
+- [governance/authority-council-4plus4-reserve-design.md](governance/authority-council-4plus4-reserve-design.md)
+
 ## الأمان والتوقيع والشهود (docs/security)
 
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)

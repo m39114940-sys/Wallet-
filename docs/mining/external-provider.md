@@ -62,7 +62,7 @@ The HTTPS listener is independent of `createHttpServer()` and its validator mTLS
 - The transport checks the proof against the target in the active job before resolving the provider. Invalid proofs do not consume the job, allowing a valid miner to submit later.
 - A successful response means the transport accepted a valid nonce for its current job; the proposer still runs its durable replay registry, rechecks the target, attaches work to its unchanged candidate, and runs normal consensus validation.
 - Job cancellation and transport shutdown reject pending provider work. Expiry and stale-job checks are enforced at the transport and again by the proposer registry.
-- Request bodies are capped at 1 KiB; headers, request duration, concurrent connections (default 1,000, configurable), and per-source-address request rates are bounded.
+- Request bodies are capped at 1 KiB; headers, request duration, concurrent connections (default 1,000, configurable), and per-miner polling rates and fallback per-source-address request rates are bounded.
 
 Miner IDs are pseudonymous scheduling hints, not authenticated device identities or Sybil resistance. Polling limits use the miner ID, while legacy polling, static assets, and solution submissions still use IP-based limits; devices behind shared NAT may share some limits. An attacker can regenerate IDs, and operators still need network-level DDoS controls. Nonce leases are in-memory and scoped to one proposer; this is not a global mining coordinator.
 

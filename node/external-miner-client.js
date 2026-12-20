@@ -133,13 +133,19 @@ export async function fetchExternalMiningJob(baseUrl, options = {}) {
 }
 
 export async function submitExternalMiningSolution(baseUrl, jobId, nonce, options = {}) {
-  if (typeof jobId !== "string" || !HASH.test(jobId) || !Number.isSafeInteger(nonce) || nonce < 0) {
+  if (typeof jobId !== "string" || !HASH.test(jobId) || !Number.isSafeInteger(nonce) || nonce < 0 ||
+      (options.minerId && (!/^[0-9a-f]{32}$/.test(options.minerId) || !/^[0-9a-f]{32}$/.test(options.leaseId || "")))) {
     throw new ExternalMinerClientError("MINER_SOLUTION_INVALID", "Mining solution fields are invalid.");
+  }
+  const body = { jobId, nonce };
+  if (options.minerId && options.leaseId) {
+    body.minerId = options.minerId;
+    body.leaseId = options.leaseId;
   }
   const response = await requestJson(baseUrl, "/solution", {
     ...options,
     method: "POST",
-    body: { jobId, nonce },
+    body,
   });
   if (response.status === 200 && response.body?.accepted === true && response.body?.finalized === false && response.body.jobId === jobId) {
     return { accepted: true, finalized: false };
@@ -249,7 +255,7 @@ export async function runExternalMiner({
     }
     let result;
     try {
-      result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, tls);
+      result = await submitExternalMiningSolution(url, job.jobId, proof.nonce, { ...tls, leaseId: job.leaseId });
     } catch (error) {
       if (signal?.aborted || error?.name === "AbortError" || error?.code === "ABORT_ERR") {
         return { acceptedCount, aborted: true };

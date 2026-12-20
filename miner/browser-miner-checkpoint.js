@@ -87,3 +87,29 @@ export async function listPendingMiningCheckpoints(now = Date.now()) {
     db.close();
   }
 }
+
+export async function getOrCreateMinerId() {
+  const random = new Uint8Array(16);
+  crypto.getRandomValues(random);
+  const generated = Array.from(random, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const db = await openDatabase();
+  try {
+    const existing = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const request = tx.objectStore(STORE_NAME).get("__miner_identity__");
+      request.onsuccess = () => resolve(request.result?.minerId ?? null);
+      request.onerror = () => reject(Object.assign(new Error("Could not read miner identity."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    });
+    if (typeof existing === "string" && /^[0-9a-f]{32}$/.test(existing)) return existing;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).put({ jobId: "__miner_identity__", minerId: generated, updatedAt: Date.now() });
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(Object.assign(new Error("Could not persist miner identity."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+      tx.onabort = () => reject(Object.assign(new Error("Miner identity transaction aborted."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    });
+    return generated;
+  } finally {
+    db.close();
+  }
+}

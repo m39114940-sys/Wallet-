@@ -1,0 +1,68 @@
+const DB_NAME = "smartnode-browser-miner";
+const STORE_NAME = "checkpoints";
+const DB_VERSION = 1;
+
+function openDatabase() {
+  if (!globalThis.indexedDB) {
+    return Promise.reject(Object.assign(new Error("IndexedDB is unavailable."), { code: "MINER_CHECKPOINT_UNAVAILABLE" }));
+  }
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "jobId" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(Object.assign(new Error("Could not open mining checkpoint storage."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    request.onblocked = () => reject(Object.assign(new Error("Mining checkpoint storage is blocked."), { code: "MINER_CHECKPOINT_STORAGE_BLOCKED" }));
+  });
+}
+
+async function transact(mode, operation) {
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, mode);
+      const store = tx.objectStore(STORE_NAME);
+      let result;
+      try { result = operation(store); } catch (error) { reject(error); return; }
+      tx.oncomplete = () => resolve(result?.result);
+      tx.onerror = () => reject(Object.assign(new Error("Mining checkpoint transaction failed."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+      tx.onabort = () => reject(Object.assign(new Error("Mining checkpoint transaction was aborted."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function loadMiningCheckpoint(jobId, now = Date.now()) {
+  const db = await openDatabase();
+  try {
+    const value = await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const request = tx.objectStore(STORE_NAME).get(jobId);
+      request.onsuccess = () => resolve(request.result ?? null);
+      request.onerror = () => reject(Object.assign(new Error("Could not read mining checkpoint."), { code: "MINER_CHECKPOINT_STORAGE_FAILED" }));
+    });
+    if (!value || value.expiresAt <= now || !Number.isSafeInteger(value.nextNonce) || value.nextNonce < 0) {
+      if (value) await deleteMiningCheckpoint(jobId);
+      return null;
+    }
+    return value;
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt }) {
+  if (typeof jobId !== "string" || !Number.isSafeInteger(nextNonce) || nextNonce < 0 ||
+      !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+    throw Object.assign(new Error("Mining checkpoint fields are invalid."), { code: "MINER_CHECKPOINT_INVALID" });
+  }
+  return transact("readwrite", (store) => store.put({ jobId, nextNonce, expiresAt, updatedAt: Date.now() }));
+}
+
+export async function deleteMiningCheckpoint(jobId) {
+  if (typeof jobId !== "string") return;
+  return transact("readwrite", (store) => store.delete(jobId));
+}

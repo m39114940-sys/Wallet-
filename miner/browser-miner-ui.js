@@ -6,6 +6,7 @@ const deviceInfo = document.querySelector("#device-info");
 const attempts = document.querySelector("#attempts");
 const chunk = document.querySelector("#chunk");
 let worker = null;
+let startPending = false;
 let battery = null;
 let batteryStopHandler = null;
 let deviceCompatible = true;
@@ -116,7 +117,9 @@ function cleanup() {
 }
 
 start.addEventListener("click", async () => {
-  if (worker) return;
+  if (worker || startPending) return;
+  startPending = true;
+  try {
   const profile = await profilePromise;
   if (battery && battery.level <= 0.10 && !battery.charging) {
     show("التعدين متوقف لحماية البطارية.", "اشحن الجهاز قبل البدء.");
@@ -171,6 +174,9 @@ start.addEventListener("click", async () => {
       if (!worker) start.disabled = !deviceCompatible || (battery.level <= 0.10 && !battery.charging);
     };
     battery.addEventListener("levelchange", batteryStopHandler);
+  }
+  } finally {
+    startPending = false;
   }
 });
 

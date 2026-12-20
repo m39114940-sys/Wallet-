@@ -14,9 +14,11 @@ The existing reference external miner is a Node.js client. This adds a dependenc
 
 ## Hosting and compatibility
 
-Serve the miner page/worker and the node's `/job` and `/solution` endpoints on the **same HTTPS origin**, normally using an operator-configured reverse proxy. The worker deliberately rejects cross-origin endpoints: this avoids wildcard CORS and keeps the browser's normal TLS certificate validation. No TLS verification is disabled and no custom CA bypass is supported.
+The dedicated external-miner HTTPS listener now serves the mobile page and assets from the same origin as its mining API. After the node has completed `await node.init()`, the operator explicitly starts the listener with `node.listenExternalMiners(...)`; then open `https://<miner-host>:<port>/` in the phone browser. The listener remains opt-in, requires a dedicated miner TLS certificate, and is separate from validator peer mTLS.
 
-The worker is a module worker. A host page can start it with:
+The worker deliberately rejects cross-origin endpoints: this avoids wildcard CORS and keeps the browser's normal TLS certificate validation. No TLS verification is disabled and no custom CA bypass is supported. Use a certificate trusted by the device browser.
+
+The worker is a module worker. A custom host page can also start it with:
 
 ```js
 const worker = new Worker("/miner/browser-miner-worker.js", { type: "module" });

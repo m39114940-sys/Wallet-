@@ -54,7 +54,7 @@ export async function loadMiningCheckpoint(jobId, now = Date.now()) {
   }
 }
 
-export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendingProof = null, leaseId = null, nonceStart = null, nonceCount = null }) {
+export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendingProof = null, minerId = null, leaseId = null, nonceStart = null, nonceCount = null }) {
   if (typeof jobId !== "string" || !Number.isSafeInteger(nextNonce) || nextNonce < 0 ||
       !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
     throw Object.assign(new Error("Mining checkpoint fields are invalid."), { code: "MINER_CHECKPOINT_INVALID" });
@@ -62,8 +62,9 @@ export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendin
   if (pendingProof !== null && (!Number.isSafeInteger(pendingProof.nonce) || pendingProof.nonce < 0 || typeof pendingProof.hash !== "string" || !/^[0-9a-f]{64}$/.test(pendingProof.hash))) {
     throw Object.assign(new Error("Pending mining proof is invalid."), { code: "MINER_CHECKPOINT_INVALID" });
   }
-  const hasLease = leaseId !== null || nonceStart !== null || nonceCount !== null;
-  if (hasLease && (typeof leaseId !== "string" || !/^[0-9a-f]{32}$/.test(leaseId) ||
+  const hasLease = leaseId !== null || nonceStart !== null || nonceCount !== null || minerId !== null;
+  if (hasLease && (typeof minerId !== "string" || !/^[0-9a-f]{32}$/.test(minerId) ||
+      typeof leaseId !== "string" || !/^[0-9a-f]{32}$/.test(leaseId) ||
       !Number.isSafeInteger(nonceStart) || nonceStart < 0 ||
       !Number.isSafeInteger(nonceCount) || nonceCount < 1 ||
       nonceCount > Number.MAX_SAFE_INTEGER - nonceStart)) {
@@ -71,7 +72,7 @@ export async function saveMiningCheckpoint({ jobId, nextNonce, expiresAt, pendin
   }
   return transact("readwrite", (store) => store.put({
     jobId, nextNonce, expiresAt, ...(pendingProof ? { pendingProof } : {}),
-    ...(hasLease ? { leaseId, nonceStart, nonceCount } : {}), updatedAt: Date.now(),
+    ...(hasLease ? { minerId, leaseId, nonceStart, nonceCount } : {}), updatedAt: Date.now(),
   }));
 }
 

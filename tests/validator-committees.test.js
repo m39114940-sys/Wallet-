@@ -84,7 +84,7 @@ test("verified group fault reduces group and every member reputation but does no
 });
 
 test("penalty rejects unverified or malformed evidence", () => {
-  const group = buildValidatorCommittees({ epoch: 1, randomnessSeed: seed, candidates: candidates(4) }).groups[0];
+  const group = buildValidatorCommittees({ chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1, randomnessSeed: seed, candidates: candidates(4) }).groups[0];
   const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));
   assert.throws(() => applyVerifiedGroupPenalty({
     group, currentGroupScore: 9000, memberScores: scores, evidenceDigest: "not-a-hash",

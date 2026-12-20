@@ -550,3 +550,41 @@ test("external miner HTTPS listener serves a same-origin browser miner with rest
     await transport.close();
   }
 });
+
+
+test("browser and external devices receive stable non-overlapping nonce leases", async () => {
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const job = {
+    version: 1,
+    chainId: config.chainId,
+    height: 5,
+    parentHash: parent.hash,
+    merkleRoot: "cd".repeat(32),
+    timestamp: parent.timestamp + 1,
+    target: target.toString(16),
+    expiresAt: Date.now() + 5_000,
+    jobId: "ef".repeat(32),
+  };
+  const pending = transport.provider(job);
+  const firstId = "11".repeat(16);
+  const secondId = "22".repeat(16);
+  try {
+    const first = await request({ port: server.address().port, path: `/job?minerId=${firstId}`, ca: identity.cert });
+    const firstAgain = await request({ port: server.address().port, path: `/job?minerId=${firstId}`, ca: identity.cert });
+    const second = await request({ port: server.address().port, path: `/job?minerId=${secondId}`, ca: identity.cert });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.leaseId, firstAgain.body.leaseId);
+    assert.equal(first.body.nonceStart, firstAgain.body.nonceStart);
+    assert.equal(first.body.nonceCount, 1_000_000);
+    assert.equal(second.body.nonceStart, first.body.nonceStart + first.body.nonceCount);
+    const renewed = await request({ port: server.address().port, path: `/job?minerId=${firstId}&renew=1`, ca: identity.cert });
+    assert.notEqual(renewed.body.leaseId, first.body.leaseId);
+    assert.equal(renewed.body.nonceStart, second.body.nonceStart + second.body.nonceCount);
+  } finally {
+    await transport.close();
+    await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });
+  }
+});

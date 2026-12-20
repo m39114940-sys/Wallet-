@@ -11,6 +11,18 @@ let batteryStopHandler = null;
 let deviceCompatible = true;
 let autoPausedForBackground = false;
 
+function getTabMinerId() {
+  try {
+    const existing = sessionStorage.getItem("smartnode-miner-id");
+    if (typeof existing === "string" && /^[0-9a-f]{32}$/.test(existing)) return existing;
+  } catch {}
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  try { sessionStorage.setItem("smartnode-miner-id", id); } catch {}
+  return id;
+}
+
 function show(message, extra = "") {
   status.textContent = message;
   if (extra) detail.textContent = extra;
@@ -139,6 +151,7 @@ start.addEventListener("click", async () => {
   worker.postMessage({
     type: "start",
     baseUrl: location.origin,
+    minerId: getTabMinerId(),
     pollIntervalMs: profile.tier === "low" ? 5000 : 2500,
     maxAttempts: Number(attempts.value),
     chunkSize: Number(chunk.value),

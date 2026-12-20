@@ -250,6 +250,7 @@ export class MiningGossipReplayCache {
     }
     this.maxEntries = maxEntries;
     this.seen = new Map();
+    this.senders = new Map();
   }
 
   accept(verifiedMessage, { now = Date.now() } = {}) {

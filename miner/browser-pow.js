@@ -146,7 +146,7 @@ export async function mineBrowserJob(job, {
       attempts += 1;
       if (BigInt("0x" + hash) <= target) return { nonce, hash, attempts };
     }
-    onProgress({ attempts, height: job.height, jobId: job.jobId });
+    await onProgress({ attempts, height: job.height, jobId: job.jobId, nextNonce: end });
     if (end < endNonce) await new Promise((resolve) => setTimeout(resolve, 0));
   }
   fail("MINER_NOT_FOUND", "No valid nonce was found in this bounded search range.");

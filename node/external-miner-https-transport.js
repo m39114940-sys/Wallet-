@@ -143,6 +143,8 @@ export class ExternalMinerHttpsTransport {
     maxBuckets = 10_000,
     burst = 30,
     refillPerSecond = 10,
+    ipBurst = 300,
+    ipRefillPerSecond = 100,
     maxConnections = 1_000,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
@@ -153,6 +155,8 @@ export class ExternalMinerHttpsTransport {
     if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 ||
         !Number.isSafeInteger(burst) || burst < 1 ||
         !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1 ||
+        !Number.isSafeInteger(ipBurst) || ipBurst < 1 ||
+        !Number.isSafeInteger(ipRefillPerSecond) || ipRefillPerSecond < 1 ||
         !Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 100_000) {
       throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
     }
@@ -168,6 +172,7 @@ export class ExternalMinerHttpsTransport {
       rejectUnauthorized: true,
     };
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
+    this.allowIp = createRateLimiter({ burst: ipBurst, refillPerSecond: ipRefillPerSecond, maxBuckets });
     this.maxConnections = maxConnections;
     this.active = null;
     this.completed = new Map();
@@ -218,10 +223,11 @@ export class ExternalMinerHttpsTransport {
     const requestedMinerId = req.method === "GET" && url.pathname === "/job"
       ? url.searchParams.get("minerId")
       : null;
+    if (!this.allowIp(remote)) return send(res, 429, { error: "IP rate limited", code: "RATE_LIMITED" });
     const rateKey = typeof requestedMinerId === "string" && MINER_ID.test(requestedMinerId)
       ? `miner:${requestedMinerId}`
       : remote;
-    if (!this.allow(rateKey)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    if (!this.allow(rateKey)) return send(res, 429, { error: "miner rate limited", code: "RATE_LIMITED" });
     if (req.method === "GET" && MINER_ASSETS.has(url.pathname)) {
       return sendMinerAsset(res, MINER_ASSETS.get(url.pathname));
     }

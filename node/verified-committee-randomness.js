@@ -14,16 +14,36 @@ function invalid(code) {
   throw error;
 }
 
-function validateScope({ chainId, committeePurpose, epoch, candidateSetCommitment }) {
-  if (typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
-      typeof committeePurpose !== "string" || !/^[a-z0-9-]{1,48}$/.test(committeePurpose) ||
-      !Number.isSafeInteger(epoch) || epoch < 0 ||
-      typeof candidateSetCommitment !== "string" || !HEX32.test(candidateSetCommitment)) {
+function ownDataRecord(value, expectedKeys, errorCode) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) invalid(errorCode);
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key !== "string")) invalid(errorCode);
+  const actual = keys.sort();
+  const expected = [...expectedKeys].sort();
+  if (actual.length !== expected.length || actual.some((key, i) => key !== expected[i])) invalid(errorCode);
+  const copy = Object.create(null);
+  for (const key of actual) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) invalid(errorCode);
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+
+function validateScope(scope) {
+  if (typeof scope.chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(scope.chainId) ||
+      typeof scope.committeePurpose !== "string" || !/^[a-z0-9-]{1,48}$/.test(scope.committeePurpose) ||
+      !Number.isSafeInteger(scope.epoch) || scope.epoch < 0 ||
+      typeof scope.candidateSetCommitment !== "string" || !HEX32.test(scope.candidateSetCommitment)) {
     invalid("COMMITTEE_VRF_SCOPE_INVALID");
   }
 }
 
-export function committeeVrfInput(scope) {
+export function committeeVrfInput(untrustedScope) {
+  const scope = ownDataRecord(untrustedScope,
+    ["chainId", "committeePurpose", "epoch", "candidateSetCommitment"],
+    "COMMITTEE_VRF_SCOPE_INVALID");
   validateScope(scope);
   const domain = [
     "SNN-COMMITTEE-VRF-v1",
@@ -39,7 +59,12 @@ export function committeeVrfInput(scope) {
  * Returns a 32-byte seed (hex) only when the VRF proof verifies.
  * publicKey must be the validator VRF key already authorized for this epoch.
  */
-export function verifyCommitteeRandomness({ scope, publicKey, proof }) {
+export function verifyCommitteeRandomness(untrustedInput) {
+  const input = ownDataRecord(untrustedInput, ["scope", "publicKey", "proof"], "COMMITTEE_VRF_INPUT_INVALID");
+  const scope = ownDataRecord(input.scope,
+    ["chainId", "committeePurpose", "epoch", "candidateSetCommitment"],
+    "COMMITTEE_VRF_SCOPE_INVALID");
+  const { publicKey, proof } = input;
   const alpha = committeeVrfInput(scope);
   if (typeof publicKey !== "string" || !HEX32.test(publicKey) ||
       typeof proof !== "string" || !HEX80.test(proof)) {

@@ -24,7 +24,7 @@ The node owns the listener after successful startup. `await node.close()` stops 
 
 ## Protocol
 
-- `GET /` and the allowlisted `/browser-miner.*` assets: serve the optional same-origin browser/mobile miner page and its Web Worker; these files are read from fixed repository paths, never from a caller-supplied filesystem path.
+- `GET /` and the allowlisted browser-miner page and JavaScript/CSS assets: serve the optional same-origin browser/mobile miner page and its Web Worker; these files are read from fixed repository paths, never from a caller-supplied filesystem path.
 - `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active. A caller may add a random 128-bit `minerId`; the server then assigns a bounded one-million-nonce lease. Repeated requests with the same ID reuse the same lease; `renew=1` requests a new disjoint range.
 - `POST /solution`: legacy clients may send `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`. Lease-aware clients send the same fields plus `minerId` and `leaseId`; the server checks that the nonce belongs to that miner's currently assigned range.
 - The listener validates the proof, then waits for the proposer's durable single-use replay check before returning HTTP 200. If durable acceptance fails (including replay-journal capacity exhaustion), it returns an error instead of a success acknowledgement.
@@ -42,7 +42,7 @@ The current listener is one proposer and one in-memory job coordinator. It is no
 
 - Use a dedicated miner TLS certificate and distribute its trust anchor to miners. The reference client performs normal HTTPS certificate validation; it does not disable TLS verification.
 - The default bind address is loopback. Public exposure requires an explicit host choice and operator-managed network firewalling, TLS certificate rotation, and monitoring.
-- Request body size, request rate, connection count, header size, and request timeouts are bounded.
+- Request body size, per-miner polling rate, fallback per-IP rate, connection count, header size, and request timeouts are bounded.
 - This listener is a single-proposer job transport, not a decentralized job coordinator.
 - Durable submission acceptance remains node-local. It does not create a cross-replica atomic replay barrier. The HTTP acknowledgement is explicitly provisional until normal validator consensus commits the resulting block; it does not prove global at-most-once inclusion by itself.
 - No Genesis, consensus rules, rewards, fees, issuance, validator permissions, or Mainnet activation are changed.

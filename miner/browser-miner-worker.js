@@ -196,6 +196,7 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
     }
     while (!proof && Date.now() < job.expiresAt && !signal.aborted && startNonce < leaseEnd) {
       let lastBatchAttempts = 0;
+      let lastCheckpointAttempts = 0;
       try {
         const remaining = leaseEnd - startNonce;
         proof = await mineBrowserJob(job, {
@@ -204,13 +205,16 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
             totalAttempts += attempts - lastBatchAttempts;
             lastBatchAttempts = attempts;
             startNonce = nextNonce;
-            try {
-              await saveMiningCheckpoint({
-                jobId: job.jobId, nextNonce, expiresAt: job.expiresAt,
-                ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
-              });
-            } catch (error) {
-              report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+            if (attempts - lastCheckpointAttempts >= 1_024) {
+              try {
+                await saveMiningCheckpoint({
+                  jobId: job.jobId, nextNonce, expiresAt: job.expiresAt,
+                  ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
+                });
+                lastCheckpointAttempts = attempts;
+              } catch (error) {
+                report({ state: "checkpoint_unavailable", code: error.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+              }
             }
             report({
               state: "progress",
@@ -225,7 +229,15 @@ async function run({ baseUrl, minerId: requestedMinerId, pollIntervalMs = 2_000,
         if (error.code === "MINER_ABORTED" || signal.aborted) throw error;
         if (error.code === "MINER_JOB_EXPIRED") break;
         if (error.code !== "MINER_NOT_FOUND") throw error;
-        // onProgress durably advanced startNonce after each completed chunk.
+        // Persist the end of this bounded batch; intermediate checkpoints are spaced to limit flash writes.
+        try {
+          await saveMiningCheckpoint({
+            jobId: job.jobId, nextNonce: startNonce, expiresAt: job.expiresAt,
+            ...(hasLease ? { minerId, leaseId: job.leaseId, nonceStart: job.nonceStart, nonceCount: job.nonceCount } : {}),
+          });
+        } catch (checkpointError) {
+          report({ state: "checkpoint_unavailable", code: checkpointError.code || "MINER_CHECKPOINT_STORAGE_FAILED" });
+        }
         if (!Number.isSafeInteger(startNonce) || startNonce > Number.MAX_SAFE_INTEGER - 1) break;
       }
     }

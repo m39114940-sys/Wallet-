@@ -38,3 +38,10 @@ Status: isolated verifier/issuer primitive and unit tests on a draft branch. Not
 - A production deployment needs load tests, replay-store crash tests, key-rotation tests and independent review.
 
 No Genesis, consensus, validator membership, Witness quorum, mining schedule, wallet keys or Mainnet parameters are changed.
+
+
+## Composed gate reference
+
+`node/p2p-admission-gate.js` composes the Hashcash verifier with the durable replay ledger. It verifies the challenge first, then consumes the nonce durably, and only then returns an authorization result. Callers must not perform the protected expensive operation before this function returns successfully. A failed proof does not consume a nonce; a replay or storage failure rejects the request.
+
+This remains a library-level reference. It is not connected to actual peer-discovery or RPC handlers yet.

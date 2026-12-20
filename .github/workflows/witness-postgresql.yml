@@ -12,6 +12,9 @@ on:
       - "tests/witness-authority-postgres-sequence.test.js"
       - "tests/witness-authority-postgres-issuer.test.js"
       - "tests/witness-postgres-integration.test.js"
+      - "node/signer-startup-evidence-postgres.js"
+      - "node/signer-startup-evidence-gate.js"
+      - "tests/signer-evidence-postgres.test.js"
       - ".github/workflows/witness-postgresql.yml"
   push:
     branches:
@@ -63,4 +66,4 @@ jobs:
       - name: Install isolated PostgreSQL test driver
         run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund pg@8.16.3
       - name: Apply Witness migrations and exercise real PostgreSQL invariants
-        run: node --test tests/witness-authority-local-schema.test.js tests/witness-postgres-integration.test.js tests/witness-authority-postgres-issuer.test.js
+        run: node --test tests/witness-authority-local-schema.test.js tests/witness-postgres-integration.test.js tests/witness-authority-postgres-issuer.test.js tests/signer-evidence-postgres.test.js

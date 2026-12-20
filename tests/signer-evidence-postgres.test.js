@@ -112,8 +112,17 @@ test("a real PostgreSQL database enforces the same contract",
   { skip: !process.env.WITNESS_POSTGRES_URL && "WITNESS_POSTGRES_URL is not configured (disposable database with migration 007)" },
   async () => {
     const { Pool } = await import("pg");
+    const { readFile } = await import("node:fs/promises");
     const pool = new Pool({ connectionString: process.env.WITNESS_POSTGRES_URL, max: 4 });
     try {
+      // Apply migration 007 once per disposable database; the migration itself is not idempotent.
+      const applied = await pool.query("SELECT to_regclass('witness_startup_evidence') AS t");
+      if (applied.rows[0].t === null) {
+        const migration = await readFile(
+          new URL("../migrations/postgresql/007_witness_startup_evidence.sql", import.meta.url), "utf8",
+        );
+        await pool.query(migration);
+      }
       // A fresh signer instance id keeps this run isolated from earlier runs on the same database.
       const id = "pg-" + Date.now();
       const store = createPostgresEvidenceStore(pool);

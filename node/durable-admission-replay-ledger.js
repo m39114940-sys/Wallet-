@@ -133,7 +133,9 @@ export class DurableAdmissionReplayLedger {
       `,"recordHash":"${record.recordHash}"}\n`;
     let offset = 0;
     while (offset < line.length) {
-      offset += writeSync(this.#fd, line, offset, "utf8");
+      const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
+      if (written <= 0) fail("ADMISSION_LEDGER_WRITE_FAILED");
+      offset += written;
     }
     fsyncSync(this.#fd);
     this.#nonces.add(input.challengeNonce);

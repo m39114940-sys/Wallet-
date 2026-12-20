@@ -54,7 +54,7 @@ This reduces accidental duplicate work among cooperating devices. It is not Sybi
 
 The browser worker stores its next nonce checkpoint in IndexedDB after completed chunks. Before submitting a found proof, it stores the exact pending nonce and hash. If the tab reloads while the same job is still active and the browser retains site data, the worker can resume the saved range or retry the same pending solution. The HTTPS transport remembers accepted job/nonce pairs in a bounded in-memory idempotency cache, so repeating the exact POST while that server process is alive returns the original acceptance rather than accepting it twice.
 
-This is best-effort recovery, not durable cross-restart recovery. Browser storage can be cleared or evicted, private browsing may restrict it, and the server's idempotency cache is currently in memory. If the server restarts after accepting a proof but before the miner receives the response, the outcome can remain unknown. The client must not invent a new nonce or claim a reward in that case.
+This is best-effort recovery, not durable cross-restart recovery. Browser storage can be cleared or evicted, private browsing may restrict it, and the server's idempotency cache is currently in memory. If the server restarts after accepting a proof but before the miner receives the response, the outcome can remain unknown. An expired pending proof is retained for review and blocks the worker from silently starting a new job. The client must not invent a new nonce or claim a reward in that case.
 
 ## Performance and power
 

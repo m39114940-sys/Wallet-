@@ -1,5 +1,5 @@
 // Standalone HTTPS transport for external proof-of-work miners.
-// It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
+// It is deliberately separate from validator mTLS; lease-aware clients submit { jobId, nonce, minerId, leaseId }.
 // One proposer owns one active job at a time; every solution is verified before it can resolve it.
 import https from "node:https";
 import { randomBytes } from "node:crypto";

@@ -73,7 +73,7 @@ function hasLeadingZeroBits(hexDigest, bits) {
 export function createAdmissionChallenge(untrustedInput) {
   const input = snapshot(untrustedInput,
     ["secret", "chainId", "purpose", "payloadDigest"],
-    ["difficultyBits", "nowMs", "ttlMs"]);
+    ["difficultyBits", "nowMs", "ttlMs"], "ADMISSION_CONFIG_INVALID");
   const {
     secret, chainId, purpose, payloadDigest,
     difficultyBits = 12, nowMs = Date.now(), ttlMs = 60_000,

@@ -60,6 +60,14 @@ import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
 
 const MAX_BODY_BYTES = 1_000_000;
+const PEER_HEADERS_TIMEOUT_MS = 10_000;
+const PEER_REQUEST_TIMEOUT_MS = 15_000;
+const PEER_KEEP_ALIVE_TIMEOUT_MS = 5_000;
+const PEER_MAX_HEADER_SIZE = 16 * 1024;
+const PEER_MAX_HEADERS_COUNT = 32;
+const PEER_MAX_CONNECTIONS = 1_024;
+const PEER_MAX_REQUESTS_PER_SOCKET = 100;
+const PEER_TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
 const TICK_MS = 50;
@@ -1314,6 +1322,21 @@ export function makeLimiter({ maxBuckets = 10_000 } = {}) {
   };
 }
 
+// Apply HTTP parser, connection and request-lifetime bounds to both test HTTP and production mTLS.
+function configurePeerHttpServer(server) {
+  server.headersTimeout = PEER_HEADERS_TIMEOUT_MS;
+  server.requestTimeout = PEER_REQUEST_TIMEOUT_MS;
+  server.keepAliveTimeout = PEER_KEEP_ALIVE_TIMEOUT_MS;
+  server.maxHeaderSize = PEER_MAX_HEADER_SIZE;
+  server.maxHeadersCount = PEER_MAX_HEADERS_COUNT;
+  server.maxConnections = PEER_MAX_CONNECTIONS;
+  server.maxRequestsPerSocket = PEER_MAX_REQUESTS_PER_SOCKET;
+  server.on("clientError", (_error, socket) => {
+    if (!socket.destroyed) socket.destroy();
+  });
+  return server;
+}
+
 // tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
 export function createHttpServer(node, tlsOptions = null) {
   const allow = makeLimiter();
@@ -1419,16 +1442,26 @@ export function createHttpServer(node, tlsOptions = null) {
       });
     }
   };
-  if (!tlsOptions) return http.createServer(handler);
+  if (!tlsOptions) {
+    return configurePeerHttpServer(http.createServer({ maxHeaderSize: PEER_MAX_HEADER_SIZE }, handler));
+  }
   // Mutual TLS: the server asks for a client certificate, and drops any connection whose
   // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
-  const server = https.createServer(
+  const server = configurePeerHttpServer(https.createServer(
     // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
     // codeql[js/disabling-certificate-validation]
     // lgtm[js/disabling-certificate-validation]
-    { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+    // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+    {
+      ...tlsOptions,
+      ...TLS_VERSION_OPTIONS,
+      requestCert: true,
+      rejectUnauthorized: false, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+      maxHeaderSize: PEER_MAX_HEADER_SIZE,
+      handshakeTimeout: PEER_TLS_HANDSHAKE_TIMEOUT_MS,
+    },
     handler,
-  );
+  ));
   server.prependListener("secureConnection", (socket) => {
     if (!isPinnedSocket(socket, node.pins)) socket.destroy();
   });

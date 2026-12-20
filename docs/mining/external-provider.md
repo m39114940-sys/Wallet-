@@ -105,3 +105,10 @@ async function externalMiningProvider(job, { signal }) {
 ```
 
 The returned object must contain only the `nonce` field. The provider must not treat a job as authority to propose a block.
+
+
+## Economic reward boundary (2026-12-20)
+
+A valid external-miner nonce is currently a valid solution candidate for the proposer; it is **not** yet a separately payable miner reward. The transport request contains `jobId` and `nonce`, but no authenticated payout identity, and the current block/work commitment does not bind a miner payout address. Current optional economics settlement pays the 85% security fee share to validator certificate signers; it does not split that share with miners or mint a mining reward.
+
+The accepted economic direction is to separate miner and validator budgets. Before payment can be enabled, a versioned block/work commitment must bind the miner's pseudonymous public key, payout address, job ID and proof; the block must pass full validation and final consensus; and the reward must be settled exactly once inside deterministic state transition. No miner reward amount, fee split, or Genesis field is approved yet. See [economics-miner-validator-separation-v1.md](../economics-miner-validator-separation-v1.md). Existing Testnet behavior remains unchanged.

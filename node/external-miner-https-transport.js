@@ -2,6 +2,7 @@
 // It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
 // One proposer owns one active job at a time; every solution is verified before it can resolve it.
 import https from "node:https";
+import { readFileSync } from "node:fs";
 import { validateWork, PowError } from "../chain/pow.js";
 
 const MAX_BODY_BYTES = 1024;
@@ -18,6 +19,30 @@ function send(res, status, body) {
     "x-content-type-options": "nosniff",
   });
   res.end(payload);
+}
+
+const MINER_ASSETS = new Map([
+  ["/", ["../miner/index.html", "text/html; charset=utf-8"]],
+  ["/index.html", ["../miner/index.html", "text/html; charset=utf-8"]],
+  ["/browser-miner.css", ["../miner/browser-miner.css", "text/css; charset=utf-8"]],
+  ["/browser-miner-ui.js", ["../miner/browser-miner-ui.js", "text/javascript; charset=utf-8"]],
+  ["/browser-miner-worker.js", ["../miner/browser-miner-worker.js", "text/javascript; charset=utf-8"]],
+  ["/browser-pow.js", ["../miner/browser-pow.js", "text/javascript; charset=utf-8"]],
+]);
+
+function sendMinerAsset(res, asset) {
+  const [relativePath, contentType] = asset;
+  const body = readFileSync(new URL(relativePath, import.meta.url));
+  res.writeHead(200, {
+    "cache-control": "no-store",
+    "content-type": contentType,
+    "content-length": body.length,
+    "content-security-policy": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+  });
+  res.end(body);
 }
 
 async function readSubmission(req) {
@@ -178,6 +203,9 @@ export class ExternalMinerHttpsTransport {
       url = new URL(req.url, "https://miner.invalid");
     } catch {
       return send(res, 400, { error: "request target is invalid", code: "MINER_BAD_REQUEST_TARGET" });
+    }
+    if (req.method === "GET" && MINER_ASSETS.has(url.pathname)) {
+      return sendMinerAsset(res, MINER_ASSETS.get(url.pathname));
     }
     if (req.method === "GET" && url.pathname === "/job") {
       const active = this.active;

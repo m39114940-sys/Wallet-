@@ -133,24 +133,25 @@ export async function unlockKeystore(keystore, passphrase) {
   } catch {
     throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
   }
-  if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
-    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
-  }
-
-  const publicKey = fromHex(parsed.publicKey);
-  if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
-  if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
-    throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
-  }
-
   try {
+    if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
+
+    const publicKey = fromHex(parsed.publicKey);
+    if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
+      throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
+    }
+
     const signingKey = await importSigningKey(privateKeyDer);
     if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
       throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
     }
     return { signingKey, publicKey, address: parsed.address };
   } finally {
-    // WebCrypto retains the imported non-extractable key; clear the temporary decrypted bytes.
+    // WebCrypto retains the imported non-extractable key; clear temporary decrypted bytes
+    // even when any subsequent validation step fails.
     privateKeyDer.fill(0);
   }
 }

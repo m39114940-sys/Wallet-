@@ -77,21 +77,27 @@ async function readSubmission(req) {
   }
   const descriptors = Object.getOwnPropertyDescriptors(body);
   const keys = Reflect.ownKeys(descriptors);
-  if (keys.length !== 2 || !keys.includes("jobId") || !keys.includes("nonce") ||
+  const legacyKeys = ["jobId", "nonce"];
+  const leaseKeys = ["jobId", "nonce", "minerId", "leaseId"];
+  const hasLease = Object.hasOwn(body, "minerId") || Object.hasOwn(body, "leaseId");
+  const expected = hasLease ? leaseKeys : legacyKeys;
+  if (keys.length !== expected.length || expected.some((key) => !keys.includes(key)) ||
       keys.some((key) => typeof key !== "string" || !descriptors[key].enumerable ||
         !Object.hasOwn(descriptors[key], "value"))) {
-    const error = new Error("Submission must contain exactly jobId and nonce.");
+    const error = new Error("Submission must contain jobId and nonce, with minerId and leaseId supplied together.");
     error.code = "MINER_BAD_SUBMISSION";
     throw error;
   }
-  const { jobId, nonce } = body;
+  const { jobId, nonce, minerId, leaseId } = body;
   if (typeof jobId !== "string" || !JOB_ID.test(jobId) ||
-      !Number.isSafeInteger(nonce) || nonce < 0 || nonce > NONCE_LIMIT) {
+      !Number.isSafeInteger(nonce) || nonce < 0 || nonce > NONCE_LIMIT ||
+      (hasLease && (typeof minerId !== "string" || !MINER_ID.test(minerId) ||
+        typeof leaseId !== "string" || !/^[0-9a-f]{32}$/.test(leaseId)))) {
     const error = new Error("Submission fields are malformed.");
     error.code = "MINER_BAD_SUBMISSION";
     throw error;
   }
-  return { jobId, nonce };
+  return { jobId, nonce, ...(hasLease ? { minerId, leaseId } : {}) };
 }
 
 function createRateLimiter({ burst, refillPerSecond, maxBuckets }) {
@@ -277,6 +283,14 @@ export class ExternalMinerHttpsTransport {
       const active = this.active;
       if (!active || active.job.jobId !== submission.jobId) {
         return send(res, 409, { error: "unknown or stale mining job", code: "JOB_NOT_ACTIVE" });
+      }
+      if (submission.minerId) {
+        const lease = active.leases.get(submission.minerId);
+        if (!lease || lease.leaseId !== submission.leaseId ||
+            submission.nonce < lease.nonceStart ||
+            submission.nonce >= lease.nonceStart + lease.nonceCount) {
+          return send(res, 409, { error: "solution is outside the assigned miner lease", code: "MINER_LEASE_INVALID" });
+        }
       }
       if (active.job.expiresAt <= Date.now()) {
         active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));

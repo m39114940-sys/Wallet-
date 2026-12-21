@@ -65,7 +65,12 @@ export function settleWithoutExecution(escrow, { reason, source }) {
       !["capacity", "user", "network"].includes(source)) {
     fail("INVALID_SETTLEMENT_REASON", "سبب أو مصدر عدم التنفيذ غير صالح.");
   }
-  if ((reason === "network-fault") !== (source === "network")) {
+  const expectedSource = {
+    "capacity-expired": "capacity",
+    "user-cancelled": "user",
+    "network-fault": "network",
+  }[reason];
+  if (source !== expectedSource) {
     fail("INVALID_SETTLEMENT_REASON", "تصنيف العطل لا يطابق سبب التسوية.");
   }
   const charged = source === "network" ? 0n : escrow.admissionFee;

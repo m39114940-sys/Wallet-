@@ -105,6 +105,10 @@ test("job commitment, expiry and chain are independently checked", () => {
   assert.throws(() => validate({ ...input, payload: { job: altered } }),
     (error) => error.code === "MINING_GOSSIP_JOB_COMMITMENT_INVALID");
 
+  const longLivedJob = { ...validJob, expiresAt: 80_000 };
+  assert.throws(() => validate({ ...input, payload: { job: longLivedJob } }),
+    (error) => error.code === "MINING_GOSSIP_JOB_INVALID");
+
   const wrongChainJob = { ...validJob, chainId: "other-chain" };
   assert.throws(() => validate({ ...input, payload: { job: wrongChainJob } }),
     (error) => error.code === "MINING_GOSSIP_JOB_INVALID");

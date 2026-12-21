@@ -127,6 +127,7 @@
 - [consensus/randomized-validation-audit-v1.md](consensus/randomized-validation-audit-v1.md)
 
 - [economics/snn-economic-model-v1.md](economics/snn-economic-model-v1.md)
+- [economics/transaction-fee-lifecycle-and-fair-queue-v1.md](economics/transaction-fee-lifecycle-and-fair-queue-v1.md)
 - [economics/snn-economic-sensitivity-report-v1.md](economics/snn-economic-sensitivity-report-v1.md)
 - [security/smartnode-security-mining-readiness-audit-2026-12-21.md](security/smartnode-security-mining-readiness-audit-2026-12-21.md)
 

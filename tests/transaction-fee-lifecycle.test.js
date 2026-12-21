@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   createFeeEscrow,
+  FeeEscrowBook,
   markExecutionStarted,
   settleWithoutExecution,
   settleExecuted,
@@ -150,4 +151,24 @@ test("queue rejects duplicate transaction hashes and duplicate sender nonces", (
       { txHash: hash("9"), sender: "alice", nonce: 0, firstSeenEpoch: 1 },
     ],
   }), (error) => error.code === "DUPLICATE_SENDER_NONCE");
+});
+
+test("fee escrow book rejects duplicate txIds and duplicate settlement attempts", () => {
+  const book = new FeeEscrowBook();
+  book.reserve({ txId: "same-tx", admissionFee: 2n, executionFeeCap: 10n });
+  assert.throws(
+    () => book.reserve({ txId: "same-tx", admissionFee: 2n, executionFeeCap: 10n }),
+    (error) => error.code === "DUPLICATE_FEE_ESCROW",
+  );
+  book.settleWithoutExecution("same-tx", {
+    reason: "capacity-expired",
+    source: "capacity",
+  });
+  assert.throws(
+    () => book.settleWithoutExecution("same-tx", {
+      reason: "capacity-expired",
+      source: "capacity",
+    }),
+    (error) => error.code === "INVALID_FEE_TRANSITION",
+  );
 });

@@ -40,6 +40,7 @@
 
 ## الأمان والتوقيع والشهود (docs/security)
 
+- [security/private-dynamic-validator-committees-v1.md](security/private-dynamic-validator-committees-v1.md)
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)
 - [security/signer-evidence-postgres-store.md](security/signer-evidence-postgres-store.md)

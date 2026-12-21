@@ -168,11 +168,10 @@ export function createMiningGossipMessage({
     payload,
   });
   // Run the same validation used by receivers before returning a locally-created message.
-  validateMiningGossipMessage(message, {
+  return validateMiningGossipMessage(message, {
     chainId, genesisHash, authenticatedPeerId: senderNodeId, now,
     replayGuard: { consume() { return true; } },
   });
-  return message;
 }
 
 export class MiningGossipReplayGuard {
@@ -222,18 +221,19 @@ export function validateMiningGossipMessage(rawMessage, {
       now - message.issuedAt > MINING_GOSSIP_LIMITS.maxTtlMs) {
     fail("MINING_GOSSIP_ENVELOPE_INVALID");
   }
+  if (!replayGuard || typeof replayGuard.consume !== "function") fail("MINING_GOSSIP_REPLAY_GUARD_REQUIRED");
+  const payload = validatePayload(message.type, message.payload, chainId, message.expiresAt, now);
+  const normalized = { ...message, payload };
   let encodedBytes;
   try {
-    encodedBytes = Buffer.byteLength(JSON.stringify(message), "utf8");
+    encodedBytes = Buffer.byteLength(JSON.stringify(normalized), "utf8");
   } catch {
     fail("MINING_GOSSIP_ENVELOPE_INVALID");
   }
   if (encodedBytes > MINING_GOSSIP_LIMITS.maxMessageBytes) fail("MINING_GOSSIP_MESSAGE_TOO_LARGE");
-  if (!replayGuard || typeof replayGuard.consume !== "function") fail("MINING_GOSSIP_REPLAY_GUARD_REQUIRED");
-  const payload = validatePayload(message.type, message.payload, chainId, message.expiresAt, now);
   replayGuard.consume({
     chainId, genesisHash, senderNodeId: message.senderNodeId,
     messageId: message.messageId, expiresAt: message.expiresAt, now,
   });
-  return Object.freeze({ ...message, payload });
+  return Object.freeze(normalized);
 }

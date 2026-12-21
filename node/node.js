@@ -9,6 +9,8 @@ import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, e
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
+import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
+import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
@@ -132,6 +134,8 @@ export class ChainNode {
     this.storageLock = new StorageLock(this.dataDir);
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;
+    this.admissionSecret = null;
+    this.admissionReplayLedger = null;
     this.closing = false;
     this.closed = false;
     this.miningAbortController = new AbortController();
@@ -325,6 +329,11 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     try {
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
+      // Keep the verifier-only secret and replay journal under the same exclusive node data lock.
+      this.admissionSecret = loadOrCreateAdmissionSecret(this.dataDir, { storageLock: this.storageLock });
+      this.admissionReplayLedger = new DurableAdmissionReplayLedger(
+        join(this.dataDir, "admission-replay.jsonl"), { storageLock: this.storageLock },
+      );
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.
       try {
@@ -365,6 +374,9 @@ export class ChainNode {
       this.consensusSafety = null;
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
+      this.admissionSecret = null;
+      try { this.admissionReplayLedger?.close(); } catch {}
+      this.admissionReplayLedger = null;
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
@@ -461,6 +473,13 @@ export class ChainNode {
     // keep the existing lifecycle because they do not expose closeAsync().
     if (typeof this.validator?.closeAsync === "function") {
       try { await this.validator.closeAsync(); } catch (error) { shutdownErrors.push(error); }
+    }
+    try {
+      this.admissionReplayLedger?.close();
+      this.admissionReplayLedger = null;
+      this.admissionSecret = null;
+    } catch (error) {
+      shutdownErrors.push(error);
     }
     try {
       if (this.storageLock.token !== null) this.storageLock.release();

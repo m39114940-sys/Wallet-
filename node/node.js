@@ -137,7 +137,7 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
-    this.admissionSecret = null; // verifier-only local secret; admission routes remain disabled until explicitly wired.
+    this.admissionSecret = null; // verifier-only local secret; mandatory admission currently protects POST /hello.
     this.admissionReplayLedger = null; // opened only while the node owns its exclusive data-directory lock.
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;

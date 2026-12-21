@@ -22,6 +22,15 @@ function fail(code) {
   throw error;
 }
 
+function syncDirectory(path) {
+  // POSIX filesystems require the parent directory to be synced for a newly
+  // created journal entry to survive a sudden power loss. Windows does not
+  // expose the same directory-fsync contract through this API.
+  if (process.platform === "win32") return;
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
 function canonical(record) {
   return JSON.stringify({
     sequence: record.sequence,
@@ -83,9 +92,18 @@ export class DurableAdmissionReplayLedger {
     this.#storageLock = storageLock;
     this.#assertStorageLock();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const flags = constants.O_CREAT | constants.O_RDWR | constants.O_APPEND |
-      (constants.O_NOFOLLOW ?? 0);
-    this.#fd = openSync(path, flags, 0o600);
+    const noFollow = constants.O_NOFOLLOW ?? 0;
+    // Create exclusively so we can distinguish a first-time journal from an
+    // existing one. A successful file fsync does not by itself make the new
+    // directory entry durable across a sudden power loss.
+    try {
+      this.#fd = openSync(path, constants.O_CREAT | constants.O_EXCL |
+        constants.O_RDWR | constants.O_APPEND | noFollow, 0o600);
+      syncDirectory(dirname(path));
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      this.#fd = openSync(path, constants.O_RDWR | constants.O_APPEND | noFollow);
+    }
     try {
       const stat = fstatSync(this.#fd);
       if (!stat.isFile()) fail("ADMISSION_LEDGER_NOT_REGULAR_FILE");

@@ -4,6 +4,7 @@
 
 ## من أين أبدأ
 
+- [ميزانية موارد Mempool وحدود البايتات](scaling/mempool-resource-budgets-v1.md)
 - [حالة المشروع وما تبقّى قبل الإطلاق](hybrid-mainnet-report.md)
 - [مصفوفة الفجوات والجاهزية (2026-12-17)](AUDIT-2026-12-17-gap-matrix.md)
 - [قرارات المالك](owner-decisions.md)

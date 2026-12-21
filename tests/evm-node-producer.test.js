@@ -61,6 +61,8 @@ test("a valid EVM transfer is accepted, then included in the next block and appl
     assert.equal(accepted.status, "accepted");
     assert.equal(node.evmMempool.size, 1);
     assert.equal(node.evmMempoolBytes, Buffer.byteLength(JSON.stringify(entry), "utf8"));
+    assert.equal(node.status().evmMempoolBytes, node.evmMempoolBytes);
+    assert.equal(node.status().evmMempoolBytesLimit, 8 * 1024 * 1024);
     const block = await node.assemble([]);
     assert.deepEqual(block.evmTxs, [entry]);
     const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);

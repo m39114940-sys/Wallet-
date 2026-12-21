@@ -151,8 +151,8 @@ export function rankEligibleTransactions({
     const senderNonceKey = `${tx.sender}:${tx.nonce}`;
     if (seenSenderNonces.has(senderNonceKey)) fail("DUPLICATE_SENDER_NONCE", "تكرر رقم المعاملة للمرسل نفسه.");
     seenSenderNonces.add(senderNonceKey);
-    // Preserve strict per-account nonce order; later nonces cannot leapfrog.
-    if (expectedNonceBySender.get(tx.sender) !== tx.nonce) continue;
+    const expectedNonce = expectedNonceBySender.get(tx.sender);
+    if (!isSafeCount(expectedNonce) || tx.nonce < expectedNonce) continue;
     const age = epoch - tx.firstSeenEpoch;
     const overdue = age >= maxDeferralEpochs;
     const randomKey = createHash("sha256")
@@ -162,12 +162,40 @@ export function rankEligibleTransactions({
       .update(tx.txHash, "hex").digest("hex");
     eligible.push({ tx, age, overdue, randomKey });
   }
-  eligible.sort((a, b) => {
+
+  // Select in global priority order while exposing only each sender's next
+  // contiguous nonce. Once nonce N is selected, N+1 becomes eligible in the
+  // same pass. A nonce gap never becomes eligible, and random priority cannot
+  // let a later nonce overtake its predecessor.
+  const comparePriority = (a, b) => {
     if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
     if (a.overdue && a.age !== b.age) return b.age - a.age;
     return a.randomKey < b.randomKey ? -1 : a.randomKey > b.randomKey ? 1 : 0;
-  });
-  return eligible.map(({ tx, age, overdue, randomKey }) =>
+  };
+  const bySenderNonce = new Map();
+  for (const item of eligible) {
+    let senderItems = bySenderNonce.get(item.tx.sender);
+    if (!senderItems) {
+      senderItems = new Map();
+      bySenderNonce.set(item.tx.sender, senderItems);
+    }
+    senderItems.set(item.tx.nonce, item);
+  }
+  const ready = [];
+  for (const [sender, senderItems] of bySenderNonce) {
+    const first = senderItems.get(expectedNonceBySender.get(sender));
+    if (first) ready.push(first);
+  }
+  const ordered = [];
+  while (ready.length > 0) {
+    ready.sort(comparePriority);
+    const selected = ready.shift();
+    ordered.push(selected);
+    const next = bySenderNonce.get(selected.tx.sender)
+      ?.get(selected.tx.nonce + 1);
+    if (next) ready.push(next);
+  }
+  return ordered.map(({ tx, age, overdue, randomKey }) =>
     Object.freeze({ txHash: tx.txHash, sender: tx.sender, nonce: tx.nonce, age, overdue, randomKey }));
 }
  

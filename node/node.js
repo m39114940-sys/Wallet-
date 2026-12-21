@@ -8,6 +8,7 @@
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
+import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -130,6 +131,7 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
+    this.admissionSecret = null; // verifier-only local secret; admission routes remain disabled until explicitly wired.
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;
     this.closing = false;
@@ -324,6 +326,9 @@ export class ChainNode {
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
     try {
+      // Load a stable verifier secret only after acquiring the exclusive node data-directory lock.
+      // Startup fails closed if the secret is missing-but-uncreatable, malformed, or unsafe.
+      this.admissionSecret = loadOrCreateAdmissionSecret(this.dataDir, { storageLock: this.storageLock });
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.
@@ -365,6 +370,7 @@ export class ChainNode {
       this.consensusSafety = null;
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
+      this.admissionSecret = null;
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }

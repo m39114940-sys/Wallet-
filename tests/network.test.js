@@ -456,6 +456,9 @@ test("incremental sync validates and appends a five-block missing suffix", async
   });
   try {
     await node.init();
+    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
+    assert.equal(admissionSecretBeforeRestart.length, 32,
+      "the real startup path loads a 256-bit durable verifier secret while holding the storage lock");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
@@ -886,6 +889,8 @@ async function verifySyncCrashRecovery(storage) {
     });
     await restarted.init();
 
+    assert.deepEqual(restarted.admissionSecret, admissionSecretBeforeRestart,
+      "node restart must reload the same verifier secret rather than silently rotating it");
     assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");
     assert.equal(restarted.tip.hash, block.hash);
     assert.equal(restarted.consensusSafety.state.committedHeight, 1,

@@ -61,15 +61,26 @@ export function isPinnedSocket(socket, pins) {
 // Resolves with { status, body }. Rejects with TLS_PIN_MISMATCH if the certificate is not pinned,
 // and in that case no request bytes leave the process.
 // identity: { key, cert } of this validator, presented as the client certificate (mutual TLS).
-export function peerRequest({ url, method = "GET", path, body, headers = {}, pins, identity = null, timeoutMs = 3000 }) {
+export function peerRequest({ url, method = "GET", path, body, rawBody, headers = {}, pins, identity = null, timeoutMs = 3000 }) {
   const target = new URL(path, url);
   if (target.protocol !== "https:") {
     return Promise.reject(new ChainError("INSECURE_PEER", "النظير يجب أن يُخدم عبر https."));
   }
-  const payload = body === undefined ? null : JSON.stringify(body);
+  if (body !== undefined && rawBody !== undefined) {
+    return Promise.reject(new ChainError("AMBIGUOUS_REQUEST_BODY", "حدد body أو rawBody وليس كليهما."));
+  }
+  if (rawBody !== undefined && typeof rawBody !== "string" && !Buffer.isBuffer(rawBody) && !(rawBody instanceof Uint8Array)) {
+    return Promise.reject(new ChainError("RAW_BODY_INVALID", "بايتات الطلب الخام يجب أن تكون نصاً أو Buffer."));
+  }
+  // rawBody is transmitted byte-for-byte. Callers that hash a payload must pass
+  // the exact serialized bytes here and must not serialize the object again.
+  const payload = rawBody !== undefined
+    ? (Buffer.isBuffer(rawBody) ? Buffer.from(rawBody) : Buffer.from(rawBody))
+    : (body === undefined ? null : JSON.stringify(body));
   const sendHeaders = { ...headers };
   if (payload !== null) {
-    sendHeaders["content-type"] = "application/json";
+    const hasContentType = Object.keys(sendHeaders).some((key) => key.toLowerCase() === "content-type");
+    if (!hasContentType) sendHeaders["content-type"] = "application/json";
     sendHeaders["content-length"] = Buffer.byteLength(payload);
   }
 

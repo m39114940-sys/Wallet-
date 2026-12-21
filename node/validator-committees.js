@@ -18,10 +18,58 @@ function fail(code) {
 function digest(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
+// Inputs arriving from the network must be plain JSON-like data records.
+// Inspect own property descriptors before reading values so getters/setters cannot
+// execute during validation. Proxies cannot be made side-effect-free in JavaScript;
+// callers must parse untrusted wire data from JSON/CBOR into fresh plain objects first.
 function exactKeys(value, expected) {
-  return value && typeof value === "object" && !Array.isArray(value) &&
-    Object.getPrototypeOf(value) === Object.prototype &&
-    Object.keys(value).sort().join("|") === [...expected].sort().join("|");
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key !== "string")) return false;
+  const actual = keys.sort();
+  const wanted = [...expected].sort();
+  if (actual.length !== wanted.length || actual.some((key, i) => key !== wanted[i])) return false;
+  return actual.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return descriptor && "value" in descriptor && descriptor.enumerable === true;
+  });
+}
+
+function snapshotRecord(value, required, optional = []) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) fail("COMMITTEE_RECORD_INVALID");
+  const allowed = new Set([...required, ...optional]);
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key !== "string" || !allowed.has(key)) ||
+      required.some((key) => !keys.includes(key))) fail("COMMITTEE_RECORD_INVALID");
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
+      fail("COMMITTEE_RECORD_INVALID");
+    }
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+
+function safeArrayValues(value, maxLength = MAX_MEMBERS) {
+  if (!Array.isArray(value) || value.length > maxLength) fail("COMMITTEE_ARRAY_INVALID");
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => key !== "length" &&
+      !(typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)))) {
+    fail("COMMITTEE_ARRAY_INVALID");
+  }
+  const values = [];
+  for (let i = 0; i < value.length; i++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
+    if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
+      fail("COMMITTEE_ARRAY_INVALID");
+    }
+    values.push(descriptor.value);
+  }
+  return values;
 }
 function validateScope(chainId, committeePurpose) {
   if (typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
@@ -36,13 +84,12 @@ function validateSeed(seed) {
   if (typeof seed !== "string" || !HASH.test(seed)) fail("COMMITTEE_RANDOMNESS_INVALID");
 }
 function validateCandidates(candidates, minScore) {
-  if (!Array.isArray(candidates) || candidates.length > MAX_MEMBERS ||
-      !Number.isSafeInteger(minScore) || minScore < 0 || minScore > 10_000) {
+  if (!Number.isSafeInteger(minScore) || minScore < 0 || minScore > 10_000) {
     fail("COMMITTEE_CANDIDATES_INVALID");
   }
   const seen = new Set();
   const valid = [];
-  for (const candidate of candidates) {
+  for (const candidate of safeArrayValues(candidates)) {
     if (!exactKeys(candidate, ["memberTag", "score", "eligible"]) ||
         typeof candidate.memberTag !== "string" || !HASH.test(candidate.memberTag) ||
         !Number.isSafeInteger(candidate.score) || candidate.score < 0 || candidate.score > 10_000 ||
@@ -139,8 +186,8 @@ export function selectParallelValidatorGroups({
         group.committeePurpose !== committeePurpose || group.epoch !== epoch ||
         !Array.isArray(group.memberTags) || group.memberTags.length !== group.size ||
         group.size < 4 || group.size > 31 ||
-        group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
-        new Set(group.memberTags).size !== group.memberTags.length ||
+        safeArrayValues(group.memberTags, 31).some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
+        new Set(safeArrayValues(group.memberTags, 31)).size !== group.memberTags.length ||
         !Number.isSafeInteger(group.threshold) ||
         group.threshold !== Math.floor((2 * group.size) / 3) + 1 ||
         !Number.isSafeInteger(group.groupScore) || group.groupScore < 0 || group.groupScore > 10_000 ||
@@ -167,12 +214,19 @@ export function selectParallelValidatorGroups({
  * group-level fault evidence. This does NOT slash stake or prove every member
  * personally malicious. Individual financial slashing requires attributable proof.
  */
-export function applyVerifiedGroupPenalty({
-  group, currentGroupScore, memberScores, evidenceDigest, groupPenalty = 1_000, memberPenalty = 100,
-}) {
-  if (!group || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
-      group.memberTags.length > 31 || group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
-      new Set(group.memberTags).size !== group.memberTags.length ||
+export function applyVerifiedGroupPenalty(untrustedInput) {
+  const input = snapshotRecord(untrustedInput,
+    ["group", "currentGroupScore", "memberScores", "evidenceDigest"],
+    ["groupPenalty", "memberPenalty"]);
+  const {
+    group, currentGroupScore, memberScores, evidenceDigest,
+    groupPenalty = 1_000, memberPenalty = 100,
+  } = input;
+  if (!exactKeys(group, ["groupId", "chainId", "committeePurpose", "label", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
+      !HASH.test(group.groupId ?? "") || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
+      group.memberTags.length > 31 ||
+      safeArrayValues(group.memberTags, 31).some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
+      new Set(safeArrayValues(group.memberTags, 31)).size !== group.memberTags.length ||
       !HASH.test(evidenceDigest ?? "") ||
       !Number.isSafeInteger(currentGroupScore) || currentGroupScore < 0 || currentGroupScore > 10_000 ||
       !Number.isSafeInteger(groupPenalty) || groupPenalty < 1 || groupPenalty > 10_000 ||

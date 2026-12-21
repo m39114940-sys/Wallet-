@@ -102,3 +102,102 @@ test("penalty rejects unverified or malformed evidence", () => {
     group, currentGroupScore: 9000, memberScores: scores, evidenceDigest: "not-a-hash",
   }), /COMMITTEE_PENALTY_INPUT_INVALID/);
 });
+
+
+test("rejects accessor-backed candidate records without invoking getters", () => {
+  let invoked = false;
+  const hostile = { score: 9000, eligible: true };
+  Object.defineProperty(hostile, "memberTag", {
+    enumerable: true,
+    get() { invoked = true; throw new Error("getter executed"); },
+  });
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: [hostile, ...candidates(3)],
+  }), /COMMITTEE_CANDIDATE_INVALID/);
+  assert.equal(invoked, false);
+});
+
+test("rejects sparse or accessor-backed candidate arrays", () => {
+  const sparse = new Array(4);
+  sparse[0] = candidates(1)[0];
+  sparse[1] = candidates(1)[0];
+  sparse[2] = candidates(1)[0];
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: sparse,
+  }), /COMMITTEE_ARRAY_INVALID/);
+  let invoked = false;
+  const hostile = candidates(4);
+  Object.defineProperty(hostile, "1", {
+    enumerable: true,
+    configurable: true,
+    get() { invoked = true; return candidates(1)[0]; },
+  });
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: hostile,
+  }), /COMMITTEE_ARRAY_INVALID/);
+  assert.equal(invoked, false);
+});
+
+test("rejects accessor-backed committee groups and member score records", () => {
+  const groups = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    randomnessSeed: seed, candidates: candidates(16),
+  }).groups;
+  let groupGetterInvoked = false;
+  const hostileGroup = { ...groups[0] };
+  Object.defineProperty(hostileGroup, "groupId", {
+    enumerable: true,
+    get() { groupGetterInvoked = true; return groups[0].groupId; },
+  });
+  assert.throws(() => selectParallelValidatorGroups({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    operationId: tag(45), randomnessSeed: "c".repeat(64),
+    groups: [hostileGroup, ...groups.slice(1)],
+  }), /COMMITTEE_GROUP_INVALID/);
+  assert.equal(groupGetterInvoked, false);
+
+  const group = groups[0];
+  const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));
+  let scoreGetterInvoked = false;
+  Object.defineProperty(scores, group.memberTags[0], {
+    enumerable: true,
+    get() { scoreGetterInvoked = true; return 9000; },
+  });
+  assert.throws(() => applyVerifiedGroupPenalty({
+    group, currentGroupScore: 9000, memberScores: scores,
+    evidenceDigest: "d".repeat(64),
+  }), /COMMITTEE_PENALTY_INPUT_INVALID/);
+  assert.equal(scoreGetterInvoked, false);
+});
+
+
+test("penalty API rejects accessor-backed request and group records", () => {
+  const group = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: candidates(4),
+  }).groups[0];
+  const scores = Object.fromEntries(group.memberTags.map((member) => [member, 9000]));
+  let invoked = false;
+  const hostileRequest = {
+    currentGroupScore: 9000, memberScores: scores,
+    evidenceDigest: "d".repeat(64),
+  };
+  Object.defineProperty(hostileRequest, "group", {
+    enumerable: true,
+    get() { invoked = true; return group; },
+  });
+  assert.throws(() => applyVerifiedGroupPenalty(hostileRequest), /COMMITTEE_RECORD_INVALID/);
+  const hostileGroup = { ...group };
+  Object.defineProperty(hostileGroup, "memberTags", {
+    enumerable: true,
+    get() { invoked = true; return group.memberTags; },
+  });
+  assert.throws(() => applyVerifiedGroupPenalty({
+    group: hostileGroup, currentGroupScore: 9000, memberScores: scores,
+    evidenceDigest: "d".repeat(64),
+  }), /COMMITTEE_PENALTY_INPUT_INVALID/);
+  assert.equal(invoked, false);
+});

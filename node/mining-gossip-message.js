@@ -80,9 +80,11 @@ function snapshotArray(value, code, maxLength) {
   let length;
   try {
     if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) fail(code);
-    length = length;
-    if (length < 1 || length > maxLength) fail(code);
     descriptors = Object.getOwnPropertyDescriptors(value);
+    const lengthDescriptor = descriptors.length;
+    if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, "value")) fail(code);
+    length = lengthDescriptor.value;
+    if (!Number.isSafeInteger(length) || length < 1 || length > maxLength) fail(code);
   } catch {
     fail(code);
   }

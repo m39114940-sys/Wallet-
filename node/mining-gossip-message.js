@@ -16,6 +16,9 @@ export const MINING_GOSSIP_LIMITS = Object.freeze({
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const TARGET = /^(?:[1-9a-f][0-9a-f]{0,63})$/;
+const isHash = (value) => typeof value === "string" && HASH.test(value);
+const isId = (value) => typeof value === "string" && ID.test(value);
+const isTarget = (value) => typeof value === "string" && TARGET.test(value);
 const TYPES = new Set([
   "WORK_ANNOUNCE", "WORK_REQUEST", "WORK_RESPONSE",
   "WORK_SOLUTION", "WORK_STATUS", "WORK_REJECT",
@@ -72,15 +75,32 @@ function snapshotObject(value, expectedKeys, code) {
   return copy;
 }
 
+function snapshotArray(value, code, maxLength) {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype ||
+      value.length < 1 || value.length > maxLength) fail(code);
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== value.length + 1 || keys.some((key) =>
+    key !== "length" && (typeof key !== "string" || !/^(0|[1-9][0-9]*)$/.test(key) ||
+      Number(key) >= value.length))) fail(code);
+  const result = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const descriptor = descriptors[String(i)];
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) fail(code);
+    result.push(descriptor.value);
+  }
+  return result;
+}
+
 function validateJob(rawJob, chainId, messageExpiresAt, now) {
   const job = snapshotObject(rawJob, JOB_KEYS, "MINING_GOSSIP_JOB_INVALID");
   if (job.version !== 1 || job.chainId !== chainId ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||
-      !HASH.test(job.parentHash ?? "") || !HASH.test(job.merkleRoot ?? "") ||
+      !isHash(job.parentHash) || !isHash(job.merkleRoot) ||
       !Number.isSafeInteger(job.timestamp) || job.timestamp < 1 ||
-      !TARGET.test(job.target ?? "") ||
+      !isTarget(job.target) ||
       !Number.isSafeInteger(job.expiresAt) || job.expiresAt <= now ||
-      messageExpiresAt > job.expiresAt || !HASH.test(job.jobId ?? "")) {
+      messageExpiresAt > job.expiresAt || !isHash(job.jobId)) {
     fail("MINING_GOSSIP_JOB_INVALID");
   }
   const fields = {
@@ -106,23 +126,23 @@ function validatePayload(type, rawPayload, chainId, messageExpiresAt, now) {
   if (type === "WORK_REQUEST") {
     const payload = snapshotObject(rawPayload, ["requestId", "knownTip", "supportedVersions"], "MINING_GOSSIP_PAYLOAD_INVALID");
     const tip = snapshotObject(payload.knownTip, ["height", "hash"], "MINING_GOSSIP_TIP_INVALID");
-    if (!HASH.test(payload.requestId ?? "") ||
-        !Number.isSafeInteger(tip.height) || tip.height < 0 || !HASH.test(tip.hash ?? "") ||
-        !Array.isArray(payload.supportedVersions) ||
-        payload.supportedVersions.length < 1 ||
-        payload.supportedVersions.length > MINING_GOSSIP_LIMITS.maxSupportedVersions ||
-        payload.supportedVersions.some((v) => !Number.isSafeInteger(v) || v < 1) ||
-        new Set(payload.supportedVersions).size !== payload.supportedVersions.length ||
-        !payload.supportedVersions.includes(1)) fail("MINING_GOSSIP_PAYLOAD_INVALID");
+    const versions = snapshotArray(payload.supportedVersions, "MINING_GOSSIP_PAYLOAD_INVALID",
+      MINING_GOSSIP_LIMITS.maxSupportedVersions);
+    if (!isHash(payload.requestId) ||
+        !Number.isSafeInteger(tip.height) || tip.height < 0 || !isHash(tip.hash) ||
+        versions.some((v) => !Number.isSafeInteger(v) || v < 1) ||
+        new Set(versions).size !== versions.length || !versions.includes(1)) {
+      fail("MINING_GOSSIP_PAYLOAD_INVALID");
+    }
     return Object.freeze({
       requestId: payload.requestId,
       knownTip: Object.freeze({ height: tip.height, hash: tip.hash }),
-      supportedVersions: Object.freeze([...payload.supportedVersions]),
+      supportedVersions: Object.freeze(versions),
     });
   }
   if (type === "WORK_SOLUTION") {
     const payload = snapshotObject(rawPayload, ["jobId", "nonce"], "MINING_GOSSIP_PAYLOAD_INVALID");
-    if (!HASH.test(payload.jobId ?? "") || !Number.isSafeInteger(payload.nonce) || payload.nonce < 0) {
+    if (!isHash(payload.jobId) || !Number.isSafeInteger(payload.nonce) || payload.nonce < 0) {
       fail("MINING_GOSSIP_PAYLOAD_INVALID");
     }
     return Object.freeze({ jobId: payload.jobId, nonce: payload.nonce });
@@ -134,7 +154,7 @@ function validatePayload(type, rawPayload, chainId, messageExpiresAt, now) {
   }
   if (type === "WORK_REJECT") {
     const payload = snapshotObject(rawPayload, ["requestId", "code"], "MINING_GOSSIP_PAYLOAD_INVALID");
-    if (!HASH.test(payload.requestId ?? "") || !REJECTION_CODES.has(payload.code)) {
+    if (!isHash(payload.requestId) || !REJECTION_CODES.has(payload.code)) {
       fail("MINING_GOSSIP_PAYLOAD_INVALID");
     }
     return Object.freeze({ requestId: payload.requestId, code: payload.code });
@@ -146,8 +166,8 @@ export function createMiningGossipMessage({
   type, chainId, genesisHash, senderNodeId, sequence, payload,
   hopCount = 0, now = Date.now(), ttlMs = MINING_GOSSIP_LIMITS.maxTtlMs,
 } = {}) {
-  if (!TYPES.has(type) || !ID.test(chainId ?? "") ||
-      !HASH.test(genesisHash ?? "") || !HASH.test(senderNodeId ?? "") ||
+  if (!TYPES.has(type) || !isId(chainId) ||
+      !isHash(genesisHash) || !isHash(senderNodeId) ||
       !Number.isSafeInteger(sequence) || sequence < 1 ||
       !Number.isSafeInteger(hopCount) || hopCount < 0 || hopCount > MINING_GOSSIP_LIMITS.maxHopCount ||
       !Number.isSafeInteger(now) || now < 0 ||
@@ -185,7 +205,7 @@ export class MiningGossipReplayGuard {
 
   consume({ chainId, genesisHash, senderNodeId, messageId, expiresAt, now }) {
     if (!ID.test(chainId ?? "") || !HASH.test(genesisHash ?? "") ||
-        !HASH.test(senderNodeId ?? "") || !HASH.test(messageId ?? "") ||
+        !HASH.test(senderNodeId ?? "") || !isHash(messageId) ||
         !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now)) {
       fail("MINING_GOSSIP_REPLAY_INPUT_INVALID");
     }
@@ -208,8 +228,8 @@ export function validateMiningGossipMessage(rawMessage, {
   if (message.version !== 1 || !TYPES.has(message.type) ||
       !ID.test(chainId ?? "") || message.chainId !== chainId ||
       !HASH.test(genesisHash ?? "") || message.genesisHash !== genesisHash ||
-      !HASH.test(authenticatedPeerId ?? "") || message.senderNodeId !== authenticatedPeerId ||
-      !HASH.test(message.messageId ?? "") ||
+      !isHash(authenticatedPeerId) || message.senderNodeId !== authenticatedPeerId ||
+      !isHash(message.messageId) ||
       !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
       !Number.isSafeInteger(message.hopCount) || message.hopCount < 0 ||
       message.hopCount > MINING_GOSSIP_LIMITS.maxHopCount ||

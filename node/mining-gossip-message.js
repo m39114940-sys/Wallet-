@@ -101,7 +101,7 @@ function snapshotArray(value, code, maxLength) {
   return result;
 }
 
-function validateJob(rawJob, chainId, messageExpiresAt, now) {
+function validateJob(rawJob, chainId, messageIssuedAt, messageExpiresAt, now) {
   const job = snapshotObject(rawJob, JOB_KEYS, "MINING_GOSSIP_JOB_INVALID");
   if (job.version !== 1 || job.chainId !== chainId ||
       !Number.isSafeInteger(job.height) || job.height < 1 ||
@@ -109,6 +109,7 @@ function validateJob(rawJob, chainId, messageExpiresAt, now) {
       !Number.isSafeInteger(job.timestamp) || job.timestamp < 1 ||
       !isTarget(job.target) ||
       !Number.isSafeInteger(job.expiresAt) || job.expiresAt <= now ||
+      job.expiresAt - messageIssuedAt > MINING_GOSSIP_LIMITS.maxTtlMs ||
       messageExpiresAt > job.expiresAt || !isHash(job.jobId)) {
     fail("MINING_GOSSIP_JOB_INVALID");
   }
@@ -127,10 +128,10 @@ function validateJob(rawJob, chainId, messageExpiresAt, now) {
   return Object.freeze({ ...job });
 }
 
-function validatePayload(type, rawPayload, chainId, messageExpiresAt, now) {
+function validatePayload(type, rawPayload, chainId, messageIssuedAt, messageExpiresAt, now) {
   if (type === "WORK_ANNOUNCE" || type === "WORK_RESPONSE") {
     const payload = snapshotObject(rawPayload, ["job"], "MINING_GOSSIP_PAYLOAD_INVALID");
-    return Object.freeze({ job: validateJob(payload.job, chainId, messageExpiresAt, now) });
+    return Object.freeze({ job: validateJob(payload.job, chainId, messageIssuedAt, messageExpiresAt, now) });
   }
   if (type === "WORK_REQUEST") {
     const payload = snapshotObject(rawPayload, ["requestId", "knownTip", "supportedVersions"], "MINING_GOSSIP_PAYLOAD_INVALID");
@@ -252,7 +253,7 @@ export function validateMiningGossipMessage(rawMessage, {
     fail("MINING_GOSSIP_ENVELOPE_INVALID");
   }
   if (!replayGuard || typeof replayGuard.consume !== "function") fail("MINING_GOSSIP_REPLAY_GUARD_REQUIRED");
-  const payload = validatePayload(message.type, message.payload, chainId, message.expiresAt, now);
+  const payload = validatePayload(message.type, message.payload, chainId, message.issuedAt, message.expiresAt, now);
   const normalized = { ...message, payload };
   let encodedBytes;
   try {

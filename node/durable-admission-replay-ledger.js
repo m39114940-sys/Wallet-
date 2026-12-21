@@ -157,6 +157,8 @@ export class DurableAdmissionReplayLedger {
     const line = canonical(record).slice(0, -1) +
       `,"recordHash":"${record.recordHash}"}\n`;
     try {
+      // Recheck immediately before the durable write and again before reporting success.
+      this.#assertStorageLock();
       let offset = 0;
       while (offset < line.length) {
         const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
@@ -164,6 +166,7 @@ export class DurableAdmissionReplayLedger {
         offset += written;
       }
       fsyncSync(this.#fd);
+      this.#assertStorageLock();
     } catch (error) {
       // A partial append or uncertain fsync result makes in-memory state unsafe.
       // Require restart and full ledger reconciliation before another consume.

@@ -107,6 +107,23 @@ test("HTTP hello admission rejects reuse of the same durable challenge proof", a
   }
 });
 
+test("identity endpoint advertises the mandatory P2P admission protocol version", async () => {
+  const identity = await createNodeIdentity();
+  const node = { nodeIdentity: identity, genesis: { chainId: CHAIN } };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/identity`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.admission, {
+      version: 1, required: true, purpose: "p2p-hello-v1",
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("challenge storage is bounded and refuses capacity exhaustion without evicting live nonces", () => {
   let now = 10_000;
   let n = 0;

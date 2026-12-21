@@ -102,3 +102,55 @@ test("penalty rejects unverified or malformed evidence", () => {
     group, currentGroupScore: 9000, memberScores: scores, evidenceDigest: "not-a-hash",
   }), /COMMITTEE_PENALTY_INPUT_INVALID/);
 });
+
+
+test("rejects accessor-backed candidate records without executing getters", () => {
+  let touched = false;
+  const bad = { score: 9000, eligible: true };
+  Object.defineProperty(bad, "memberTag", { enumerable: true, get() { touched = true; return tag(1); } });
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: [bad, ...candidates(3)],
+  }), /COMMITTEE_CANDIDATE_INVALID/);
+  assert.equal(touched, false);
+});
+
+test("rejects sparse or accessor-backed candidate arrays", () => {
+  const sparse = new Array(4);
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: sparse,
+  }), /COMMITTEE_CANDIDATES_INVALID/);
+  let touched = false;
+  const list = candidates(4);
+  Object.defineProperty(list, "0", { enumerable: true, configurable: true, get() { touched = true; return candidates(1)[0]; } });
+  assert.throws(() => buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 1,
+    randomnessSeed: seed, candidates: list,
+  }), /COMMITTEE_CANDIDATES_INVALID/);
+  assert.equal(touched, false);
+});
+
+test("rejects accessor-backed group records and member arrays", () => {
+  const groups = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    randomnessSeed: seed, candidates: candidates(16),
+  }).groups.map((g) => ({ ...g }));
+  let touched = false;
+  Object.defineProperty(groups[0], "groupId", { enumerable: true, get() { touched = true; return tag(88); } });
+  assert.throws(() => selectParallelValidatorGroups({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    operationId: tag(44), randomnessSeed: "c".repeat(64), groups,
+  }), /COMMITTEE_GROUP_INVALID/);
+  assert.equal(touched, false);
+  const fresh = buildValidatorCommittees({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    randomnessSeed: seed, candidates: candidates(16),
+  }).groups.map((g) => ({ ...g, memberTags: [...g.memberTags] }));
+  Object.defineProperty(fresh[0].memberTags, "0", { enumerable: true, configurable: true, get() { touched = true; return tag(1); } });
+  assert.throws(() => selectParallelValidatorGroups({
+    chainId: "snn-testnet", committeePurpose: "block-vote", epoch: 2,
+    operationId: tag(44), randomnessSeed: "c".repeat(64), groups: fresh,
+  }), /COMMITTEE_GROUP_INVALID/);
+  assert.equal(touched, false);
+});

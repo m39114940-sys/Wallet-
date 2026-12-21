@@ -19,9 +19,32 @@ function digest(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 function exactKeys(value, expected) {
-  return value && typeof value === "object" && !Array.isArray(value) &&
-    Object.getPrototypeOf(value) === Object.prototype &&
-    Object.keys(value).sort().join("|") === [...expected].sort().join("|");
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key !== "string")) return false;
+  if (keys.sort().join("|") !== [...expected].sort().join("|")) return false;
+  // Reject getters/setters: validation must never execute attacker-controlled code.
+  return keys.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return descriptor && descriptor.enumerable && "value" in descriptor;
+  });
+}
+function plainArray(value, maxLength = MAX_MEMBERS) {
+  if (!Array.isArray(value) || value.length > maxLength ||
+      Object.getPrototypeOf(value) !== Array.prototype) return false;
+  const keys = Reflect.ownKeys(value);
+  if (keys.some((key) => typeof key === "symbol")) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
+    if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) return false;
+  }
+  return keys.every((key) => {
+    if (key === "length") return true;
+    if (!/^(0|[1-9][0-9]*)$/.test(key)) return false;
+    const index = Number(key);
+    return Number.isSafeInteger(index) && index < value.length;
+  });
 }
 function validateScope(chainId, committeePurpose) {
   if (typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
@@ -36,7 +59,7 @@ function validateSeed(seed) {
   if (typeof seed !== "string" || !HASH.test(seed)) fail("COMMITTEE_RANDOMNESS_INVALID");
 }
 function validateCandidates(candidates, minScore) {
-  if (!Array.isArray(candidates) || candidates.length > MAX_MEMBERS ||
+  if (!plainArray(candidates) ||
       !Number.isSafeInteger(minScore) || minScore < 0 || minScore > 10_000) {
     fail("COMMITTEE_CANDIDATES_INVALID");
   }
@@ -127,7 +150,7 @@ export function selectParallelValidatorGroups({
   validateEpoch(epoch);
   validateSeed(randomnessSeed);
   if (typeof operationId !== "string" || !HASH.test(operationId) ||
-      !Array.isArray(groups) || groups.length < 2 ||
+      !plainArray(groups, 100_000) || groups.length < 2 ||
       !Number.isSafeInteger(replicationFactor) || replicationFactor < 2 ||
       replicationFactor > groups.length || replicationFactor > 5) {
     fail("COMMITTEE_ROUTE_INVALID");
@@ -137,7 +160,7 @@ export function selectParallelValidatorGroups({
     if (!exactKeys(group, ["groupId", "label", "chainId", "committeePurpose", "epoch", "memberTags", "size", "threshold", "groupScore"]) ||
         !HASH.test(group.groupId ?? "") || group.chainId !== chainId ||
         group.committeePurpose !== committeePurpose || group.epoch !== epoch ||
-        !Array.isArray(group.memberTags) || group.memberTags.length !== group.size ||
+        !plainArray(group.memberTags, 31) || group.memberTags.length !== group.size ||
         group.size < 4 || group.size > 31 ||
         group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
         new Set(group.memberTags).size !== group.memberTags.length ||
@@ -170,7 +193,7 @@ export function selectParallelValidatorGroups({
 export function applyVerifiedGroupPenalty({
   group, currentGroupScore, memberScores, evidenceDigest, groupPenalty = 1_000, memberPenalty = 100,
 }) {
-  if (!group || !Array.isArray(group.memberTags) || group.memberTags.length < 4 ||
+  if (!group || !exactKeys(group, ["groupId", "label", "chainId", "committeePurpose", "epoch", "memberTags", "size", "threshold", "groupScore"]) || !plainArray(group.memberTags, 31) || group.memberTags.length < 4 ||
       group.memberTags.length > 31 || group.memberTags.some((tag) => typeof tag !== "string" || !HASH.test(tag)) ||
       new Set(group.memberTags).size !== group.memberTags.length ||
       !HASH.test(evidenceDigest ?? "") ||

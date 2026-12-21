@@ -76,15 +76,22 @@ function snapshotObject(value, expectedKeys, code) {
 }
 
 function snapshotArray(value, code, maxLength) {
-  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype ||
-      value.length < 1 || value.length > maxLength) fail(code);
-  const descriptors = Object.getOwnPropertyDescriptors(value);
+  let descriptors;
+  let length;
+  try {
+    if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) fail(code);
+    length = length;
+    if (length < 1 || length > maxLength) fail(code);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch {
+    fail(code);
+  }
   const keys = Reflect.ownKeys(descriptors);
-  if (keys.length !== value.length + 1 || keys.some((key) =>
+  if (keys.length !== length + 1 || keys.some((key) =>
     key !== "length" && (typeof key !== "string" || !/^(0|[1-9][0-9]*)$/.test(key) ||
-      Number(key) >= value.length))) fail(code);
+      Number(key) >= length))) fail(code);
   const result = [];
-  for (let i = 0; i < value.length; i += 1) {
+  for (let i = 0; i < length; i += 1) {
     const descriptor = descriptors[String(i)];
     if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) fail(code);
     result.push(descriptor.value);
@@ -226,14 +233,15 @@ export function validateMiningGossipMessage(rawMessage, {
 } = {}) {
   const message = snapshotObject(rawMessage, ENVELOPE_KEYS, "MINING_GOSSIP_ENVELOPE_INVALID");
   if (message.version !== 1 || !TYPES.has(message.type) ||
-      !ID.test(chainId ?? "") || message.chainId !== chainId ||
-      !HASH.test(genesisHash ?? "") || message.genesisHash !== genesisHash ||
+      !isId(chainId) || message.chainId !== chainId ||
+      !isHash(genesisHash) || message.genesisHash !== genesisHash ||
       !isHash(authenticatedPeerId) || message.senderNodeId !== authenticatedPeerId ||
       !isHash(message.messageId) ||
       !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
       !Number.isSafeInteger(message.hopCount) || message.hopCount < 0 ||
       message.hopCount > MINING_GOSSIP_LIMITS.maxHopCount ||
-      !Number.isSafeInteger(message.issuedAt) || !Number.isSafeInteger(message.expiresAt) ||
+      !Number.isSafeInteger(message.issuedAt) || message.issuedAt < 0 ||
+      !Number.isSafeInteger(message.expiresAt) ||
       !Number.isSafeInteger(now) || now < 0 ||
       message.issuedAt > now + MINING_GOSSIP_LIMITS.maxClockSkewMs ||
       message.expiresAt <= now || message.expiresAt <= message.issuedAt ||

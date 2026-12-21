@@ -1301,7 +1301,7 @@ function parseJsonBody(rawBody) {
   }
 }
 
-async function readJsonWithRawBody(req) {
+export async function readJsonWithRawBody(req) {
   const rawBody = await readRawBody(req);
   return Object.freeze({ body: parseJsonBody(rawBody), rawBody });
 }

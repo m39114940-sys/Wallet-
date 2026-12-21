@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 export const MAX_ADMISSION_PAYLOAD_BYTES = 1_000_000;
 
@@ -52,5 +52,5 @@ export function matchesAdmissionPayloadDigest(rawBody, expectedDigest) {
   const supplied = Buffer.from(actual, "hex");
   // Digests are public request metadata; constant-time comparison is still cheap and avoids
   // accidentally introducing a timing-sensitive comparison if this helper is reused.
-  return expected.length === supplied.length && expected.equals(supplied);
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
 }

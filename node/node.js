@@ -1418,6 +1418,10 @@ export function createHttpServer(node, tlsOptions = null) {
         } catch {
           throw new ChainError("ADMISSION_CHALLENGE_INVALID", "تحدي Admission غير صالح.");
         }
+        if (typeof admissionChallenge?.payloadDigest !== "string" ||
+            !/^[0-9a-f]{64}$/.test(admissionChallenge.payloadDigest)) {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "بصمة تحدي Admission غير صالحة.");
+        }
         const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
           ? admissionChallenge.payloadDigest : null;
         if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");

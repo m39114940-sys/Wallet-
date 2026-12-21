@@ -188,3 +188,38 @@ test("queued but not yet executed transactions keep their escrow pending without
   // Merely not selected in this block is not the same as expired/cancelled.
   // No amount is recognized as revenue until a terminal settlement is recorded.
 });
+
+test("contiguous transactions from one sender are both selected in nonce order", () => {
+  const txs = [
+    { txHash: hash("a"), sender: "alice", nonce: 0, firstSeenEpoch: 5 },
+    { txHash: hash("b"), sender: "alice", nonce: 1, firstSeenEpoch: 5 },
+    { txHash: hash("c"), sender: "alice", nonce: 2, firstSeenEpoch: 5 },
+    { txHash: hash("d"), sender: "bob", nonce: 0, firstSeenEpoch: 5 },
+  ];
+  const result = rankEligibleTransactions({
+    transactions: txs,
+    epoch: 5,
+    candidateSetRoot: hash("e"),
+    beaconOutput: hash("f"),
+    maxDeferralEpochs: 3,
+    expectedNonceBySender: new Map([["alice", 0], ["bob", 0]]),
+  });
+  const alice = result.filter((tx) => tx.sender === "alice");
+  assert.deepEqual(alice.map((tx) => tx.nonce), [0, 1, 2]);
+  assert.equal(result.length, 4);
+});
+
+test("nonce gaps remain ineligible even when a later nonce is present", () => {
+  const result = rankEligibleTransactions({
+    transactions: [
+      { txHash: hash("1"), sender: "alice", nonce: 0, firstSeenEpoch: 5 },
+      { txHash: hash("3"), sender: "alice", nonce: 2, firstSeenEpoch: 5 },
+    ],
+    epoch: 5,
+    candidateSetRoot: hash("4"),
+    beaconOutput: hash("5"),
+    maxDeferralEpochs: 3,
+    expectedNonceBySender: new Map([["alice", 0]]),
+  });
+  assert.deepEqual(result.map((tx) => tx.nonce), [0]);
+});

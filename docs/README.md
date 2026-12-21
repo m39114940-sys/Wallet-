@@ -40,6 +40,7 @@
 
 ## الأمان والتوقيع والشهود (docs/security)
 
+- [security/witness-state-28-adversarial-hardening.md](security/witness-state-28-adversarial-hardening.md)
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)
 - [security/signer-evidence-postgres-store.md](security/signer-evidence-postgres-store.md)

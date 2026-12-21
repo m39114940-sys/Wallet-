@@ -9,7 +9,7 @@ import {
   readFileSync,
   writeSync,
 } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
 const ZERO_HASH = "0".repeat(64);
@@ -67,11 +67,21 @@ export class DurableAdmissionReplayLedger {
   #lastHash = ZERO_HASH;
   #nonces = new Set();
   #maxRecords;
+  #storageLock;
 
-  constructor(path, { maxRecords = MAX_RECORDS_DEFAULT } = {}) {
+  constructor(path, { maxRecords = MAX_RECORDS_DEFAULT, storageLock } = {}) {
     if (typeof path !== "string" || path.length === 0 ||
         !Number.isSafeInteger(maxRecords) || maxRecords < 1) fail("ADMISSION_LEDGER_CONFIG_INVALID");
+    if (storageLock === null || typeof storageLock !== "object" ||
+        typeof storageLock.token !== "string" || storageLock.token.length === 0 ||
+        typeof storageLock.dataDirectory !== "string" ||
+        typeof storageLock.assertHeld !== "function" ||
+        resolve(dirname(path)) !== resolve(storageLock.dataDirectory)) {
+      fail("ADMISSION_LEDGER_STORAGE_LOCK_REQUIRED");
+    }
     this.#maxRecords = maxRecords;
+    this.#storageLock = storageLock;
+    this.#assertStorageLock();
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     const flags = constants.O_CREAT | constants.O_RDWR | constants.O_APPEND |
       (constants.O_NOFOLLOW ?? 0);
@@ -100,11 +110,24 @@ export class DurableAdmissionReplayLedger {
     }
   }
 
-  get size() { return this.#sequence; }
+  #assertStorageLock() {
+    try {
+      this.#storageLock.assertHeld();
+    } catch {
+      this.#failed = true;
+      fail("ADMISSION_LEDGER_STORAGE_LOCK_LOST");
+    }
+  }
+
+  get size() {
+    this.#assertStorageLock();
+    return this.#sequence;
+  }
 
   consume(untrustedInput) {
     if (this.#closed) fail("ADMISSION_LEDGER_CLOSED");
     if (this.#failed) fail("ADMISSION_LEDGER_POISONED");
+    this.#assertStorageLock();
     if (!untrustedInput || typeof untrustedInput !== "object" || Array.isArray(untrustedInput) ||
         Object.getPrototypeOf(untrustedInput) !== Object.prototype) fail("ADMISSION_LEDGER_INPUT_INVALID");
     const keys = Reflect.ownKeys(untrustedInput);
@@ -134,6 +157,8 @@ export class DurableAdmissionReplayLedger {
     const line = canonical(record).slice(0, -1) +
       `,"recordHash":"${record.recordHash}"}\n`;
     try {
+      // Recheck immediately before the durable write and again before reporting success.
+      this.#assertStorageLock();
       let offset = 0;
       while (offset < line.length) {
         const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
@@ -141,6 +166,7 @@ export class DurableAdmissionReplayLedger {
         offset += written;
       }
       fsyncSync(this.#fd);
+      this.#assertStorageLock();
     } catch (error) {
       // A partial append or uncertain fsync result makes in-memory state unsafe.
       // Require restart and full ledger reconciliation before another consume.

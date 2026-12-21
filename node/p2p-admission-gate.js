@@ -1,4 +1,5 @@
 import { verifyAdmissionProof } from "./p2p-admission-hashcash.js";
+import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 
 function fail(code) {
   const error = new TypeError(code);
@@ -34,8 +35,8 @@ export function authorizeP2PAdmission(untrustedInput) {
     "secret", "challenge", "solutionNonce", "expectedChainId",
     "expectedPurpose", "expectedPayloadDigest", "ledger", "nowMs",
   ]);
-  if (!input.ledger || typeof input.ledger.consume !== "function") {
-    fail("ADMISSION_GATE_LEDGER_REQUIRED");
+  if (!(input.ledger instanceof DurableAdmissionReplayLedger)) {
+    fail("ADMISSION_GATE_DURABLE_LEDGER_REQUIRED");
   }
   const challenge = ownDataRecord(input.challenge, [
     "chainId", "purpose", "issuedAt", "expiresAt", "difficultyBits",

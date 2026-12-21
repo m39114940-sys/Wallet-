@@ -172,3 +172,19 @@ test("fee escrow book rejects duplicate txIds and duplicate settlement attempts"
     (error) => error.code === "INVALID_FEE_TRANSITION",
   );
 });
+
+test("queued but not yet executed transactions keep their escrow pending without charging or refunding", () => {
+  const book = new FeeEscrowBook();
+  const pending = book.reserve({
+    txId: "still-waiting",
+    admissionFee: 2n,
+    executionFeeCap: 10n,
+  });
+  const current = book.get("still-waiting");
+  assert.equal(pending.status, "queued");
+  assert.equal(current.status, "queued");
+  assert.equal(current.settlement, null);
+  assert.equal(current.totalReserved, 12n);
+  // Merely not selected in this block is not the same as expired/cancelled.
+  // No amount is recognized as revenue until a terminal settlement is recorded.
+});

@@ -126,7 +126,11 @@
 - [consensus/randomized-validation-audit-simulation-report.md](consensus/randomized-validation-audit-simulation-report.md)
 - [consensus/randomized-validation-audit-v1.md](consensus/randomized-validation-audit-v1.md)
 
-- [economics/snn-economic-model-v1.md](economics/snn-economic-model-v1.md)\n- [economics/snn-economic-sensitivity-report-v1.md](economics/snn-economic-sensitivity-report-v1.md)\n- [security/smartnode-security-mining-readiness-audit-2026-12-21.md](security/smartnode-security-mining-readiness-audit-2026-12-21.md)\n\n## التعدين (docs/mining)
+- [economics/snn-economic-model-v1.md](economics/snn-economic-model-v1.md)
+- [economics/snn-economic-sensitivity-report-v1.md](economics/snn-economic-sensitivity-report-v1.md)
+- [security/smartnode-security-mining-readiness-audit-2026-12-21.md](security/smartnode-security-mining-readiness-audit-2026-12-21.md)
+
+## التعدين (docs/mining)
 
 - [mining/external-provider.md](mining/external-provider.md)
 

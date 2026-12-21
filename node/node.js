@@ -9,6 +9,7 @@ import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, e
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
+import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -132,6 +133,7 @@ export class ChainNode {
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
     this.admissionSecret = null; // verifier-only local secret; admission routes remain disabled until explicitly wired.
+    this.admissionReplayLedger = null; // opened only while the node owns its exclusive data-directory lock.
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;
     this.closing = false;
@@ -329,6 +331,7 @@ export class ChainNode {
       // Load a stable verifier secret only after acquiring the exclusive node data-directory lock.
       // Startup fails closed if the secret is missing-but-uncreatable, malformed, or unsafe.
       this.admissionSecret = loadOrCreateAdmissionSecret(this.dataDir, { storageLock: this.storageLock });
+      this.admissionReplayLedger = new DurableAdmissionReplayLedger(join(this.dataDir, "p2p-admission-replay.log"), { storageLock: this.storageLock });
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.
@@ -371,6 +374,10 @@ export class ChainNode {
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
       this.admissionSecret = null;
+      if (this.admissionReplayLedger) {
+        try { this.admissionReplayLedger.close(); } catch { /* Preserve the startup failure; the lock is still held. */ }
+        this.admissionReplayLedger = null;
+      }
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
@@ -468,6 +475,11 @@ export class ChainNode {
     if (typeof this.validator?.closeAsync === "function") {
       try { await this.validator.closeAsync(); } catch (error) { shutdownErrors.push(error); }
     }
+    if (this.admissionReplayLedger) {
+      try { this.admissionReplayLedger.close(); } catch (error) { shutdownErrors.push(error); }
+      this.admissionReplayLedger = null;
+    }
+    this.admissionSecret = null;
     try {
       if (this.storageLock.token !== null) this.storageLock.release();
     } catch (error) {

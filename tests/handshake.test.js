@@ -107,6 +107,60 @@ test("HTTP hello admission rejects reuse of the same durable challenge proof", a
   }
 });
 
+test("concurrent hello submissions cannot consume one admission proof more than once", async () => {
+  const verifier = await createNodeIdentity();
+  const client = await createNodeIdentity();
+  const admission = admissionStorage();
+  const node = {
+    nodeIdentity: verifier,
+    genesis: { chainId: CHAIN },
+    initialized: true,
+    admissionSecret: admission.secret,
+    admissionReplayLedger: admission.ledger,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: verifier.nodeId }),
+    authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const identityChallenge = node.handshake.challenge();
+    const signature = await signHello(client, {
+      chainId: CHAIN, verifierId: verifier.nodeId, nonce: identityChallenge.nonce,
+    });
+    const payload = encodeAdmissionJsonPayload({
+      nodeId: client.nodeId, publicKey: client.publicKey,
+      nonce: identityChallenge.nonce, signature,
+    });
+    const issuedResponse = await fetch(`${url}/admission/challenge`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "p2p-hello-v1", payloadDigest: payload.payloadDigest }),
+    });
+    assert.equal(issuedResponse.status, 200);
+    const issued = await issuedResponse.json();
+    const proof = await solveAdmissionChallenge(issued);
+    const headers = {
+      "content-type": "application/json",
+      "x-snn-admission-challenge": Buffer.from(JSON.stringify(issued), "utf8").toString("base64url"),
+      "x-snn-admission-solution": proof.solutionNonce,
+    };
+    const responses = await Promise.all([
+      fetch(`${url}/hello`, { method: "POST", headers, body: payload.bodyText }),
+      fetch(`${url}/hello`, { method: "POST", headers, body: payload.bodyText }),
+    ]);
+    const statuses = responses.map((response) => response.status).sort();
+    assert.deepEqual(statuses, [200, 400]);
+    const rejected = responses.find((response) => response.status === 400);
+    assert.equal((await rejected.json()).code, "ADMISSION_REPLAY_DETECTED");
+    assert.equal(admission.ledger.size, 1);
+    assert.equal(node.authenticatedPeers.size, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    admission.close();
+  }
+});
+
 test("identity endpoint advertises the mandatory P2P admission protocol version", async () => {
   const identity = await createNodeIdentity();
   const node = { nodeIdentity: identity, genesis: { chainId: CHAIN } };

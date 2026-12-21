@@ -857,6 +857,8 @@ async function verifySyncCrashRecovery(storage) {
 
   try {
     await node.init();
+    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
+    assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;

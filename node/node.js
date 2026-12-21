@@ -1278,7 +1278,7 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
-export async async function readRawBody(req) {
+export async function readRawBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {

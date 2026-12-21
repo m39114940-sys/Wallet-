@@ -39,6 +39,14 @@ export async function solveAdmissionChallenge(challenge, {
     fail("ADMISSION_SOLVER_SIGNAL_INVALID");
   }
 
+  // Reject malformed server challenges before doing any work. The verifier remains
+  // authoritative, but a broken challenge must never turn into a zero-work "solution".
+  if (!challenge || typeof challenge !== "object" || Array.isArray(challenge) ||
+      !Number.isSafeInteger(challenge.difficultyBits) ||
+      challenge.difficultyBits < 1 || challenge.difficultyBits > 28) {
+    fail("ADMISSION_SOLVER_CHALLENGE_INVALID");
+  }
+
   const startedAt = now();
   if (!Number.isSafeInteger(startedAt) || startedAt < 0) fail("ADMISSION_SOLVER_CLOCK_INVALID");
   const deadline = startedAt + deadlineMs;

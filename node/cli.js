@@ -55,7 +55,7 @@ function parseArgs(argv) {
   const args = { peers: [] };
   const valueOptions = new Set([
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
-    "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self",
+    "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self", "--max-mempool-bytes",
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
   ]);
@@ -263,6 +263,7 @@ const node = new ChainNode({
   trustedNodes,
   selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),
+  maxMempoolBytes: Number(args["max-mempool-bytes"] ?? 8 * 1024 * 1024),
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,
 });

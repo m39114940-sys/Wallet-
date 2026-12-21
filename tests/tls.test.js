@@ -99,3 +99,40 @@ test("TLS 1.2 clients are refused by the node server", async () => {
     server.close();
   }
 });
+
+
+test("peerRequest transmits raw admission payload bytes unchanged after TLS pinning", async () => {
+  const identity = createTlsIdentity("snn-test-raw-body");
+  let received = null;
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received = Buffer.concat(chunks);
+    const response = JSON.stringify({ body: received.toString("utf8") });
+    res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(response) });
+    res.end(response);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `https://127.0.0.1:${server.address().port}`;
+  const exactBody = Buffer.from('{ "memo":"é", "amount":1 }', "utf8");
+  try {
+    const result = await peerRequest({
+      url, path: "/hello", method: "POST",
+      rawBody: exactBody,
+      headers: { "x-snn-admission-challenge": "challenge-id" },
+      pins: new Set([identity.fingerprint]),
+    });
+    assert.equal(result.body.body, exactBody.toString("utf8"));
+    assert.deepEqual(received, exactBody, "transport must preserve every original byte");
+    await assert.rejects(peerRequest({
+      url, path: "/", body: { ok: true }, rawBody: "{}",
+      pins: new Set([identity.fingerprint]),
+    }), { code: "AMBIGUOUS_REQUEST_BODY" });
+    await assert.rejects(peerRequest({
+      url, path: "/", rawBody: { not: "bytes" },
+      pins: new Set([identity.fingerprint]),
+    }), { code: "RAW_BODY_INVALID" });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

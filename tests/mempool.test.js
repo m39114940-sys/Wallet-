@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
-import { createGenesisConfig } from "../chain/core.js";
+import { applyBlock, createGenesisConfig } from "../chain/core.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
@@ -166,6 +166,36 @@ test("mempool byte-budget configuration rejects unsafe values", async () => {
     assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: 0 }), /maxMempoolBytes/);
     assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: Number.MAX_SAFE_INTEGER + 1 }), /maxMempoolBytes/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("SNN mempool byte accounting is released after the accepted transaction commits", async () => {
+  const chainId = "snn-mempool-byte-commit";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-byte-commit-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    await node.submitTx(await signedTransfer(alice, bob.address, "1", 0));
+    assert.ok(node.mempoolBytes > 0);
+    const block = await node.assemble([]);
+    const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    await node.commitBlock(block, next);
+    assert.equal(node.mempool.size, 0);
+    assert.equal(node.mempoolBytes, 0);
+  } finally {
+    node.stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });

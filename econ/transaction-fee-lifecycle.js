@@ -170,3 +170,43 @@ export function rankEligibleTransactions({
   return eligible.map(({ tx, age, overdue, randomKey }) =>
     Object.freeze({ txHash: tx.txHash, sender: tx.sender, nonce: tx.nonce, age, overdue, randomKey }));
 }
+ 
+// In-memory reference book: prevents duplicate txId reservations and second
+// settlement within one process. Production consensus still needs this index
+// persisted in the canonical state and reconstructed by block replay.
+export class FeeEscrowBook {
+  #escrows = new Map();
+
+  reserve(input) {
+    const escrow = createFeeEscrow(input);
+    if (this.#escrows.has(escrow.txId)) {
+      fail("DUPLICATE_FEE_ESCROW", "يوجد حجز رسوم سابق لمعرف المعاملة نفسه.");
+    }
+    this.#escrows.set(escrow.txId, escrow);
+    return escrow;
+  }
+
+  get(txId) {
+    const escrow = this.#escrows.get(txId);
+    if (!escrow) fail("FEE_ESCROW_NOT_FOUND", "حجز الرسوم غير موجود.");
+    return escrow;
+  }
+
+  markExecutionStarted(txId) {
+    const next = markExecutionStarted(this.get(txId));
+    this.#escrows.set(txId, next);
+    return next;
+  }
+
+  settleWithoutExecution(txId, details) {
+    const next = settleWithoutExecution(this.get(txId), details);
+    this.#escrows.set(txId, next);
+    return next;
+  }
+
+  settleExecuted(txId, details) {
+    const next = settleExecuted(this.get(txId), details);
+    this.#escrows.set(txId, next);
+    return next;
+  }
+}

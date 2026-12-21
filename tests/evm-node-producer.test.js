@@ -29,7 +29,7 @@ function entryFor(nonce = 0, to = RECIPIENT, value = BASE_PER_SNN, gasLimit = IN
   };
 }
 
-async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n, evmChainId = Number(EVM_CHAIN_IDS.testnet) }, fn) {
+async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance = 10n, evmChainId = Number(EVM_CHAIN_IDS.testnet), maxMempoolBytes }, fn) {
   const dir = mkdtempSync(join(tmpdir(), "snn-evm-node-"));
   try {
     const keys = [];
@@ -46,7 +46,7 @@ async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance
         ? { ...(stateRootVersion === 2 ? { stateRootVersion: 2 } : { stateRootV1: true }), evmChainId, evmAllocations: { [KEY1_ADDRESS]: (initialBalance * BASE_PER_SNN).toString() } }
         : {}),
     });
-    const node = new ChainNode({ dataDir: dir, genesis });
+    const node = new ChainNode({ dataDir: dir, genesis, ...(maxMempoolBytes !== undefined ? { maxMempoolBytes } : {}) });
     await node.init();
     await fn(node, genesis);
   } finally {
@@ -195,4 +195,14 @@ test("Mainnet EVM remains disabled until a Mainnet gas policy is explicitly conf
     }),
     { code: "EVM_GAS_POLICY_UNAVAILABLE" },
   );
+});
+
+
+test("EVM mempool enforces its byte budget before mutating the shadow state", async () => {
+  await withNode({ maxMempoolBytes: 1 }, async (node) => {
+    await assert.rejects(node.submitEvmTx(entryFor(0)), (err) => err.code === "MEMPOOL_BYTES_FULL");
+    assert.equal(node.evmMempool.size, 0);
+    assert.equal(node.evmMempoolBytes, 0);
+    assert.equal(node.evmMempoolState, null);
+  });
 });

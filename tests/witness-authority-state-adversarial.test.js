@@ -47,14 +47,20 @@ function statement(changes = {}) {
     resultCode: "STATE_OK",
     ...changes,
   };
-  const bytes = Buffer.concat([
-    Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8"),
-    canonicalizeWitnessReceiptPayload(payload),
-  ]);
-  return {
-    payload,
-    signature: sign(null, bytes, pairs[0].privateKey).toString("hex"),
-  };
+  let signature;
+  try {
+    const bytes = Buffer.concat([
+      Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8"),
+      canonicalizeWitnessReceiptPayload(payload),
+    ]);
+    signature = sign(null, bytes, pairs[0].privateKey).toString("hex");
+  } catch (error) {
+    // Invalid numeric payloads are rejected by the verifier before signature checking.
+    // They cannot be canonically signed, so use a structurally valid placeholder signature.
+    if (error?.message !== "WITNESS_RECEIPT_NUMBER_INVALID") throw error;
+    signature = "0".repeat(128);
+  }
+  return { payload, signature };
 }
 
 function invalidSet(mutator) {

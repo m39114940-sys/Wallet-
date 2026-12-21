@@ -16,7 +16,7 @@ import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter } from "../node/node.js";
+import { ChainNode, makeLimiter, readJsonWithRawBody } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
@@ -396,6 +396,8 @@ test("incremental sync refuses a stale suffix if a block commits during peer dow
   });
   try {
     await node.init();
+    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
+    assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const sync = node.sync(url);
@@ -855,6 +857,8 @@ async function verifySyncCrashRecovery(storage) {
 
   try {
     await node.init();
+    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
+    assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
@@ -969,4 +973,36 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test("HTTP JSON reader returns the exact original UTF-8 bytes alongside the parsed value", async () => {
+  const raw = Buffer.from('{ "note":"é", "amount": 7 }', "utf8");
+  const request = {
+    async *[Symbol.asyncIterator]() {
+      yield raw.subarray(0, 9);
+      yield raw.subarray(9);
+    },
+  };
+  const result = await readJsonWithRawBody(request);
+  assert.deepEqual(result.body, { note: "é", amount: 7 });
+  assert.deepEqual(result.rawBody, raw, "raw bytes must remain available unchanged for admission digest verification");
+});
+
+test("HTTP JSON reader rejects invalid UTF-8 instead of normalizing bytes", async () => {
+  const request = {
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d]);
+    },
+  };
+  await assert.rejects(readJsonWithRawBody(request), { code: "BAD_JSON" });
+});
+
+test("HTTP JSON reader enforces the request byte limit before parsing", async () => {
+  const request = {
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.alloc(1_000_001, 0x20);
+    },
+  };
+  await assert.rejects(readJsonWithRawBody(request), { code: "TOO_LARGE" });
 });

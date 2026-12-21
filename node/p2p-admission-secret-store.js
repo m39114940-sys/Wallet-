@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
+import { StorageLock } from "./storage-lock.js";
 
 const SECRET_FILE = "p2p-admission-hmac.key";
 const SECRET_BYTES = 32;
@@ -22,7 +23,7 @@ function fail(code) {
 }
 
 function assertLock(storageLock, dataDirectory) {
-  if (!storageLock || typeof storageLock !== "object" ||
+  if (!(storageLock instanceof StorageLock) ||
       typeof storageLock.assertHeld !== "function" ||
       typeof storageLock.dataDirectory !== "string" ||
       resolve(storageLock.dataDirectory) !== dataDirectory ||

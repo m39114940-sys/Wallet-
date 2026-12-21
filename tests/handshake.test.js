@@ -178,7 +178,6 @@ test("a full authenticated-peer table rejects new identities without evicting ex
 });
 
 test("one pinned TLS certificate cannot register multiple node identities", async () => {
-  const verifierId = "w".repeat(64);
   const serverTls = createTlsIdentity("snn-hello-server");
   const clientTls = createTlsIdentity("snn-hello-client");
   const admission = admissionStorage();

@@ -14,7 +14,7 @@ test("founder variable reward cannot exceed operations pool", () => {
 });
 test("validator rate is derived from pool, not invented", () => {
  const r=simulateEconomics({transactionsPerDay:100,feePerTransactionSnn:"0.0001"});
- assert.equal(r.validatorBreakEven[0].maximumFullyFundedRateSnnPerUnit,"0.000097");
+ assert.equal(r.validatorBreakEven[0].maximumFullyFundedRateSnnPerUnit,"0.000097");\n assert.equal(r.validatorBreakEven[1].maximumFullyFundedRateSnnPerUnit,"0.0000097");\n assert.equal(r.validatorBreakEven[2].maximumFullyFundedRateSnnPerUnit,"0.00000097");
 });
 test("scenario matrix contains nine combinations",()=>assert.equal(runMatrix().length,9));
 test("rejects precision beyond current six decimals",()=>assert.throws(()=>simulateEconomics({transactionsPerDay:1,feePerTransactionSnn:"0.000000001"})));

@@ -1261,19 +1261,30 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
-async function readJson(req) {
+export async function readJsonWithRawBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
-    size += chunk.length;
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
     if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
-    chunks.push(chunk);
+    chunks.push(bytes);
   }
+  const rawBody = Buffer.concat(chunks);
+  let body;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null");
+    // Fatal UTF-8 decoding prevents replacement-character normalization from
+    // silently changing the bytes that an admission digest is meant to bind.
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBody);
+    body = JSON.parse(text || "null");
   } catch {
-    throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً.");
+    throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً أو ترميزه UTF-8 غير صالح.");
   }
+  return Object.freeze({ body, rawBody });
+}
+
+async function readJson(req) {
+  return (await readJsonWithRawBody(req)).body;
 }
 
 function requirePeerUrl(body) {

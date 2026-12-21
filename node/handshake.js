@@ -82,6 +82,9 @@ export class Handshake {
 export async function introduce({ url, identity, chainId, pins, tlsIdentity = null }) {
   const info = await peerRequest({ url, path: "/identity", pins, identity: tlsIdentity });
   if (info.status !== 200 || info.body?.chainId !== chainId) throw new ChainError("WRONG_CHAIN", "النظير يعمل على سلسلة أخرى.");
+  if (info.body?.admission?.version !== 1 || info.body?.admission?.required !== true || info.body?.admission?.purpose !== "p2p-hello-v1") {
+    throw new ChainError("ADMISSION_PROTOCOL_UNSUPPORTED", "النظير لا يعلن بروتوكول Admission الإلزامي المدعوم.");
+  }
   if (nodeIdOf(info.body.publicKey) !== info.body.nodeId) throw new ChainError("ID_MISMATCH", "هوية النظير لا تطابق مفتاحه.");
   const verifierId = info.body.nodeId;
 

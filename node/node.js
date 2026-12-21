@@ -63,6 +63,7 @@ const MAX_BODY_BYTES = 1_000_000;
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
 const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
+const MAX_MEMPOOL_BYTES_HARD_LIMIT = 64 * 1024 * 1024;
 const TICK_MS = 50;
 const DIAL_INTERVAL_MS = 10_000;
 const DIALS_PER_ROUND = 4;
@@ -111,7 +112,7 @@ export class ChainNode {
   constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, maxMempoolBytes = MAX_MEMPOOL_BYTES }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
-    if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1) throw new TypeError("maxMempoolBytes must be a positive safe integer");
+    if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
     this.maxMempoolBytes = maxMempoolBytes;
     if (externalMiningProvider !== null && typeof externalMiningProvider !== "function") {

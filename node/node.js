@@ -62,6 +62,7 @@ import { checkBlockGas } from "../evm/gas.js";
 const MAX_BODY_BYTES = 1_000_000;
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
+const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
 const TICK_MS = 50;
 const DIAL_INTERVAL_MS = 10_000;
 const DIALS_PER_ROUND = 4;
@@ -107,10 +108,12 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, maxMempoolBytes = MAX_MEMPOOL_BYTES }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
+    if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1) throw new TypeError("maxMempoolBytes must be a positive safe integer");
     this.syncIntervalMs = syncIntervalMs;
+    this.maxMempoolBytes = maxMempoolBytes;
     if (externalMiningProvider !== null && typeof externalMiningProvider !== "function") {
       throw new TypeError("externalMiningProvider must be a function or null");
     }
@@ -148,10 +151,12 @@ export class ChainNode {
     this.blocks = [];
     this.state = null;
     this.mempool = new Map();
+    this.mempoolBytes = 0;
     // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
     // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
     this.mempoolState = null;
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on state-root-enabled chains
+    this.evmMempoolBytes = 0;
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
@@ -729,6 +734,10 @@ export class ChainNode {
     const id = txId(tx);
     if (this.mempool.has(id)) return { txId: id, status: "known" };
     if (this.mempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
+    const txBytes = Buffer.byteLength(JSON.stringify(tx), "utf8");
+    if (txBytes > this.maxMempoolBytes || this.mempoolBytes + txBytes > this.maxMempoolBytes) {
+      throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات SNN ميزانية البيانات المعلقة لهذه العقدة.");
+    }
 
     // Apply against a cached shadow state that already includes earlier pending transactions.
     // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
@@ -736,6 +745,7 @@ export class ChainNode {
     await applyUserTx(this.mempoolState, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
 
     this.mempool.set(id, tx);
+    this.mempoolBytes += txBytes;
     this.gossip("/tx", tx);
     return { txId: id, status: "accepted" };
   }
@@ -753,6 +763,10 @@ export class ChainNode {
     const id = evmEntryId(entry);
     if (this.evmMempool.has(id)) return { evmTxId: id, status: "known" };
     if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
+    const entryBytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
+    if (entryBytes > this.maxMempoolBytes || this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
+      throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات EVM ميزانية البيانات المعلقة لهذه العقدة.");
+    }
     // Clone the full EVM account set only once per mempool epoch. Applying each new entry
     // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
     // entries from consuming repeated O(ledger-size) clone work.
@@ -764,6 +778,7 @@ export class ChainNode {
       throw err;
     }
     this.evmMempool.set(id, entry);
+    this.evmMempoolBytes += entryBytes;
     this.gossip("/evm-tx", entry);
     return { evmTxId: id, status: "accepted" };
   }
@@ -962,8 +977,22 @@ export class ChainNode {
       }
       this.blocks = candidateBlocks;
       this.state = state;
-      for (const tx of block.txs) this.mempool.delete(txId(tx));
-      for (const entry of block.evmTxs ?? []) this.evmMempool.delete(evmEntryId(entry));
+      for (const tx of block.txs) {
+        const id = txId(tx);
+        const pending = this.mempool.get(id);
+        if (pending !== undefined) {
+          this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          this.mempool.delete(id);
+        }
+      }
+      for (const entry of block.evmTxs ?? []) {
+        const id = evmEntryId(entry);
+        const pending = this.evmMempool.get(id);
+        if (pending !== undefined) {
+          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          this.evmMempool.delete(id);
+        }
+      }
       for (const ev of block.evidence) {
         this.evidence.delete(evidenceKey(ev));
         this.evidenceValidators.delete(ev.validator);
@@ -986,6 +1015,7 @@ export class ChainNode {
       try {
         await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
       } catch {
+        this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
         this.mempool.delete(id);
       }
     }
@@ -998,6 +1028,7 @@ export class ChainNode {
         try {
           applyTransferEntry(evmTrial, entry, chainId);
         } catch {
+          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(entry), "utf8");
           this.evmMempool.delete(id);
         }
       }

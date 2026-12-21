@@ -7,7 +7,7 @@ import { createNodeIdentity, signHello } from "../node/identity.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { StorageLock } from "../node/storage-lock.js";
 import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
 import { encodeAdmissionJsonPayload } from "../node/p2p-admission-payload.js";
@@ -155,6 +155,51 @@ test("concurrent hello submissions cannot consume one admission proof more than 
     assert.equal((await rejected.json()).code, "ADMISSION_REPLAY_DETECTED");
     assert.equal(admission.ledger.size, 1);
     assert.equal(node.authenticatedPeers.size, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    admission.close();
+  }
+});
+
+test("hello verifies and consumes admission proof before parsing JSON", async () => {
+  const verifier = await createNodeIdentity();
+  const admission = admissionStorage();
+  const node = {
+    nodeIdentity: verifier,
+    genesis: { chainId: CHAIN },
+    initialized: true,
+    admissionSecret: admission.secret,
+    admissionReplayLedger: admission.ledger,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: verifier.nodeId }),
+    authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const malformedRawBody = "{not-json";
+    const payloadDigest = createHash("sha256").update(malformedRawBody, "utf8").digest("hex");
+    const issuedResponse = await fetch(`${url}/admission/challenge`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "p2p-hello-v1", payloadDigest }),
+    });
+    assert.equal(issuedResponse.status, 200);
+    const issued = await issuedResponse.json();
+    const proof = await solveAdmissionChallenge(issued);
+    const response = await fetch(`${url}/hello`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-snn-admission-challenge": Buffer.from(JSON.stringify(issued), "utf8").toString("base64url"),
+        "x-snn-admission-solution": proof.solutionNonce,
+      },
+      body: malformedRawBody,
+    });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, "BAD_JSON");
+    assert.equal(admission.ledger.size, 1,
+      "the valid scoped proof is durably consumed before malformed JSON reaches the parser");
   } finally {
     await new Promise((resolve) => server.close(resolve));
     admission.close();

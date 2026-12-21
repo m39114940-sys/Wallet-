@@ -94,5 +94,5 @@ export function runSimulation({ trials = 10000, population = 100, largeCount = 2
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  process.stdout.write(`${JSON.stringify(runSimulation(), null, 2)}\\n`);
+  process.stdout.write(`${JSON.stringify(runSimulation(), null, 2)}\n`);
 }

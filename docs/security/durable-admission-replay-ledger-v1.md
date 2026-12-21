@@ -25,10 +25,11 @@ A power-loss / filesystem guarantee depends on the host filesystem and storage h
 ## Integration contract
 
 1. Verify HMAC, scope, expiry and Hashcash work first.
-2. Atomically consume the challenge nonce in this ledger.
-3. Only after `consume()` returns may the caller execute the expensive protected operation.
-4. On any ledger error, reject the request (fail closed).
-5. Never prune entries merely because expiresAt is old unless an independently protected high-water checkpoint makes old challenges permanently invalid.
-6. Keep the HMAC challenge key separate from validator, TLS and wallet keys.
+2. Pass the actual `DurableAdmissionReplayLedger` instance to the admission gate; the gate rejects duck-typed in-memory stores.
+3. Atomically consume the challenge nonce in this ledger.
+4. Only after `consume()` returns may the caller execute the expensive protected operation.
+5. On any ledger or storage-lock error, reject the request (fail closed).
+6. Never prune entries merely because expiresAt is old unless an independently protected high-water checkpoint makes old challenges permanently invalid.
+7. Keep the HMAC challenge key separate from validator, TLS and wallet keys.
 
 No peer discovery, consensus, Genesis, Witness quorum, mining, wallet or Mainnet settings are changed.

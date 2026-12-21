@@ -123,6 +123,9 @@
 - [evm/05-wallet-network-guide.md](evm/05-wallet-network-guide.md)
 - [evm/README.md](evm/README.md)
 
+- [consensus/randomized-validation-audit-simulation-report.md](consensus/randomized-validation-audit-simulation-report.md)
+- [consensus/randomized-validation-audit-v1.md](consensus/randomized-validation-audit-v1.md)
+
 ## التعدين (docs/mining)
 
 - [mining/external-provider.md](mining/external-provider.md)

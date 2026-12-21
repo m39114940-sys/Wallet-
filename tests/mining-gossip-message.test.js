@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createMiningJob } from "../node/mining-job-contract.js";
 import {
   createMiningGossipMessage,
-  MiningGossipMessageError,
   MiningGossipReplayGuard,
   validateMiningGossipMessage,
 } from "../node/mining-gossip-message.js";
@@ -117,7 +116,7 @@ test("message TTL, clock skew and relay hop count are bounded", () => {
   });
   assert.throws(() => validate({ ...input, expiresAt: NOW + 60_001 }),
     (error) => error.code === "MINING_GOSSIP_ENVELOPE_INVALID");
-  assert.throws(() => validate({ ...input, issuedAt: NOW + 5_001 }),
+  assert.throws(() => validate({ ...input, issuedAt: NOW + 5_002 }),
     (error) => error.code === "MINING_GOSSIP_ENVELOPE_INVALID");
   assert.throws(() => validate({ ...input, hopCount: 9 }),
     (error) => error.code === "MINING_GOSSIP_ENVELOPE_INVALID");

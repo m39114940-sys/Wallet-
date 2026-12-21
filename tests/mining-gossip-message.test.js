@@ -151,6 +151,9 @@ test("replay guard is bounded and expires entries monotonically", () => {
     (error) => error.code === "MINING_GOSSIP_REPLAY_BACKPRESSURE");
   guard.consume({ ...base, messageId: hash("2"), now: 10_000, expiresAt: 20_000 });
   assert.equal(guard.seen.size, 1);
+  assert.throws(() => guard.consume({
+    ...base, messageId: hash("3"), now: 5_000, expiresAt: 9_000,
+  }), (error) => error.code === "MINING_GOSSIP_REPLAY_EXPIRED");
 });
 
 test("accessor properties and malformed version arrays fail closed", () => {

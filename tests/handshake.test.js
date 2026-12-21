@@ -57,6 +57,56 @@ async function submitAdmittedHello({ url, pins, tlsIdentity, identity, verifierI
 
 
 
+test("HTTP hello admission rejects reuse of the same durable challenge proof", async () => {
+  const verifier = await createNodeIdentity();
+  const client = await createNodeIdentity();
+  const admission = admissionStorage();
+  const node = {
+    nodeIdentity: verifier,
+    genesis: { chainId: CHAIN },
+    initialized: true,
+    admissionSecret: admission.secret,
+    admissionReplayLedger: admission.ledger,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: verifier.nodeId }),
+    authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
+  };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const identityChallenge = node.handshake.challenge();
+    const signature = await signHello(client, {
+      chainId: CHAIN, verifierId: verifier.nodeId, nonce: identityChallenge.nonce,
+    });
+    const payload = encodeAdmissionJsonPayload({
+      nodeId: client.nodeId, publicKey: client.publicKey,
+      nonce: identityChallenge.nonce, signature,
+    });
+    const issuedResponse = await fetch(`${url}/admission/challenge`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "p2p-hello-v1", payloadDigest: payload.payloadDigest }),
+    });
+    assert.equal(issuedResponse.status, 200);
+    const issued = await issuedResponse.json();
+    const proof = await solveAdmissionChallenge(issued);
+    const headers = {
+      "content-type": "application/json",
+      "x-snn-admission-challenge": Buffer.from(JSON.stringify(issued), "utf8").toString("base64url"),
+      "x-snn-admission-solution": proof.solutionNonce,
+    };
+    const first = await fetch(`${url}/hello`, { method: "POST", headers, body: payload.bodyText });
+    assert.equal(first.status, 200);
+    const replay = await fetch(`${url}/hello`, { method: "POST", headers, body: payload.bodyText });
+    assert.equal(replay.status, 400);
+    assert.equal((await replay.json()).code, "ADMISSION_REPLAY_DETECTED");
+    assert.equal(admission.ledger.size, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    admission.close();
+  }
+});
+
 test("challenge storage is bounded and refuses capacity exhaustion without evicting live nonces", () => {
   let now = 10_000;
   let n = 0;

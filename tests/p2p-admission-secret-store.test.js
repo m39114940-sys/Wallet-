@@ -55,6 +55,14 @@ test("requires the exact active data-directory storage lock", () => {
       assert.throws(() => loadOrCreateAdmissionSecret(dir, { storageLock: lock }), {
         code: "ADMISSION_SECRET_STORAGE_LOCK_REQUIRED",
       });
+      const forgedLock = {
+        dataDirectory: dir,
+        token: "forged-token",
+        assertHeld() {},
+      };
+      assert.throws(() => loadOrCreateAdmissionSecret(dir, { storageLock: forgedLock }), {
+        code: "ADMISSION_SECRET_STORAGE_LOCK_REQUIRED",
+      });
     } finally {
       lock.release();
       rmSync(other, { recursive: true, force: true });

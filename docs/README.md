@@ -4,7 +4,7 @@
 
 ## من أين أبدأ
 
-- [حالة المشروع وما تبقّى قبل الإطلاق](hybrid-mainnet-report.md)
+- [معمارية التوسع إلى مليارات المعاملات](scaling/billion-transactions-architecture-v1.md)\n- [حالة المشروع وما تبقّى قبل الإطلاق](hybrid-mainnet-report.md)
 - [مصفوفة الفجوات والجاهزية (2026-12-17)](AUDIT-2026-12-17-gap-matrix.md)
 - [قرارات المالك](owner-decisions.md)
 - [واجهات الشبكة وحدودها](network.md)

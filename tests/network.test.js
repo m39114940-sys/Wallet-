@@ -268,7 +268,7 @@ test("rate limiter rejects an invalid capacity", () => {
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";
-const ROUND_MS = 600;
+const ROUND_MS = 1200;
 const procs = new Map(); // name -> child process
 let dir;
 let alice;

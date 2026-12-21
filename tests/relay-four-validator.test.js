@@ -17,7 +17,7 @@ import { makeAccount, signedTransfer } from "./helpers.js";
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-relay-four-validator";
 const PASS = "relay-four-validator-test-passphrase";
-const ROUND_MS = 600;
+const ROUND_MS = 1200;
 const TIMEOUT_MS = 90_000;
 
 function freePort() {
@@ -203,10 +203,14 @@ test("standalone relay rejoins four validators and catches up after an outage", 
 
     const submit = async (nonce) => {
       const tx = await signedTransfer(alice, bob.address, "1", nonce);
-      await Promise.all(nodes.map((node) => peerRequest({
+      const responses = await Promise.all(nodes.map((node) => peerRequest({
         url: node.url, method: "POST", path: "/tx", body: tx,
         pins, identity: clientIdentity, timeoutMs: 5_000,
       })));
+      assert.ok(responses.every((response) => response.status === 200),
+        `transaction ${nonce} must be accepted by every validator: ${JSON.stringify(responses.map((response) => ({
+          status: response.status, body: response.body,
+        })))}`);
     };
 
     await waitFor(async () => {

@@ -17,13 +17,13 @@ Status: consolidated model for documentation and simulation. Not activated in co
 
 This proposed model supersedes older exploratory 85/10/5 and reserve-based simulations as a design choice only. Existing optional runtime economics code still uses a different 85/10/5 schema and a supplementary issuance pool. Do not treat runtime code as implementing this model.
 
-## Settlement order
+## Settlement order\n\n**Explicit modeling assumption:** the simulator treats unpaid founder variable rewards as not carried forward and not recorded as debt. Whether the unpaid portion is forfeited or eligibility is deferred requires the owner's explicit confirmation before any implementation.
 
 1. Sum eligible transaction fees in integer smallest units per epoch.
 2. Burn floor(total fees × 2%).
 3. Allocate floor(total fees × 1%) to operations.
 4. Allocate exact remainder to validator pool, preserving fee conservation and assigning integer rounding remainder deterministically to validators.
-5. Pay founder variable reward from operations only: 0.0001 SNN per complete 1,000 eligible finalized transactions. If insufficient, pay only available funds; unpaid amount is forfeited, not debt and not carried forward.
+5. Pay founder variable reward from operations only: 0.0001 SNN per complete 1,000 eligible finalized transactions. If insufficient, pay no more than available funds. The simulation does not create debt or a future liability; whether unpaid eligibility is forfeited or deferred is an unresolved owner decision.
 6. Pay fixed validator work rewards only up to available validator pool. No deficit, debt, or new issuance.
 7. Keep remaining operations funds under separately approved spending controls.
 
@@ -55,9 +55,9 @@ This document does not silently change precision.
 
 ## Supply accounting
 
-Use a cumulative lifetime issuance ceiling of 100,000,000 SNN. The 1,000,000 SNN founder allocation is inside that ceiling, not additional. Burn does not reopen issuance capacity. All Genesis allocations, miner subsidies and founder vesting count toward cumulative issuance. No reserve, deficit debt or automatic issuance is permitted.
+**Proposed supply invariant pending owner confirmation:** use a cumulative lifetime issuance ceiling of 100,000,000 SNN. The 1,000,000 SNN founder allocation is inside that ceiling, not additional. Burn would not reopen issuance capacity. All Genesis allocations, miner subsidies and founder vesting count toward cumulative issuance. No reserve, deficit debt or automatic issuance is permitted.
 
-## Launch parameters still missing
+## Decisions still requiring owner confirmation\n\n- Whether unpaid founder variable reward eligibility is forfeited or deferred (no debt/top-up either way).\n- Whether the 100 million cap is cumulative lifetime issuance or circulating-supply cap after burns.\n- Whether resource-based fees replace the earlier percentage-fee suggestion.\n\n## Launch parameters still missing
 
 - Exact Genesis allocations summing to 100 million.
 - Miner initial subsidy, halving interval and final issuance height.

@@ -149,7 +149,7 @@ function validatePayload(type, rawPayload, chainId, messageExpiresAt, now) {
   }
   if (type === "WORK_STATUS") {
     const payload = snapshotObject(rawPayload, ["jobId", "status"], "MINING_GOSSIP_PAYLOAD_INVALID");
-    if (!HASH.test(payload.jobId ?? "") || !STATUSES.has(payload.status)) fail("MINING_GOSSIP_PAYLOAD_INVALID");
+    if (!isHash(payload.jobId) || !STATUSES.has(payload.status)) fail("MINING_GOSSIP_PAYLOAD_INVALID");
     return Object.freeze({ jobId: payload.jobId, status: payload.status });
   }
   if (type === "WORK_REJECT") {
@@ -204,8 +204,8 @@ export class MiningGossipReplayGuard {
   }
 
   consume({ chainId, genesisHash, senderNodeId, messageId, expiresAt, now }) {
-    if (!ID.test(chainId ?? "") || !HASH.test(genesisHash ?? "") ||
-        !HASH.test(senderNodeId ?? "") || !isHash(messageId) ||
+    if (!isId(chainId) || !isHash(genesisHash) ||
+        !isHash(senderNodeId) || !isHash(messageId) ||
         !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now)) {
       fail("MINING_GOSSIP_REPLAY_INPUT_INVALID");
     }

@@ -123,10 +123,19 @@ test("overdue transactions rank before fresh transactions and sender nonce order
     maxDeferralEpochs: 3,
     expectedNonceBySender: new Map([["alice", 0], ["bob", 0]]),
   });
-  assert.equal(result.length, 2);
+  // Both contiguous overdue nonces are eligible, but nonce 1 must never
+  // overtake nonce 0. The fresh Bob transaction follows the overdue sender queue.
+  assert.equal(result.length, 3);
+  assert.deepEqual(
+    result.filter((tx) => tx.sender === "alice").map((tx) => tx.nonce),
+    [0, 1],
+  );
   assert.equal(result[0].txHash, hash("2"));
   assert.equal(result[0].overdue, true);
-  assert.equal(result.some((tx) => tx.txHash === hash("1")), false);
+  assert.equal(result[1].txHash, hash("1"));
+  assert.equal(result[1].overdue, true);
+  assert.equal(result[2].txHash, hash("3"));
+  assert.equal(result[2].overdue, false);
 });
 
 test("queue rejects duplicate transaction hashes and duplicate sender nonces", () => {

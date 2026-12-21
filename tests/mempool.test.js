@@ -119,3 +119,51 @@ test("block producer honors the configured SNN transaction-count limit", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("SNN mempool rejects payloads above its byte budget without mutating pending state", async () => {
+  const chainId = "snn-mempool-byte-budget";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-bytes-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: 1 });
+
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(node.submitTx(tx), { code: "MEMPOOL_BYTES_FULL" });
+    assert.equal(node.mempool.size, 0);
+    assert.equal(node.mempoolBytes, 0);
+    assert.equal(node.mempoolState, null);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mempool byte-budget configuration rejects unsafe values", async () => {
+  const chainId = "snn-mempool-byte-budget-options";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-byte-options-"));
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  try {
+    assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: 0 }), /maxMempoolBytes/);
+    assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: Number.MAX_SAFE_INTEGER + 1 }), /maxMempoolBytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

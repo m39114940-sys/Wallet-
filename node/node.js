@@ -1278,7 +1278,7 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
-export async function readJsonWithRawBody(req) {
+export async async function readRawBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -1287,21 +1287,27 @@ export async function readJsonWithRawBody(req) {
     if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
     chunks.push(bytes);
   }
-  const rawBody = Buffer.concat(chunks);
-  let body;
+  return Buffer.concat(chunks);
+}
+
+function parseJsonBody(rawBody) {
   try {
     // Fatal UTF-8 decoding prevents replacement-character normalization from
     // silently changing the bytes that an admission digest is meant to bind.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBody);
-    body = JSON.parse(text || "null");
+    return JSON.parse(text || "null");
   } catch {
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً أو ترميزه UTF-8 غير صالح.");
   }
-  return Object.freeze({ body, rawBody });
+}
+
+async function readJsonWithRawBody(req) {
+  const rawBody = await readRawBody(req);
+  return Object.freeze({ body: parseJsonBody(rawBody), rawBody });
 }
 
 async function readJson(req) {
-  return (await readJsonWithRawBody(req)).body;
+  return parseJsonBody(await readRawBody(req));
 }
 
 function requirePeerUrl(body) {
@@ -1403,7 +1409,9 @@ export function createHttpServer(node, tlsOptions = null) {
         if (!node.admissionSecret || !node.admissionReplayLedger) {
           return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
         }
-        const { body, rawBody } = await readJsonWithRawBody(req);
+        // Read bounded raw bytes first. Do not parse attacker-controlled JSON until
+        // the scoped Hashcash proof has been verified and durably consumed.
+        const rawBody = await readRawBody(req);
         const encodedChallenge = req.headers["x-snn-admission-challenge"];
         const solutionNonce = req.headers["x-snn-admission-solution"];
         if (typeof encodedChallenge !== "string" || encodedChallenge.length > 2048 ||
@@ -1434,6 +1442,7 @@ export function createHttpServer(node, tlsOptions = null) {
           expectedPayloadDigest: payloadDigest,
           ledger: node.admissionReplayLedger,
         });
+        const body = parseJsonBody(rawBody);
         const peer = await node.handshake.verify(body);
         if (fingerprint !== null) {
           node.authenticatedPeerCertificates ??= new Map();

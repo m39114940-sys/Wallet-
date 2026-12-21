@@ -32,7 +32,7 @@ A feature in an open pull request is **not** counted as present in `main`, integ
 
 ## CI and verification policy
 
-At this snapshot, PR #401's description reports 1,247 passing tests, but all four exact-head workflows (Test suite, CodeQL, Semgrep and OSV) returned `action_required`; therefore that reported count is not independently confirmed by the current GitHub Actions run. PR #402's Test suite, CodeQL, Semgrep and OSV workflows were still running when this report was prepared.
+At this snapshot, the exact-head Test suite, CodeQL, Semgrep and OSV workflows succeeded for PRs #393, #394, #395, #398 and #400. These successes verify those submitted commits against their configured CI jobs only; they do not close the integration, rollback, BFT, deployment or production-signing gaps listed above. PR #401's description reports 1,247 passing tests, but all four exact-head workflows (Test suite, CodeQL, Semgrep and OSV) returned `action_required`; therefore that reported count is not independently confirmed by GitHub Actions. PR #402's workflows were initially queued/in progress on its first commit; the subsequent documentation-only commit did not produce a new workflow run in the observed results.
 
 - Require checks for the exact PR head SHA, not a previous commit or a PR description's test count.
 - Review the complete required workflow set, including Node tests, integration tests, PostgreSQL tests where applicable, Semgrep, CodeQL and dependency scanning.

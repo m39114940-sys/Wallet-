@@ -32,6 +32,7 @@ test("SNN mempool validates sequential pending nonces without cloning the confir
     assert.equal((await node.submitTx(tx0)).status, "accepted");
     assert.equal((await node.submitTx(tx1)).status, "accepted");
     assert.equal(node.mempool.size, 2);
+    assert.equal(node.mempoolBytes, [...node.mempool.values()].reduce((sum, tx) => sum + Buffer.byteLength(JSON.stringify(tx), "utf8"), 0));
     assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 97_000_000n);
     assert.equal(node.mempoolState.ledger.balanceOf(bob.address), 103_000_000n);
 
@@ -47,6 +48,7 @@ test("SNN mempool validates sequential pending nonces without cloning the confir
     await node.pruneMempool();
     assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 3);
     assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 94_000_000n);
+    assert.equal(node.mempoolBytes, [...node.mempool.values()].reduce((sum, tx) => sum + Buffer.byteLength(JSON.stringify(tx), "utf8"), 0));
   } finally {
     node.stop();
     rmSync(dir, { recursive: true, force: true });

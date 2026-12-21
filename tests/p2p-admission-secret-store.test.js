@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  mkdtempSync, mkdirSync, rmSync, lstatSync, chmodSync,
+  mkdtempSync, rmSync, lstatSync, chmodSync,
   symlinkSync, writeFileSync, readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,9 +29,16 @@ test("creates one random 256-bit verifier secret and reloads identical bytes aft
     const stat = lstatSync(join(dir, ADMISSION_SECRET_FILE));
     assert.equal(stat.isFile(), true);
     if (process.platform !== "win32") assert.equal(stat.mode & 0o077, 0);
-    const second = loadOrCreateAdmissionSecret(dir, { storageLock: lock });
-    assert.deepEqual(second, first);
-    assert.deepEqual(readFileSync(join(dir, ADMISSION_SECRET_FILE)), first);
+    lock.release();
+    const restartedLock = new StorageLock(dir);
+    restartedLock.acquire();
+    try {
+      const second = loadOrCreateAdmissionSecret(dir, { storageLock: restartedLock });
+      assert.deepEqual(second, first);
+      assert.deepEqual(readFileSync(join(dir, ADMISSION_SECRET_FILE)), first);
+    } finally {
+      restartedLock.release();
+    }
   });
 });
 
@@ -72,6 +79,10 @@ test("fails closed on truncated, oversized, or permissively accessible secret fi
   withDirectory((dir, lock) => {
     const path = join(dir, ADMISSION_SECRET_FILE);
     writeFileSync(path, Buffer.alloc(31, 1), { mode: 0o600 });
+    assert.throws(() => loadOrCreateAdmissionSecret(dir, { storageLock: lock }), {
+      code: "ADMISSION_SECRET_FILE_INVALID",
+    });
+    writeFileSync(path, Buffer.alloc(33, 1), { mode: 0o600 });
     assert.throws(() => loadOrCreateAdmissionSecret(dir, { storageLock: lock }), {
       code: "ADMISSION_SECRET_FILE_INVALID",
     });

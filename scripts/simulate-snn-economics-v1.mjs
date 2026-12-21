@@ -11,6 +11,13 @@ function formatSnn(units) {
   const fraction = String(units % MICRO).padStart(6, "0").replace(/0+$/, "");
   return fraction ? String(whole) + "." + fraction : String(whole);
 }
+function formatRateSnn(numeratorMicroSnn, denominatorWorkUnits) {
+  if (typeof numeratorMicroSnn !== "bigint" || typeof denominatorWorkUnits !== "bigint" || denominatorWorkUnits < 1n) throw new TypeError("Invalid rate ratio.");
+  const scaled = numeratorMicroSnn * 1000000n / denominatorWorkUnits;
+  const whole = scaled / 1000000000000n;
+  const fraction = String(scaled % 1000000000000n).padStart(12, "0").replace(/0+$/, "");
+  return fraction ? String(whole) + "." + fraction : String(whole);
+}
 export function simulateEconomics({ transactionsPerDay, feePerTransactionSnn, days = 365, eligibleFounderTransactions = transactionsPerDay * days, validatorWorkUnitsPerDay = [100, 1000, 10000] }) {
   if (!Number.isSafeInteger(transactionsPerDay) || transactionsPerDay < 0 || !Number.isSafeInteger(days) || days < 1 || !Number.isSafeInteger(eligibleFounderTransactions) || eligibleFounderTransactions < 0 || !Array.isArray(validatorWorkUnitsPerDay) || validatorWorkUnitsPerDay.some(n => !Number.isSafeInteger(n) || n < 1)) throw new TypeError("Invalid simulation dimensions.");
   const totalFees = BigInt(transactionsPerDay) * BigInt(days) * parseSnn(feePerTransactionSnn);
@@ -20,7 +27,6 @@ export function simulateEconomics({ transactionsPerDay, feePerTransactionSnn, da
   const founderDue = BigInt(Math.floor(eligibleFounderTransactions / 1000)) * 100n;
   const founderPaid = founderDue < operations ? founderDue : operations;
   const breakEven = validatorWorkUnitsPerDay.map(n => {
-    const rate = validators / (BigInt(n) * BigInt(days));
     return { workUnitsPerDay: n, annualWorkUnits: String(BigInt(n) * BigInt(days)), maximumFullyFundedRateSnnPerUnit: formatRateSnn(validators, BigInt(n) * BigInt(days)) };
   });
   return {

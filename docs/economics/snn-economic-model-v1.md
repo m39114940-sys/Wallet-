@@ -17,7 +17,9 @@ Status: consolidated model for documentation and simulation. Not activated in co
 
 This proposed model supersedes older exploratory 85/10/5 and reserve-based simulations as a design choice only. Existing optional runtime economics code still uses a different 85/10/5 schema and a supplementary issuance pool. Do not treat runtime code as implementing this model.
 
-## Settlement order\n\n**Explicit modeling assumption:** the simulator treats unpaid founder variable rewards as not carried forward and not recorded as debt. Whether the unpaid portion is forfeited or eligibility is deferred requires the owner's explicit confirmation before any implementation.
+## Settlement order
+
+**Explicit modeling assumption:** the simulator treats unpaid founder variable rewards as not carried forward and not recorded as debt. Whether the unpaid portion is forfeited or eligibility is deferred requires the owner's explicit confirmation before any implementation.
 
 1. Sum eligible transaction fees in integer smallest units per epoch.
 2. Burn floor(total fees × 2%).
@@ -57,7 +59,13 @@ This document does not silently change precision.
 
 **Proposed supply invariant pending owner confirmation:** use a cumulative lifetime issuance ceiling of 100,000,000 SNN. The 1,000,000 SNN founder allocation is inside that ceiling, not additional. Burn would not reopen issuance capacity. All Genesis allocations, miner subsidies and founder vesting count toward cumulative issuance. No reserve, deficit debt or automatic issuance is permitted.
 
-## Decisions still requiring owner confirmation\n\n- Whether unpaid founder variable reward eligibility is forfeited or deferred (no debt/top-up either way).\n- Whether the 100 million cap is cumulative lifetime issuance or circulating-supply cap after burns.\n- Whether resource-based fees replace the earlier percentage-fee suggestion.\n\n## Launch parameters still missing
+## Decisions still requiring owner confirmation
+
+- Whether unpaid founder variable reward eligibility is forfeited or deferred (no debt/top-up either way).
+- Whether the 100 million cap is cumulative lifetime issuance or circulating-supply cap after burns.
+- Whether resource-based fees replace the earlier percentage-fee suggestion.
+
+## Launch parameters still missing
 
 - Exact Genesis allocations summing to 100 million.
 - Miner initial subsidy, halving interval and final issuance height.

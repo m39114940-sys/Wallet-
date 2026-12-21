@@ -96,13 +96,23 @@ export class DurableAdmissionReplayLedger {
     // Create exclusively so we can distinguish a first-time journal from an
     // existing one. A successful file fsync does not by itself make the new
     // directory entry durable across a sudden power loss.
+    let created = false;
     try {
       this.#fd = openSync(path, constants.O_CREAT | constants.O_EXCL |
         constants.O_RDWR | constants.O_APPEND | noFollow, 0o600);
-      syncDirectory(dirname(path));
+      created = true;
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
       this.#fd = openSync(path, constants.O_RDWR | constants.O_APPEND | noFollow);
+    }
+    if (created) {
+      try {
+        syncDirectory(dirname(path));
+      } catch (error) {
+        closeSync(this.#fd);
+        this.#closed = true;
+        throw error;
+      }
     }
     try {
       const stat = fstatSync(this.#fd);

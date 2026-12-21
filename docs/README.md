@@ -20,6 +20,7 @@
 - [ECONOMIC_SIMULATION_REPORT.md](ECONOMIC_SIMULATION_REPORT.md)
 - [consensus-design.md](consensus-design.md)
 - [economics-proposal.md](economics-proposal.md)
+- [economics/transaction-fee-lifecycle-and-fair-queue-v1.md](economics/transaction-fee-lifecycle-and-fair-queue-v1.md)
 - [faucet-referral-spec.md](faucet-referral-spec.md)
 - [hybrid-consensus.md](hybrid-consensus.md)
 - [hybrid-mainnet-report.md](hybrid-mainnet-report.md)

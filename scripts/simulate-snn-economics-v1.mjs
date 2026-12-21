@@ -21,7 +21,7 @@ export function simulateEconomics({ transactionsPerDay, feePerTransactionSnn, da
   const founderPaid = founderDue < operations ? founderDue : operations;
   const breakEven = validatorWorkUnitsPerDay.map(n => {
     const rate = validators / (BigInt(n) * BigInt(days));
-    return { workUnitsPerDay: n, annualWorkUnits: String(BigInt(n) * BigInt(days)), maximumFullyFundedRateSnnPerUnit: formatSnn(rate) };
+    return { workUnitsPerDay: n, annualWorkUnits: String(BigInt(n) * BigInt(days)), maximumFullyFundedRateSnnPerUnit: formatRateSnn(validators, BigInt(n) * BigInt(days)) };
   });
   return {
     assumptions: { transactionsPerDay, feePerTransactionSnn, days, eligibleFounderTransactions, feeSplitBps: { validators: 9700, burn: 200, operations: 100 }, currentLedgerPrecision: "6 decimals", noReserve: true, noDeficitReimbursement: true, noShortfallIssuance: true },

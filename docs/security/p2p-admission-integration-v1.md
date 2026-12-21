@@ -62,6 +62,10 @@ The durable ledger plus the existing node-wide storage lock prevents concurrent 
 - A restored stale ledger is detected by the independent high-water anchor.
 - Full network integration tests verify that normal signed transactions, consensus recovery, and peer synchronization still work.
 
+
+
+The independent anchor contract and crash-ordering requirements are specified in [p2p-admission-rollback-anchor-v1.md](./p2p-admission-rollback-anchor-v1.md). This is a design gate, not an implemented provider. The handshake suite also includes a concurrent duplicate-proof test; this must pass in CI before the candidate stack advances.
+
 ## Enablement rule
 
 Do not enable mandatory admission on any production route until the secret lifecycle, exact-byte payload binding, protocol negotiation, client solver, durable replay integration, independent anti-rollback anchor, and end-to-end tests are implemented and reviewed. The current PR stack intentionally stops before that point.

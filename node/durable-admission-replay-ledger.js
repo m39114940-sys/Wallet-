@@ -105,19 +105,15 @@ export class DurableAdmissionReplayLedger {
       if (error?.code !== "EEXIST") throw error;
       this.#fd = openSync(path, constants.O_RDWR | constants.O_APPEND | noFollow);
     }
-    if (created) {
-      try {
-        syncDirectory(dirname(path));
-      } catch (error) {
-        closeSync(this.#fd);
-        this.#closed = true;
-        throw error;
-      }
-    }
     try {
       const stat = fstatSync(this.#fd);
       if (!stat.isFile()) fail("ADMISSION_LEDGER_NOT_REGULAR_FILE");
       fchmodSync(this.#fd, 0o600);
+      if (created) {
+        // Persist the file metadata/content first, then its directory entry.
+        fsyncSync(this.#fd);
+        syncDirectory(dirname(path));
+      }
       const contents = readFileSync(this.#fd, "utf8");
       if (contents.length > 0 && !contents.endsWith("\n")) fail("ADMISSION_LEDGER_PARTIAL_TAIL");
       const lines = contents.length === 0 ? [] : contents.slice(0, -1).split("\n");

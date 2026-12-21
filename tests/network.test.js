@@ -398,6 +398,7 @@ test("incremental sync refuses a stale suffix if a block commits during peer dow
     await node.init();
     const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
     assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
+    assert.equal(node.admissionReplayLedger.size, 0, "node startup must open the durable admission replay ledger under its storage lock");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const sync = node.sync(url);
@@ -891,6 +892,7 @@ async function verifySyncCrashRecovery(storage) {
     });
     await restarted.init();
 
+    assert.equal(restarted.admissionReplayLedger.size, 0, "restart must reopen and validate the durable admission replay ledger");
     assert.deepEqual(restarted.admissionSecret, admissionSecretBeforeRestart,
       "node restart must reload the same verifier secret rather than silently rotating it");
     assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");

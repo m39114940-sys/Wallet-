@@ -5,8 +5,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { StorageLock } from "../node/storage-lock.js";
 import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";

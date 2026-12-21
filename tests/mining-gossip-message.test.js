@@ -101,14 +101,13 @@ test("unknown envelope and payload fields are rejected", () => {
 
 test("job commitment, expiry and chain are independently checked", () => {
   const validJob = job();
+  const input = message("WORK_ANNOUNCE", { job: validJob });
   const altered = { ...validJob, merkleRoot: hash("f") };
-  const input = message("WORK_ANNOUNCE", { job: altered });
-  assert.throws(() => validate(input),
+  assert.throws(() => validate({ ...input, payload: { job: altered } }),
     (error) => error.code === "MINING_GOSSIP_JOB_COMMITMENT_INVALID");
 
   const wrongChainJob = { ...validJob, chainId: "other-chain" };
-  const wrongChainMessage = message("WORK_ANNOUNCE", { job: wrongChainJob });
-  assert.throws(() => validate(wrongChainMessage),
+  assert.throws(() => validate({ ...input, payload: { job: wrongChainJob } }),
     (error) => error.code === "MINING_GOSSIP_JOB_INVALID");
 });
 

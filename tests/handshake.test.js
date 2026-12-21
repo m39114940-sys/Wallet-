@@ -4,8 +4,58 @@ import { Handshake } from "../node/handshake.js";
 import { createHttpServer } from "../node/node.js";
 import { createTlsIdentity, peerRequest } from "../node/tls.js";
 import { createNodeIdentity, signHello } from "../node/identity.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { StorageLock } from "../node/storage-lock.js";
+import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
+import { encodeAdmissionJsonPayload } from "../node/p2p-admission-payload.js";
+import { solveAdmissionChallenge } from "../node/p2p-admission-solver.js";
 
 const CHAIN = "snn-handshake-test";
+
+function admissionStorage() {
+  const dir = mkdtempSync(join(tmpdir(), "snn-handshake-admission-"));
+  const storageLock = new StorageLock(dir);
+  storageLock.acquire();
+  const ledger = new DurableAdmissionReplayLedger(join(dir, "replay.log"), { storageLock });
+  return {
+    secret: randomBytes(32),
+    ledger,
+    close() {
+      ledger.close();
+      storageLock.release();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function submitAdmittedHello({ url, pins, tlsIdentity, identity, verifierId, chainId = CHAIN }) {
+  const challenge = await peerRequest({ url, path: "/challenge", pins, identity: tlsIdentity });
+  const signature = await signHello(identity, { chainId, verifierId, nonce: challenge.body.nonce });
+  const payload = encodeAdmissionJsonPayload({
+    nodeId: identity.nodeId, publicKey: identity.publicKey,
+    nonce: challenge.body.nonce, signature,
+  });
+  const issued = await peerRequest({
+    url, method: "POST", path: "/admission/challenge",
+    body: { purpose: "p2p-hello-v1", payloadDigest: payload.payloadDigest },
+    pins, identity: tlsIdentity,
+  });
+  if (issued.status !== 200) return issued;
+  const proof = await solveAdmissionChallenge(issued.body);
+  return peerRequest({
+    url, method: "POST", path: "/hello", rawBody: payload.bodyText,
+    headers: {
+      "x-snn-admission-challenge": Buffer.from(JSON.stringify(issued.body), "utf8").toString("base64url"),
+      "x-snn-admission-solution": proof.solutionNonce,
+    },
+    pins, identity: tlsIdentity,
+  });
+}
+
+
 
 test("challenge storage is bounded and refuses capacity exhaustion without evicting live nonces", () => {
   let now = 10_000;
@@ -84,20 +134,37 @@ test("a full authenticated-peer table rejects new identities without evicting ex
   const identity = await createNodeIdentity();
   const handshake = new Handshake({ chainId: CHAIN, verifierId });
   const peers = new Map(Array.from({ length: 1000 }, (_, i) => [`peer-${i}`, { publicKey: "p".repeat(64), at: i }]));
+  const admission = admissionStorage();
   const node = {
     nodeIdentity: { nodeId: verifierId },
     handshake,
     authenticatedPeers: peers,
+    admissionSecret: admission.secret,
+    admissionReplayLedger: admission.ledger,
+    genesis: { chainId: CHAIN },
+    initialized: true,
   };
   const server = createHttpServer(node);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
+    const url = `http://127.0.0.1:${server.address().port}`;
     const { nonce } = handshake.challenge();
     const signature = await signHello(identity, { chainId: CHAIN, verifierId, nonce });
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/hello`, {
+    const payload = encodeAdmissionJsonPayload({ nodeId: identity.nodeId, publicKey: identity.publicKey, nonce, signature });
+    const issuedResponse = await fetch(`${url}/admission/challenge`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ purpose: "p2p-hello-v1", payloadDigest: payload.payloadDigest }),
+    });
+    const issued = await issuedResponse.json();
+    const proof = await solveAdmissionChallenge(issued);
+    const response = await fetch(`${url}/hello`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ nodeId: identity.nodeId, publicKey: identity.publicKey, nonce, signature }),
+      headers: {
+        "content-type": "application/json",
+        "x-snn-admission-challenge": Buffer.from(JSON.stringify(issued), "utf8").toString("base64url"),
+        "x-snn-admission-solution": proof.solutionNonce,
+      },
+      body: payload.bodyText,
     });
     assert.equal(response.status, 400);
     assert.equal((await response.json()).code, "AUTHENTICATED_PEER_LIMIT");
@@ -106,6 +173,7 @@ test("a full authenticated-peer table rejects new identities without evicting ex
     assert.equal(peers.has(identity.nodeId), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    admission.close();
   }
 });
 
@@ -113,9 +181,15 @@ test("one pinned TLS certificate cannot register multiple node identities", asyn
   const verifierId = "w".repeat(64);
   const serverTls = createTlsIdentity("snn-hello-server");
   const clientTls = createTlsIdentity("snn-hello-client");
+  const admission = admissionStorage();
+  const nodeIdentity = await createNodeIdentity();
   const node = {
-    nodeIdentity: { nodeId: verifierId },
-    handshake: new Handshake({ chainId: CHAIN, verifierId }),
+    nodeIdentity,
+    genesis: { chainId: CHAIN },
+    initialized: true,
+    admissionSecret: admission.secret,
+    admissionReplayLedger: admission.ledger,
+    handshake: new Handshake({ chainId: CHAIN, verifierId: nodeIdentity.nodeId }),
     authenticatedPeers: new Map(),
     authenticatedPeerCertificates: new Map(),
     pins: new Set([clientTls.fingerprint]),
@@ -124,15 +198,8 @@ test("one pinned TLS certificate cannot register multiple node identities", asyn
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
   const serverPins = new Set([serverTls.fingerprint]);
-  const hello = async (identity) => {
-    const challenge = await peerRequest({ url, path: "/challenge", pins: serverPins, identity: clientTls });
-    const signature = await signHello(identity, { chainId: CHAIN, verifierId, nonce: challenge.body.nonce });
-    return peerRequest({
-      url, method: "POST", path: "/hello",
-      body: { nodeId: identity.nodeId, publicKey: identity.publicKey, nonce: challenge.body.nonce, signature },
-      pins: serverPins, identity: clientTls,
-    });
-  };
+  const verifierId = nodeIdentity.nodeId;
+  const hello = (identity) => submitAdmittedHello({ url, pins: serverPins, tlsIdentity: clientTls, identity, verifierId });
   try {
     const first = await createNodeIdentity();
     const accepted = await hello(first);
@@ -147,5 +214,6 @@ test("one pinned TLS certificate cannot register multiple node identities", asyn
     assert.equal(node.authenticatedPeerCertificates.get(clientTls.fingerprint), first.nodeId);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    admission.close();
   }
 });

@@ -633,6 +633,11 @@ export class ChainNode {
       round: this.consensus.height === this.tip.height + 1 ? this.consensus.round : null,
       peers: [...this.peers],
       mempool: this.mempool.size,
+      mempoolBytes: this.mempoolBytes,
+      mempoolBytesLimit: this.maxMempoolBytes,
+      evmMempool: this.evmMempool.size,
+      evmMempoolBytes: this.evmMempoolBytes,
+      evmMempoolBytesLimit: this.maxMempoolBytes,
       evidence: this.evidence.size,
     };
   }

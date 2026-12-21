@@ -60,6 +60,7 @@ test("a valid EVM transfer is accepted, then included in the next block and appl
     const accepted = await node.submitEvmTx(entry);
     assert.equal(accepted.status, "accepted");
     assert.equal(node.evmMempool.size, 1);
+    assert.equal(node.evmMempoolBytes, Buffer.byteLength(JSON.stringify(entry), "utf8"));
     const block = await node.assemble([]);
     assert.deepEqual(block.evmTxs, [entry]);
     const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
@@ -127,6 +128,7 @@ test("after commit the included EVM entry leaves the mempool", async () => {
     const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
     await node.commitBlock(block, next);
     assert.equal(node.evmMempool.size, 0);
+    assert.equal(node.evmMempoolBytes, 0);
   });
 });
 

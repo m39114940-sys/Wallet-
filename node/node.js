@@ -10,12 +10,17 @@ import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
+import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
+import { authorizeP2PAdmission } from "./p2p-admission-gate.js";
+import { matchesAdmissionPayloadDigest } from "./p2p-admission-payload.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
+const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
+const P2P_HELLO_ADMISSION_DIFFICULTY_BITS = 12;
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -1368,13 +1373,64 @@ export function createHttpServer(node, tlsOptions = null) {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey });
       }
+      if (req.method === "POST" && pathname === "/admission/challenge") {
+        if (!node.admissionSecret || !node.admissionReplayLedger || !node.initialized) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        const request = await readJson(req);
+        if (!request || typeof request !== "object" || Array.isArray(request) ||
+            Object.getPrototypeOf(request) !== Object.prototype ||
+            Reflect.ownKeys(request).length !== 2 ||
+            !Object.hasOwn(request, "purpose") || !Object.hasOwn(request, "payloadDigest") ||
+            request.purpose !== P2P_HELLO_ADMISSION_PURPOSE) {
+          throw new ChainError("ADMISSION_CHALLENGE_REQUEST_INVALID", "طلب تحدي Admission غير صالح.");
+        }
+        return sendJson(res, 200, createAdmissionChallenge({
+          secret: node.admissionSecret,
+          chainId: node.genesis.chainId,
+          purpose: P2P_HELLO_ADMISSION_PURPOSE,
+          payloadDigest: request.payloadDigest,
+          difficultyBits: P2P_HELLO_ADMISSION_DIFFICULTY_BITS,
+          ttlMs: 60_000,
+        }));
+      }
       if (req.method === "GET" && pathname === "/challenge") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         return sendJson(res, 200, node.handshake.challenge());
       }
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
-        const peer = await node.handshake.verify(await readJson(req));
+        if (!node.admissionSecret || !node.admissionReplayLedger) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        const { body, rawBody } = await readJsonWithRawBody(req);
+        const encodedChallenge = req.headers["x-snn-admission-challenge"];
+        const solutionNonce = req.headers["x-snn-admission-solution"];
+        if (typeof encodedChallenge !== "string" || encodedChallenge.length > 2048 ||
+            typeof solutionNonce !== "string" || !/^[0-9a-f]{32}$/.test(solutionNonce)) {
+          throw new ChainError("ADMISSION_PROOF_REQUIRED", "إثبات Admission مطلوب.");
+        }
+        let admissionChallenge;
+        try {
+          const decoded = Buffer.from(encodedChallenge, "base64url");
+          if (decoded.toString("base64url") !== encodedChallenge) throw new Error("non-canonical");
+          admissionChallenge = JSON.parse(decoded.toString("utf8"));
+        } catch {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "تحدي Admission غير صالح.");
+        }
+        const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
+          ? admissionChallenge.payloadDigest : null;
+        if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");
+        authorizeP2PAdmission({
+          secret: node.admissionSecret,
+          challenge: admissionChallenge,
+          solutionNonce,
+          expectedChainId: node.genesis.chainId,
+          expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
+          expectedPayloadDigest: payloadDigest,
+          ledger: node.admissionReplayLedger,
+        });
+        const peer = await node.handshake.verify(body);
         if (fingerprint !== null) {
           node.authenticatedPeerCertificates ??= new Map();
           const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);

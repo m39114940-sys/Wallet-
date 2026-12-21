@@ -26,6 +26,7 @@
 - [mainnet-launch-plan.md](mainnet-launch-plan.md)
 - [mining-engine-hardening-v1.md](mining-engine-hardening-v1.md)
 - [mining/mining-job-broker.md](mining/mining-job-broker.md)
+- [mining/p2p-gossip-contract-v1.md](mining/p2p-gossip-contract-v1.md)
 - [network.md](network.md)
 - [node-managed-external-miner-transport.md](node-managed-external-miner-transport.md)
 - [owner-decisions.md](owner-decisions.md)

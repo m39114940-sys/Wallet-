@@ -1371,7 +1371,7 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
       if (req.method === "GET" && pathname === "/identity") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
-        return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey });
+        return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey, admission: { version: 1, required: true, purpose: P2P_HELLO_ADMISSION_PURPOSE } });
       }
       if (req.method === "POST" && pathname === "/admission/challenge") {
         if (!node.admissionSecret || !node.admissionReplayLedger || !node.initialized) {

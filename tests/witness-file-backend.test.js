@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, chownSync, linkSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync,
+  symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createWitnessFileBackend } from "../node/witness-file-backend.js";
@@ -167,5 +170,107 @@ test("configuration, keys, and closed backends are rejected explicitly", async (
     await assert.rejects(() => backend.read(KEY), /WITNESS_BACKEND_CLOSED/);
   } finally {
     cleanup();
+  }
+});
+
+test("a symlinked state directory is rejected", () => {
+  const { directory, cleanup } = fixture();
+  const realDirectory = join(directory, "real");
+  const linkedDirectory = join(directory, "linked");
+  try {
+    mkdirSync(realDirectory, { mode: 0o700 });
+    symlinkSync(realDirectory, linkedDirectory, "dir");
+    assert.throws(
+      () => createWitnessFileBackend({ directory: linkedDirectory }),
+      /WITNESS_BACKEND_CONFIGURATION_INVALID/,
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("a state directory with group or other permissions is rejected", () => {
+  const { directory, cleanup } = fixture();
+  try {
+    chmodSync(directory, 0o755);
+    assert.throws(
+      () => createWitnessFileBackend({ directory }),
+      /WITNESS_BACKEND_CONFIGURATION_INVALID/,
+    );
+  } finally {
+    chmodSync(directory, 0o700);
+    cleanup();
+  }
+});
+
+test("a state directory owned by another user is rejected when chown is available", {
+  skip: typeof process.getuid !== "function" || process.getuid() !== 0 ||
+    typeof chownSync !== "function" || typeof process.getgid !== "function",
+}, () => {
+  const { directory, cleanup } = fixture();
+  const foreignDirectory = join(directory, "foreign");
+  try {
+    mkdirSync(foreignDirectory, { mode: 0o700 });
+    chownSync(foreignDirectory, process.getuid() + 1, process.getgid());
+    assert.notEqual(lstatSync(foreignDirectory).uid, process.getuid());
+    assert.throws(
+      () => createWitnessFileBackend({ directory: foreignDirectory }),
+      /WITNESS_BACKEND_CONFIGURATION_INVALID/,
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("a symlinked record fails closed for reads and transactions", async () => {
+  const { directory, cleanup } = fixture();
+  const backend = createWitnessFileBackend({ directory });
+  try {
+    const target = join(directory, "outside-record");
+    writeFileSync(target, "not a witness record", { mode: 0o600 });
+    symlinkSync(target, join(directory, KEY + ".json"));
+    await assert.rejects(() => backend.read(KEY), /WITNESS_BACKEND_STATE_INVALID/);
+    await assert.rejects(
+      () => backend.transact(KEY, () => ({ nextState: { generation: 1 }, result: null })),
+      /WITNESS_BACKEND_STATE_INVALID/,
+    );
+  } finally {
+    backend.close();
+    cleanup();
+  }
+});
+
+test("a hard-linked record fails closed", async () => {
+  const { directory, cleanup } = fixture();
+  const backend = createWitnessFileBackend({ directory });
+  try {
+    const record = join(directory, KEY + ".json");
+    const alias = join(directory, "record-alias");
+    writeFileSync(record, "not a witness record", { mode: 0o600 });
+    linkSync(record, alias);
+    await assert.rejects(() => backend.read(KEY), /WITNESS_BACKEND_STATE_INVALID/);
+  } finally {
+    backend.close();
+    cleanup();
+  }
+});
+
+test("replacing the state directory path fails closed and never unlinks a replacement lock", async () => {
+  const { directory, cleanup } = fixture();
+  const movedDirectory = directory + "-moved";
+  const backend = createWitnessFileBackend({ directory });
+  try {
+    renameSync(directory, movedDirectory);
+    mkdirSync(directory, { mode: 0o700 });
+    await assert.rejects(() => backend.read(KEY), /WITNESS_BACKEND_DIRECTORY_CHANGED/);
+    assert.throws(() => backend.close(), /WITNESS_BACKEND_DIRECTORY_CHANGED/);
+    assert.equal(lstatSync(join(movedDirectory, ".witness.lock")).isFile(), true);
+    assert.equal(await import("node:fs/promises").then(({ access }) => access(join(directory, ".witness.lock")).then(
+      () => true,
+      () => false,
+    )), false);
+  } finally {
+    cleanup();
+    rmSync(movedDirectory, { recursive: true, force: true });
   }
 });

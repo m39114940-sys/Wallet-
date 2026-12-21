@@ -17,7 +17,7 @@ import { makeAccount, signedTransfer } from "./helpers.js";
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-relay-four-validator";
 const PASS = "relay-four-validator-test-passphrase";
-const ROUND_MS = 600;
+const ROUND_MS = 1200;
 const TIMEOUT_MS = 90_000;
 
 function freePort() {

@@ -98,14 +98,21 @@ Configuration, TLS, and store failures exit non-zero with the error code only.
 
 1. Provision the host outside the signer journal backup/rollback domain, under a
    separate administrative boundary, as required by `signer-witness-http-api.md`.
-2. Create the state directory owned by the service user; create it empty. The server
-   never creates it, and an unreadable or foreign record in it stops the start.
-3. Issue the server certificate and the dedicated signer client certificate; pin the
+2. Create the state directory owned by the service user with mode `0700`; create it
+   empty. The server verifies the final directory and path components, rejects
+   symlinks or writable untrusted ancestors, and fails closed on unreadable or
+   foreign records. System-owned ancestors are allowed if they are not writable by
+   untrusted users, including a root-owned sticky temporary directory.
+3. The file backend requires POSIX ownership/mode metadata, `O_NOFOLLOW`,
+   `O_DIRECTORY`, and a descriptor-relative namespace (`/proc/self/fd` on Linux or
+   `/dev/fd` on supported BSD/macOS systems). It refuses startup if these protections
+   are unavailable; Windows ACL equivalence is not implemented.
+4. Issue the server certificate and the dedicated signer client certificate; pin the
    server SPKI fingerprint in the signer configuration.
-4. Write the configuration file with the client fingerprint and the approval digest.
-5. Start the process, then perform the first enrollment ceremony and confirm the
+5. Write the configuration file with the client fingerprint and the approval digest.
+6. Start the process, then perform the first enrollment ceremony and confirm the
    signer reads the same generation and digest it wrote.
-6. Keep the state directory on a filesystem whose fsync is real; a store on a network
+7. Keep the state directory on a filesystem whose fsync is real; a store on a network
    filesystem without durable rename semantics breaks the guarantee this service makes.
 
 ## 5. What this batch does not provide

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTlsIdentity } from "../node/tls.js";
@@ -24,7 +24,8 @@ const digest1 = "d".repeat(64);
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "snn-witness-server-"));
   const stateDirectory = join(root, "state");
-  mkdirSync(stateDirectory);
+  mkdirSync(stateDirectory, { mode: 0o700 });
+  chmodSync(stateDirectory, 0o700);
   const serverIdentity = createTlsIdentity("localhost");
   const clientIdentity = createTlsIdentity("snn-witness-client");
   const keyFile = join(root, "server-key.pem");

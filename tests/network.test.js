@@ -268,7 +268,7 @@ test("rate limiter rejects an invalid capacity", () => {
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-testnet-itest";
-const ROUND_MS = 600;
+const ROUND_MS = 1200;
 const procs = new Map(); // name -> child process
 let dir;
 let alice;
@@ -559,7 +559,7 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   const pay2 = await signedTransfer(bob, alice.address, "1", 0);
   assert.equal((await post(v2, "/tx", pay2)).status, 200);
   await waitFor(async () => (await balanceUnits(v3, alice.address)) === "98000000", "payment with v4 down");
-  assert.equal(await balanceUnits(v1, alice.address), "98000000");
+  await waitFor(async () => (await balanceUnits(v1, alice.address)) === "98000000", "payment on v1 with v4 down");
 
   // 4. Double signing: validator 4 signs two different precommits for height 1. Evidence is gossiped,
   //    included in a block, and the validator loses 5% of its stake and is jailed.

@@ -8,6 +8,12 @@ import { Handshake } from "../node/handshake.js";
 import { PeerBook } from "../node/peerbook.js";
 import { createNodeIdentity } from "../node/identity.js";
 import { createTlsIdentity } from "../node/tls.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { StorageLock } from "../node/storage-lock.js";
+import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
 
 const CHAIN = "snn-connect-test";
 
@@ -18,18 +24,33 @@ async function startServer(activePeers = []) {
   const trustedActivePeers = new Map(activePeers.map((url, index) => [`dummy-${index}`, "k"]));
   const peerBook = new PeerBook({ trusted: trustedActivePeers, maxActive: 100 });
   for (const [index, url] of activePeers.entries()) peerBook.admit(url, `dummy-${index}`);
+  // The test peer must run the same mandatory admission verifier as production.
+  // Advertising admission without a durable replay ledger would test an invalid fixture.
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-connect-admission-"));
+  const storageLock = new StorageLock(dataDir);
+  storageLock.acquire();
+  const admissionReplayLedger = new DurableAdmissionReplayLedger(join(dataDir, "replay.log"), { storageLock });
   const node = {
     genesis: { chainId: CHAIN },
     nodeIdentity: identity,
     handshake: new Handshake({ chainId: CHAIN, verifierId: identity.nodeId }),
     authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
     pins: new Set([client.fingerprint]),
     peerBook,
     status: () => ({ ok: true }),
     run: async (fn) => fn(),
     guard: new PeerGuard(),
+    initialized: true,
+    admissionSecret: randomBytes(32),
+    admissionReplayLedger,
   };
   const server = createHttpServer(node, { key: tls.key, cert: tls.cert });
+  server.once("close", () => {
+    admissionReplayLedger.close();
+    storageLock.release();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { server, node, identity, tls, url: `https://127.0.0.1:${server.address().port}`, client };
 }

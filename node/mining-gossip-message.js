@@ -216,10 +216,12 @@ export class MiningGossipReplayGuard {
   consume({ chainId, genesisHash, senderNodeId, messageId, expiresAt, now }) {
     if (!isId(chainId) || !isHash(genesisHash) ||
         !isHash(senderNodeId) || !isHash(messageId) ||
-        !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now)) {
+        !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now) ||
+        now < 0 || expiresAt <= now) {
       fail("MINING_GOSSIP_REPLAY_INPUT_INVALID");
     }
     this.lastNow = Math.max(this.lastNow, now);
+    if (expiresAt <= this.lastNow) fail("MINING_GOSSIP_REPLAY_EXPIRED");
     for (const [key, expiry] of this.seen) {
       if (expiry <= this.lastNow) this.seen.delete(key);
     }

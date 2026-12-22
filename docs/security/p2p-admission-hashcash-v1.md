@@ -1,6 +1,6 @@
 # P2P admission Hashcash proof-of-work v1
 
-Status: isolated verifier/issuer primitive and unit tests on a draft branch. Not wired into peer discovery, handshake, gossip, RPC or consensus.
+Status: verifier/issuer primitive wired into `POST /hello` peer-introduction admission through `node/p2p-admission-gate.js` and `node/p2p-admission-payload.js`. Other peer discovery, gossip, RPC, sync and consensus routes are not admission-gated. Not production-ready without an independent anti-rollback anchor and independent review.
 
 ## What it protects
 

@@ -1,4 +1,5 @@
 import { verifyAdmissionProof } from "./p2p-admission-hashcash.js";
+import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 
 function fail(code) {
   const error = new TypeError(code);
@@ -6,15 +7,18 @@ function fail(code) {
   throw error;
 }
 
-function ownDataRecord(value, keys) {
+function ownDataRecord(value, keys, optional = []) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.getPrototypeOf(value) !== Object.prototype) fail("ADMISSION_GATE_INPUT_INVALID");
   const own = Reflect.ownKeys(value);
-  if (own.length !== keys.length || own.some((key) => !keys.includes(key))) {
+  const allowed = new Set([...keys, ...optional]);
+  if (keys.some((key) => !own.includes(key)) ||
+      own.length < keys.length || own.length > allowed.size ||
+      own.some((key) => typeof key !== "string" || !allowed.has(key))) {
     fail("ADMISSION_GATE_INPUT_INVALID");
   }
   const copy = Object.create(null);
-  for (const key of keys) {
+  for (const key of own) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
       fail("ADMISSION_GATE_INPUT_INVALID");
@@ -32,10 +36,10 @@ function ownDataRecord(value, keys) {
 export function authorizeP2PAdmission(untrustedInput) {
   const input = ownDataRecord(untrustedInput, [
     "secret", "challenge", "solutionNonce", "expectedChainId",
-    "expectedPurpose", "expectedPayloadDigest", "ledger", "nowMs",
-  ]);
-  if (!input.ledger || typeof input.ledger.consume !== "function") {
-    fail("ADMISSION_GATE_LEDGER_REQUIRED");
+    "expectedPurpose", "expectedPayloadDigest", "ledger",
+  ], ["nowMs"]);
+  if (!(input.ledger instanceof DurableAdmissionReplayLedger)) {
+    fail("ADMISSION_GATE_DURABLE_LEDGER_REQUIRED");
   }
   const challenge = ownDataRecord(input.challenge, [
     "chainId", "purpose", "issuedAt", "expiresAt", "difficultyBits",

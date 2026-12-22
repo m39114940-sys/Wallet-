@@ -1,15 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { constants, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
+import { StorageLock } from "../node/storage-lock.js";
 
 function fixture(options) {
   const dir = mkdtempSync(join(tmpdir(), "snn-admission-ledger-"));
-  return { dir, path: join(dir, "replay.jsonl"), cleanup: () => rmSync(dir, { recursive: true, force: true }), options };
+  const storageLock = new StorageLock(dir);
+  storageLock.acquire();
+  return {
+    dir,
+    path: join(dir, "replay.jsonl"),
+    storageLock,
+    open(ledgerOptions = {}) {
+      return new DurableAdmissionReplayLedger(join(dir, "replay.jsonl"), {
+        ...ledgerOptions, storageLock,
+      });
+    },
+    cleanup() {
+      try { storageLock.release(); } catch { /* Test may intentionally invalidate lock ownership. */ }
+      rmSync(dir, { recursive: true, force: true });
+    },
+    options,
+  };
 }
 const item = (nonce) => ({
   challengeNonce: nonce.toString(16).padStart(32, "0"),
@@ -26,11 +43,11 @@ function record(sequence, previousHash, challengeNonce, expiresAt = 5000, proofD
 test("durably consumes each challenge nonce once, including after restart", () => {
   const f = fixture();
   try {
-    let ledger = new DurableAdmissionReplayLedger(f.path);
+    let ledger = f.open();
     assert.equal(ledger.consume(item(1)).sequence, 1);
     assert.throws(() => ledger.consume(item(1)), /ADMISSION_REPLAY_DETECTED/);
     ledger.close();
-    ledger = new DurableAdmissionReplayLedger(f.path);
+    ledger = f.open();
     assert.equal(ledger.size, 1);
     assert.throws(() => ledger.consume(item(1)), /ADMISSION_REPLAY_DETECTED/);
     assert.equal(ledger.consume(item(2)).sequence, 2);
@@ -41,16 +58,16 @@ test("durably consumes each challenge nonce once, including after restart", () =
 test("fails closed on partial tail, altered record and malformed JSON", () => {
   const f = fixture();
   try {
-    const ledger = new DurableAdmissionReplayLedger(f.path);
+    const ledger = f.open();
     ledger.consume(item(1));
     ledger.close();
     const contents = readFileSync(f.path, "utf8");
     writeFileSync(f.path, contents + "{partial");
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_PARTIAL_TAIL/);
+    assert.throws(() => f.open(), /ADMISSION_LEDGER_PARTIAL_TAIL/);
     writeFileSync(f.path, contents.replace('"expiresAt":5000', '"expiresAt":5001'));
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_CORRUPT/);
+    assert.throws(() => f.open(), /ADMISSION_LEDGER_CORRUPT/);
     writeFileSync(f.path, "{not-json}\n");
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_CORRUPT/);
+    assert.throws(() => f.open(), /ADMISSION_LEDGER_CORRUPT/);
   } finally { f.cleanup(); }
 });
 
@@ -60,20 +77,20 @@ test("fails closed on duplicate persisted nonce with a valid hash chain", () => 
     const first = record(1, "0".repeat(64), item(1).challengeNonce);
     const second = record(2, first.body.recordHash, item(1).challengeNonce);
     writeFileSync(f.path, first.line + second.line);
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_DUPLICATE_NONCE/);
+    assert.throws(() => f.open(), /ADMISSION_LEDGER_DUPLICATE_NONCE/);
   } finally { f.cleanup(); }
 });
 
 test("sets owner-only permissions and refuses a symlink path", () => {
   const f = fixture();
   try {
-    const ledger = new DurableAdmissionReplayLedger(f.path);
+    const ledger = f.open();
     ledger.consume(item(1));
     ledger.close();
     assert.equal(statSync(f.path).mode & 0o777, 0o600);
     const link = join(f.dir, "replay-link.jsonl");
     symlinkSync(f.path, link);
-    assert.throws(() => new DurableAdmissionReplayLedger(link), (error) => {
+    assert.throws(() => new DurableAdmissionReplayLedger(link, { storageLock: f.storageLock }), (error) => {
       if (constants.O_NOFOLLOW) return error.code === "ELOOP";
       return true;
     });
@@ -85,7 +102,7 @@ test("poisons the ledger after an uncertain fsync and reconciles consumed nonces
   const fs = createRequire(import.meta.url)("node:fs");
   let ledger;
   try {
-    ledger = new DurableAdmissionReplayLedger(f.path);
+    ledger = f.open();
     const originalFsync = fs.fsyncSync;
     fs.fsyncSync = () => { throw new Error("simulated fsync failure"); };
     syncBuiltinESMExports();
@@ -97,7 +114,7 @@ test("poisons the ledger after an uncertain fsync and reconciles consumed nonces
     }
     assert.throws(() => ledger.consume(item(2)), /ADMISSION_LEDGER_POISONED/);
     ledger.close();
-    const reopened = new DurableAdmissionReplayLedger(f.path);
+    const reopened = f.open();
     try {
       assert.equal(reopened.size, 1);
       assert.throws(() => reopened.consume(item(1)), /ADMISSION_REPLAY_DETECTED/);
@@ -113,7 +130,7 @@ test("poisons the ledger and fails closed after a partial append write", () => {
   const fs = createRequire(import.meta.url)("node:fs");
   let ledger;
   try {
-    ledger = new DurableAdmissionReplayLedger(f.path);
+    ledger = f.open();
     const originalWrite = fs.writeSync;
     let partialWritten = false;
     fs.writeSync = (fd, data, position, encoding) => {
@@ -133,7 +150,7 @@ test("poisons the ledger and fails closed after a partial append write", () => {
     }
     assert.throws(() => ledger.consume(item(2)), /ADMISSION_LEDGER_POISONED/);
     ledger.close();
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path), /ADMISSION_LEDGER_PARTIAL_TAIL/);
+    assert.throws(() => f.open(), /ADMISSION_LEDGER_PARTIAL_TAIL/);
   } finally {
     if (ledger) ledger.close();
     f.cleanup();
@@ -143,21 +160,21 @@ test("poisons the ledger and fails closed after a partial append write", () => {
 test("fails closed at configured capacity instead of deleting replay history", () => {
   const f = fixture();
   try {
-    const ledger = new DurableAdmissionReplayLedger(f.path, { maxRecords: 1 });
+    const ledger = f.open({ maxRecords: 1 });
     ledger.consume(item(1));
     assert.throws(() => ledger.consume(item(2)), /ADMISSION_LEDGER_CAPACITY_EXCEEDED/);
     ledger.close();
-    const reopened = new DurableAdmissionReplayLedger(f.path, { maxRecords: 1 });
+    const reopened = f.open({ maxRecords: 1 });
     assert.throws(() => reopened.consume(item(2)), /ADMISSION_LEDGER_CAPACITY_EXCEEDED/);
     reopened.close();
-    assert.throws(() => new DurableAdmissionReplayLedger(f.path, { maxRecords: 0 }), /ADMISSION_LEDGER_CONFIG_INVALID/);
+    assert.throws(() => f.open({ maxRecords: 0 }), /ADMISSION_LEDGER_CONFIG_INVALID/);
   } finally { f.cleanup(); }
 });
 
 test("rejects accessor-backed replay records without invoking getters", () => {
   const f = fixture();
   try {
-    const ledger = new DurableAdmissionReplayLedger(f.path);
+    const ledger = f.open();
     let invoked = false;
     const hostile = item(3);
     Object.defineProperty(hostile, "proofDigest", {
@@ -167,5 +184,50 @@ test("rejects accessor-backed replay records without invoking getters", () => {
     assert.throws(() => ledger.consume(hostile), /ADMISSION_LEDGER_INPUT_INVALID/);
     assert.equal(invoked, false);
     ledger.close();
+  } finally { f.cleanup(); }
+});
+
+
+test("requires an active StorageLock for the exact data directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-admission-no-lock-"));
+  try {
+    assert.throws(
+      () => new DurableAdmissionReplayLedger(join(dir, "replay.jsonl")),
+      /ADMISSION_LEDGER_STORAGE_LOCK_REQUIRED/,
+    );
+    const otherDir = mkdtempSync(join(tmpdir(), "snn-admission-other-lock-"));
+    const wrongLock = new StorageLock(otherDir);
+    wrongLock.acquire();
+    try {
+      assert.throws(
+        () => new DurableAdmissionReplayLedger(join(dir, "replay.jsonl"), { storageLock: wrongLock }),
+        /ADMISSION_LEDGER_STORAGE_LOCK_REQUIRED/,
+      );
+    } finally {
+      wrongLock.release();
+      rmSync(otherDir, { recursive: true, force: true });
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("refuses consumption if the shared node StorageLock ownership is replaced", () => {
+  const f = fixture();
+  try {
+    const ledger = f.open();
+    const ownerPath = join(f.dir, ".snn-node-lock", "owner.json");
+    const displacedPath = join(f.dir, "displaced-owner.json");
+    renameSync(ownerPath, displacedPath);
+    writeFileSync(ownerPath, JSON.stringify({
+      version: 1,
+      token: "replacement",
+      dataDirectory: f.dir,
+    }));
+    assert.throws(
+      () => ledger.consume(item(9)),
+      /ADMISSION_LEDGER_STORAGE_LOCK_LOST/,
+    );
+    assert.throws(() => ledger.consume(item(10)), /ADMISSION_LEDGER_POISONED/);
+    ledger.close();
+    assert.equal(readFileSync(displacedPath, "utf8").includes(f.storageLock.token), true);
   } finally { f.cleanup(); }
 });

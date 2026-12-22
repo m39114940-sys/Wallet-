@@ -2,9 +2,9 @@
 
 ## Status
 
-Candidate implementation in the stacked security PRs (not merged to `main`): the HTTP peer-introduction path now advertises Admission protocol version 1, issues a chain/purpose/payload-bound challenge, and requires a valid proof on `POST /hello`. The client refuses to dial peers that do not advertise the required version and purpose. This is an intentional no-downgrade policy; mixed-version peer introduction requires both sides to upgrade. Other route families remain ungated.
+Candidate implementation integrated in this PR: the HTTP peer-introduction path advertises Admission protocol version 1, issues a chain/purpose/payload-bound challenge, and requires a valid proof on `POST /hello`. The client refuses to dial peers that do not advertise the required version and purpose. This is an intentional no-downgrade policy; mixed-version peer introduction requires both sides to upgrade. Other route families remain ungated.
 
-This candidate is not a production-readiness declaration. It still lacks an independent monotonic anti-rollback anchor, broad multi-node/mixed-version testing, and an operator-reviewed secret rotation/recovery procedure. Do not merge or activate it on a live network until the remaining gates below are satisfied.
+This candidate is not a production-readiness declaration. It still lacks an independent monotonic anti-rollback anchor, broad multi-node/mixed-version testing, and an operator-reviewed secret rotation/recovery procedure. Do not activate it on a live network until the remaining gates below are satisfied.
 
 ## Security boundary
 

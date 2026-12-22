@@ -1,6 +1,6 @@
 # Durable P2P admission replay ledger v1
 
-Status: reference implementation requiring the node's shared exclusive storage lock. Not integrated into P2P admission.
+Status: reference implementation requiring the node's shared exclusive storage lock. Integrated into `POST /hello` P2P admission; not production-ready without an independent anti-rollback anchor.
 
 ## Guarantees within its stated deployment model
 

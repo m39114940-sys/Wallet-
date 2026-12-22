@@ -54,11 +54,16 @@ export function authorizeP2PAdmission(untrustedInput) {
     expectedPayloadDigest: input.expectedPayloadDigest,
     ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
   });
-  const consumed = input.ledger.consume({
+  const consumed = ownDataRecord(input.ledger.consume({
     challengeNonce: challenge.challengeNonce,
     expiresAt: challenge.expiresAt,
     proofDigest: verified.digest,
-  });
+  }), ["accepted", "sequence", "recordHash"]);
+  if (consumed.accepted !== true ||
+      !Number.isSafeInteger(consumed.sequence) || consumed.sequence < 1 ||
+      typeof consumed.recordHash !== "string" || !/^[0-9a-f]{64}$/.test(consumed.recordHash)) {
+    fail("ADMISSION_GATE_LEDGER_INVALID");
+  }
   return Object.freeze({
     accepted: true,
     digest: verified.digest,

@@ -1,6 +1,6 @@
 # P2P admission Hashcash proof-of-work v1
 
-Status: isolated verifier/issuer primitive and unit tests on a draft branch. Not wired into peer discovery, handshake, gossip, RPC or consensus.
+Status: verifier/issuer primitive wired into `POST /hello` peer-introduction admission through `node/p2p-admission-gate.js` and `node/p2p-admission-payload.js`. Other peer discovery, gossip, RPC, sync and consensus routes are not admission-gated. Not production-ready without an independent anti-rollback anchor and independent review.
 
 ## What it protects
 
@@ -42,6 +42,6 @@ No Genesis, consensus, validator membership, Witness quorum, mining schedule, wa
 
 ## Composed gate reference
 
-`node/p2p-admission-gate.js` composes the Hashcash verifier with the durable replay ledger. It verifies the challenge first, then consumes the nonce durably, and only then returns an authorization result. Callers must not perform the protected expensive operation before this function returns successfully. A failed proof does not consume a nonce; a replay or storage failure rejects the request.
+`node/p2p-admission-gate.js` composes the Hashcash verifier with the durable replay ledger. It verifies the challenge first, then consumes the nonce durably, and only then returns an authorization result. Callers must not perform the protected expensive operation before this function returns successfully. A failed proof does not consume a nonce; a replay, malformed ledger result, or storage failure rejects the request.
 
 This remains a library-level reference. It is not connected to actual peer-discovery or RPC handlers yet.

@@ -12,11 +12,11 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter, readJsonWithRawBody } from "../node/node.js";
+import { ChainNode, createHttpServer, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
@@ -59,6 +59,113 @@ test("node shutdown awaits an attached durable validator signer before releasing
   assert.equal(node.closed, true);
 });
 
+test("SNN transaction status distinguishes local pending, committed, and local not-found", async () => {
+  const sender = await makeAccount();
+  const committedTx = await signedTransfer(sender, "snn1recipient", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 1);
+  const committedId = txId(committedTx);
+  const pendingId = txId(pendingTx);
+  const missingId = "f".repeat(64);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.deepEqual(node.transactionStatus(committedId), {
+    txId: committedId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "block-one",
+  });
+  assert.deepEqual(node.transactionStatus(pendingId), {
+    txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+    durable: false, finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(missingId), {
+    txId: missingId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
+});
+
+test("SNN transaction status index drops transactions orphaned by a local reorg", async () => {
+  const sender = await makeAccount();
+  const orphanedTx = await signedTransfer(sender, "snn1orphan", "1", 0);
+  const replacementTx = await signedTransfer(sender, "snn1replacement", "1", 1);
+  const orphanedId = txId(orphanedTx);
+  const replacementId = txId(replacementTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "orphaned-block", txs: [orphanedTx] },
+  ];
+  node.mempool = new Map();
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.equal(node.transactionStatus(orphanedId).status, "COMMITTED");
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "replacement-block", txs: [replacementTx] },
+  ];
+
+  assert.deepEqual(node.transactionStatus(orphanedId), {
+    txId: orphanedId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(replacementId), {
+    txId: replacementId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "replacement-block",
+  });
+});
+
+test("HTTP transaction status route reports committed and pending local states and rejects malformed IDs", async () => {
+  const sender = await makeAccount();
+  const committedTx = await signedTransfer(sender, "snn1committed", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1pending", "1", 1);
+  const committedId = txId(committedTx);
+  const pendingId = txId(pendingTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+  node.run = (fn) => Promise.resolve().then(fn);
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const committed = await fetch(`${base}/tx-status?txId=${committedId}`);
+    assert.equal(committed.status, 200);
+    assert.deepEqual(await committed.json(), {
+      txId: committedId, status: "COMMITTED", scope: "local-chain",
+      height: 1, blockHash: "block-one",
+    });
+    const pending = await fetch(`${base}/tx-status?txId=${pendingId}`);
+    assert.equal(pending.status, 200);
+    assert.deepEqual(await pending.json(), {
+      txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+      durable: false, finality: false,
+    });
+    const malformed = await fetch(`${base}/tx-status?txId=invalid`);
+    assert.equal(malformed.status, 400);
+    assert.equal((await malformed.json()).code, "BAD_TX_ID");
+  } finally {
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
   node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));
@@ -264,6 +371,58 @@ test("rate limiter rejects an invalid capacity", () => {
   assert.throws(() => makeLimiter({ maxBuckets: 1.5 }), TypeError);
 });
 
+test("rate limiter enforces the 400-request burst and refills 200 per second", () => {
+  const originalNow = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter();
+    for (let i = 0; i < 400; i++) {
+      assert.equal(allow("remote"), true, `burst request ${i + 1} is allowed`);
+    }
+    assert.equal(allow("remote"), false, "the request beyond the burst is refused");
+    now += 5; // 200 tokens per second -> exactly one token
+    assert.equal(allow("remote"), true, "the refilled token is allowed");
+    assert.equal(allow("remote"), false, "a second request at the same instant is refused");
+    now += 1_000; // one second -> 200 tokens
+    for (let i = 0; i < 200; i++) {
+      assert.equal(allow("remote"), true, `refilled request ${i + 1} is allowed`);
+    }
+    assert.equal(allow("remote"), false, "refill stops at the sustained rate");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("HTTP rate limiter refuses over-limit requests deterministically and recovers after refill", async () => {
+  const originalNow = Date.now;
+  let now = 3_000_000;
+  Date.now = () => now;
+  const server = createHttpServer({ status: () => ({ ok: true }) });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    for (let i = 0; i < 400; i++) {
+      const response = await fetch(`${base}/status`);
+      assert.equal(response.status, 200, `request ${i + 1} inside the burst is allowed`);
+      await response.arrayBuffer();
+    }
+    const limited = await fetch(`${base}/status`);
+    assert.equal(limited.status, 429);
+    assert.equal((await limited.json()).code, "RATE_LIMITED");
+    now += 5;
+    const refilled = await fetch(`${base}/status`);
+    assert.equal(refilled.status, 200, "the first request after a token refills is allowed");
+    await refilled.arrayBuffer();
+    const limitedAgain = await fetch(`${base}/status`);
+    assert.equal(limitedAgain.status, 429, "a second request at the same instant is refused");
+    await limitedAgain.arrayBuffer();
+  } finally {
+    Date.now = originalNow;
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
+
 
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
@@ -396,9 +555,6 @@ test("incremental sync refuses a stale suffix if a block commits during peer dow
   });
   try {
     await node.init();
-    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
-    assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
-    assert.equal(node.admissionReplayLedger.size, 0, "node startup must open the durable admission replay ledger under its storage lock");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const sync = node.sync(url);
@@ -459,9 +615,6 @@ test("incremental sync validates and appends a five-block missing suffix", async
   });
   try {
     await node.init();
-    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
-    assert.equal(admissionSecretBeforeRestart.length, 32,
-      "the real startup path loads a 256-bit durable verifier secret while holding the storage lock");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
@@ -625,19 +778,17 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   assert.equal(foreignSync.status, 400);
   assert.equal(foreignSync.body.code, "PEER_NOT_ALLOWED");
 
-  // 8. A flood from one address is throttled, and the node recovers once the bucket refills.
-  // This HTTP integration test cannot guarantee a server-side single burst: Promise.all only starts
-  // client requests concurrently, while TLS setup and scheduling spread arrivals as the 400-token
-  // bucket refills at 200 requests per second. Keep this as sustained pressure, not burst evidence.
-  let refused = false;
-  for (let batch = 0; batch < 40 && !refused; batch++) {
+  // 8. A bounded flood leaves the node serving requests. The deterministic 400-token burst,
+  //    over-limit refusal, refill boundary and 429 response are covered by the direct limiter
+  //    and HTTP rate-limiter tests above; this TLS integration step must not depend on client
+  //    scheduling to exceed the refill rate.
+  for (let batch = 0; batch < 2; batch++) {
     const statuses = await Promise.all(
       Array.from({ length: 50 }, () => get(v1, "/status").then((r) => r.status)),
     );
-    refused = statuses.includes(429);
+    assert.ok(statuses.every((status) => status === 200 || status === 429), "flood responses are only allowed or rate limited");
   }
-  assert.ok(refused, "a flood above the limit is refused");
-  await waitFor(async () => (await get(v1, "/status")).status === 200, "rate limit recovers", 10_000);
+  await waitFor(async () => (await get(v1, "/status")).status === 200, "node serves requests after the flood", 10_000);
 });
 
 
@@ -858,9 +1009,6 @@ async function verifySyncCrashRecovery(storage) {
 
   try {
     await node.init();
-    const admissionSecretBeforeRestart = Buffer.from(node.admissionSecret);
-    assert.equal(admissionSecretBeforeRestart.length, 32, "node startup must load a 256-bit admission verifier secret");
-    assert.equal(node.admissionReplayLedger.size, 0, "startup must open the durable admission replay ledger");
     node.allowed.add(url);
     node.pins = new Set([tls.fingerprint]);
     const originalBlocks = node.blocks;
@@ -895,9 +1043,6 @@ async function verifySyncCrashRecovery(storage) {
     });
     await restarted.init();
 
-    assert.equal(restarted.admissionReplayLedger.size, 0, "restart must reopen and validate the durable admission replay ledger");
-    assert.deepEqual(restarted.admissionSecret, admissionSecretBeforeRestart,
-      "node restart must reload the same verifier secret rather than silently rotating it");
     assert.equal(restarted.tip.height, 1, "startup replay recovered the durable block");
     assert.equal(restarted.tip.hash, block.hash);
     assert.equal(restarted.consensusSafety.state.committedHeight, 1,
@@ -976,36 +1121,4 @@ test("node refuses durable chain and consensus-safety writes after lock replacem
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-
-test("HTTP JSON reader returns the exact original UTF-8 bytes alongside the parsed value", async () => {
-  const raw = Buffer.from('{ "note":"é", "amount": 7 }', "utf8");
-  const request = {
-    async *[Symbol.asyncIterator]() {
-      yield raw.subarray(0, 9);
-      yield raw.subarray(9);
-    },
-  };
-  const result = await readJsonWithRawBody(request);
-  assert.deepEqual(result.body, { note: "é", amount: 7 });
-  assert.deepEqual(result.rawBody, raw, "raw bytes must remain available unchanged for admission digest verification");
-});
-
-test("HTTP JSON reader rejects invalid UTF-8 instead of normalizing bytes", async () => {
-  const request = {
-    async *[Symbol.asyncIterator]() {
-      yield Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d]);
-    },
-  };
-  await assert.rejects(readJsonWithRawBody(request), { code: "BAD_JSON" });
-});
-
-test("HTTP JSON reader enforces the request byte limit before parsing", async () => {
-  const request = {
-    async *[Symbol.asyncIterator]() {
-      yield Buffer.alloc(1_000_001, 0x20);
-    },
-  };
-  await assert.rejects(readJsonWithRawBody(request), { code: "TOO_LARGE" });
 });

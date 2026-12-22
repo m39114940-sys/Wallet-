@@ -38,6 +38,10 @@
 - [vrf-unique-leader-draft.md](vrf-unique-leader-draft.md)
 - [wallet-compatibility.md](wallet-compatibility.md)
 
+## واجهات API
+
+- [واجهة حالة معاملات SNN وحدودها](api/snn-transaction-status.md)
+
 ## الأمان والتوقيع والشهود (docs/security)
 
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
@@ -57,6 +61,7 @@
 - [security/main-consensus-safety-journal-bounded-read-audit.md](security/main-consensus-safety-journal-bounded-read-audit.md)
 - [security/pow-header-commitment-v2.md](security/pow-header-commitment-v2.md)
 - [security/post-quantum-readiness.md](security/post-quantum-readiness.md)
+- [security/pqc-ml-dsa-65-runtime.md](security/pqc-ml-dsa-65-runtime.md)
 - [security/pqc-acvp-kat-report.md](security/pqc-acvp-kat-report.md)
 - [security/pqc-algorithm-study.md](security/pqc-algorithm-study.md)
 - [security/pqc-independent-oracle.md](security/pqc-independent-oracle.md)

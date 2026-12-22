@@ -16,7 +16,7 @@ Status: single-writer reference store with unit tests and an opt-in wiring into 
 
 ## Opt-in proposer wiring
 
-`ChainNode.listenExternalMiners({ leaseStorePath, proposerEpoch, leaseNonceCount })` opens one store and passes it to the external-miner HTTPS transport. The node replaces its durable submission registry with an in-memory replay registry for that listener, so the lease journal is the only durable acceptance record in lease mode. `node.close()` closes the transport before the lease store.
+`LeaseMinerChainNode` from `node/lease-miner-node.js` (an opt-in subclass of `ChainNode`) adds `listenExternalMiners({ leaseStorePath, proposerEpoch, leaseNonceCount })`. It opens one store and passes it to the external-miner HTTPS transport. The base `ChainNode` and legacy mode are unchanged. The node replaces its durable submission registry with an in-memory replay registry for that listener, so the lease journal is the only durable acceptance record in lease mode. `node.close()` closes the transport before the lease store.
 
 - `GET /job?minerId=<64 hex>` allocates or reuses the deterministic `initial` lease. `GET /job?minerId=<64 hex>&renew=1` allocates the `renew` lease for the same request slot. Both return `leaseId`, `nonceStart`, and `nonceCount`. Missing or malformed lease query data fails closed.
 - `POST /solution` requires `{ jobId, nonce, minerId, leaseId }`. Legacy submission bodies are rejected in lease mode. The store validates job, proposer epoch, miner, nonce range, and expiry. The active HTTP job must still match.

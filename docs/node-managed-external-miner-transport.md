@@ -15,10 +15,22 @@ const server = node.listenExternalMiners({
   refillPerSecond: 10,
   maxBuckets: 10_000,
   maxConnections: 1_000,
-  // Optional durable nonce-lease mode. Omit leaseStorePath for legacy behavior.
-  // leaseStorePath: "/var/lib/snn/miner-leases.jsonl",
-  // proposerEpoch: 0,
-  // leaseNonceCount: 1_000_000,
+});
+```
+
+Durable nonce-lease mode is opt-in through the `LeaseMinerChainNode` subclass from `node/lease-miner-node.js`:
+
+```js
+import { LeaseMinerChainNode } from "./node/lease-miner-node.js";
+
+const node = new LeaseMinerChainNode({ dataDir, genesis, validator, tlsIdentity });
+await node.init();
+node.listenExternalMiners({
+  tlsOptions: minerTlsIdentity,
+  port: 9443,
+  leaseStorePath: "/var/lib/snn/miner-leases.jsonl",
+  proposerEpoch: 0,
+  leaseNonceCount: 1_000_000,
 });
 ```
 

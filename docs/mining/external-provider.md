@@ -91,7 +91,7 @@ The wire protocol is plain HTTPS/JSON, so an Android application or another lang
 
 The standalone listener implements the initial public job/solution transport, but it does not authenticate miner identities. Per-IP rate limits do not provide Sybil resistance, and there is no global job ownership or cross-replica replay coordination. Production deployment still requires an operator-managed TLS certificate, firewall policy, and independent abuse controls.
 
-The durable replay store is node-local. It does not provide global at-most-once acceptance across independent proposer replicas. The proposer/consensus lifecycle and job expiry prevent stale candidate use on this node, but a future multi-node mining protocol needs an explicit distributed job ownership/acceptance rule.
+The durable replay store is node-local. It does not provide global at-most-once acceptance across independent proposer replicas. Operators may opt into the durable nonce lease store (`ChainNode.listenExternalMiners({ leaseStorePath, ... })` and `GET /job?minerId=...` / leased `POST /solution`); it is single-writer, fails closed on lock conflict, and does not add cross-node coordination. The proposer/consensus lifecycle and job expiry prevent stale candidate use on this node, but a future multi-node mining protocol needs an explicit distributed job ownership/acceptance rule.
 
 ## Provider contract
 

@@ -15,6 +15,10 @@ const server = node.listenExternalMiners({
   refillPerSecond: 10,
   maxBuckets: 10_000,
   maxConnections: 1_000,
+  // Optional durable nonce-lease mode. Omit leaseStorePath for legacy behavior.
+  // leaseStorePath: "/var/lib/snn/miner-leases.jsonl",
+  // proposerEpoch: 0,
+  // leaseNonceCount: 1_000_000,
 });
 ```
 
@@ -24,11 +28,22 @@ The node owns the listener after successful startup. `await node.close()` stops 
 
 ## Protocol
 
+Default mode (no `leaseStorePath`):
+
 - `GET /job`: returns the one active short-lived job, or HTTP 204 when no job is active.
 - `POST /solution`: accepts exactly `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer> }`.
 - The listener validates the proof, then waits for the proposer's durable single-use replay check before returning HTTP 200. If durable acceptance fails (including replay-journal capacity exhaustion), it returns an error instead of a success acknowledgement.
 - HTTP `{ accepted: true, finalized: false }` means accepted into this proposer's durable local submission journal only. It is not a network-finality claim; the block remains subject to normal validator consensus, and only a committed block is finalized.
 - The proposer still rebuilds and validates its own candidate block; miners cannot submit block contents, choose targets, sign, vote, stake, or enter validator committees.
+
+Opt-in durable lease mode (`leaseStorePath` set):
+
+- `GET /job?minerId=<64 lowercase hex>` allocates or reuses a durable nonce lease and returns the job plus `leaseId`, `nonceStart`, and `nonceCount`.
+- `GET /job?minerId=<64 lowercase hex>&renew=1` allocates the next deterministic `renew` lease for that job and miner. Missing or malformed lease query data returns 400.
+- `POST /solution` accepts exactly `{ "jobId": "<64 lowercase hex>", "nonce": <safe non-negative integer>, "minerId": "<64 lowercase hex>", "leaseId": "<64 lowercase hex>" }`. Legacy bodies without lease fields return 400 `MINER_LEASE_REQUIRED`.
+- Submissions outside the lease nonce range, with a foreign miner/epoch/job, or after lease expiry are rejected. An accepted lease retries idempotently with the same stored terminal response; a different nonce for the same accepted lease returns 409.
+- The lease journal is the sole durable acceptance record for the listener; the node uses an in-memory replay registry while lease mode is active. Only one proposer process can hold the store lock; a second proposer fails closed. If the process stops abruptly, the stale lock must be removed by an operator after inspection.
+- If the durable lease commit fails, the listener returns an error and rejects pending provider work. It does not acknowledge the solution as accepted.
 
 ## Security and deployment limits
 

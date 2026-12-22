@@ -78,6 +78,7 @@
 - [security/durable-admission-replay-ledger-v1.md](security/durable-admission-replay-ledger-v1.md)
 - [security/p2p-admission-integration-v1.md](security/p2p-admission-integration-v1.md)
 - [security/p2p-admission-rollback-anchor-v1.md](security/p2p-admission-rollback-anchor-v1.md)
+- [security/p2p-network-protection-v1.md](security/p2p-network-protection-v1.md)
 - [security/private-dynamic-validator-committees-v1.md](security/private-dynamic-validator-committees-v1.md)
 - [security/anti-sybil-vrf-hardening-v1.md](security/anti-sybil-vrf-hardening-v1.md)
 - [security/remote-signer-readiness-audit-2026-12-11.md](security/remote-signer-readiness-audit-2026-12-11.md)

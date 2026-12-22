@@ -17,7 +17,7 @@ import { makeAccount, signedTransfer } from "./helpers.js";
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-relay-four-validator";
 const PASS = "relay-four-validator-test-passphrase";
-const ROUND_MS = 1200;
+const ROUND_MS = 3000;
 const TIMEOUT_MS = 90_000;
 
 function freePort() {
@@ -193,13 +193,49 @@ test("standalone relay rejoins four validators and catches up after an outage", 
       });
       return response.body;
     };
-    const waitValidatorsAt = async (target) => waitFor(async () => {
-      const statuses = await Promise.all(nodes.map((node) => getStatus(node.url)));
-      const sameTip = statuses.every((status) =>
-        status.height === statuses[0].height && status.tipHash === statuses[0].tipHash,
-      );
-      return statuses.every((status) => status.height >= target) && sameTip ? statuses : null;
-    }, `all four validators to agree at or above height ${target}`);
+    const expectedMesh = [relayUrl, ...validatorUrls].sort();
+    const getPeers = async (url) => {
+      const response = await peerRequest({
+        url, path: "/peers", pins, identity: clientIdentity, timeoutMs: 3_000,
+      });
+      return Array.isArray(response.body?.peers)
+        ? [...new Set(response.body.peers)].sort()
+        : null;
+    };
+    const waitForActiveMesh = async () => {
+      let lastLists = null;
+      try {
+        await waitFor(async () => {
+          const peerLists = await Promise.all([
+            ...validatorUrls.map((url) => getPeers(url)),
+            getPeers(relayUrl),
+          ]);
+          lastLists = peerLists;
+          return peerLists.every((peers) => peers !== null &&
+            peers.length === expectedMesh.length &&
+            expectedMesh.every((url, index) => url === peers[index]));
+        }, "active peer mesh across four validators and relay");
+      } catch (error) {
+        throw new Error(`${error.message}; expected=${JSON.stringify(expectedMesh)}; lists=${JSON.stringify(lastLists)}`);
+      }
+    };
+    const waitValidatorsAt = async (target) => {
+      let lastStatuses = null;
+      try {
+        return await waitFor(async () => {
+          const statuses = await Promise.all(nodes.map((node) => getStatus(node.url)));
+          lastStatuses = statuses;
+          const sameTip = statuses.every((status) =>
+            status.height === statuses[0].height && status.tipHash === statuses[0].tipHash,
+          );
+          return statuses.every((status) => status.height >= target) && sameTip ? statuses : null;
+        }, `all four validators to agree at or above height ${target}`);
+      } catch (error) {
+        const logs = nodes.map((node) => node.processHandle.output());
+        const relayLogs = relayProcess?.output() ?? null;
+        throw new Error(`${error.message}; statuses=${JSON.stringify(lastStatuses)}; logs=${JSON.stringify(logs)}; relayLogs=${JSON.stringify(relayLogs)}`);
+      }
+    };
 
     const submit = async (nonce) => {
       const tx = await signedTransfer(alice, bob.address, "1", nonce);
@@ -214,6 +250,7 @@ test("standalone relay rejoins four validators and catches up after an outage", 
       return status.validator === false ? status : null;
     }, "relay to report validator=false");
 
+    await waitForActiveMesh();
     await submit(0);
     await waitValidatorsAt(1);
     await waitFor(async () => (await getStatus(relayUrl)).height >= 1, "relay to receive the first certified block");

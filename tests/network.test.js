@@ -16,7 +16,7 @@ import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage } from "../
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter } from "../node/node.js";
+import { ChainNode, createHttpServer, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
@@ -92,6 +92,36 @@ test("SNN transaction status distinguishes local pending, committed, and local n
   assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
 });
 
+test("HTTP transaction status route reports local scope and rejects malformed IDs", async () => {
+  const sender = await makeAccount();
+  const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 0);
+  const pendingId = txId(pendingTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [{ height: 0, hash: "genesis", txs: [] }];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+  node.run = (fn) => Promise.resolve().then(fn);
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const pending = await fetch(`${base}/tx-status?txId=${pendingId}`);
+    assert.equal(pending.status, 200);
+    assert.deepEqual(await pending.json(), {
+      txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+      durable: false, finality: false,
+    });
+    const malformed = await fetch(`${base}/tx-status?txId=invalid`);
+    assert.equal(malformed.status, 400);
+    assert.equal((await malformed.json()).code, "BAD_TX_ID");
+  } finally {
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
   node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));

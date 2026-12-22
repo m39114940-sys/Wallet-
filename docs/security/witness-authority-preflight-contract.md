@@ -174,7 +174,15 @@ Both signer-side sequence checkpoint callbacks are mandatory. The load callback 
 This is still a standalone protocol primitive. It is not yet called by `ValidatorSignerJournal.signOne()`, the signer CLI, or the quorum coordinator's reserve/intent/result methods. Its checkpoint callbacks are not backed by a production rollback-resistant signer store in this PR. Do not treat a successful preflight alone as authorization to invoke the validator key or release a signature.
 
 
-## 17. Pinned remote authority-state client
+## 17. Signer-side high-water checkpoint store
+
+`node/witness-authority-highwater-store.js` adds the record-bound signer-side checkpoint backend. Each of the four authority records binds the authority ID, authority key ID, authority-set version, statement sequence, and SHA-256 hash of the exact canonical signed state payload. The store pins four unique unrevoked authorities and blocks key, version, and identity changes.
+
+`initialize()` durably writes the all-zero bound state with a `null -> initial` compare-and-set and never treats a missing or deleted state as zero after initialization. `load({ trustedState })` validates the stored state, rejects a lower sequence as a stale restore, and rejects a same-sequence hash change as equivocation when an independently trusted prior state is supplied. `commit({ expected, updates })` rejects rollback, replay, same-sequence equivocation, duplicate or unknown authorities, and malformed hashes before calling the anchor. The anchor must implement `read()` and `compareAndSet({ expected, next })`; only an exact `true` result is accepted as a durable commit.
+
+This store is not yet wired into the integer-map callbacks of the preflight coordinator, the signer journal, or the CLI. The anchor interface is an integration seam, not proof of an independent monotonic device: production signing stays disabled until such an anchor, provider-side idempotency, and deployment separation are provisioned and reviewed.
+
+## 18. Pinned remote authority-state client
 
 The new `node/witness-authority-state-client.js` provides the matching signer-side HTTPS client. It sends the exact challenge-bound request to `/v1/authority/state`, uses the configured mTLS client identity, pins the authority server SPKI fingerprint, validates the response envelope, and classifies transport/primary-unavailability separately from authorization or malformed-response failures. TLS SPKI pin mismatch, invalid JSON, oversized responses, and other transport-security failures are never downgraded to an ordinary unavailable authority; they halt preflight even if three other endpoints respond. Its `state(request)` method matches the client interface expected by the preflight coordinator.
 

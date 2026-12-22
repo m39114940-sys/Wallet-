@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
-import { createGenesisConfig } from "../chain/core.js";
+import { applyBlock, createGenesisConfig } from "../chain/core.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
@@ -32,6 +32,9 @@ test("SNN mempool validates sequential pending nonces without cloning the confir
     assert.equal((await node.submitTx(tx0)).status, "accepted");
     assert.equal((await node.submitTx(tx1)).status, "accepted");
     assert.equal(node.mempool.size, 2);
+    assert.equal(node.mempoolBytes, [...node.mempool.values()].reduce((sum, tx) => sum + Buffer.byteLength(JSON.stringify(tx), "utf8"), 0));
+    assert.equal(node.status().mempoolBytes, node.mempoolBytes);
+    assert.equal(node.status().mempoolBytesLimit, 8 * 1024 * 1024);
     assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 97_000_000n);
     assert.equal(node.mempoolState.ledger.balanceOf(bob.address), 103_000_000n);
 
@@ -47,6 +50,7 @@ test("SNN mempool validates sequential pending nonces without cloning the confir
     await node.pruneMempool();
     assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 3);
     assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 94_000_000n);
+    assert.equal(node.mempoolBytes, [...node.mempool.values()].reduce((sum, tx) => sum + Buffer.byteLength(JSON.stringify(tx), "utf8"), 0));
   } finally {
     node.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -114,6 +118,84 @@ test("block producer honors the configured SNN transaction-count limit", async (
     const block = await node.assemble([]);
     assert.equal(block.txs.length, 1);
     assert.equal(block.txs[0].nonce, 0);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("SNN mempool rejects payloads above its byte budget without mutating pending state", async () => {
+  const chainId = "snn-mempool-byte-budget";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-bytes-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: 1 });
+
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    await assert.rejects(node.submitTx(tx), { code: "MEMPOOL_BYTES_FULL" });
+    assert.equal(node.mempool.size, 0);
+    assert.equal(node.mempoolBytes, 0);
+    assert.equal(node.mempoolState, null);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mempool byte-budget configuration rejects unsafe values", async () => {
+  const chainId = "snn-mempool-byte-budget-options";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-byte-options-"));
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  try {
+    assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: 0 }), /maxMempoolBytes/);
+    assert.throws(() => new ChainNode({ dataDir: dir, genesis, validator, maxMempoolBytes: Number.MAX_SAFE_INTEGER + 1 }), /maxMempoolBytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("SNN mempool byte accounting is released after the accepted transaction commits", async () => {
+  const chainId = "snn-mempool-byte-commit";
+  const dir = mkdtempSync(join(tmpdir(), "snn-mempool-byte-commit-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    await node.submitTx(await signedTransfer(alice, bob.address, "1", 0));
+    assert.ok(node.mempoolBytes > 0);
+    const block = await node.assemble([]);
+    const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    await node.commitBlock(block, next);
+    assert.equal(node.mempool.size, 0);
+    assert.equal(node.mempoolBytes, 0);
   } finally {
     node.stop();
     rmSync(dir, { recursive: true, force: true });

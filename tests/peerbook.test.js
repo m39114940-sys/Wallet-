@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PeerBook, PeerBookError, normalizeUrl } from "../node/peerbook.js";
+import { PeerBook, PeerBookError, normalizeUrl, withPeerListSource } from "../node/peerbook.js";
 
 const TRUSTED = new Map([["node-a", "pub-a"]]);
 
@@ -122,8 +122,76 @@ test("changing the local address removes the previous self address from candidat
   assert.deepEqual(book.candidateUrls(), ["https://other.example"]);
 });
 
+test("one gossip source cannot fill the candidate pool", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 10, maxCandidatesPerSource: 2 });
+  const sourceA = "https://a-source.example:8443";
+  const sourceB = "https://b-source.example:8443";
+  assert.equal(book.learn([
+    "https://a1.example", "https://a2.example", "https://a3.example", "https://a4.example",
+  ], sourceA), 2);
+  assert.deepEqual(book.candidateUrls(), ["https://a1.example", "https://a2.example"]);
+  assert.equal(book.learn(["https://b1.example", "https://b2.example"], sourceB), 2);
+  assert.deepEqual(book.candidateUrls(), [
+    "https://a1.example", "https://a2.example", "https://b1.example", "https://b2.example",
+  ]);
+});
+
+test("the default per-source quota bounds a single source", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 64 });
+  const addresses = Array.from({ length: 12 }, (_, index) => `https://flood-${index}.example`);
+  assert.equal(book.learn(addresses, "https://flood-source.example"), 8);
+  assert.equal(book.candidateUrls().length, 8);
+});
+
+test("candidate source quota is released on reject, admit, and self", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 10, maxCandidatesPerSource: 1 });
+  const source = "https://gossip.example:8443";
+  assert.equal(book.learn(["https://a1.example"], source), 1);
+  assert.equal(book.learn(["https://a2.example"], source), 0);
+  book.reject("https://a1.example");
+  assert.equal(book.learn(["https://a2.example"], source), 1);
+  book.admit("https://a2.example", "node-a");
+  assert.equal(book.learn(["https://a3.example"], source), 1);
+  assert.equal(book.learn(["https://a4.example"], source), 0);
+  book.setSelf("https://a3.example/");
+  assert.equal(book.learn(["https://a4.example"], source), 1);
+  assert.deepEqual(book.candidateUrls(), ["https://a4.example"]);
+});
+
+test("changing self releases removed self candidates from source quota", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidatesPerSource: 2 });
+  const source = "https://gossip.example:8443";
+  assert.equal(book.learn(["https://old.example", "https://other.example"], source), 2);
+  book.setSelf("https://old.example/");
+  assert.equal(book.learn(["https://new.example"], source), 1);
+  book.setSelf("https://new.example/");
+  assert.equal(book.learn(["https://third.example"], source), 1);
+  assert.deepEqual(book.candidateUrls(), ["https://other.example", "https://third.example"]);
+});
+
+test("a tagged peer-list slice keeps its gossip source for quota attribution", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 10, maxCandidatesPerSource: 1 });
+  const source = "https://gossip.example:8443";
+  const peers = withPeerListSource(["https://a1.example", "https://a2.example"], source);
+  assert.equal(book.learn(peers.slice(0, 10)), 1);
+  assert.equal(book.learn(["https://a3.example"], source), 0);
+  assert.deepEqual(book.candidateUrls(), ["https://a1.example"]);
+});
+
+test("learn rejects an invalid gossip source without storing candidates", () => {
+  const book = new PeerBook({ trusted: TRUSTED });
+  assert.throws(
+    () => book.learn(["https://a.example"], "http://plain.example"),
+    { code: "BAD_SOURCE" },
+  );
+  assert.throws(() => book.learn(["https://a.example"], 42), { code: "BAD_SOURCE" });
+  assert.deepEqual(book.candidateUrls(), []);
+});
+
 test("peer book rejects invalid resource limits at construction", () => {
   assert.throws(() => new PeerBook({ maxCandidates: -1 }), TypeError);
+  assert.throws(() => new PeerBook({ maxCandidatesPerSource: -1 }), TypeError);
+  assert.throws(() => new PeerBook({ maxCandidatesPerSource: 1.5 }), TypeError);
   assert.throws(() => new PeerBook({ maxActive: 1.5 }), TypeError);
   assert.throws(() => new PeerBook({ now: 1 }), TypeError);
 });

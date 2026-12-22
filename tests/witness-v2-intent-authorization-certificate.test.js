@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
+import { createHighWaterFixture } from "./witness-highwater-fixture.js";
 import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
 
 const pairs = Array.from({ length: 4 }, () => generateKeyPairSync("ed25519"));
@@ -36,7 +37,8 @@ function signed(payload, index, domain) {
   return { payload, signature };
 }
 
-function makeGate({ tamperReceipt = false } = {}) {
+async function makeGate({ tamperReceipt = false } = {}) {
+  const { store: highWaterStore } = await createHighWaterFixture(authoritySet);
   const preflight = createWitnessAuthorityPreflight({
     authoritySet,
     clients: Object.fromEntries(authoritySet.authorities.map((authority, index) => [
@@ -70,9 +72,7 @@ function makeGate({ tamperReceipt = false } = {}) {
         },
       },
     ])),
-    loadHighestAcceptedSequences: async () =>
-      Object.fromEntries(authoritySet.authorities.map((a) => [a.authorityId, 0])),
-    persistHighestAcceptedSequences: async () => true,
+    highWaterStore,
   });
   const coordinator = {
     async commitIntent({ expectedReceipt }) {
@@ -109,13 +109,13 @@ function makeGate({ tamperReceipt = false } = {}) {
 }
 
 test("intent gate independently verifies all signed coordinator receipts", async () => {
-  const gate = makeGate();
+  const gate = await makeGate();
   const certificate = await gate.authorizeIntent({ operation });
   assert.equal(certificate.matchingReceipts, 3);
 });
 
 test("intent gate rejects a coordinator certificate with a forged authority signature", async () => {
-  const gate = makeGate({ tamperReceipt: true });
+  const gate = await makeGate({ tamperReceipt: true });
   await assert.rejects(
     gate.authorizeIntent({ operation }),
     /WITNESS_RECEIPT_SIGNATURE_INVALID/,

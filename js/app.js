@@ -1,6 +1,6 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
-import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
+import { assertEd25519Support, signTransfer, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
 import {
   deriveLedgerKey,
@@ -445,9 +445,7 @@ $("#create-form").addEventListener("submit", async (event) => {
   setBusy(form, true);
   try {
     await assertEd25519Support();
-    const { keystore, privateKeyDer } = await createKeystore(passphrase);
-    const signingKey = await importSigningKey(privateKeyDer);
-    privateKeyDer.fill(0);
+    const { keystore, signingKey } = await createKeystore(passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {

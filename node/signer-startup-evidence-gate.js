@@ -12,6 +12,7 @@
 // performs no I/O of its own. It does not change the consensus or signing protocol: it only
 // decides whether the existing pipeline may start.
 import { createHash } from "node:crypto";
+import { validateAuthoritySeparation } from "./authority-separation.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -97,8 +98,36 @@ function snapshotRecord(value) {
   return value;
 }
 
-export async function openSigningOnDurableEvidence({ reconciliation, store, now = Date.now() } = {}) {
+export async function openSigningOnDurableEvidence({ reconciliation, store, now = Date.now(), anchor = null, authorities = null } = {}) {
   const source = snapshotReconciliation(reconciliation);
+  if (authorities !== null && authorities !== undefined) {
+    try {
+      validateAuthoritySeparation(authorities);
+    } catch (error) {
+      fail("STARTUP_EVIDENCE_AUTHORITY_SEPARATION_VIOLATION");
+    }
+  }
+  let anchorHandle = null;
+  if (anchor !== null && anchor !== undefined) {
+    if (typeof anchor.read !== "function" || typeof anchor.write !== "function") {
+      fail("STARTUP_EVIDENCE_ANCHOR_INVALID");
+    }
+    anchorHandle = anchor;
+    let anchorValue = null;
+    try {
+      anchorValue = await anchorHandle.read();
+    } catch {
+      fail("STARTUP_EVIDENCE_ANCHOR_READ_FAILED");
+    }
+    if (anchorValue !== null && anchorValue !== undefined) {
+      const av = (typeof anchorValue.counter === "number") ? anchorValue : null;
+      const anchorCounter = av ? av.counter : (anchorValue.height ?? anchorValue.generation ?? anchorValue.sequence);
+      const currentCounter = Math.max(source.signerGeneration, source.witnessHeight);
+      if (typeof anchorCounter === "number" && anchorCounter > currentCounter) {
+        fail("WITNESS_V2_ANCHOR_ROLLBACK_DETECTED");
+      }
+    }
+  }
   if (!store || typeof store !== "object" || typeof store.appendIfPrior !== "function" ||
       typeof store.latest !== "function") {
     fail("STARTUP_EVIDENCE_STORE_INVALID");
@@ -117,12 +146,33 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
     const held = snapshotRecord(prior);
     if (held.signerGeneration > source.signerGeneration) fail("STARTUP_EVIDENCE_ROLLBACK");
     if (held.witnessHeight > source.witnessHeight) fail("STARTUP_EVIDENCE_ROLLBACK");
+    if (anchorHandle) {
+      let av = null;
+      try { av = await anchorHandle.read(); } catch { fail("STARTUP_EVIDENCE_ANCHOR_READ_FAILED"); }
+      if (av !== null && av !== undefined) {
+        const counter = (av && typeof av.counter === "number") ? av.counter
+          : (av.height ?? av.generation ?? av.sequence);
+        const currentCounter = Math.max(held.signerGeneration, held.witnessHeight);
+        if (typeof counter === "number" && counter > currentCounter) {
+          fail("WITNESS_V2_ANCHOR_ROLLBACK_DETECTED");
+        }
+      }
+    }
     if (held.signerGeneration === source.signerGeneration) {
-      // Resuming requires the whole verdict to match, not only the reconciliation digest.
       if (held.reconciliationDigest !== source.reconciliationDigest ||
           held.signerDigest !== source.signerDigest ||
           held.witnessHeight !== source.witnessHeight) {
         fail("STARTUP_EVIDENCE_CONFLICT");
+      }
+      if (anchorHandle) {
+        try {
+          await anchorHandle.write(
+            { counter: Math.max(held.signerGeneration, held.witnessHeight), fingerprint: source.reconciliationDigest },
+            { counter: Math.max(held.signerGeneration, held.witnessHeight), fingerprint: source.reconciliationDigest },
+          );
+        } catch (error) {
+          if (error?.code === "MONOTONIC_ANCHOR_ROLLBACK_DETECTED") fail("WITNESS_V2_ANCHOR_ROLLBACK_DETECTED");
+        }
       }
       return Object.freeze({
         signingOpen: true,
@@ -147,9 +197,6 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
     openedAt: now,
   });
 
-  // Compare-and-append: the store must refuse the write unless its latest record for this
-  // scope is still the one this gate just read. Two openers that both saw "no record" cannot
-  // both succeed; the loser fails closed.
   try {
     await store.appendIfPrior(expectedPriorDigest, record);
   } catch (error) {
@@ -166,6 +213,15 @@ export async function openSigningOnDurableEvidence({ reconciliation, store, now 
   const stored = snapshotRecord(readBack);
   if (startupEvidenceDigest(stored) !== startupEvidenceDigest(record)) {
     fail("STARTUP_EVIDENCE_NOT_DURABLE");
+  }
+  if (anchorHandle) {
+    try {
+      await anchorHandle.write(
+        { counter: Math.max(source.signerGeneration, source.witnessHeight), fingerprint: source.reconciliationDigest },
+      );
+    } catch (error) {
+      if (error?.code === "MONOTONIC_ANCHOR_ROLLBACK_DETECTED") fail("WITNESS_V2_ANCHOR_ROLLBACK_DETECTED");
+    }
   }
   return Object.freeze({
     signingOpen: true,

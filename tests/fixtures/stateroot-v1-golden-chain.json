@@ -1,0 +1,143 @@
+{
+  "capturedFrom": "b8cc774d92285e8c4f9529626fc66fbfb641a6a8",
+  "note": "Pre-StateRootV2 commit. V1 rules only. Fixed chain for legacy replay compatibility.",
+  "config": {
+    "chainId": "snn-v1-golden-chain",
+    "timestamp": 1700000000,
+    "maxShareBps": 4000,
+    "allocations": [
+      "snn1706a4cd26544515ec27914e681ce49934c4ae3f5",
+      "snn192f46cfdf4febe5134e40735a4061f68ccc8fb29"
+    ],
+    "validators": [
+      {
+        "publicKey": "1129e09f1e05f975ff429f3bab5a7393be296e4b221948aaf72063fca13155d9",
+        "stake": "1000000000",
+        "tlsFingerprint": null
+      },
+      {
+        "publicKey": "11664d4b664e3b5bd22c3d69ae19ce3c5d220c9e46c8c933dde3db7622eca2a0",
+        "stake": "1000000000",
+        "tlsFingerprint": null
+      },
+      {
+        "publicKey": "c4a861f078b3d915aac7b01221bb776e61dbb32d39b8f1e0a004aa8c7af8b919",
+        "stake": "1000000000",
+        "tlsFingerprint": null
+      },
+      {
+        "publicKey": "d7e3199199059e0388c22a13e14912baeca54dc0955599c99bc3b85d611d6b84",
+        "stake": "1000000000",
+        "tlsFingerprint": null
+      }
+    ],
+    "rules": "hybrid-v1",
+    "powTarget": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "stateRootV1": true
+  },
+  "genesis": {
+    "height": 0,
+    "timestamp": 1700000000,
+    "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "merkleRoot": "0444d391b22ff0ec89daa5bb32dff139498eae45f2922b768f85d43430555188",
+    "evidenceRoot": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "txs": [],
+    "evidence": [],
+    "certificate": null,
+    "hash": "acc1a092192e7f7ebc91f8ff4c47067977a13a5e67e669409b7e2f405a34bf12"
+  },
+  "blocks": [
+    {
+      "height": 1,
+      "timestamp": 1700000001,
+      "prevHash": "acc1a092192e7f7ebc91f8ff4c47067977a13a5e67e669409b7e2f405a34bf12",
+      "merkleRoot": "8ac6ffd1c6bec27b1106d2551e2859632f4e02a7749e53ccc04539820a859d99",
+      "evidenceRoot": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "txs": [
+        {
+          "chainId": "snn-v1-golden-chain",
+          "from": "snn1706a4cd26544515ec27914e681ce49934c4ae3f5",
+          "to": "snn192f46cfdf4febe5134e40735a4061f68ccc8fb29",
+          "amount": "3",
+          "nonce": 0,
+          "publicKey": "857a8d47206c898ac04dc7196009ca70bf5248ec50b0ae5de082480b79740281",
+          "signature": "79db8a4cca59118dd561da0533d19b24b85cfb336af8b93c748940d5ef4b83d55506857b2edbdac58ca80738f96a5a06badab328a85ef173ac15fcd95982550e"
+        }
+      ],
+      "evidence": [],
+      "certificate": {
+        "round": 0,
+        "signatures": [
+          {
+            "validator": "c4a861f078b3d915aac7b01221bb776e61dbb32d39b8f1e0a004aa8c7af8b919",
+            "signature": "d965a4e96b9cb38fee6f232c3de7cfbd2ea0bda686fe8958c455c737e19c2b05895912c82717e59bc19d3a63e3fe92344ba83b9e8373828865a2c324762d3307"
+          },
+          {
+            "validator": "11664d4b664e3b5bd22c3d69ae19ce3c5d220c9e46c8c933dde3db7622eca2a0",
+            "signature": "0bc5881f5262f9f4af9a3f7c85d0504ec93f1c0c88e519e5b72cb34cb6395e0000058ba90dc755a69f18cc9414b5a7da3ab7e1a524947df94ef8d4769b8f5f02"
+          },
+          {
+            "validator": "1129e09f1e05f975ff429f3bab5a7393be296e4b221948aaf72063fca13155d9",
+            "signature": "7517e0b52ecc7b7eaf43fbf5a89d5df5074cd95007cbd9a5b8f9dc9a2b3b5fdc5141b0d9cb23228411cb18ea85281022ad2ce815fb90b9d3022ca2d8314ccd01"
+          }
+        ]
+      },
+      "hash": "e9bda866a5b6cc84a359ee74f50aff695db8374a5b2d261dd9f5cc3b654254da",
+      "stateRoot": "4be07219ad63a0210ac4f3a6d2f009fd1967a00cfbd9a6a8fc661f018f894e3c",
+      "work": {
+        "nonce": 0,
+        "target": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "height": 2,
+      "timestamp": 1700000002,
+      "prevHash": "e9bda866a5b6cc84a359ee74f50aff695db8374a5b2d261dd9f5cc3b654254da",
+      "merkleRoot": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "evidenceRoot": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "txs": [],
+      "evidence": [],
+      "certificate": {
+        "round": 0,
+        "signatures": [
+          {
+            "validator": "c4a861f078b3d915aac7b01221bb776e61dbb32d39b8f1e0a004aa8c7af8b919",
+            "signature": "6e600f5ab027e01acb14b43e7d30e5ec7840632e51ce04cf61e81284d3f2b57221bab8354de4bc89f6681d38d48c86522527ceed37162928fe7ddbdce1fa1e0f"
+          },
+          {
+            "validator": "11664d4b664e3b5bd22c3d69ae19ce3c5d220c9e46c8c933dde3db7622eca2a0",
+            "signature": "230c7732d3af0113ab256080921656abdc0037c3694e7580499c3ec610c2ac930f6370682e2b3d1481432d30215b48f364d076905137f361cb58af9479fd780a"
+          },
+          {
+            "validator": "1129e09f1e05f975ff429f3bab5a7393be296e4b221948aaf72063fca13155d9",
+            "signature": "65c3ed0391c4e05caee304d12d8e3ec5043b0b989e266a1b7ed6751d1cb83b8052e6e87d0317d0e6c19bef2bd8573cabb2deef7bce62e29cf26da17f6798f10e"
+          }
+        ]
+      },
+      "hash": "0dcac9a6cdf59afff4b4b060095b80a2c72b097f5e9ff9ddcea5c34078695df9",
+      "stateRoot": "4be07219ad63a0210ac4f3a6d2f009fd1967a00cfbd9a6a8fc661f018f894e3c",
+      "work": {
+        "nonce": 0,
+        "target": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    }
+  ],
+  "expected": {
+    "genesisHash": "acc1a092192e7f7ebc91f8ff4c47067977a13a5e67e669409b7e2f405a34bf12",
+    "genesisStateRoot": "b27400f4bc9c9d5e96deb3ae190b9d72928711c697e05cddf3b121a65cff5e8a",
+    "blockHashes": [
+      "e9bda866a5b6cc84a359ee74f50aff695db8374a5b2d261dd9f5cc3b654254da",
+      "0dcac9a6cdf59afff4b4b060095b80a2c72b097f5e9ff9ddcea5c34078695df9"
+    ],
+    "blockStateRoots": [
+      "4be07219ad63a0210ac4f3a6d2f009fd1967a00cfbd9a6a8fc661f018f894e3c",
+      "4be07219ad63a0210ac4f3a6d2f009fd1967a00cfbd9a6a8fc661f018f894e3c"
+    ],
+    "finalBalances": {
+      "snn1706a4cd26544515ec27914e681ce49934c4ae3f5": "97000000",
+      "snn192f46cfdf4febe5134e40735a4061f68ccc8fb29": "103000000"
+    },
+    "finalLedgerRootV1": "b3f3727db0ef5560b60174d1e94a760169c6772e81d37d92715514c5f72bd25a",
+    "finalStateRootV1": "4be07219ad63a0210ac4f3a6d2f009fd1967a00cfbd9a6a8fc661f018f894e3c"
+  }
+}

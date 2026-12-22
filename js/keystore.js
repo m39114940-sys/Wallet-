@@ -1,5 +1,6 @@
 // Encrypted keystore for Ed25519 accounts. The private key is encrypted with AES-256-GCM,
 // using a key derived from the passphrase with PBKDF2-SHA256. It is never stored in plaintext.
+// Temporary PKCS#8 buffers are zeroed in finally paths after use, including on errors.
 
 import {
   createAccount,
@@ -42,24 +43,34 @@ async function deriveWrappingKey(passphrase, salt, iterations) {
 }
 
 export async function createKeystore(passphrase, iterations = DEFAULT_ITERATIONS) {
-  const account = await createAccount();
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveWrappingKey(passphrase, salt, iterations);
-  const cipher = new Uint8Array(
-    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, account.privateKeyDer),
-  );
-  return {
-    keystore: {
-      format: "snn-keystore",
-      version: 2,
-      address: account.address,
-      publicKey: toHex(account.publicKey),
-      kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
-      cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
-    },
-    privateKeyDer: account.privateKeyDer,
-  };
+  let privateKeyDer = null;
+  try {
+    const account = await createAccount();
+    privateKeyDer = account.privateKeyDer;
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveWrappingKey(passphrase, salt, iterations);
+    const cipher = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, privateKeyDer),
+    );
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, account.publicKey))) {
+      throw new Error("تعذر التحقق من المفتاح الخاص الجديد.");
+    }
+    return {
+      keystore: {
+        format: "snn-keystore",
+        version: 2,
+        address: account.address,
+        publicKey: toHex(account.publicKey),
+        kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+        cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
+      },
+      signingKey,
+    };
+  } finally {
+    if (privateKeyDer !== null) privateKeyDer.fill(0);
+  }
 }
 
 // Strict validation of an uploaded file: exact key sets, exact hex lengths, bounded iterations, bounded size.
@@ -115,30 +126,36 @@ export async function unlockKeystore(keystore, passphrase) {
   }
 
   const key = await deriveWrappingKey(passphrase, fromHex(parsed.kdf.salt), parsed.kdf.iterations);
-  let privateKeyDer;
+  let plain = null;
+  let privateKeyDer = null;
   try {
-    const plain = await globalThis.crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: fromHex(parsed.cipher.iv) },
-      key,
-      fromHex(parsed.cipher.data),
-    );
-    privateKeyDer = new Uint8Array(plain);
-  } catch {
-    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
-  }
-  if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
-    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
-  }
+    try {
+      plain = await globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromHex(parsed.cipher.iv) },
+        key,
+        fromHex(parsed.cipher.data),
+      );
+      privateKeyDer = new Uint8Array(plain);
+    } catch {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
+    if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
 
-  const publicKey = fromHex(parsed.publicKey);
-  if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
-  if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
-    throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
-  }
+    const publicKey = fromHex(parsed.publicKey);
+    if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
+      throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
+    }
 
-  const signingKey = await importSigningKey(privateKeyDer);
-  if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
-    throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
+      throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    }
+    return { signingKey, publicKey, address: parsed.address };
+  } finally {
+    if (privateKeyDer !== null) privateKeyDer.fill(0);
+    if (plain !== null) new Uint8Array(plain).fill(0);
   }
-  return { signingKey, publicKey, address: parsed.address };
 }

@@ -18,8 +18,9 @@ import { peerRequest } from "../node/tls.js";
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-partition-heal";
 const PASS = "partition-heal-passphrase";
-const ROUND_MS = 400;
+const ROUND_MS = 1000;
 const TIMEOUT_MS = 120_000;
+const ROUNDS_WITHOUT_QUORUM = 8;
 
 let dir;
 let alice;
@@ -119,7 +120,15 @@ test("a 2-2 live partition commits nothing; after healing the network agrees on 
   const sent = await peerRequest({ url: urls[0], method: "POST", path: "/tx", body: pay, pins, identity: clientId, timeoutMs: 3000 });
   assert.equal(sent.status, 200);
 
-  await new Promise((r) => setTimeout(r, 4_000));
+  // Wait for the transfer to reach both members of pair A and for that side to finish several
+  // rounds without a quorum. Pair B has no pending work, so it stays at its round instead of
+  // timing out while idle (chain/consensus.js isIdle).
+  await waitFor(async () => {
+    const states = await Promise.all(nodes.slice().map((n) => get(n, "/status")));
+    return states.slice(0, 2).every((s) => s.mempool >= 1 &&
+      Number.isSafeInteger(s.round) && s.round >= ROUNDS_WITHOUT_QUORUM) &&
+      states.slice(2).every((s) => Number.isSafeInteger(s.round));
+  }, `partition transfer in pair A and ${ROUNDS_WITHOUT_QUORUM} rounds without a quorum`, 60_000);
   for (const n of nodes.slice()) {
     assert.equal(await height(n), 0, `${n.name} must not commit without a quorum (split side)`);
   }
@@ -134,6 +143,13 @@ test("a 2-2 live partition commits nothing; after healing the network agrees on 
     startNode(i, urls.filter((_, j) => j !== i));
   }
   for (const n of nodes.slice()) await waitFor(() => get(n, "/status"), `${n.name} up after heal`);
+  for (const n of nodes.slice()) {
+    const expectedPeers = urls.filter((_, j) => j !== n.index);
+    await waitFor(async () => {
+      const s = await get(n, "/status");
+      return expectedPeers.every((u) => s.peers.includes(u));
+    }, `${n.name} full peer mesh after heal`, 30_000);
+  }
 
   // 3. The healed network certifies a fresh transfer.
   const pay2 = await signedTransfer(bob, alice.address, "1", 0);
@@ -142,15 +158,30 @@ test("a 2-2 live partition commits nothing; after healing the network agrees on 
   await waitFor(async () => (await height(nodes[3])) >= 1, "block 1 on v4 after heal");
   for (const n of nodes.slice()) await waitFor(async () => (await height(n)) >= 1, `block 1 on ${n.name}`);
 
-  // 4. All four agree on the same tip and the same certified block with a quorum certificate.
-  //    A node that just committed may still be catching up on the others' view, so wait for the
-  //    four tips to converge rather than snapshotting them at one instant.
+  // 4. All four agree on the same settled tip. Require two consecutive polls with the same tip
+  //    and empty mempools on all four nodes, so a block still landing cannot change the snapshot.
+  let previousTip = null;
+  let settledStates = null;
   await waitFor(async () => {
-    const tips = await Promise.all(nodes.slice().map((n) => tipHash(n)));
-    return new Set(tips).size === 1;
-  }, "all four tips to converge");
-  const tips = await Promise.all(nodes.slice().map((n) => tipHash(n)));
-  assert.equal(new Set(tips).size, 1, `all four agree on the tip: ${tips.join(", ")}`);
+    const states = await Promise.all(nodes.slice().map((n) => get(n, "/status")));
+    if (!states.every((s) => s.height >= 1 && s.mempool === 0)) {
+      previousTip = null;
+      return null;
+    }
+    const tips = states.map((s) => s.tipHash);
+    if (new Set(tips).size !== 1) {
+      previousTip = null;
+      return null;
+    }
+    if (previousTip === tips[0]) {
+      settledStates = states;
+      return true;
+    }
+    previousTip = tips[0];
+    return null;
+  }, "all four nodes to settle on one tip", 60_000);
+  const settledTips = settledStates.map((s) => s.tipHash);
+  assert.equal(new Set(settledTips).size, 1, `all four agree on the tip: ${settledTips.join(", ")}`);
   const block1 = (await get(nodes[0], "/blocks?from=1&limit=1"))[0];
   assert.ok(block1.certificate.signatures.length >= 3, "the healed block carries a quorum certificate");
   for (const n of nodes.slice()) {
@@ -161,15 +192,6 @@ test("a 2-2 live partition commits nothing; after healing the network agrees on 
   // 5. Balances agree on every node, and they match the committed blocks exactly.
   //    The partition-time transfer may or may not be re-gossiped after the restart (the mempool is
   //    local), so the expectation is derived from what actually got into the chain, not hard-coded.
-  //    First let the chain settle: more blocks may still commit right after the one we waited for,
-  //    and reading blocks before they land would compare a stale block list to a fresh balance.
-  let settledHash = null;
-  await waitFor(async () => {
-    const h = await tipHash(nodes[0]);
-    if (h === settledHash) return true;
-    settledHash = h;
-    return false;
-  }, "chain to settle", 20_000);
   const allBlocks = await get(nodes[0], "/blocks?from=1&limit=200");
   const blockTxs = allBlocks.flatMap((b) => b.txs ?? []);
   // Block transactions carry the amount as an SNN decimal string; parseAmount turns it into units.

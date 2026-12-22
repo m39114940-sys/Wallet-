@@ -310,3 +310,27 @@ test("authenticated signer history pages are deterministic and bound to one jour
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test("legacy remote signer service refuses to start in production", () => {
+  const key = identity();
+  const fingerprint = "b".repeat(64);
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = "production";
+  try {
+    assert.throws(
+      () => new RemoteValidatorSignerService({
+        authorizations: [{
+          clientFingerprint: fingerprint,
+          chainId: "snn-remote-signer-test",
+          validator: key.publicKey,
+          journal: { sign: (message) => signText(key.privateKeyDer, message) },
+        }],
+      }),
+      /SIGNER_WITNESS_V2_RUNTIME_REQUIRED/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+});

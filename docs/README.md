@@ -4,6 +4,7 @@
 
 ## من أين أبدأ
 
+- [ميزانية موارد Mempool وحدود البايتات](scaling/mempool-resource-budgets-v1.md)
 - [حالة المشروع وما تبقّى قبل الإطلاق](hybrid-mainnet-report.md)
 - [مصفوفة الفجوات والجاهزية (2026-12-17)](AUDIT-2026-12-17-gap-matrix.md)
 - [قرارات المالك](owner-decisions.md)
@@ -32,11 +33,17 @@
 - [peer-discovery.md](peer-discovery.md)
 - [phase5-design.md](phase5-design.md)
 - [snapshot-trust-and-recovery-design.md](snapshot-trust-and-recovery-design.md)
+- [issues-status-2026-12-22-ar.md](issues-status-2026-12-22-ar.md)
 - [state-root-v2-proposal.md](state-root-v2-proposal.md)
+- [state-root-v2-spec-ar.md](state-root-v2-spec-ar.md)
 - [storage-rollback-anchor-design.md](storage-rollback-anchor-design.md)
 - [vrf-proposer-safety-gate.md](vrf-proposer-safety-gate.md)
 - [vrf-unique-leader-draft.md](vrf-unique-leader-draft.md)
 - [wallet-compatibility.md](wallet-compatibility.md)
+
+## واجهات API
+
+- [واجهة حالة معاملات SNN وحدودها](api/snn-transaction-status.md)
 
 ## الأمان والتوقيع والشهود (docs/security)
 
@@ -57,6 +64,7 @@
 - [security/main-consensus-safety-journal-bounded-read-audit.md](security/main-consensus-safety-journal-bounded-read-audit.md)
 - [security/pow-header-commitment-v2.md](security/pow-header-commitment-v2.md)
 - [security/post-quantum-readiness.md](security/post-quantum-readiness.md)
+- [security/pqc-ml-dsa-65-runtime.md](security/pqc-ml-dsa-65-runtime.md)
 - [security/pqc-acvp-kat-report.md](security/pqc-acvp-kat-report.md)
 - [security/pqc-algorithm-study.md](security/pqc-algorithm-study.md)
 - [security/pqc-independent-oracle.md](security/pqc-independent-oracle.md)
@@ -91,8 +99,11 @@
 - [security/validator-scoped-signer-fencing-design.md](security/validator-scoped-signer-fencing-design.md)
 - [security/validator-scoped-signer-fencing-reference.md](security/validator-scoped-signer-fencing-reference.md)
 - [security/validator-signing-interface.md](security/validator-signing-interface.md)
+- [security/mining-lease-store-v1.md](security/mining-lease-store-v1.md)
+- [security/wallet-temporary-key-bytes.md](security/wallet-temporary-key-bytes.md)
 - [security/witness-abci-command-protocol-v1.md](security/witness-abci-command-protocol-v1.md)
 - [security/witness-abci-commit-boundary-design.md](security/witness-abci-commit-boundary-design.md)
+- [security/witness-authority-highwater-store.md](security/witness-authority-highwater-store.md)
 - [security/witness-authority-local-adapter-contract.md](security/witness-authority-local-adapter-contract.md)
 - [security/witness-authority-local-audit-hash-chain.md](security/witness-authority-local-audit-hash-chain.md)
 - [security/witness-authority-local-migration-security-review.md](security/witness-authority-local-migration-security-review.md)
@@ -111,6 +122,7 @@
 - [security/witness-production-backend-decision.md](security/witness-production-backend-decision.md)
 - [security/witness-quorum-deployment-topology-review.md](security/witness-quorum-deployment-topology-review.md)
 - [security/witness-record-proof-v1.md](security/witness-record-proof-v1.md)
+- [security/witness-server-runtime.md](security/witness-server-runtime.md)
 - [security/witness-signer-runtime-integration-gate.md](security/witness-signer-runtime-integration-gate.md)
 - [security/witness-source-integration-gap-review.md](security/witness-source-integration-gap-review.md)
 - [security/witness-startup-reconciliation-commitment-design.md](security/witness-startup-reconciliation-commitment-design.md)

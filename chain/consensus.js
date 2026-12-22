@@ -136,6 +136,15 @@ export class Consensus {
     if (!this.seen.has(validator) || this.seen.get(validator) < round) this.seen.set(validator, round);
   }
 
+  // A validator with nothing to do stays at its current round. Idle timeouts would make
+  // validators advance to different rounds independently; when work arrives later, no round
+  // would have the proposer and enough validators together to reach quorum.
+  isIdle() {
+    if (!this.keys || this.valid || this.node.hasPendingWork()) return false;
+    if (this.proposed.has(this.round) || this.proposals.has(this.round)) return false;
+    return !this.sent.has(`${this.round}|prevote`) && !this.sent.has(`${this.round}|precommit`);
+  }
+
   async tick() {
     this.ensureHeight();
     if (this.keys && !this.proposed.has(this.round) && this.isProposer(this.round)) {
@@ -147,7 +156,12 @@ export class Consensus {
       if (recoveredIntent || this.valid || this.node.hasPendingWork()) await this.propose();
     }
     await this.step();
-    if (this.isCurrent() && Date.now() - this.roundStarted >= this.roundMs) await this.timeout();
+    if (this.isIdle()) {
+      // Keep the round timer fresh, so the first round with work or a proposal gets its full time.
+      this.roundStarted = Date.now();
+    } else if (this.isCurrent() && Date.now() - this.roundStarted >= this.roundMs) {
+      await this.timeout();
+    }
     this.resend();
   }
 

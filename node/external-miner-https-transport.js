@@ -1,12 +1,20 @@
 // Standalone HTTPS transport for external proof-of-work miners.
-// It is deliberately separate from the validator mTLS server and accepts only { jobId, nonce }.
-// One proposer owns one active job at a time; every solution is verified before it can resolve it.
+// It is deliberately separate from the validator mTLS server. Legacy mode accepts { jobId, nonce }.
+// Opt-in durable lease mode accepts { jobId, nonce, minerId, leaseId } and allocates leases from a
+// DurableMiningLeaseStore. One proposer owns one active job at a time; every solution is verified
+// before it can resolve it.
 import https from "node:https";
+import { createHash } from "node:crypto";
 import { validateWork, PowError } from "../chain/pow.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
+const MINER_ID = /^[0-9a-f]{64}$/;
+const LEASE_ID = /^[0-9a-f]{64}$/;
 const NONCE_LIMIT = Number.MAX_SAFE_INTEGER;
+const MAX_LEASE_NONCE_COUNT = 1_000_000;
+const LEASE_REQUEST_DOMAIN = "SNN-MINING-LEASE-REQUEST-V1|";
+const SUBMISSION_HASH_DOMAIN = "SNN-MINING-LEASE-SUBMISSION-V1|";
 const TLS_OPTIONS = Object.freeze({ minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
 
 function send(res, status, body) {
@@ -18,6 +26,44 @@ function send(res, status, body) {
     "x-content-type-options": "nosniff",
   });
   res.end(payload);
+}
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function leaseRequestId(jobId, minerId, slot) {
+  return sha256Hex(`${LEASE_REQUEST_DOMAIN}${jobId}|${minerId}|${slot}`);
+}
+
+function submissionHash(jobId, nonce) {
+  return sha256Hex(`${SUBMISSION_HASH_DOMAIN}${jobId}|${String(nonce)}`);
+}
+
+function leaseStoreCode(error) {
+  return typeof error?.code === "string" && error.code.startsWith("MINING_")
+    ? error.code
+    : "MINER_LEASE_STORE_ERROR";
+}
+
+function leaseStoreStatus(code) {
+  if (code === "MINING_LEASE_EXPIRED") return 410;
+  if (code === "MINER_LEASE_STORE_ERROR" || code.includes("LEDGER") ||
+      code === "MINING_LEASE_STORE_FULL" || code === "MINING_LEASE_STORE_CLOSED" ||
+      code === "MINING_LEASE_STORE_POISONED" || code === "MINING_LEASE_STORE_IO_ERROR") return 503;
+  return 409;
+}
+
+function validateProofOfWork(job, nonce) {
+  validateWork({
+    chainId: job.chainId,
+    height: job.height,
+    parentHash: job.parentHash,
+    merkleRoot: job.merkleRoot,
+    timestamp: job.timestamp,
+    target: BigInt("0x" + job.target),
+    nonce,
+  }, BigInt("0x" + job.target), job.chainId);
 }
 
 async function readSubmission(req) {
@@ -47,21 +93,25 @@ async function readSubmission(req) {
   }
   const descriptors = Object.getOwnPropertyDescriptors(body);
   const keys = Reflect.ownKeys(descriptors);
-  if (keys.length !== 2 || !keys.includes("jobId") || !keys.includes("nonce") ||
+  const hasLease = Object.hasOwn(body, "minerId") || Object.hasOwn(body, "leaseId");
+  const expected = hasLease ? ["jobId", "nonce", "minerId", "leaseId"] : ["jobId", "nonce"];
+  if (keys.length !== expected.length || expected.some((key) => !keys.includes(key)) ||
       keys.some((key) => typeof key !== "string" || !descriptors[key].enumerable ||
         !Object.hasOwn(descriptors[key], "value"))) {
-    const error = new Error("Submission must contain exactly jobId and nonce.");
+    const error = new Error("Submission must contain jobId and nonce, with minerId and leaseId supplied together.");
     error.code = "MINER_BAD_SUBMISSION";
     throw error;
   }
-  const { jobId, nonce } = body;
+  const { jobId, nonce, minerId, leaseId } = body;
   if (typeof jobId !== "string" || !JOB_ID.test(jobId) ||
-      !Number.isSafeInteger(nonce) || nonce < 0 || nonce > NONCE_LIMIT) {
+      !Number.isSafeInteger(nonce) || nonce < 0 || nonce > NONCE_LIMIT ||
+      (hasLease && (typeof minerId !== "string" || !MINER_ID.test(minerId) ||
+        typeof leaseId !== "string" || !LEASE_ID.test(leaseId)))) {
     const error = new Error("Submission fields are malformed.");
     error.code = "MINER_BAD_SUBMISSION";
     throw error;
   }
-  return { jobId, nonce };
+  return { jobId, nonce, ...(hasLease ? { minerId, leaseId } : {}) };
 }
 
 function createRateLimiter({ burst, refillPerSecond, maxBuckets }) {
@@ -108,6 +158,9 @@ export class ExternalMinerHttpsTransport {
     burst = 30,
     refillPerSecond = 10,
     maxConnections = 1_000,
+    leaseStore = null,
+    proposerEpoch = 0,
+    leaseNonceCount = MAX_LEASE_NONCE_COUNT,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
         typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
@@ -119,6 +172,18 @@ export class ExternalMinerHttpsTransport {
         !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1 ||
         !Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 100_000) {
       throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
+    }
+    if (leaseStore !== null && (typeof leaseStore !== "object" ||
+        typeof leaseStore.allocateLease !== "function" ||
+        typeof leaseStore.acceptSubmission !== "function" ||
+        typeof leaseStore.getLease !== "function")) {
+      throw new ExternalMinerTransportError("MINER_LEASE_STORE_INVALID", "Mining lease store does not implement the required contract.");
+    }
+    if (!Number.isSafeInteger(proposerEpoch) || proposerEpoch < 0) {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining proposer epoch is invalid.");
+    }
+    if (!Number.isSafeInteger(leaseNonceCount) || leaseNonceCount < 1 || leaseNonceCount > MAX_LEASE_NONCE_COUNT) {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining lease nonce count is invalid.");
     }
     this.tlsOptions = {
       key: tlsOptions.key,
@@ -133,6 +198,9 @@ export class ExternalMinerHttpsTransport {
     };
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
     this.maxConnections = maxConnections;
+    this.leaseStore = leaseStore;
+    this.proposerEpoch = proposerEpoch;
+    this.leaseNonceCount = leaseNonceCount;
     this.active = null;
     this.server = null;
     this.closed = false;
@@ -186,7 +254,43 @@ export class ExternalMinerHttpsTransport {
         active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));
         return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
       }
-      return send(res, 200, active.job);
+      if (this.leaseStore === null) return send(res, 200, active.job);
+      const minerIds = url.searchParams.getAll("minerId");
+      const renewValues = url.searchParams.getAll("renew");
+      if (minerIds.length > 1 || renewValues.length > 1 ||
+          (minerIds.length === 1 && !MINER_ID.test(minerIds[0])) ||
+          (renewValues.length === 1 && renewValues[0] !== "1")) {
+        return send(res, 400, { error: "miner lease query is invalid", code: "MINER_LEASE_REQUEST_INVALID" });
+      }
+      if (minerIds.length === 0) {
+        return send(res, 400, { error: "minerId is required for lease allocation", code: "MINER_LEASE_REQUIRED" });
+      }
+      const minerId = minerIds[0];
+      const slot = renewValues[0] === "1" ? "renew" : "initial";
+      let lease;
+      try {
+        lease = this.leaseStore.allocateLease({
+          jobId: active.job.jobId,
+          proposerEpoch: this.proposerEpoch,
+          minerId,
+          requestId: leaseRequestId(active.job.jobId, minerId, slot),
+          nonceCount: this.leaseNonceCount,
+          expiresAt: active.job.expiresAt,
+          now: Date.now(),
+        });
+      } catch (error) {
+        const code = leaseStoreCode(error);
+        return send(res, leaseStoreStatus(code), {
+          error: "nonce lease could not be durably allocated",
+          code,
+        });
+      }
+      return send(res, 200, {
+        ...active.job,
+        leaseId: lease.leaseId,
+        nonceStart: lease.nonceStart,
+        nonceCount: lease.nonceCount,
+      });
     }
     if (req.method === "POST" && url.pathname === "/solution") {
       let submission;
@@ -195,6 +299,114 @@ export class ExternalMinerHttpsTransport {
       } catch (error) {
         const status = error.code === "MINER_BODY_TOO_LARGE" ? 413 : 400;
         return send(res, status, { error: error.message, code: error.code ?? "MINER_BAD_REQUEST" });
+      }
+      if (this.leaseStore !== null) {
+        if (!submission.minerId) {
+          return send(res, 400, { error: "minerId and leaseId are required", code: "MINER_LEASE_REQUIRED" });
+        }
+        const now = Date.now();
+        let lease;
+        try {
+          lease = this.leaseStore.getLease(submission.leaseId);
+        } catch (error) {
+          const code = leaseStoreCode(error);
+          return send(res, leaseStoreStatus(code), { error: "lease store is unavailable", code });
+        }
+        if (!lease || lease.jobId !== submission.jobId ||
+            lease.proposerEpoch !== this.proposerEpoch || lease.minerId !== submission.minerId) {
+          return send(res, 409, { error: "solution is outside the assigned miner lease", code: "MINER_LEASE_INVALID" });
+        }
+        const hash = submissionHash(submission.jobId, submission.nonce);
+        const terminal = { accepted: true, finalized: false, jobId: submission.jobId };
+        if (lease.status === "accepted") {
+          try {
+            const stored = this.leaseStore.acceptSubmission({
+              jobId: submission.jobId,
+              proposerEpoch: this.proposerEpoch,
+              leaseId: submission.leaseId,
+              minerId: submission.minerId,
+              nonce: submission.nonce,
+              hash,
+              response: terminal,
+              now,
+            });
+            return send(res, 200, stored);
+          } catch (error) {
+            const code = leaseStoreCode(error);
+            return send(res, leaseStoreStatus(code), {
+              error: "solution conflicts with the accepted lease result",
+              code,
+            });
+          }
+        }
+        if (submission.nonce < lease.nonceStart ||
+            submission.nonce >= lease.nonceStart + lease.nonceCount) {
+          return send(res, 409, { error: "solution is outside the assigned miner lease", code: "MINER_LEASE_INVALID" });
+        }
+        if (now >= lease.expiresAt) {
+          return send(res, 410, { error: "mining lease expired", code: "MINING_LEASE_EXPIRED" });
+        }
+        const active = this.active;
+        if (!active || active.job.jobId !== submission.jobId) {
+          return send(res, 409, { error: "unknown or stale mining job", code: "JOB_NOT_ACTIVE" });
+        }
+        if (active.job.expiresAt <= now) {
+          active.finish(new ExternalMinerTransportError("MINER_JOB_EXPIRED", "Mining job expired."));
+          return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
+        }
+        try {
+          validateProofOfWork(active.job, submission.nonce);
+        } catch (error) {
+          const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
+          return send(res, 400, { error: "proof of work is invalid", code });
+        }
+        if (active.accepting) {
+          return send(res, 409, { error: "a solution for this job is already being accepted", code: "MINER_SUBMISSION_IN_PROGRESS" });
+        }
+        active.accepting = true;
+        if (typeof active.acceptSolution !== "function") {
+          active.finish(new ExternalMinerTransportError(
+            "MINER_DURABLE_ACCEPTANCE_UNAVAILABLE",
+            "The proposer did not provide a durable acceptance callback.",
+          ));
+          return send(res, 503, { error: "durable acceptance is unavailable", code: "MINER_DURABLE_ACCEPTANCE_UNAVAILABLE" });
+        }
+        try {
+          // Complete the proposer's acceptance callback before the durable lease record.
+          // Lease mode treats the lease journal as the authoritative terminal response.
+          await active.acceptSolution(submission.nonce);
+        } catch (error) {
+          const code = typeof error?.code === "string" ? error.code : "MINER_DURABLE_ACCEPTANCE_FAILED";
+          const status = code === "MINING_STORE_FULL" || code === "MINING_STORE_INVALID" ? 503
+            : code === "MINING_JOB_EXPIRED" ? 410 : 409;
+          active.finish(new ExternalMinerTransportError(
+            "MINER_DURABLE_ACCEPTANCE_FAILED",
+            "Mining solution could not be durably accepted.",
+          ));
+          return send(res, status, { error: "solution could not be durably accepted", code });
+        }
+        let stored;
+        try {
+          stored = this.leaseStore.acceptSubmission({
+            jobId: submission.jobId,
+            proposerEpoch: this.proposerEpoch,
+            leaseId: submission.leaseId,
+            minerId: submission.minerId,
+            nonce: submission.nonce,
+            hash,
+            response: terminal,
+            now: Date.now(),
+          });
+        } catch (error) {
+          const code = leaseStoreCode(error);
+          active.finish(new ExternalMinerTransportError(
+            "MINER_DURABLE_ACCEPTANCE_FAILED",
+            "Mining solution could not be durably accepted.",
+          ));
+          return send(res, leaseStoreStatus(code), { error: "solution could not be durably accepted", code });
+        }
+        active.finish(null, { nonce: submission.nonce });
+        return send(res, 200, stored);
       }
       const active = this.active;
       if (!active || active.job.jobId !== submission.jobId) {
@@ -205,16 +417,7 @@ export class ExternalMinerHttpsTransport {
         return send(res, 410, { error: "job expired", code: "JOB_EXPIRED" });
       }
       try {
-        const job = active.job;
-        validateWork({
-          chainId: job.chainId,
-          height: job.height,
-          parentHash: job.parentHash,
-          merkleRoot: job.merkleRoot,
-          timestamp: job.timestamp,
-          target: BigInt("0x" + job.target),
-          nonce: submission.nonce,
-        }, BigInt("0x" + job.target), job.chainId);
+        validateProofOfWork(active.job, submission.nonce);
       } catch (error) {
         const code = error instanceof PowError ? error.code : "MINER_BAD_PROOF";
         return send(res, 400, { error: "proof of work is invalid", code });

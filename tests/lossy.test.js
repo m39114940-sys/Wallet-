@@ -47,16 +47,26 @@ before(async () => {
   for (let i = 0; i < 4; i++) {
     const peers = urls.filter((_, j) => j !== i);
     const args = [CLI, "--port", String(ports[i]), "--data", join(dir, `n${i + 1}`), "--genesis", join(dir, "genesis.json"),
-      "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", "300", "--loss-rate", LOSS];
+      "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", "1000", "--loss-rate", LOSS];
     for (const p of peers) args.push("--peer", p);
     procs.push(spawn(process.execPath, args, { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: PASS, SNN_ALLOW_TEST_FAULTS: "1" } }));
   }
   globalThis.urls = urls;
-  await new Promise((r) => setTimeout(r, 4000)); // let the nodes start listening
 });
 
-after(() => {
-  for (const p of procs) p.kill("SIGTERM");
+after(async () => {
+  await Promise.all(procs.map((p) => new Promise((resolve) => {
+    if (p.exitCode !== null || p.signalCode !== null) return resolve();
+    const timer = setTimeout(() => {
+      p.kill("SIGKILL");
+      resolve();
+    }, 5000);
+    p.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    p.kill("SIGTERM");
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -67,13 +77,32 @@ async function status(url) {
 
 const identity = () => ({ key: validators[0].tls.key, cert: validators[0].tls.cert });
 
+// Wait until every validator serves /status and knows every configured peer. A fixed delay
+// can expire before four validator processes finish starting on a slow machine.
+async function waitForReadyNodes(deadline) {
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await Promise.all(globalThis.urls.map((u) => status(u).catch((err) => ({ error: err.message }))));
+    const ready = last.every((s) => Array.isArray(s.peers) &&
+      s.peers.length === globalThis.urls.length - 1 &&
+      s.peers.every((p) => globalThis.urls.includes(p)));
+    if (ready) return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`validators did not become ready: ${JSON.stringify(last)}`);
+}
+
 // A validator only proposes when it has pending work, so one transaction is submitted per height.
 // Each transaction goes to every node, because loss can drop any single submission.
 async function submitEverywhere(nonce) {
   const tx = await signedTransfer(alice, bob.address, "1", nonce);
+  let accepted = 0;
   for (const url of globalThis.urls) {
-    await peerRequest({ url, method: "POST", path: "/tx", body: tx, pins, identity: identity(), timeoutMs: 3000 }).catch(() => {});
+    const res = await peerRequest({ url, method: "POST", path: "/tx", body: tx, pins, identity: identity(), timeoutMs: 3000 }).catch(() => null);
+    if (res?.status === 200) accepted += 1;
   }
+  assert.ok(accepted > 0, `nonce ${nonce} was not accepted by any validator`);
+  return accepted;
 }
 
 async function waitForHeight(target, deadline) {
@@ -81,12 +110,13 @@ async function waitForHeight(target, deadline) {
   while (Date.now() < deadline) {
     heights = await Promise.all(globalThis.urls.map((u) => status(u).then((s) => s.height).catch(() => -1)));
     if (heights.every((h) => h >= target)) return heights;
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 200));
   }
   return heights;
 }
 
 test("four nodes with 30% message loss still commit blocks and agree on them", { timeout: TIMEOUT_MS * 2 + 10_000 }, async () => {
+  await waitForReadyNodes(Date.now() + 60_000);
   await submitEverywhere(0);
   let heights = await waitForHeight(1, Date.now() + TIMEOUT_MS);
   assert.ok(heights.every((h) => h >= 1), `heights after block 1: ${heights}`);

@@ -1,6 +1,6 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
-import { assertEd25519Support, importSigningKey, signTransfer, toHex } from "./signing.js";
+import { assertEd25519Support, signTransfer, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
 import {
   deriveLedgerKey,
@@ -9,6 +9,7 @@ import {
   SEALED_LEDGER_FORMAT,
 } from "./ledger-seal.js";
 import { fetchNodeStatus, fetchAccount, fetchHistory, submitTransfer, NodeApiError } from "./node-client.js";
+import { demoFaucetEnabled } from "./faucet-policy.js";
 
 const LEDGER_KEY = "snn.demo.ledger.v2";
 const LEDGER_SEALED_FLAG = "snn.demo.ledger.sealed.v1"; // once set, a plaintext ledger is never accepted again
@@ -445,19 +446,19 @@ $("#create-form").addEventListener("submit", async (event) => {
   setBusy(form, true);
   try {
     await assertEd25519Support();
-    const { keystore, privateKeyDer } = await createKeystore(passphrase);
-    const signingKey = await importSigningKey(privateKeyDer);
-    privateKeyDer.fill(0);
+    const { keystore, signingKey } = await createKeystore(passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
 
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
-    // On a real node there is no browser faucet: units exist only through Genesis or transfers.
+    // The unsigned faucet is disabled by default. It can be enabled only for local development
+    // with ?demoFaucet=1, and never when a node is connected.
+    const demoFaucet = demoFaucetEnabled({ nodeConnected: Boolean(network), search: window.location.search });
     if (!network) {
       // An existing ledger that cannot be opened is reported, never overwritten.
       ledger = await loadLedger(ledgerKey, keystore.address);
-      ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
+      if (demoFaucet) ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
       await saveLedger(ledgerKey, keystore.address);
     }
 
@@ -465,7 +466,14 @@ $("#create-form").addEventListener("submit", async (event) => {
     form.reset();
     setMessage(form);
     showDashboard();
-    toast(network ? "تم إنشاء المحفظة. شارك عنوانك لاستلام SNN على الشبكة." : "تم إنشاء المحفظة وإيداع 100 SNN تجريبية", "ok");
+    toast(
+      network
+        ? "تم إنشاء المحفظة. شارك عنوانك لاستلام SNN على الشبكة."
+        : demoFaucet
+          ? "تم إنشاء المحفظة وإيداع 100 SNN تجريبية"
+          : "تم إنشاء المحفظة. لا تمنح المحفظة المحلية أي وحدات تلقائياً.",
+      "ok",
+    );
   } catch (err) {
     console.error(err);
     setMessage(

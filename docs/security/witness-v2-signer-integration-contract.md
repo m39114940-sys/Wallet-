@@ -9,17 +9,20 @@ This document defines the required signer-side ordering and recovery rules for t
 The repository currently has separate building blocks:
 
 - `node/witness-authority-postgres-local-store.js` provides authority-local reservation, intent/result transitions, status lookup, and audit-chain verification.
-- `node/witness-authority-preflight.js` obtains challenge-bound signed state statements from four pinned authorities, verifies a 3-of-4 quorum, and calls injected high-water load/persist callbacks. The callbacks are interfaces; this repository state does not prove that they are backed by an independent rollback-resistant device or service.
+- `node/witness-authority-preflight.js` obtains challenge-bound signed state statements from four pinned authorities, verifies a 3-of-4 quorum, and requires the bound high-water checkpoint store for load and commit. The injected anchor is an interface; this repository state does not prove that it is backed by an independent rollback-resistant device or service.
+- `node/witness-authority-highwater-store.js` is a record-bound signer-side checkpoint store over an injected `read()` / `compareAndSet()` anchor. Each of the four authority records binds authority ID, authority key ID, authority-set version, statement sequence, and the hash of the exact canonical state payload. It rejects missing or deleted state after initialization, rollback, replay, same-sequence equivocation, key/version/identity changes, and failed or uncertain compare-and-set results. With an independently trusted prior state it detects a stale anchor restore. It is now a required input of the preflight coordinator, which persists bound records instead of integer-only maps and fails closed on load or commit failure. It is not yet wired into the signer journal or CLI, and the anchor interface is not proof of a deployed monotonic trust anchor.
 - `node/witness-authority-transition-expectation.js` derives INTENT and result receipt expectations. INTENT derivation accepts only the exact quorum object privately marked by the preflight module.
 - `node/witness-v2-intent-authorization.js` is a fail-closed orchestration gate for all-four reservation, fresh signed preflight, internal INTENT derivation, independent verification of returned signed INTENT receipts, and durable checkpointing. It deliberately stops before key invocation.
 - `node/witness-v2-key-invocation.js` is an isolated at-most-once key-call gate. It verifies the saved INTENT quorum and exact message digest, persists KEY_INVOCATION_SUBMITTING before calling a provider with the immutable operation / operation ID / request digest / fence epoch, validates the returned Ed25519 signature, then requires RESULT authorization to succeed before releasing the signature. It refuses to invoke again after an unknown outcome. This is not provider-side idempotency and cannot recover an ambiguous provider result by itself.
 - `node/witness-v2-result-authorization.js` is a separate post-signature gate. It independently verifies the validator signature against the exact message, verifies the persisted INTENT receipt quorum, derives the RESULT expectation from the exact signature bytes, binds retries to the same operation ID and signature digest, independently verifies returned RESULT receipts, and persists RESULT_SUBMITTING / RESULT_QUORUM_COMMITTED checkpoints.
 - `node/witness-independent-quorum-coordinator.js` collects and verifies signed transition receipts and persists coordinator checkpoints. Both public transition methods require private provenance capabilities: INTENT is minted only by the verified preflight/reservation gate, and RESULT only by the post-signature gate after it verifies the exact validator signature and durable operation checkpoint. Direct callers and caller-created lookalike objects are rejected before coordinator side effects. The coordinator derives RESULT expectations from the verified saved INTENT evidence and exact signature bytes; a caller-supplied expectation is never authoritative.
 - Coordinator checkpoint writes now require the persistence callback to return exactly `true`. A thrown, false, or otherwise ambiguous acknowledgement fails closed. The signer-side operation checkpoint gates use the same explicit-success contract.
-- `node/validator-signer-journal.js` still uses the legacy optional single-Witness interface. It persists a local intent before invoking `signMessage(message)`, and blocks a recovered unresolved intent with `SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN`. It does not require the four-authority v2 flow.
-- `node/signer-cli.js` has not been migrated to require the v2 flow.
+- `node/validator-signer-journal.js` still uses the legacy optional single-Witness interface. It persists a local intent before invoking `signMessage(message)`, and blocks a recovered unresolved intent with `SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN`. It does not require the four-authority v2 flow; in Witness v2 mode it serves startup reconciliation and history, not signing.
+- `node/witness-v2-signer-runtime.js` composes the INTENT -> key invocation -> RESULT pipeline with the durable startup-evidence gate, a durable file checkpoint/replay store (`node/witness-v2-file-checkpoint-store.js`), and a replay refusal keyed by chain, validator, height, round, and operation type. It signs only after `restore()` succeeds.
+- `node/signer-cli.js` now has an explicit Witness v2 mode (`--witness-v2-module`) that loads operator-supplied four-authority gates and routes every signature through the runtime. The legacy single-witness journal path remains an explicit test-only opt-in and is still refused in production.
+- `RemoteValidatorSignerService` uses the injected runtime when present and fails closed with no signature on runtime refusal. The legacy prototype wrapper `node/witness-v2-signing-gate.js` remains excluded.
 
-The INTENT, key-invocation, and RESULT gates are tested as orchestration components, but they are not yet wired into the signer journal or CLI. Therefore, these components are not yet a complete integrated signing protocol.
+The gates are wired end-to-end through the runtime for explicit v2 deployments, but production activation is still gated on a deployed independent monotonic anchor, four separately operated authorities, provider-side idempotency/fencing, fault-injection evidence, and independent security review.
 
 ## Required operation identity
 
@@ -90,6 +93,7 @@ If the provider cannot answer whether an invocation completed, the safe behavior
 
 ## Required production-entry integration
 
+- The signer CLI and remote signer service now require an injected v2 runtime for the v2 path; the legacy journal path stays refused in production. The remaining deployment prerequisites are listed under merge and activation gates.
 - Make the v2 coordinator a required dependency of every production signing entry point.
 - Remove caller control over INTENT/RESULT receipt expectations and preflight evidence.
 - Keep test-only or explicitly non-production legacy paths clearly separated; production configuration must fail closed if v2 dependencies are absent.
@@ -112,5 +116,7 @@ The integration is not complete until automated tests cover:
 10. CLI and every production signer entry reject legacy single-Witness configuration and missing v2 trust-anchor/provider dependencies.
 
 ## Merge and activation gates
+
+Wiring the runtime does not authorize production activation: the durable file store is still a local store, the injected gates still depend on deployed four-authority infrastructure, and provider idempotency/fencing plus independent review remain open.
 
 This document does not authorize merging stacked security PRs or enabling production signing. Merge requires exact-head CI success, independent code review, and resolution of branch dependency order. Production activation additionally requires a concrete deployed trust anchor, provider-side idempotency/fencing, end-to-end fault-injection evidence, and an explicit owner approval.

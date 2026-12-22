@@ -30,10 +30,18 @@ export async function assertEd25519Support() {
 }
 
 export async function createAccount() {
-  const pair = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const privateKeyDer = new Uint8Array(await subtle.exportKey("pkcs8", pair.privateKey));
-  const publicKey = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
-  return { privateKeyDer, publicKey, address: await addressFromPublicKey(publicKey) };
+  let privateKeyDer = null;
+  try {
+    const pair = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    privateKeyDer = new Uint8Array(await subtle.exportKey("pkcs8", pair.privateKey));
+    const publicKey = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
+    const address = await addressFromPublicKey(publicKey);
+    const account = { privateKeyDer, publicKey, address };
+    privateKeyDer = null; // ownership passes to the caller on success
+    return account;
+  } finally {
+    if (privateKeyDer !== null) privateKeyDer.fill(0);
+  }
 }
 
 export async function addressFromPublicKey(publicKey) {

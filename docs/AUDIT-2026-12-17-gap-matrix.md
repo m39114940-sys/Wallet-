@@ -141,10 +141,20 @@
 | تعطيل صنبور الاختبار في المتصفح افتراضياً | منفَّذ: لا يُمنح أي رصيد عند إنشاء المحفظة المحلية؛ التفعيل للتطوير المحلي فقط عبر `?demoFaucet=1`، ولا يعمل عند ربط عقدة. `Ledger.credit` وسلوك Genesis/Testnet بلا تغيير | `js/faucet-policy.js`، `js/app.js`، `index.html`، `tests/demo-faucet-policy.test.js` |
 | مراجعة state-root والترحيل (issue #63) | V2 منفَّذ ومُختبَر باختبارات ثبات ومكوّنات وتوافق V1، وبقاء V1 وGenesis دون تغيير؛ التفعيل ما زال قرار مالك ومراجعة مستقلة | `chain/stateroot-v2.js`، `tests/stateroot-v2*.test.js`، `tests/stateroot-v1-compat.test.js`، `docs/state-root-v2-proposal.md` |
 | تحصين ملفات الشاهد (issue #372) | منفَّذ في `main`: رفض الروابط الرمزية والصلاحيات/المالكية، O_NOFOLLOW، فحص هوية المجلد، واختبارات الاستبدال | `node/witness-file-backend.js`، `tests/witness-file-backend.test.js` |
-| م leases التعدين (مسألة #374) | الجزء المتاح داخل المستودع منفَّذ ومُختبَر (تخصيص nonce غير متداخل، idempotency بعد إعادة التشغيل)؛ المكوّن الاختياري غير موصول بالنشر الإنتاجي | `node/mining-lease-store.js`، `tests/mining-lease-store.test.js`، `tests/mining-lease-wiring.test.js` |
+| عقود nonce في التعدين (مسألة #374) | الجزء المتاح داخل المستودع منفَّذ ومُختبَر (تخصيص nonce غير متداخل، idempotency بعد إعادة التشغيل)؛ المكوّن الاختياري غير موصول بالنشر الإنتاجي | `node/mining-lease-store.js`، `tests/mining-lease-store.test.js`، `tests/mining-lease-wiring.test.js` |
 | الترخيص | أُضيف MIT | `LICENSE`، قسم الترخيص في `README.md` |
 | إصلاح فشل `long-outage-load` (التحصين والإجماع) | منفَّذ: المدقق الخامل لم يعد يستهلك جولات الإجماع بالمؤقتات؛ كان كل مدقق يتقدم بجولات مختلفة أثناء الخمول، فلا تتفق الأغلبية عند وصول معاملة بعد عودة مدقق متأخر. أُضيف اختبار خاص، وعُدّل `tests/partition-heal-network.test.js` ليتوقع بقاء الجانب الخامل في جولته | `chain/consensus.js` (`isIdle`)، `tests/consensus-idle-rounds.test.js`، `tests/partition-heal-network.test.js` |
 
 **نتيجة الاختبارات المحلية على هذه الدفعة:** `npm test` كامل: 1371 اختباراً، 1367 ناجح، 0 فاشل، 4 متخطّى. هذا لا يغيّر Genesis ولا قواعد التصويت أو الأقفال.
 
 **ما بقي مفتوحاً بعد هذه الدفعة (لا يُغلق بكود فقط):** Backend وشاهد إنتاجي وأربع سلطات على مضيفات منفصلة، HSM، ربط VRF، تفعيل PoW v2 وML-DSA-65 وstateRootV2 على شبكة، معاملات EIP-1559/2930 والعقود الذكية، اختبار على أجهزة/شبكات حقيقية، والتدقيق الأمني المستقل.
+
+## 14. دفعة 2026-12-22 — stateRootV2 (issue #63)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| جذر الحالة V2 الكامل (issue #63) | V2 منفَّذ على `main` كوحدة مستقلة اختيارية (`stateRootVersion: 2` في Genesis فقط). هذه الدفعة أضافت مواصفة عربية للنطاق والترميز الكانوني والإصدارات وخطة الترحيل وما لا يغطيه V2 (جذر EVM ليس MPT ولا يغطي كود/تخزين العقود)، واختبارات تغطية لكل مكوّن (رصيد، nonce، stake، jailed، حساب EVM، وسم الإصدار)، وفصل المجال عن V1، وبقاء V2 اختيارياً، ورفض جذر V1 على سلسلة V2، وإعادة replay لسلسلة V1 ذهبية ملتقطة من الالتزام `b8cc774` (قبل V2) دون تغيير. V1 وGenesis وقواعد التصويت والاقتصاد بلا تغيير؛ تفعيل V2 على أي شبكة ما زال قرار مالك ومراجعة مستقلة | `chain/stateroot-v2.js`، `docs/state-root-v2-spec-ar.md`، `tests/stateroot-v2-issue63.test.js`، `tests/fixtures/stateroot-v1-golden-chain.json`، `tests/stateroot-v2.test.js`، `tests/stateroot-v2-chain.test.js`، `tests/stateroot-v2-fuzz.test.js`، `tests/stateroot-v2-peer-sync.test.js`، `tests/stateroot-v1-compat.test.js` |
+
+**ملاحظة على الدمج:** كان هذا الفرع يحمل نسخة مؤقتة من إصلاح الجولات الخاملة في `chain/consensus.js` واختباراته (PR #433) لأن `tests/long-outage-load.test.js` كان يفشل على `main` بدونه. بعد دمج PR #433 في `main` (الالتزام `a98f47b`) صار `main` يحمل الإصلاح نفسه، والدمج يعتمد نسخة `main` ولا يعدّل هذا القسم ملفات الإجماع أو التصويت.
+
+**نتيجة الاختبارات المحلية على هذه الدفعة:** `npm test` كامل: 1376 اختباراً، 1372 ناجح، 0 فاشل، 4 متخطّى. لا تفعيل لـV2 ولا تعديل على V1 أو Genesis.

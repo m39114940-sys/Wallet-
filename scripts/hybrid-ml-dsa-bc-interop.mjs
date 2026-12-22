@@ -11,11 +11,25 @@ const mainClass = "org.smartnode.pqc.HybridMlDsaInterop";
 const context = Buffer.from("SNN-CONSENSUS-HYBRID-v1", "ascii");
 const message = Buffer.from("SmartNode hybrid signature interoperability test v1", "utf8");
 
-execFileSync("mvn", [
+const mavenArgs = [
   "-q", "-f", resolve(project, "pom.xml"),
   "-DskipTests", "package", "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath",
   `-Dmdep.outputFile=${classpathFile}`,
-], { stdio: "inherit" });
+];
+// Maven Central can return transient HTTP 429 responses in CI. Retry only
+// rate-limit failures; never hide compilation, dependency, or test failures.
+for (let attempt = 1; ; attempt += 1) {
+  try {
+    execFileSync("mvn", mavenArgs, { stdio: "inherit" });
+    break;
+  } catch (error) {
+    const output = `${error?.stdout ?? ""}${error?.stderr ?? ""}${error?.message ?? ""}`;
+    if (!/429|Too Many Requests/i.test(output) || attempt >= 4) throw error;
+    const delayMs = attempt * 5000;
+    process.stderr.write(`Maven Central rate-limited the interop job; retry ${attempt}/3 in ${delayMs}ms.\\n`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  }
+}
 
 const dependencyClasspath = readFileSync(classpathFile, "utf8").trim();
 if (!dependencyClasspath) throw new Error("Bouncy Castle classpath is empty");

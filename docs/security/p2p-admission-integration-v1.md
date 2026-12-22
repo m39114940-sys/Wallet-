@@ -2,7 +2,9 @@
 
 ## Status
 
-Design gate only. This document does not enable admission, alter the HTTP protocol, or change Testnet/Mainnet behavior. The current Hashcash challenge, durable replay ledger, and admission gate are primitives; they are not yet an integrated network protocol.
+Candidate implementation in the stacked security PRs (not merged to `main`): the HTTP peer-introduction path now advertises Admission protocol version 1, issues a chain/purpose/payload-bound challenge, and requires a valid proof on `POST /hello`. The client refuses to dial peers that do not advertise the required version and purpose. This is an intentional no-downgrade policy; mixed-version peer introduction requires both sides to upgrade. Other route families remain ungated.
+
+This candidate is not a production-readiness declaration. It still lacks an independent monotonic anti-rollback anchor, broad multi-node/mixed-version testing, and an operator-reviewed secret rotation/recovery procedure. Do not merge or activate it on a live network until the remaining gates below are satisfied.
 
 ## Security boundary
 
@@ -26,7 +28,7 @@ Admission must be introduced as an explicit per-route policy, not a blanket midd
 
 | Route family | Purpose scope | Payload binding | Notes |
 | --- | --- | --- | --- |
-| `POST /hello` | `peer-hello` | Exact hello body bytes | Preserve existing signed nonce handshake; Hashcash is an additional anti-abuse layer. |
+| `POST /hello` | `p2p-hello-v1` | Exact hello body bytes | Candidate branch requires capability version 1, Hashcash, durable replay consumption, and the existing signed nonce handshake. No legacy fallback. |
 | Peer discovery / dialing | `peer-discovery` | Canonical peer target and protocol version | Apply outbound and inbound limits separately. |
 | `POST /sync` and snapshot transfer | `snapshot-request` | Exact request body and requested range | Enforce byte, item-count, and CPU budgets independently. |
 | Gossip / block / consensus messages | Route-specific purpose | Exact signed envelope bytes | Never make proof-of-work a substitute for consensus signatures or validity checks. |
@@ -59,6 +61,10 @@ The durable ledger plus the existing node-wide storage lock prevents concurrent 
 - Old/new protocol interoperability and downgrade attempts are tested.
 - A restored stale ledger is detected by the independent high-water anchor.
 - Full network integration tests verify that normal signed transactions, consensus recovery, and peer synchronization still work.
+
+
+
+The independent anchor contract and crash-ordering requirements are specified in [p2p-admission-rollback-anchor-v1.md](./p2p-admission-rollback-anchor-v1.md). This is a design gate, not an implemented provider. The handshake suite also includes a concurrent duplicate-proof test; this must pass in CI before the candidate stack advances.
 
 ## Enablement rule
 

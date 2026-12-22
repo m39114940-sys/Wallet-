@@ -9,12 +9,18 @@ import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, e
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
+import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
+import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
+import { authorizeP2PAdmission } from "./p2p-admission-gate.js";
+import { matchesAdmissionPayloadDigest } from "./p2p-admission-payload.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 const BLOCK_LOG_DIR = "blocks-log";
+const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
+const P2P_HELLO_ADMISSION_DIFFICULTY_BITS = 12;
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -131,7 +137,8 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
-    this.admissionSecret = null; // verifier-only local secret; admission routes remain disabled until explicitly wired.
+    this.admissionSecret = null; // verifier-only local secret; mandatory admission currently protects POST /hello.
+    this.admissionReplayLedger = null; // opened only while the node owns its exclusive data-directory lock.
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;
     this.closing = false;
@@ -329,6 +336,7 @@ export class ChainNode {
       // Load a stable verifier secret only after acquiring the exclusive node data-directory lock.
       // Startup fails closed if the secret is missing-but-uncreatable, malformed, or unsafe.
       this.admissionSecret = loadOrCreateAdmissionSecret(this.dataDir, { storageLock: this.storageLock });
+      this.admissionReplayLedger = new DurableAdmissionReplayLedger(join(this.dataDir, "p2p-admission-replay.log"), { storageLock: this.storageLock });
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.
@@ -371,6 +379,10 @@ export class ChainNode {
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
       this.admissionSecret = null;
+      if (this.admissionReplayLedger) {
+        try { this.admissionReplayLedger.close(); } catch { /* Preserve the startup failure; the lock is still held. */ }
+        this.admissionReplayLedger = null;
+      }
       try { this.storageLock.release(); } catch (releaseError) {
         throw new AggregateError([error, releaseError], "فشلت تهيئة العقدة وتعذر تحرير قفل التخزين.");
       }
@@ -468,6 +480,11 @@ export class ChainNode {
     if (typeof this.validator?.closeAsync === "function") {
       try { await this.validator.closeAsync(); } catch (error) { shutdownErrors.push(error); }
     }
+    if (this.admissionReplayLedger) {
+      try { this.admissionReplayLedger.close(); } catch (error) { shutdownErrors.push(error); }
+      this.admissionReplayLedger = null;
+    }
+    this.admissionSecret = null;
     try {
       if (this.storageLock.token !== null) this.storageLock.release();
     } catch (error) {
@@ -1261,7 +1278,7 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
-export async function readJsonWithRawBody(req) {
+export async function readRawBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -1270,21 +1287,27 @@ export async function readJsonWithRawBody(req) {
     if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
     chunks.push(bytes);
   }
-  const rawBody = Buffer.concat(chunks);
-  let body;
+  return Buffer.concat(chunks);
+}
+
+function parseJsonBody(rawBody) {
   try {
     // Fatal UTF-8 decoding prevents replacement-character normalization from
     // silently changing the bytes that an admission digest is meant to bind.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBody);
-    body = JSON.parse(text || "null");
+    return JSON.parse(text || "null");
   } catch {
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً أو ترميزه UTF-8 غير صالح.");
   }
-  return Object.freeze({ body, rawBody });
+}
+
+export async function readJsonWithRawBody(req) {
+  const rawBody = await readRawBody(req);
+  return Object.freeze({ body: parseJsonBody(rawBody), rawBody });
 }
 
 async function readJson(req) {
-  return (await readJsonWithRawBody(req)).body;
+  return parseJsonBody(await readRawBody(req));
 }
 
 function requirePeerUrl(body) {
@@ -1354,7 +1377,28 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
       if (req.method === "GET" && pathname === "/identity") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
-        return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey });
+        return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey, admission: { version: 1, required: true, purpose: P2P_HELLO_ADMISSION_PURPOSE } });
+      }
+      if (req.method === "POST" && pathname === "/admission/challenge") {
+        if (!node.admissionSecret || !node.admissionReplayLedger || !node.initialized) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        const request = await readJson(req);
+        if (!request || typeof request !== "object" || Array.isArray(request) ||
+            Object.getPrototypeOf(request) !== Object.prototype ||
+            Reflect.ownKeys(request).length !== 2 ||
+            !Object.hasOwn(request, "purpose") || !Object.hasOwn(request, "payloadDigest") ||
+            request.purpose !== P2P_HELLO_ADMISSION_PURPOSE) {
+          throw new ChainError("ADMISSION_CHALLENGE_REQUEST_INVALID", "طلب تحدي Admission غير صالح.");
+        }
+        return sendJson(res, 200, createAdmissionChallenge({
+          secret: node.admissionSecret,
+          chainId: node.genesis.chainId,
+          purpose: P2P_HELLO_ADMISSION_PURPOSE,
+          payloadDigest: request.payloadDigest,
+          difficultyBits: P2P_HELLO_ADMISSION_DIFFICULTY_BITS,
+          ttlMs: 60_000,
+        }));
       }
       if (req.method === "GET" && pathname === "/challenge") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
@@ -1362,7 +1406,53 @@ export function createHttpServer(node, tlsOptions = null) {
       }
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
-        const peer = await node.handshake.verify(await readJson(req));
+        if (!node.admissionSecret || !node.admissionReplayLedger) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        // Read bounded raw bytes first. Do not parse attacker-controlled JSON until
+        // the scoped Hashcash proof has been verified and durably consumed.
+        const rawBody = await readRawBody(req);
+        const encodedChallenge = req.headers["x-snn-admission-challenge"];
+        const solutionNonce = req.headers["x-snn-admission-solution"];
+        if (typeof encodedChallenge !== "string" || encodedChallenge.length > 2048 ||
+            typeof solutionNonce !== "string" || !/^[0-9a-f]{32}$/.test(solutionNonce)) {
+          throw new ChainError("ADMISSION_PROOF_REQUIRED", "إثبات Admission مطلوب.");
+        }
+        let admissionChallenge;
+        try {
+          const decoded = Buffer.from(encodedChallenge, "base64url");
+          if (decoded.toString("base64url") !== encodedChallenge) throw new Error("non-canonical");
+          admissionChallenge = JSON.parse(decoded.toString("utf8"));
+        } catch {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "تحدي Admission غير صالح.");
+        }
+        if (typeof admissionChallenge?.payloadDigest !== "string" ||
+            !/^[0-9a-f]{64}$/.test(admissionChallenge.payloadDigest)) {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "بصمة تحدي Admission غير صالحة.");
+        }
+        const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
+          ? admissionChallenge.payloadDigest : null;
+        if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");
+        try {
+          authorizeP2PAdmission({
+            secret: node.admissionSecret,
+            challenge: admissionChallenge,
+            solutionNonce,
+            expectedChainId: node.genesis.chainId,
+            expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
+            expectedPayloadDigest: payloadDigest,
+            ledger: node.admissionReplayLedger,
+          });
+        } catch (error) {
+          // A duplicate proof is an expected client rejection, not an internal
+          // server error. Keep storage/capacity failures distinct and fail closed.
+          if (error?.code === "ADMISSION_REPLAY_DETECTED") {
+            throw new ChainError("ADMISSION_REPLAY_DETECTED", "إثبات Admission سبق استخدامه.");
+          }
+          throw error;
+        }
+        const body = parseJsonBody(rawBody);
+        const peer = await node.handshake.verify(body);
         if (fingerprint !== null) {
           node.authenticatedPeerCertificates ??= new Map();
           const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);

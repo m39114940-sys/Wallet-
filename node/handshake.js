@@ -8,6 +8,8 @@ import { verifyText } from "../chain/crypto.js";
 import { ChainError } from "../chain/core.js";
 import { helloMessage, nodeIdOf, signHello } from "./identity.js";
 import { peerRequest } from "./tls.js";
+import { encodeAdmissionJsonPayload } from "./p2p-admission-payload.js";
+import { solveAdmissionChallenge } from "./p2p-admission-solver.js";
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX128 = /^[0-9a-f]{128}$/;
@@ -80,17 +82,43 @@ export class Handshake {
 export async function introduce({ url, identity, chainId, pins, tlsIdentity = null }) {
   const info = await peerRequest({ url, path: "/identity", pins, identity: tlsIdentity });
   if (info.status !== 200 || info.body?.chainId !== chainId) throw new ChainError("WRONG_CHAIN", "النظير يعمل على سلسلة أخرى.");
+  if (info.body?.admission?.version !== 1 || info.body?.admission?.required !== true || info.body?.admission?.purpose !== "p2p-hello-v1") {
+    throw new ChainError("ADMISSION_PROTOCOL_UNSUPPORTED", "النظير لا يعلن بروتوكول Admission الإلزامي المدعوم.");
+  }
   if (nodeIdOf(info.body.publicKey) !== info.body.nodeId) throw new ChainError("ID_MISMATCH", "هوية النظير لا تطابق مفتاحه.");
   const verifierId = info.body.nodeId;
 
   const challenge = await peerRequest({ url, path: "/challenge", pins, identity: tlsIdentity });
   if (challenge.status !== 200) throw new ChainError("CHALLENGE_FAILED", "تعذر الحصول على تحدٍّ من النظير.");
   const signature = await signHello(identity, { chainId, verifierId, nonce: challenge.body.nonce });
+  const helloPayload = encodeAdmissionJsonPayload({
+    nodeId: identity.nodeId,
+    publicKey: identity.publicKey,
+    nonce: challenge.body.nonce,
+    signature,
+  });
+  const admissionResponse = await peerRequest({
+    url,
+    method: "POST",
+    path: "/admission/challenge",
+    body: { purpose: "p2p-hello-v1", payloadDigest: helloPayload.payloadDigest },
+    pins,
+    identity: tlsIdentity,
+  });
+  if (admissionResponse.status !== 200 || !admissionResponse.body) {
+    throw new ChainError("ADMISSION_CHALLENGE_FAILED", "تعذر الحصول على إثبات قبول النظير.");
+  }
+  const admissionProof = await solveAdmissionChallenge(admissionResponse.body);
+  const encodedAdmissionChallenge = Buffer.from(JSON.stringify(admissionResponse.body), "utf8").toString("base64url");
   const res = await peerRequest({
     url,
     method: "POST",
     path: "/hello",
-    body: { nodeId: identity.nodeId, publicKey: identity.publicKey, nonce: challenge.body.nonce, signature },
+    rawBody: helloPayload.bodyText,
+    headers: {
+      "x-snn-admission-challenge": encodedAdmissionChallenge,
+      "x-snn-admission-solution": admissionProof.solutionNonce,
+    },
     pins,
     identity: tlsIdentity,
   });

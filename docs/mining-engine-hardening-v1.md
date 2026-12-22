@@ -1,3 +1,5 @@
+> **تحديث لاحق — 2026-12-20:** هذه الوثيقة تصف نطاق مرحلة التصلّب الأصلية. أصبحت هناك لاحقاً واجهة HTTPS مستقلة للمعدّنين الخارجيين موثقة في `docs/mining/external-provider.md`؛ لذلك فإن عبارة أن listener غير موجودة تخص تلك المرحلة ولا تصف المستودع الحالي. ما زالت قيود السجل المحلي/التنسيق بين العقد والربط الاقتصادي للمعدّن قائمة. كما أن وجود listener لا يعني وجود مكافأة تعدين: لا توجد حتى الآن هوية دفع مرتبطة بترويسة العمل ولا ميزانية تعدين مستقلة.
+
 # Mining engine hardening and readiness boundary
 
 **Status:** implementation branch; not a Mainnet activation or a claim of independent mining.

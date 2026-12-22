@@ -15,7 +15,7 @@ import { fetchAccount, fetchHistory, fetchNodeStatus, submitTransfer, NodeApiErr
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-backup-restore-itest";
-const ROUND_MS = 600;
+const ROUND_MS = 1000;
 const KEY_PASSPHRASE = "backup-restore-test-passphrase";
 const START_UNITS = 100_000_000n; // 100 SNN per Testnet allocation
 const procs = new Map();

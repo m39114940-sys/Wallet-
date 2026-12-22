@@ -1,6 +1,6 @@
 # Witness v2 signing gate
 
-**Status:** isolated prototype; not approved for signer-runtime integration.
+**Status:** isolated prototype; still not approved for signer-runtime integration. The reviewed v2 signing path uses `node/witness-v2-signer-runtime.js` over the composed pipeline instead (see `docs/AUDIT-2026-12-17-gap-matrix.md` section 15).
 **Module:** `node/witness-v2-signing-gate.js`. **Tests:** `tests/witness-v2-signing-gate.test.js`.
 **Reference:** issue #239.
 

@@ -109,12 +109,12 @@
 | تشغيل ML-DSA-65 محلياً | مدموج | `chain/pqc/mldsa65.js`، `chain/pqc/provider.js`، `tests/pqc-mldsa65.test.js`، `docs/security/pqc-ml-dsa-65-runtime.md` |
 | التزام رأس الكتلة الكامل (PoW v2) | مدموج وغير مفعّل | `chain/pow-commitment-v2.js`، `chain/pow-header-v2.js`، `docs/security/pow-header-commitment-v2.md` |
 | وسيط مهام التعدين الخارجي | مدموج | `node/mining-job-broker.js`، `tests/mining-job-broker.test.js`، `docs/mining/mining-job-broker.md` |
-| بوابة توقيع Witness v2 | مدموج وغير موصول | `node/witness-v2-signing-gate.js`، `node/witness-v2-key-invocation.js`، خط التوقيع المُركّب `node/witness-v2-signing-pipeline.js` (#346)، `docs/security/witness-v2-signing-gate.md` |
+| بوابة توقيع Witness v2 | مدموج وغير موصول | `node/witness-v2-signing-gate.js`، `node/witness-v2-key-invocation.js`، خط التوقيع المُركَّب `node/witness-v2-signing-pipeline.js` (#346)، `docs/security/witness-v2-signing-gate.md` |
 | مالكو المسارات الحساسة | مدموج | `.github/CODEOWNERS` |
 
 **حماية الفرع:** مفعّلة فعلاً على `main` وتشترط طلب دمج ومراجعة وفحوصاً خمسة؛ رُفض أول التزام مباشر بسببها، فكل تغيير يمرّ بطلب دمج.
 
-**ما تغيّر في التقييم:** الفجوة الأولى في القسم 3 (لا بوابة تُلزم مسار التوقيع بالنصاب) صار لها تنفيذ مُختبر: مكوّن `witness-v2-key-invocation.js` فوق مكوّني تفويض INTENT وRESULT، وخط التوقيع المُركّب `witness-v2-signing-pipeline.js` (#346)، لكنها لا تُغلق إلا بعد توصيل خط التوقيع بمخزن نقاط حفظ دائم ونشر سلطات الشاهد. البوابة القديمة `witness-v2-signing-gate.js` لا تصلح للتركيب في `signer-cli` كما هي (انظر `docs/security/witness-v2-signing-gate.md`). PoW v2 يبقى مقيّداً بـ`inactive` حتى قرار تفعيل مستقل.
+**ما تغيّر في التقييم:** الفجوة الأولى في القسم 3 (لا بوابة تُلزم مسار التوقيع بالنصاب) صار لها تنفيذ مُختبر: مكوّن `witness-v2-key-invocation.js` فوق مكوّني تفويض INTENT وRESULT، وخط التوقيع المُركَّب `witness-v2-signing-pipeline.js` (#346)، لكنها لا تُغلق إلا بعد توصيل خط التوقيع بمخزن نقاط حفظ دائم ونشر سلطات الشاهد. البوابة القديمة `witness-v2-signing-gate.js` لا تصلح للتركيب في `signer-cli` كما هي (انظر `docs/security/witness-v2-signing-gate.md`). PoW v2 يبقى مقيّداً بـ`inactive` حتى قرار تفعيل مستقل.
 
 **ما بقي مفتوحاً بعد هذه الدفعة:**
 

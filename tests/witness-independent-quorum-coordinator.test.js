@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createIndependentWitnessQuorumCoordinator } from "../node/witness-independent-quorum-coordinator.js";
 import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
+import { createHighWaterFixture } from "./witness-highwater-fixture.js";
 import { createWitnessV2IntentAuthorization } from "../node/witness-v2-intent-authorization.js";
 import { createWitnessV2ResultAuthorization } from "../node/witness-v2-result-authorization.js";
 import { computeWitnessAuthorityTransitionDigest } from "../node/witness-authority-transition.js";
@@ -110,9 +111,11 @@ function clients({ unavailable = [], conflictIndex = -1 } = {}) {
   }));
 }
 
-async function authorizedCommitIntent(coordinator, input = { operation, expectedReceipt: intentBinding }) {
-  const ids = authoritySet.authorities.map((authority) => authority.authorityId);
-  let highWater = Object.fromEntries(ids.map((id) => [id, 0]));
+async function authorizedCommitIntent(
+  coordinator,
+  input = { operation, expectedReceipt: intentBinding },
+  prebuiltHighWaterStore = null,
+) {
   const stateClients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
     authority.authorityId,
     {
@@ -141,15 +144,12 @@ async function authorizedCommitIntent(coordinator, input = { operation, expected
       },
     },
   ]));
+  const activeHighWaterStore = prebuiltHighWaterStore
+    ?? (await createHighWaterFixture(authoritySet)).store;
   const preflight = createWitnessAuthorityPreflight({
     authoritySet,
     clients: stateClients,
-    loadHighestAcceptedSequences: async () => ({ ...highWater }),
-    persistHighestAcceptedSequences: async ({ expected, next }) => {
-      if (JSON.stringify(expected) !== JSON.stringify(highWater)) return false;
-      highWater = { ...next };
-      return true;
-    },
+    highWaterStore: activeHighWaterStore,
   });
   const checkpointStore = new Map();
   const gate = createWitnessV2IntentAuthorization({
@@ -667,8 +667,11 @@ test("coordinator snapshots operation identity before awaiting authority network
     persistCheckpoint: async (checkpoint) => { stored.set(checkpoint.operationId, checkpoint); return true; },
     loadCheckpoint: async (operationId) => stored.get(operationId) ?? null,
   });
+  const { store: highWaterStore } = await createHighWaterFixture(authoritySet);
   const mutableOperation = { ...operation };
-  const pending = authorizedCommitIntent(coordinator, { operation: mutableOperation, expectedReceipt: intentBinding });
+  const pending = authorizedCommitIntent(
+    coordinator, { operation: mutableOperation, expectedReceipt: intentBinding }, highWaterStore,
+  );
   mutableOperation.consensusHeight += 1;
   release();
   await pending;

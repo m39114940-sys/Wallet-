@@ -35,6 +35,7 @@
 - [snapshot-trust-and-recovery-design.md](snapshot-trust-and-recovery-design.md)
 - [issues-status-2026-12-22-ar.md](issues-status-2026-12-22-ar.md)
 - [state-root-v2-proposal.md](state-root-v2-proposal.md)
+- [state-root-v2-spec-ar.md](state-root-v2-spec-ar.md)
 - [storage-rollback-anchor-design.md](storage-rollback-anchor-design.md)
 - [vrf-proposer-safety-gate.md](vrf-proposer-safety-gate.md)
 - [vrf-unique-leader-draft.md](vrf-unique-leader-draft.md)

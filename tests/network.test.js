@@ -125,13 +125,18 @@ test("SNN transaction status index drops transactions orphaned by a local reorg"
   });
 });
 
-test("HTTP transaction status route reports local scope and rejects malformed IDs", async () => {
+test("HTTP transaction status route reports committed and pending local states and rejects malformed IDs", async () => {
   const sender = await makeAccount();
-  const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 0);
+  const committedTx = await signedTransfer(sender, "snn1committed", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1pending", "1", 1);
+  const committedId = txId(committedTx);
   const pendingId = txId(pendingTx);
   const node = Object.create(ChainNode.prototype);
   node.storageFault = null;
-  node.blocks = [{ height: 0, hash: "genesis", txs: [] }];
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
   node.mempool = new Map([[pendingId, pendingTx]]);
   node.evmReceipts = new Map();
   node.evmTransactions = new Map();
@@ -142,6 +147,12 @@ test("HTTP transaction status route reports local scope and rejects malformed ID
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
+    const committed = await fetch(`${base}/tx-status?txId=${committedId}`);
+    assert.equal(committed.status, 200);
+    assert.deepEqual(await committed.json(), {
+      txId: committedId, status: "COMMITTED", scope: "local-chain",
+      height: 1, blockHash: "block-one",
+    });
     const pending = await fetch(`${base}/tx-status?txId=${pendingId}`);
     assert.equal(pending.status, 200);
     assert.deepEqual(await pending.json(), {

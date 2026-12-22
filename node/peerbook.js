@@ -12,6 +12,25 @@
 const MAX_URL_LENGTH = 200;
 const REJECT_MS = 10 * 60 * 1000; // a rejected address is ignored for this long, even if gossip repeats it
 const MAX_REJECTED = 1024;
+const PEER_LIST_SOURCE = Symbol("peerListSource");
+
+// Attach the authenticated request URL to a /peers response array. The transport calls this,
+// and the tag survives the bounded slice() that the node applies before peerBook.learn().
+// The tag cannot be supplied by peer JSON, so a peer cannot claim another source.
+export function withPeerListSource(peers, source) {
+  Object.defineProperty(peers, PEER_LIST_SOURCE, { value: source, enumerable: false });
+  Object.defineProperty(peers, "slice", {
+    enumerable: false,
+    value(start, end) {
+      return withPeerListSource(Array.prototype.slice.call(this, start, end), source);
+    },
+  });
+  return peers;
+}
+
+export function peerListSourceOf(peers) {
+  return Array.isArray(peers) ? peers[PEER_LIST_SOURCE] ?? null : null;
+}
 
 export class PeerBookError extends Error {
   constructor(code, message) {
@@ -84,6 +103,7 @@ export class PeerBook {
   // so one peer cannot fill the global candidate pool and block honest peers.
   learn(urls, source = null) {
     if (!Array.isArray(urls)) throw new PeerBookError("BAD_LIST", "peer list must be an array");
+    if (source === null) source = peerListSourceOf(urls);
     let sourceKey = null;
     if (source !== null) {
       try {

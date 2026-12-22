@@ -111,6 +111,7 @@
 - [security/witness-production-backend-decision.md](security/witness-production-backend-decision.md)
 - [security/witness-quorum-deployment-topology-review.md](security/witness-quorum-deployment-topology-review.md)
 - [security/witness-record-proof-v1.md](security/witness-record-proof-v1.md)
+- [security/witness-server-runtime.md](security/witness-server-runtime.md)
 - [security/witness-signer-runtime-integration-gate.md](security/witness-signer-runtime-integration-gate.md)
 - [security/witness-source-integration-gap-review.md](security/witness-source-integration-gap-review.md)
 - [security/witness-startup-reconciliation-commitment-design.md](security/witness-startup-reconciliation-commitment-design.md)

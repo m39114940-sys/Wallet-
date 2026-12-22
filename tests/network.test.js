@@ -92,6 +92,39 @@ test("SNN transaction status distinguishes local pending, committed, and local n
   assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
 });
 
+test("SNN transaction status index drops transactions orphaned by a local reorg", async () => {
+  const sender = await makeAccount();
+  const orphanedTx = await signedTransfer(sender, "snn1orphan", "1", 0);
+  const replacementTx = await signedTransfer(sender, "snn1replacement", "1", 1);
+  const orphanedId = txId(orphanedTx);
+  const replacementId = txId(replacementTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "orphaned-block", txs: [orphanedTx] },
+  ];
+  node.mempool = new Map();
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.equal(node.transactionStatus(orphanedId).status, "COMMITTED");
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "replacement-block", txs: [replacementTx] },
+  ];
+
+  assert.deepEqual(node.transactionStatus(orphanedId), {
+    txId: orphanedId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(replacementId), {
+    txId: replacementId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "replacement-block",
+  });
+});
+
 test("HTTP transaction status route reports local scope and rejects malformed IDs", async () => {
   const sender = await makeAccount();
   const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 0);

@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode, createHttpServer } from "../node/node.js";
+import { peerListSourceOf } from "../node/peerbook.js";
 import { initNetwork } from "../node/tools.js";
 import { createNodeIdentity } from "../node/identity.js";
 import { createTlsIdentity } from "../node/tls.js";
@@ -81,7 +82,7 @@ test("a node learns a trusted peer's address from gossip and admits it only afte
     let gossipSource = null;
     const originalLearn = w2.node.peerBook.learn.bind(w2.node.peerBook);
     w2.node.peerBook.learn = (urls, source = null) => {
-      gossipSource = source;
+      gossipSource = source ?? peerListSourceOf(urls);
       return originalLearn(urls, source);
     };
     await w2.node.maintainPeers();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PeerBook, PeerBookError, normalizeUrl } from "../node/peerbook.js";
+import { PeerBook, PeerBookError, normalizeUrl, withPeerListSource } from "../node/peerbook.js";
 
 const TRUSTED = new Map([["node-a", "pub-a"]]);
 
@@ -167,6 +167,15 @@ test("changing self releases removed self candidates from source quota", () => {
   book.setSelf("https://new.example/");
   assert.equal(book.learn(["https://third.example"], source), 1);
   assert.deepEqual(book.candidateUrls(), ["https://other.example", "https://third.example"]);
+});
+
+test("a tagged peer-list slice keeps its gossip source for quota attribution", () => {
+  const book = new PeerBook({ trusted: TRUSTED, maxCandidates: 10, maxCandidatesPerSource: 1 });
+  const source = "https://gossip.example:8443";
+  const peers = withPeerListSource(["https://a1.example", "https://a2.example"], source);
+  assert.equal(book.learn(peers.slice(0, 10)), 1);
+  assert.equal(book.learn(["https://a3.example"], source), 0);
+  assert.deepEqual(book.candidateUrls(), ["https://a1.example"]);
 });
 
 test("learn rejects an invalid gossip source without storing candidates", () => {

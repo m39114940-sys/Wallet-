@@ -29,8 +29,8 @@ func validateWitnessWALParent(path string) error {
 		}
 		writableByOthers := info.Mode().Perm()&0022 != 0
 		sticky := info.Mode()&os.ModeSticky != 0
-		if current == parent && writableByOthers {
-			return fmt.Errorf("witness WAL parent directory must not be group/world writable")
+		if current == parent && (writableByOthers || !witnessWALOwnedByCurrentUser(info)) {
+			return fmt.Errorf("witness WAL parent directory must be owned by the current user and not group/world writable")
 		}
 		if writableByOthers && !sticky {
 			return fmt.Errorf("witness WAL writable ancestors must have the sticky bit")
@@ -80,6 +80,7 @@ func openWitnessWAL(path string) (*os.File, error) {
 		return fail(err)
 	}
 	if !opened.Mode().IsRegular() || opened.Mode().Perm()&0077 != 0 ||
+		!witnessWALOwnedByCurrentUser(opened) ||
 		after.Mode()&os.ModeSymlink != 0 || !after.Mode().IsRegular() ||
 		!os.SameFile(opened, after) ||
 		(beforeErr == nil && !os.SameFile(before, opened)) {
@@ -108,7 +109,8 @@ func openWitnessWALLock(path string) (*os.File, error) {
 	info, statErr := file.Stat()
 	after, pathErr := os.Lstat(absolute)
 	if statErr != nil || pathErr != nil || !info.Mode().IsRegular() ||
-		info.Mode().Perm()&0077 != 0 || after.Mode()&os.ModeSymlink != 0 ||
+		info.Mode().Perm()&0077 != 0 || !witnessWALOwnedByCurrentUser(info) ||
+		after.Mode()&os.ModeSymlink != 0 ||
 		!after.Mode().IsRegular() || !os.SameFile(info, after) {
 		_ = file.Close()
 		_ = os.Remove(absolute)

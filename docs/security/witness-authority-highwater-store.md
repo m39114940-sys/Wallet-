@@ -1,6 +1,6 @@
 # Witness authority high-water checkpoint store
 
-Status: isolated signer-side store; not wired into the signer journal or production CLI.
+Status: wired into the preflight coordinator; not wired into the signer journal or production CLI.
 
 Issue: #239, blocking work item 1.
 
@@ -64,8 +64,12 @@ deleted anchor state makes `load()` and `commit()` fail closed; an explicit
 `initialize()` can create a fresh checkpoint on an empty anchor, so operators
 must not use it as a recovery path.
 
+The store is a required input of `node/witness-authority-preflight.js`: preflight
+loads bound records, derives its high-water sequences from them, commits new
+records with their payload hashes, and fails closed when load or commit fails.
+
 Production signing remains disabled. A deployed monotonic trust anchor,
-provider-side key idempotency and fencing, preflight/journal integration, and
+provider-side key idempotency and fencing, journal/CLI integration, and
 independent security review are still required before production use.
 
 ## Tests

@@ -12,11 +12,11 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
-import { ChainNode, makeLimiter } from "../node/node.js";
+import { ChainNode, createHttpServer, makeLimiter } from "../node/node.js";
 import { StorageLock } from "../node/storage-lock.js";
 import { RecordLog } from "../js/record-log.js";
 import { createAccount } from "../js/signing.js";
@@ -59,6 +59,113 @@ test("node shutdown awaits an attached durable validator signer before releasing
   assert.equal(node.closed, true);
 });
 
+test("SNN transaction status distinguishes local pending, committed, and local not-found", async () => {
+  const sender = await makeAccount();
+  const committedTx = await signedTransfer(sender, "snn1recipient", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 1);
+  const committedId = txId(committedTx);
+  const pendingId = txId(pendingTx);
+  const missingId = "f".repeat(64);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.deepEqual(node.transactionStatus(committedId), {
+    txId: committedId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "block-one",
+  });
+  assert.deepEqual(node.transactionStatus(pendingId), {
+    txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+    durable: false, finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(missingId), {
+    txId: missingId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
+});
+
+test("SNN transaction status index drops transactions orphaned by a local reorg", async () => {
+  const sender = await makeAccount();
+  const orphanedTx = await signedTransfer(sender, "snn1orphan", "1", 0);
+  const replacementTx = await signedTransfer(sender, "snn1replacement", "1", 1);
+  const orphanedId = txId(orphanedTx);
+  const replacementId = txId(replacementTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "orphaned-block", txs: [orphanedTx] },
+  ];
+  node.mempool = new Map();
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.equal(node.transactionStatus(orphanedId).status, "COMMITTED");
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "replacement-block", txs: [replacementTx] },
+  ];
+
+  assert.deepEqual(node.transactionStatus(orphanedId), {
+    txId: orphanedId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(replacementId), {
+    txId: replacementId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "replacement-block",
+  });
+});
+
+test("HTTP transaction status route reports committed and pending local states and rejects malformed IDs", async () => {
+  const sender = await makeAccount();
+  const committedTx = await signedTransfer(sender, "snn1committed", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1pending", "1", 1);
+  const committedId = txId(committedTx);
+  const pendingId = txId(pendingTx);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+  node.run = (fn) => Promise.resolve().then(fn);
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const committed = await fetch(`${base}/tx-status?txId=${committedId}`);
+    assert.equal(committed.status, 200);
+    assert.deepEqual(await committed.json(), {
+      txId: committedId, status: "COMMITTED", scope: "local-chain",
+      height: 1, blockHash: "block-one",
+    });
+    const pending = await fetch(`${base}/tx-status?txId=${pendingId}`);
+    assert.equal(pending.status, 200);
+    assert.deepEqual(await pending.json(), {
+      txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+      durable: false, finality: false,
+    });
+    const malformed = await fetch(`${base}/tx-status?txId=invalid`);
+    assert.equal(malformed.status, 400);
+    assert.equal((await malformed.json()).code, "BAD_TX_ID");
+  } finally {
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
 test("block pagination clamps hostile limits and bounds serialized page size", () => {
   const node = Object.create(ChainNode.prototype);
   node.blocks = Array.from({ length: 300 }, (_, height) => ({ height, hash: String(height) }));

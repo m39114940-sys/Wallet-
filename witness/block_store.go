@@ -174,15 +174,12 @@ func OpenBlockStore(path, chainID string, verifier AuthorizationVerifier) (*Bloc
 	machine, err := NewStateMachine(chainID, verifier)
 	if err != nil { return nil, err }
 	lockPath := path + ".lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lockFile, err := openWitnessWALLock(lockPath)
 	if err != nil { return nil, fmt.Errorf("witness block WAL is locked or unavailable: %w", err) }
 	cleanupLock := func() { _ = lockFile.Close(); _ = os.Remove(lockPath) }
 	if _, err := fmt.Fprintf(lockFile, "pid=%d\n", os.Getpid()); err != nil { cleanupLock(); return nil, err }
 	if err := lockFile.Sync(); err != nil { cleanupLock(); return nil, err }
-	if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
-		cleanupLock(); return nil, errors.New("witness block WAL must not be a symbolic link")
-	} else if statErr != nil && !os.IsNotExist(statErr) { cleanupLock(); return nil, statErr }
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	file, err := openWitnessWAL(path)
 	if err != nil { cleanupLock(); return nil, err }
 	fail := func(e error) (*BlockStore, error) { _ = file.Close(); cleanupLock(); return nil, e }
 	info, err := file.Stat()

@@ -221,3 +221,64 @@ func TestDurableStoreSerializesConcurrentValidatorEnrollments(t *testing.T) {
 		if _, ok := reopened.Record(digestByte(byte(i))); !ok { t.Fatalf("validator %d missing after replay", i) }
 	}
 }
+
+
+func TestWitnessWALStoresRejectSymlinkedParentDirectory(t *testing.T) {
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.Mkdir(realDir, 0700); err != nil { t.Fatal(err) }
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(realDir, alias); err != nil { t.Skipf("symlinks unavailable: %v", err) }
+
+	for _, open := range []struct {
+		name string
+		fn func(string) (func() error, error)
+	}{
+		{"durable", func(path string) (func() error, error) {
+			store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+			if err != nil { return nil, err }
+			return store.Close, nil
+		}},
+		{"block", func(path string) (func() error, error) {
+			store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+			if err != nil { return nil, err }
+			return store.Close, nil
+		}},
+	} {
+		t.Run(open.name, func(t *testing.T) {
+			if closeStore, err := open.fn(filepath.Join(alias, "store.wal")); err == nil {
+				_ = closeStore()
+				t.Fatal("WAL store accepted a symlinked parent directory")
+			}
+		})
+	}
+}
+
+func TestWitnessWALStoresRejectGroupOrWorldWritableDataDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0777); err != nil { t.Fatal(err) }
+	defer os.Chmod(dir, 0700)
+
+	for _, open := range []struct {
+		name string
+		fn func(string) (func() error, error)
+	}{
+		{"durable", func(path string) (func() error, error) {
+			store, err := OpenDurableStore(path, "snn-machine-test", testAuthorizationVerifier{})
+			if err != nil { return nil, err }
+			return store.Close, nil
+		}},
+		{"block", func(path string) (func() error, error) {
+			store, err := OpenBlockStore(path, "snn-machine-test", testAuthorizationVerifier{})
+			if err != nil { return nil, err }
+			return store.Close, nil
+		}},
+	} {
+		t.Run(open.name, func(t *testing.T) {
+			if closeStore, err := open.fn(filepath.Join(dir, "store.wal")); err == nil {
+				_ = closeStore()
+				t.Fatal("WAL store accepted a group/world writable data directory")
+			}
+		})
+	}
+}

@@ -25,6 +25,13 @@ function positiveLimit(value, name) {
 
 export class RemoteValidatorSignerService {
   constructor({ authorizations, maxPendingPerClient = 16, maxPendingTotal = 64 }) {
+    // Defense in depth: the CLI already refuses the legacy journal in production,
+    // but this service is also a public programmatic entry point. Until the complete
+    // Witness v2 pipeline is injected here, never allow a legacy journal to sign
+    // under a production environment, even if a caller bypasses the CLI.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: remote signer service cannot use the legacy journal in production");
+    }
     if (!Array.isArray(authorizations) || authorizations.length === 0) {
       throw new TypeError("signer authorizations are required");
     }

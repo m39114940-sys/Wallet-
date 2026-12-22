@@ -8,10 +8,13 @@ const TEST_ITERATIONS = 100_000;
 const PASS = "right-passphrase-1";
 
 test("a new keystore is version 2 with an Ed25519 public key and a matching address", async () => {
-  const { keystore } = await createKeystore(PASS, TEST_ITERATIONS);
+  const { keystore, signingKey } = await createKeystore(PASS, TEST_ITERATIONS);
   assert.equal(keystore.version, 2);
   assert.equal(keystore.publicKey.length, 64);
   assert.equal(keystore.address, await addressFromPublicKey(Uint8Array.from(Buffer.from(keystore.publicKey, "hex"))));
+  assert.equal(signingKey.type, "private");
+  assert.equal(signingKey.extractable, false);
+  assert.deepEqual(signingKey.usages, ["sign"]);
 });
 
 test("unlock restores a signing key whose public key matches the stored one", async () => {
@@ -19,11 +22,175 @@ test("unlock restores a signing key whose public key matches the stored one", as
   const unlocked = await unlockKeystore(JSON.parse(JSON.stringify(keystore)), PASS);
   assert.equal(unlocked.address, keystore.address);
   assert.equal(toHex(unlocked.publicKey), keystore.publicKey);
+  assert.equal(unlocked.signingKey.extractable, false);
+  assert.equal(Object.hasOwn(unlocked, "privateKeyDer"), false);
 });
 
-test("the stored keystore never contains the plaintext private key", async () => {
-  const { keystore, privateKeyDer } = await createKeystore(PASS, TEST_ITERATIONS);
-  assert.equal(JSON.stringify(keystore).includes(toHex(privateKeyDer)), false);
+test("keystore creation returns only a non-extractable signing key and wipes exported PKCS#8 bytes", async () => {
+  const subtle = globalThis.crypto.subtle;
+  const realExportKey = subtle.exportKey;
+  let exported = null;
+  let plaintextHex = null;
+  subtle.exportKey = async function (...args) {
+    const result = await realExportKey.apply(subtle, args);
+    if (args[0] === "pkcs8") {
+      exported = new Uint8Array(result);
+      plaintextHex = toHex(exported);
+    }
+    return result;
+  };
+  let created;
+  try {
+    created = await createKeystore(PASS, TEST_ITERATIONS);
+  } finally {
+    subtle.exportKey = realExportKey;
+  }
+  assert.ok(exported, "PKCS#8 export must have been observed");
+  assert.notEqual(plaintextHex, "00".repeat(48));
+  assert.deepEqual([...exported], new Array(48).fill(0), "temporary exported key bytes must be zeroed");
+  assert.equal(Object.hasOwn(created, "privateKeyDer"), false);
+  assert.deepEqual(Object.keys(created).sort(), ["keystore", "signingKey"]);
+  assert.equal(created.signingKey.extractable, false);
+  assert.equal(JSON.stringify(created.keystore).includes(plaintextHex), false, "stored keystore must not contain the plaintext key");
+});
+
+test("keystore creation wipes exported key bytes when encryption fails", async () => {
+  const subtle = globalThis.crypto.subtle;
+  const realExportKey = subtle.exportKey;
+  const realEncrypt = subtle.encrypt;
+  let exported = null;
+  subtle.exportKey = async function (...args) {
+    const result = await realExportKey.apply(subtle, args);
+    if (args[0] === "pkcs8") exported = new Uint8Array(result);
+    return result;
+  };
+  subtle.encrypt = async () => { throw new Error("encrypt failed"); };
+  try {
+    await assert.rejects(createKeystore(PASS, TEST_ITERATIONS), /encrypt failed/);
+  } finally {
+    subtle.exportKey = realExportKey;
+    subtle.encrypt = realEncrypt;
+  }
+  assert.ok(exported);
+  assert.deepEqual([...exported], new Array(48).fill(0), "exported key bytes must be zeroed on encryption error");
+});
+
+test("keystore creation wipes exported key bytes when signing-key import fails", async () => {
+  const subtle = globalThis.crypto.subtle;
+  const realExportKey = subtle.exportKey;
+  const realImportKey = subtle.importKey;
+  let exported = null;
+  let importedKeyData = null;
+  subtle.exportKey = async function (...args) {
+    const result = await realExportKey.apply(subtle, args);
+    if (args[0] === "pkcs8") exported = new Uint8Array(result);
+    return result;
+  };
+  subtle.importKey = async function (format, keyData, algorithm, ...rest) {
+    if (format === "pkcs8" && algorithm?.name === "Ed25519") {
+      importedKeyData = keyData;
+      throw new Error("import failed");
+    }
+    return realImportKey.apply(subtle, [format, keyData, algorithm, ...rest]);
+  };
+  try {
+    await assert.rejects(createKeystore(PASS, TEST_ITERATIONS), /import failed/);
+  } finally {
+    subtle.exportKey = realExportKey;
+    subtle.importKey = realImportKey;
+  }
+  assert.ok(exported);
+  assert.ok(importedKeyData);
+  assert.deepEqual([...exported], new Array(48).fill(0), "exported key bytes must be zeroed on import error");
+  assert.deepEqual([...importedKeyData], new Array(48).fill(0), "imported key bytes must be zeroed on import error");
+});
+
+test("unlock wipes decrypted PKCS#8 bytes after importing and verifying the key", async () => {
+  const { keystore } = await createKeystore(PASS, TEST_ITERATIONS);
+  const subtle = globalThis.crypto.subtle;
+  const realImportKey = subtle.importKey;
+  let keyData = null;
+  let plaintextHex = null;
+  subtle.importKey = async function (format, data, algorithm, ...rest) {
+    if (format === "pkcs8" && algorithm?.name === "Ed25519") {
+      keyData = data;
+      plaintextHex = toHex(data);
+    }
+    return realImportKey.apply(subtle, [format, data, algorithm, ...rest]);
+  };
+  let unlocked;
+  try {
+    unlocked = await unlockKeystore(keystore, PASS);
+  } finally {
+    subtle.importKey = realImportKey;
+  }
+  assert.ok(keyData, "PKCS#8 import must have been observed");
+  assert.notEqual(plaintextHex, "00".repeat(48));
+  assert.equal(unlocked.signingKey.extractable, false);
+  assert.deepEqual([...keyData], new Array(48).fill(0), "decrypted key bytes must be zeroed after success");
+});
+
+test("unlock wipes decrypted key bytes when public-key verification fails", async () => {
+  const { keystore } = await createKeystore(PASS, TEST_ITERATIONS);
+  const other = await createAccount();
+  keystore.publicKey = toHex(other.publicKey);
+  keystore.address = other.address;
+  const subtle = globalThis.crypto.subtle;
+  const realImportKey = subtle.importKey;
+  let keyData = null;
+  subtle.importKey = async function (format, data, algorithm, ...rest) {
+    if (format === "pkcs8" && algorithm?.name === "Ed25519") keyData = data;
+    return realImportKey.apply(subtle, [format, data, algorithm, ...rest]);
+  };
+  try {
+    await assert.rejects(unlockKeystore(keystore, PASS), /لا يطابق المفتاح العام/);
+  } finally {
+    subtle.importKey = realImportKey;
+  }
+  assert.ok(keyData);
+  assert.deepEqual([...keyData], new Array(48).fill(0), "decrypted key bytes must be zeroed on verification failure");
+});
+
+test("unlock wipes decrypted key bytes when signing-key import fails", async () => {
+  const { keystore } = await createKeystore(PASS, TEST_ITERATIONS);
+  const subtle = globalThis.crypto.subtle;
+  const realImportKey = subtle.importKey;
+  let keyData = null;
+  subtle.importKey = async function (format, data, algorithm, ...rest) {
+    if (format === "pkcs8" && algorithm?.name === "Ed25519") {
+      keyData = data;
+      throw new Error("import failed");
+    }
+    return realImportKey.apply(subtle, [format, data, algorithm, ...rest]);
+  };
+  try {
+    await assert.rejects(unlockKeystore(keystore, PASS), /import failed/);
+  } finally {
+    subtle.importKey = realImportKey;
+  }
+  assert.ok(keyData);
+  assert.deepEqual([...keyData], new Array(48).fill(0), "decrypted key bytes must be zeroed on import failure");
+});
+
+test("createAccount wipes temporary PKCS#8 bytes when export fails", async () => {
+  const subtle = globalThis.crypto.subtle;
+  const realExportKey = subtle.exportKey;
+  let privateKeyDer = null;
+  subtle.exportKey = async function (format, key) {
+    if (format === "pkcs8") {
+      const result = await realExportKey.apply(subtle, [format, key]);
+      privateKeyDer = new Uint8Array(result);
+      return result;
+    }
+    throw new Error("public export failed");
+  };
+  try {
+    await assert.rejects(createAccount(), /public export failed/);
+  } finally {
+    subtle.exportKey = realExportKey;
+  }
+  assert.ok(privateKeyDer);
+  assert.deepEqual([...privateKeyDer], new Array(48).fill(0), "temporary exported key bytes must be zeroed on error");
 });
 
 test("a wrong passphrase is rejected with a generic error", async () => {

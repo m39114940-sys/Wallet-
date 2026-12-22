@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { canonicalizeWitnessReceiptPayload } from "../node/witness-authority-receipts.js";
 import { createWitnessAuthorityPreflight } from "../node/witness-authority-preflight.js";
+import { createHighWaterFixture } from "./witness-highwater-fixture.js";
 import {
   deriveWitnessIntentReceiptExpectation,
   deriveWitnessResultReceiptExpectation,
@@ -43,7 +44,6 @@ async function trustedPreflight() {
     operationId: operation.operationId,
     requestDigest: operation.requestDigest,
   };
-  let highWater = Object.fromEntries(authoritySet.authorities.map((item) => [item.authorityId, 0]));
   const clients = Object.fromEntries(authoritySet.authorities.map((authority, index) => [
     authority.authorityId,
     {
@@ -75,15 +75,11 @@ async function trustedPreflight() {
       },
     },
   ]));
+  const { store: highWaterStore } = await createHighWaterFixture(authoritySet);
   const coordinator = createWitnessAuthorityPreflight({
     authoritySet,
     clients,
-    loadHighestAcceptedSequences: async () => ({ ...highWater }),
-    persistHighestAcceptedSequences: async ({ expected, next }) => {
-      assert.deepEqual(expected, highWater);
-      highWater = { ...next };
-      return true;
-    },
+    highWaterStore,
   });
   return (await coordinator.preflight(request)).quorum;
 }

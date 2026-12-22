@@ -22,7 +22,7 @@ import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
 import { createTlsIdentity } from "../node/tls.js";
-import { ChainNode } from "../node/node.js";
+import { LeaseMinerChainNode as ChainNode } from "../node/lease-miner-node.js";
 import { initNetwork } from "../node/tools.js";
 import { createAccount } from "../js/signing.js";
 

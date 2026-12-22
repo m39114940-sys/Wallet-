@@ -1,7 +1,9 @@
 // The file-backed evidence store must honour the gate's contract across restarts and races.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile, readFile, readdir, open } from "node:fs/promises";
+import {
+  chmod, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, symlink, writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSigningOnDurableEvidence, startupEvidenceDigest } from "../node/signer-startup-evidence-gate.js";
@@ -170,4 +172,97 @@ test("a stale lock file keeps signing closed until an operator clears it", async
 
 test("a constructor without a directory is refused", () => {
   assert.throws(() => new FileEvidenceStore(""), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
+  assert.throws(() => new FileEvidenceStore("relative/path"), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
+});
+
+async function scopePath(dir, rec) {
+  const { createHash } = await import("node:crypto");
+  return join(dir, createHash("sha256").update(scopeOf(rec), "utf8").digest("hex") + ".jsonl");
+}
+
+test("a symlinked state directory is rejected", async () => {
+  await withDir(async (dir) => {
+    const real = join(dir, "real");
+    await mkdir(real, { mode: 0o700 });
+    const alias = join(dir, "alias");
+    await symlink(real, alias);
+    assert.throws(() => new FileEvidenceStore(alias), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
+  });
+});
+
+test("a state directory with group or other permissions is rejected", async () => {
+  await withDir(async (dir) => {
+    const state = join(dir, "state");
+    await mkdir(state, { mode: 0o755 });
+    await chmod(state, 0o755);
+    assert.throws(() => new FileEvidenceStore(state), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
+    await chmod(state, 0o700);
+    const store = new FileEvidenceStore(state);
+    assert.equal(await store.latest(scopeOf(recordFrom())), null);
+  });
+});
+
+test("a symlinked record file fails closed for reads and appends", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const rec = recordFrom();
+    const path = await scopePath(dir, rec);
+    const target = join(dir, "outside-record");
+    await writeFile(target, "outside\n", { mode: 0o600 });
+    await symlink(target, path);
+    await assert.rejects(() => store.latest(scopeOf(rec)), (e) => e.code === "EVIDENCE_STORE_STATE_INVALID");
+    await assert.rejects(
+      () => store.appendIfPrior(null, rec),
+      (e) => e.code === "EVIDENCE_STORE_STATE_INVALID",
+    );
+    assert.equal(await readFile(target, "utf8"), "outside\n");
+  });
+});
+
+test("a record file with group or other permissions fails closed", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const rec = recordFrom();
+    await store.appendIfPrior(null, rec);
+    const path = await scopePath(dir, rec);
+    await chmod(path, 0o644);
+    await assert.rejects(() => store.latest(scopeOf(rec)), (e) => e.code === "EVIDENCE_STORE_STATE_INVALID");
+    await chmod(path, 0o600);
+    assert.deepEqual(await store.latest(scopeOf(rec)), rec);
+  });
+});
+
+test("a hard-linked record file fails closed", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const rec = recordFrom();
+    await store.appendIfPrior(null, rec);
+    const path = await scopePath(dir, rec);
+    await link(path, join(dir, "record-alias"));
+    await assert.rejects(() => store.latest(scopeOf(rec)), (e) => e.code === "EVIDENCE_STORE_STATE_INVALID");
+  });
+});
+
+test("replacing the state directory path fails closed", async () => {
+  await withDir(async (dir) => {
+    const store = new FileEvidenceStore(dir);
+    const moved = dir + "-moved";
+    try {
+      await rename(dir, moved);
+      await mkdir(dir, { mode: 0o700 });
+      const rec = recordFrom();
+      await assert.rejects(
+        () => store.latest(scopeOf(rec)),
+        (e) => e.code === "EVIDENCE_STORE_DIRECTORY_CHANGED",
+      );
+      await assert.rejects(
+        () => store.appendIfPrior(null, rec),
+        (e) => e.code === "EVIDENCE_STORE_DIRECTORY_CHANGED",
+      );
+      assert.deepEqual(await readdir(dir), []);
+      assert.equal((await lstat(moved)).isDirectory(), true);
+    } finally {
+      await rm(moved, { recursive: true, force: true });
+    }
+  });
 });

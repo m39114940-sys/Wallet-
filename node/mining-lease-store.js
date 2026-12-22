@@ -1,0 +1,518 @@
+// Durable single-writer reference store for proposer nonce leases and terminal
+// mining submission responses. It is not wired into ChainNode, the job broker,
+// consensus, or reward accounting.
+//
+// The journal is append-only with a SHA-256 hash chain and fsyncs every accepted
+// record before returning success. A second writer for the same file is refused.
+// A stale lock after a crash fails closed; an operator must inspect the store.
+import {
+  constants,
+  closeSync,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, resolve } from "node:path";
+
+const ZERO_HASH = "0".repeat(64);
+const HASH = /^[0-9a-f]{64}$/;
+const DOMAIN_RECORD = "SNN-MINING-LEASE-LEDGER-V1|";
+const DOMAIN_LEASE_ID = "SNN-MINING-LEASE-ID-V1|";
+const MAX_RECORDS_DEFAULT = 1_000_000;
+const MAX_NONCE_COUNT = 1_000_000;
+const MAX_RESPONSE_BYTES = 8192;
+const MAX_RESPONSE_DEPTH = 8;
+const MAX_RESPONSE_NODES = 512;
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function sameFile(left, right) {
+  return Boolean(left && right && left.dev === right.dev && left.ino === right.ino);
+}
+
+function snapshot(value, keys, code) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) fail(code);
+  const own = Reflect.ownKeys(value);
+  if (own.length !== keys.length || own.some((key) => !keys.includes(key))) fail(code);
+  const copy = Object.create(null);
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) fail(code);
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value !== null && typeof value === "object") {
+    return "{" + Object.keys(value).sort()
+      .map((key) => JSON.stringify(key) + ":" + canonicalJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+function cloneResponse(value, depth = 0, budget = { nodes: 0 }) {
+  budget.nodes += 1;
+  if (depth > MAX_RESPONSE_DEPTH || budget.nodes > MAX_RESPONSE_NODES) {
+    fail("MINING_LEASE_RESPONSE_INVALID");
+  }
+  if (value === null || typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    if (value.length > 1024) fail("MINING_LEASE_RESPONSE_INVALID");
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || !Number.isSafeInteger(value)) fail("MINING_LEASE_RESPONSE_INVALID");
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype || value.length > 128) {
+      fail("MINING_LEASE_RESPONSE_INVALID");
+    }
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => key !== "length" &&
+        !(typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)))) {
+      fail("MINING_LEASE_RESPONSE_INVALID");
+    }
+    const copy = [];
+    for (let index = 0; index < value.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
+        fail("MINING_LEASE_RESPONSE_INVALID");
+      }
+      copy.push(cloneResponse(descriptor.value, depth + 1, budget));
+    }
+    return copy;
+  }
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const keys = Reflect.ownKeys(value);
+    if (keys.length > 64) fail("MINING_LEASE_RESPONSE_INVALID");
+    const copy = {};
+    for (const key of keys) {
+      if (typeof key !== "string" || key.length === 0 || key.length > 64) {
+        fail("MINING_LEASE_RESPONSE_INVALID");
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !("value" in descriptor) || descriptor.enumerable !== true) {
+        fail("MINING_LEASE_RESPONSE_INVALID");
+      }
+      copy[key] = cloneResponse(descriptor.value, depth + 1, budget);
+    }
+    return copy;
+  }
+  fail("MINING_LEASE_RESPONSE_INVALID");
+}
+
+function freezeDeep(value) {
+  if (value && typeof value === "object") {
+    for (const key of Object.keys(value)) freezeDeep(value[key]);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function recordHash(body) {
+  return createHash("sha256").update(DOMAIN_RECORD, "utf8")
+    .update(canonicalJson(body), "utf8").digest("hex");
+}
+
+function leaseIdFor(jobId, proposerEpoch, minerId, requestId) {
+  return createHash("sha256").update(DOMAIN_LEASE_ID, "utf8")
+    .update([jobId, String(proposerEpoch), minerId, requestId].join("|"), "utf8")
+    .digest("hex");
+}
+
+function requestKey(jobId, proposerEpoch, minerId, requestId) {
+  return [jobId, String(proposerEpoch), minerId, requestId].join("|");
+}
+
+function jobEpochKey(jobId, proposerEpoch) {
+  return jobId + "|" + String(proposerEpoch);
+}
+
+function validateHash(value, code) {
+  if (typeof value !== "string" || !HASH.test(value)) fail(code);
+}
+
+function validateInteger(value, min, max, code) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) fail(code);
+}
+
+function validateLeaseFields(record) {
+  validateHash(record.leaseId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.jobId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.proposerEpoch, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.minerId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.requestId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.nonceStart, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.nonceCount, 1, MAX_NONCE_COUNT, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.expiresAt, 1, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.createdAt, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  if (record.expiresAt <= record.createdAt || record.status !== "active" ||
+      record.leaseId !== leaseIdFor(record.jobId, record.proposerEpoch, record.minerId, record.requestId)) {
+    fail("MINING_LEASE_LEDGER_CORRUPT");
+  }
+}
+
+function validateSubmissionFields(record) {
+  validateHash(record.jobId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.proposerEpoch, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.leaseId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.minerId, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.nonce, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  validateHash(record.hash, "MINING_LEASE_LEDGER_CORRUPT");
+  validateInteger(record.submittedAt, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_LEDGER_CORRUPT");
+  let response;
+  try { response = cloneResponse(record.response); } catch { fail("MINING_LEASE_LEDGER_CORRUPT"); }
+  if (Buffer.byteLength(canonicalJson(response), "utf8") > MAX_RESPONSE_BYTES ||
+      canonicalJson(response) !== canonicalJson(record.response)) fail("MINING_LEASE_LEDGER_CORRUPT");
+}
+
+const LEASE_KEYS = Object.freeze([
+  "schemaVersion", "sequence", "previousHash", "type", "leaseId", "jobId",
+  "proposerEpoch", "minerId", "requestId", "nonceStart", "nonceCount",
+  "expiresAt", "createdAt", "status", "recordHash",
+]);
+const SUBMISSION_KEYS = Object.freeze([
+  "schemaVersion", "sequence", "previousHash", "type", "jobId", "proposerEpoch",
+  "leaseId", "minerId", "nonce", "hash", "response", "submittedAt", "recordHash",
+]);
+
+export class DurableMiningLeaseStore {
+  #fd = null;
+  #lockFd = null;
+  #lockPath;
+  #lockIdentity = null;
+  #closed = false;
+  #failed = false;
+  #sequence = 0;
+  #lastHash = ZERO_HASH;
+  #maxRecords;
+  #leases = new Map();
+  #requests = new Map();
+  #submissions = new Map();
+  #cursors = new Map();
+
+  constructor(path, { maxRecords = MAX_RECORDS_DEFAULT } = {}) {
+    if (typeof path !== "string" || path.length === 0 || path.length > 4096 ||
+        !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > MAX_RECORDS_DEFAULT ||
+        process.platform === "win32" || !constants.O_NOFOLLOW) {
+      fail("MINING_LEASE_CONFIG_INVALID");
+    }
+    this.#maxRecords = maxRecords;
+    const ledgerPath = resolve(path);
+    this.#lockPath = ledgerPath + ".lock";
+    let openedFd = null;
+    try {
+      mkdirSync(dirname(ledgerPath), { recursive: true, mode: 0o700 });
+      try {
+        this.#lockFd = openSync(this.#lockPath,
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+      } catch (error) {
+        if (error?.code === "EEXIST") fail("MINING_LEASE_STORE_LOCKED");
+        fail("MINING_LEASE_STORE_IO_ERROR");
+      }
+      const lockStat = fstatSync(this.#lockFd);
+      if (!lockStat.isFile() || lockStat.isSymbolicLink()) fail("MINING_LEASE_STORE_IO_ERROR");
+      fchmodSync(this.#lockFd, 0o600);
+      this.#lockIdentity = { dev: lockStat.dev, ino: lockStat.ino };
+      writeSync(this.#lockFd, `${process.pid}\n`);
+      fsyncSync(this.#lockFd);
+
+      openedFd = openSync(ledgerPath,
+        constants.O_CREAT | constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+      const stat = fstatSync(openedFd);
+      if (!stat.isFile() || stat.isSymbolicLink()) fail("MINING_LEASE_STORE_IO_ERROR");
+      fchmodSync(openedFd, 0o600);
+      const contents = readFileSync(openedFd, "utf8");
+      if (contents.length > 0 && !contents.endsWith("\n")) fail("MINING_LEASE_LEDGER_PARTIAL_TAIL");
+      const lines = contents.length === 0 ? [] : contents.slice(0, -1).split("\n");
+      if (lines.length > this.#maxRecords) fail("MINING_LEASE_STORE_FULL");
+      for (const line of lines) {
+        let record;
+        try { record = JSON.parse(line); } catch { fail("MINING_LEASE_LEDGER_CORRUPT"); }
+        this.#loadRecord(record);
+      }
+      this.#fd = openedFd;
+      openedFd = null;
+    } catch (error) {
+      if (openedFd !== null) {
+        try { closeSync(openedFd); } catch { /* best effort */ }
+      }
+      this.#cleanupLock();
+      throw typeof error?.code === "string" && error.code.startsWith("MINING_LEASE_")
+        ? error
+        : fail("MINING_LEASE_STORE_IO_ERROR");
+    }
+  }
+
+  #cleanupLock() {
+    try {
+      if (this.#lockIdentity && sameFile(lstatSync(this.#lockPath), this.#lockIdentity)) {
+        unlinkSync(this.#lockPath);
+      }
+    } catch { /* best effort during failed construction */ }
+    if (this.#lockFd !== null) {
+      try { closeSync(this.#lockFd); } catch { /* best effort */ }
+      this.#lockFd = null;
+    }
+    this.#lockIdentity = null;
+  }
+
+  #loadRecord(record) {
+    if (!record || typeof record !== "object" || Array.isArray(record) ||
+        Object.getPrototypeOf(record) !== Object.prototype) fail("MINING_LEASE_LEDGER_CORRUPT");
+    if (record.type !== "lease" && record.type !== "submission") fail("MINING_LEASE_LEDGER_CORRUPT");
+    const keys = record.type === "lease" ? LEASE_KEYS : SUBMISSION_KEYS;
+    const snapshotRecord = snapshot(record, keys, "MINING_LEASE_LEDGER_CORRUPT");
+    if (snapshotRecord.schemaVersion !== 1 ||
+        snapshotRecord.sequence !== this.#sequence + 1 ||
+        snapshotRecord.previousHash !== this.#lastHash) fail("MINING_LEASE_LEDGER_CORRUPT");
+    const { recordHash: supplied, ...body } = snapshotRecord;
+    validateHash(supplied, "MINING_LEASE_LEDGER_CORRUPT");
+    if (recordHash(body) !== supplied) fail("MINING_LEASE_LEDGER_CORRUPT");
+
+    if (snapshotRecord.type === "lease") {
+      validateLeaseFields(snapshotRecord);
+      const key = requestKey(snapshotRecord.jobId, snapshotRecord.proposerEpoch,
+        snapshotRecord.minerId, snapshotRecord.requestId);
+      if (this.#leases.has(snapshotRecord.leaseId) || this.#requests.has(key)) {
+        fail("MINING_LEASE_LEDGER_CORRUPT");
+      }
+      const cursorKey = jobEpochKey(snapshotRecord.jobId, snapshotRecord.proposerEpoch);
+      const expectedStart = this.#cursors.get(cursorKey) ?? 0;
+      const next = snapshotRecord.nonceStart + snapshotRecord.nonceCount;
+      if (snapshotRecord.nonceStart !== expectedStart ||
+          !Number.isSafeInteger(next) || next > Number.MAX_SAFE_INTEGER) {
+        fail("MINING_LEASE_LEDGER_CORRUPT");
+      }
+      const lease = Object.freeze({
+        leaseId: snapshotRecord.leaseId,
+        jobId: snapshotRecord.jobId,
+        proposerEpoch: snapshotRecord.proposerEpoch,
+        minerId: snapshotRecord.minerId,
+        requestId: snapshotRecord.requestId,
+        nonceStart: snapshotRecord.nonceStart,
+        nonceCount: snapshotRecord.nonceCount,
+        expiresAt: snapshotRecord.expiresAt,
+        createdAt: snapshotRecord.createdAt,
+        status: "active",
+      });
+      this.#leases.set(lease.leaseId, lease);
+      this.#requests.set(key, lease.leaseId);
+      this.#cursors.set(cursorKey, next);
+    } else {
+      validateSubmissionFields(snapshotRecord);
+      const lease = this.#leases.get(snapshotRecord.leaseId);
+      if (!lease || this.#submissions.has(lease.leaseId) ||
+          lease.jobId !== snapshotRecord.jobId ||
+          lease.proposerEpoch !== snapshotRecord.proposerEpoch ||
+          lease.minerId !== snapshotRecord.minerId ||
+          snapshotRecord.nonce < lease.nonceStart ||
+          snapshotRecord.nonce >= lease.nonceStart + lease.nonceCount ||
+          snapshotRecord.submittedAt >= lease.expiresAt) {
+        fail("MINING_LEASE_LEDGER_CORRUPT");
+      }
+      const response = freezeDeep(cloneResponse(snapshotRecord.response));
+      this.#submissions.set(lease.leaseId, Object.freeze({
+        nonce: snapshotRecord.nonce,
+        hash: snapshotRecord.hash,
+        response,
+        submittedAt: snapshotRecord.submittedAt,
+      }));
+      this.#leases.set(lease.leaseId, Object.freeze({ ...lease, status: "accepted" }));
+    }
+    this.#sequence = snapshotRecord.sequence;
+    this.#lastHash = supplied;
+  }
+
+  #assertOpen() {
+    if (this.#closed) fail("MINING_LEASE_STORE_CLOSED");
+    if (this.#failed) fail("MINING_LEASE_STORE_POISONED");
+  }
+
+  #append(body) {
+    if (this.#sequence >= this.#maxRecords) fail("MINING_LEASE_STORE_FULL");
+    const record = { ...body, recordHash: recordHash(body) };
+    const line = JSON.stringify(record) + "\n";
+    try {
+      let offset = 0;
+      while (offset < line.length) {
+        const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
+        if (written <= 0) fail("MINING_LEASE_STORE_WRITE_FAILED");
+        offset += written;
+      }
+      fsyncSync(this.#fd);
+    } catch (error) {
+      this.#failed = true;
+      throw error;
+    }
+    this.#sequence = record.sequence;
+    this.#lastHash = record.recordHash;
+    return record;
+  }
+
+  allocateLease(untrustedInput) {
+    this.#assertOpen();
+    const input = snapshot(untrustedInput, [
+      "jobId", "proposerEpoch", "minerId", "requestId", "nonceCount", "expiresAt", "now",
+    ], "MINING_LEASE_INPUT_INVALID");
+    validateHash(input.jobId, "MINING_LEASE_INPUT_INVALID");
+    validateInteger(input.proposerEpoch, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_INPUT_INVALID");
+    validateHash(input.minerId, "MINING_LEASE_INPUT_INVALID");
+    validateHash(input.requestId, "MINING_LEASE_INPUT_INVALID");
+    validateInteger(input.nonceCount, 1, MAX_NONCE_COUNT, "MINING_LEASE_INPUT_INVALID");
+    validateInteger(input.expiresAt, 1, Number.MAX_SAFE_INTEGER, "MINING_LEASE_INPUT_INVALID");
+    validateInteger(input.now, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_INPUT_INVALID");
+    if (input.expiresAt <= input.now) fail("MINING_LEASE_EXPIRY_INVALID");
+
+    const key = requestKey(input.jobId, input.proposerEpoch, input.minerId, input.requestId);
+    const existingId = this.#requests.get(key);
+    if (existingId !== undefined) {
+      const existing = this.#leases.get(existingId);
+      if (existing.nonceCount !== input.nonceCount || existing.expiresAt !== input.expiresAt) {
+        fail("MINING_LEASE_REQUEST_CONFLICT");
+      }
+      return existing;
+    }
+
+    const cursorKey = jobEpochKey(input.jobId, input.proposerEpoch);
+    const nonceStart = this.#cursors.get(cursorKey) ?? 0;
+    const next = nonceStart + input.nonceCount;
+    if (!Number.isSafeInteger(next) || next > Number.MAX_SAFE_INTEGER) {
+      fail("MINING_LEASE_RANGE_EXHAUSTED");
+    }
+    const lease = {
+      leaseId: leaseIdFor(input.jobId, input.proposerEpoch, input.minerId, input.requestId),
+      jobId: input.jobId,
+      proposerEpoch: input.proposerEpoch,
+      minerId: input.minerId,
+      requestId: input.requestId,
+      nonceStart,
+      nonceCount: input.nonceCount,
+      expiresAt: input.expiresAt,
+      createdAt: input.now,
+      status: "active",
+    };
+    this.#append({
+      schemaVersion: 1,
+      sequence: this.#sequence + 1,
+      previousHash: this.#lastHash,
+      type: "lease",
+      ...lease,
+    });
+    const frozen = Object.freeze(lease);
+    this.#leases.set(frozen.leaseId, frozen);
+    this.#requests.set(key, frozen.leaseId);
+    this.#cursors.set(cursorKey, next);
+    return frozen;
+  }
+
+  acceptSubmission(untrustedInput) {
+    this.#assertOpen();
+    const input = snapshot(untrustedInput, [
+      "jobId", "proposerEpoch", "leaseId", "minerId", "nonce", "hash", "response", "now",
+    ], "MINING_SUBMISSION_INPUT_INVALID");
+    validateHash(input.jobId, "MINING_SUBMISSION_INPUT_INVALID");
+    validateInteger(input.proposerEpoch, 0, Number.MAX_SAFE_INTEGER, "MINING_SUBMISSION_INPUT_INVALID");
+    validateHash(input.leaseId, "MINING_SUBMISSION_INPUT_INVALID");
+    validateHash(input.minerId, "MINING_SUBMISSION_INPUT_INVALID");
+    validateInteger(input.nonce, 0, Number.MAX_SAFE_INTEGER, "MINING_SUBMISSION_INPUT_INVALID");
+    validateHash(input.hash, "MINING_SUBMISSION_INPUT_INVALID");
+    validateInteger(input.now, 0, Number.MAX_SAFE_INTEGER, "MINING_SUBMISSION_INPUT_INVALID");
+    const response = cloneResponse(input.response);
+    if (Buffer.byteLength(canonicalJson(response), "utf8") > MAX_RESPONSE_BYTES) {
+      fail("MINING_LEASE_RESPONSE_INVALID");
+    }
+
+    const lease = this.#leases.get(input.leaseId);
+    if (!lease || lease.jobId !== input.jobId || lease.proposerEpoch !== input.proposerEpoch ||
+        lease.minerId !== input.minerId) fail("MINING_LEASE_UNKNOWN");
+    const existing = this.#submissions.get(lease.leaseId);
+    if (existing) {
+      if (existing.nonce !== input.nonce || existing.hash !== input.hash) {
+        fail("MINING_SUBMISSION_CONFLICT");
+      }
+      return freezeDeep(cloneResponse(existing.response));
+    }
+    if (input.now >= lease.expiresAt) fail("MINING_LEASE_EXPIRED");
+    if (input.nonce < lease.nonceStart || input.nonce >= lease.nonceStart + lease.nonceCount) {
+      fail("MINING_SUBMISSION_NONCE_OUT_OF_RANGE");
+    }
+
+    this.#append({
+      schemaVersion: 1,
+      sequence: this.#sequence + 1,
+      previousHash: this.#lastHash,
+      type: "submission",
+      jobId: input.jobId,
+      proposerEpoch: input.proposerEpoch,
+      leaseId: lease.leaseId,
+      minerId: input.minerId,
+      nonce: input.nonce,
+      hash: input.hash,
+      response,
+      submittedAt: input.now,
+    });
+    const frozenResponse = freezeDeep(cloneResponse(response));
+    this.#submissions.set(lease.leaseId, Object.freeze({
+      nonce: input.nonce,
+      hash: input.hash,
+      response: frozenResponse,
+      submittedAt: input.now,
+    }));
+    this.#leases.set(lease.leaseId, Object.freeze({ ...lease, status: "accepted" }));
+    return freezeDeep(cloneResponse(frozenResponse));
+  }
+
+  getLease(leaseId) {
+    this.#assertOpen();
+    validateHash(leaseId, "MINING_LEASE_INPUT_INVALID");
+    return this.#leases.get(leaseId) ?? null;
+  }
+
+  get size() {
+    return this.#sequence;
+  }
+
+  close() {
+    if (this.#closed) return;
+    let closeError = null;
+    try {
+      if (!this.#failed) fsyncSync(this.#fd);
+    } catch (error) {
+      closeError = error;
+    }
+    try { closeSync(this.#fd); } catch (error) { closeError ??= error; }
+    try {
+      if (this.#lockIdentity && sameFile(lstatSync(this.#lockPath), this.#lockIdentity)) {
+        unlinkSync(this.#lockPath);
+      }
+    } catch (error) {
+      closeError ??= error;
+    }
+    try { closeSync(this.#lockFd); } catch (error) { closeError ??= error; }
+    this.#fd = null;
+    this.#lockFd = null;
+    this.#lockIdentity = null;
+    this.#closed = true;
+    if (closeError) {
+      const error = new Error(closeError.message);
+      error.code = "MINING_LEASE_STORE_IO_ERROR";
+      throw error;
+    }
+  }
+}

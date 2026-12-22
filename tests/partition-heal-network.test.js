@@ -120,12 +120,14 @@ test("a 2-2 live partition commits nothing; after healing the network agrees on 
   const sent = await peerRequest({ url: urls[0], method: "POST", path: "/tx", body: pay, pins, identity: clientId, timeoutMs: 3000 });
   assert.equal(sent.status, 200);
 
-  // Wait for the transfer to reach both members of pair A and for both sides to finish
-  // several rounds. A fixed delay can pass before the nodes finish their first round.
+  // Wait for the transfer to reach both members of pair A and for that side to finish several
+  // rounds without a quorum. Pair B has no pending work, so it stays at its round instead of
+  // timing out while idle (chain/consensus.js isIdle).
   await waitFor(async () => {
     const states = await Promise.all(nodes.slice().map((n) => get(n, "/status")));
-    return states.slice(0, 2).every((s) => s.mempool >= 1) &&
-      states.every((s) => Number.isSafeInteger(s.round) && s.round >= ROUNDS_WITHOUT_QUORUM);
+    return states.slice(0, 2).every((s) => s.mempool >= 1 &&
+      Number.isSafeInteger(s.round) && s.round >= ROUNDS_WITHOUT_QUORUM) &&
+      states.slice(2).every((s) => Number.isSafeInteger(s.round));
   }, `partition transfer in pair A and ${ROUNDS_WITHOUT_QUORUM} rounds without a quorum`, 60_000);
   for (const n of nodes.slice()) {
     assert.equal(await height(n), 0, `${n.name} must not commit without a quorum (split side)`);

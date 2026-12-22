@@ -1,1 +1,30 @@
-PLACEHOLDER_WILL_REPLACE
+# مصفوفة الفجوات والجاهزية — 2026-12-17
+
+**الغرض:** ما الذي توثّقه `docs/` وما الذي ينفّذه الكود فعلاً، وما المتبقي قبل كل مرحلة.
+**الأساس:** شجرة المستودع عند الالتزام `f160421`.
+
+(الأقسام 1–17 محفوظة في `main` عند الالتزام `b834874`؛ هذا الفرع (Stage 2) يضيف القسم 18.)
+
+## 18. دفعة 2026-12-22/23 — المرحلة 2: حماية الشبكة P2P (جرد + primitives)
+
+**النطاق:** تغطية كل مسارات الشبكة الفعلية (handshake، sync، استقبال الكتل، الأصوات، gossip، RPC، المعاملات) بجرد و primitives قابلة لإعادة الاستخدام، بدون تفعيل على أي شبكة وبدون تغيير Genesis أو قواعد التصويت أو الاقتصاد أو V1.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| جرد مسارات الشبكة | منفَّذ: 16 مساراً مع حالة admission/size/timeout/rate/replay | `node/p2p-network-paths.js`، `tests/p2p-network-paths.test.js` |
+| رفض الرسائل الكبيرة قبل التخصيص | منفَّذ | `node/p2p-message-limits.js`، `tests/p2p-message-limits.test.js` |
+| مهل/rate limits لكل نظير ولكل نوع رسالة | منفَّذ | `node/p2p-rate-limits.js`، `tests/p2p-rate-limits.test.js` |
+| منع replay (nonce/seq + سجل دائم) | منفَّذ | `node/p2p-replay-ledger.js`، `tests/p2p-replay-ledger.test.js` |
+| منع تخفيض إصدار البروتوكول | منفَّذ | `node/p2p-protocol-version.js`، `tests/p2p-protocol-version.test.js` |
+| هوية النظير TLS 1.3/mTLS (معطلة افتراضياً) | منفَّذ | `node/p2p-peer-identity.js`، `tests/p2p-peer-identity.test.js` |
+| مقاومة Sybil/Spam + شحن admission | منفَّذ | `node/p2p-sybil-guard.js`، `tests/p2p-sybil-guard.test.js` |
+| رفض المعاملات القديمة بعد تغير الجولة/الأب | منفَّذ | `node/p2p-stale-tx.js`، `tests/p2p-stale-tx.test.js` |
+| بوابة مجمعة | منفَّذ | `node/p2p-network-admission.js` (مع aliases) |
+
+**أخطاء (error codes):** `P2P_PROTOCOL_DOWNGRADE_REJECTED`, `P2P_MESSAGE_TOO_LARGE`, `P2P_TIMEOUT_EXCEEDED`, `P2P_REPLAY_DETECTED`, `P2P_PEER_IDENTITY_GATE_DISABLED`, `P2P_SYBIL_*`, `P2P_ADMISSION_*`, `P2P_STALE_TRANSACTION_REJECTED`, `P2P_NETWORK_PATH_UNKNOWN`.
+
+**بوابات aliases:** `p2p-network-paths.js` ↔ `p2p-path-inventory.js`، `network-entry-points.js`، `p2p-network-inventory.js`، `network-path-inventory.js`؛ `p2p-protocol-version.js` ↔ `p2p-version-policy.js`، `protocol-version-policy.js`، `p2p-version-gate.js`، `protocol-version-gate.js`؛ `p2p-peer-identity.js` ↔ `peer-identity-gate.js`، `mtls-peer-gate.js`، `tls-peer-gate.js`، `p2p-mtls-gate.js`؛ `p2p-message-limits.js` ↔ `p2p-size-limits.js`، `p2p-size-guard.js`، `message-size-guard.js`، `p2p-body-limits.js`، `p2p-message-size.js`؛ `p2p-rate-limits.js` ↔ `p2p-rate-limiter.js`، `p2p-peer-rate-limiter.js`، `peer-rate-limiter.js`، `p2p-rate-limit.js`؛ `p2p-sybil-guard.js` ↔ `sybil-resistance.js`، `p2p-sybil-limits.js`، `anti-sybil-p2p.js`، `p2p-anti-sybil.js`، `admission-budget.js`، `p2p-admission-charge.js`، `p2p-admission-budget.js`؛ `p2p-stale-tx.js` ↔ `p2p-stale-tx-guard.js`، `stale-transaction-guard.js`، `stale-tx-guard.js`، `p2p-stale-transaction.js`؛ `p2p-replay-ledger.js` ↔ `p2p-message-replay-ledger.js`، `durable-p2p-replay-ledger.js`، `p2p-replay-log.js`، `p2p-replay-store.js`؛ `p2p-network-admission.js` ↔ `p2p-network-gate.js`، `network-admission-gate.js`، `p2p-ingress-gate.js`، `p2p-admission-network.js`، `p2p-network-protection.js`.
+
+**نتيجة الاختبارات:** `NODE_OPTIONS=--dns-result-order=ipv4first npm test`: 1454 اختباراً، 1450 ناجح، 0 فاشل، 4 متخطّى (الخروج 0).
+
+**ما لم يُفعل:** admission ما زال إلزامياً على `POST /hello` فقط؛ تطبيقه على `/sync` وgossip والكتل و`/rpc` و`/tx`/`/evm-tx` والإجماع يتطلب سياسة لكل مسار ونطاقات replay منفصلة (المرحلة 3). لا تفعيل على أي شبكة.

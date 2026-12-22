@@ -42,6 +42,6 @@ No Genesis, consensus, validator membership, Witness quorum, mining schedule, wa
 
 ## Composed gate reference
 
-`node/p2p-admission-gate.js` composes the Hashcash verifier with the durable replay ledger. It verifies the challenge first, then consumes the nonce durably, and only then returns an authorization result. Callers must not perform the protected expensive operation before this function returns successfully. A failed proof does not consume a nonce; a replay or storage failure rejects the request.
+`node/p2p-admission-gate.js` composes the Hashcash verifier with the durable replay ledger. It verifies the challenge first, then consumes the nonce durably, and only then returns an authorization result. Callers must not perform the protected expensive operation before this function returns successfully. A failed proof does not consume a nonce; a replay, malformed ledger result, or storage failure rejects the request.
 
 This remains a library-level reference. It is not connected to actual peer-discovery or RPC handlers yet.

@@ -46,6 +46,34 @@ test("gate verifies work then durably consumes nonce before authorizing operatio
   } finally { f.cleanup(); }
 });
 
+test("gate fails closed when ledger does not return a committed acceptance", () => {
+  const challenge = createAdmissionChallenge({ ...scope, secret, difficultyBits: 1, nowMs: 1000 });
+  const solutionNonce = solve(challenge);
+  let invoked = false;
+  const hostileResult = {
+    accepted: false,
+    sequence: 1,
+    recordHash: "a".repeat(64),
+  };
+  Object.defineProperty(hostileResult, "accepted", {
+    enumerable: true,
+    get() { invoked = true; return true; },
+  });
+  const fakeLedger = { consume: () => hostileResult };
+  assert.throws(() => authorizeP2PAdmission({
+    secret, challenge, solutionNonce, expectedChainId: scope.chainId,
+    expectedPurpose: scope.purpose, expectedPayloadDigest: scope.payloadDigest,
+    ledger: fakeLedger, nowMs: 1100,
+  }), /ADMISSION_GATE_INPUT_INVALID/);
+  assert.equal(invoked, false);
+  assert.throws(() => authorizeP2PAdmission({
+    secret, challenge, solutionNonce, expectedChainId: scope.chainId,
+    expectedPurpose: scope.purpose, expectedPayloadDigest: scope.payloadDigest,
+    ledger: { consume: () => ({ accepted: false, sequence: 1, recordHash: "a".repeat(64) }) },
+    nowMs: 1100,
+  }), /ADMISSION_GATE_LEDGER_INVALID/);
+});
+
 test("gate rejects invalid proof without consuming nonce", () => {
   const f = setup();
   try {

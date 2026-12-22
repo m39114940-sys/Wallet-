@@ -93,6 +93,7 @@
 - [security/validator-signing-interface.md](security/validator-signing-interface.md)
 - [security/witness-abci-command-protocol-v1.md](security/witness-abci-command-protocol-v1.md)
 - [security/witness-abci-commit-boundary-design.md](security/witness-abci-commit-boundary-design.md)
+- [security/witness-authority-highwater-store.md](security/witness-authority-highwater-store.md)
 - [security/witness-authority-local-adapter-contract.md](security/witness-authority-local-adapter-contract.md)
 - [security/witness-authority-local-audit-hash-chain.md](security/witness-authority-local-audit-hash-chain.md)
 - [security/witness-authority-local-migration-security-review.md](security/witness-authority-local-migration-security-review.md)

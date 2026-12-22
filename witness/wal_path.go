@@ -45,9 +45,9 @@ func validateWitnessWALParent(path string) error {
 }
 
 // openWitnessWAL opens a regular private WAL and compares the opened descriptor
-// with the path entry after open. This detects symlink/path replacement races
-// around the pre-open checks. The store remains single-host and is not a
-// rollback-resistant trust anchor.
+// with the final path entry after open. This narrows final-component replacement
+// races, but does not eliminate ancestor-directory TOCTOU races. The store remains
+// single-host and is not a rollback-resistant trust anchor.
 func openWitnessWAL(path string) (*os.File, error) {
 	if err := validateWitnessWALParent(path); err != nil {
 		return nil, err

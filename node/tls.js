@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainError } from "../chain/core.js";
+import { withPeerListSource } from "./peerbook.js";
 
 const MAX_RESPONSE_BYTES = 8_000_000;
 
@@ -104,7 +105,11 @@ export function peerRequest({ url, method = "GET", path, body, headers = {}, pin
         });
         res.on("end", () => {
           try {
-            resolve({ status: res.statusCode, body: data ? JSON.parse(data) : null, peerFingerprint: peerFingerprintOf(res.socket) });
+            const parsed = data ? JSON.parse(data) : null;
+            if (target.pathname === "/peers" && Array.isArray(parsed?.peers)) {
+              withPeerListSource(parsed.peers, url);
+            }
+            resolve({ status: res.statusCode, body: parsed, peerFingerprint: peerFingerprintOf(res.socket) });
           } catch {
             reject(new ChainError("BAD_JSON", "استجابة النظير ليست JSON صالحاً."));
           }

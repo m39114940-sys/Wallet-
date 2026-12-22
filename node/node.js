@@ -155,6 +155,7 @@ export class ChainNode {
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
+    this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
@@ -825,6 +826,20 @@ export class ChainNode {
     return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal });
   }
 
+  // Local SNN status: mempool acceptance is neither peer acknowledgement nor consensus commitment.
+  transactionStatus(id) {
+    this.assertStorageHealthy();
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    this.syncReceiptIndex();
+    const committed = this.snnTransactions.get(id);
+    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", ...committed };
+    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false };
+    // NOT_FOUND is local and non-conclusive: the tx may be known to peers or previously evicted.
+    return { txId: id, status: "NOT_FOUND", scope: "local-node", finality: false };
+  }
+
   // Receipt for an EVM transaction hash that is in a committed block, or null.
   evmReceipt(hash) {
     this.syncReceiptIndex();
@@ -852,11 +867,13 @@ export class ChainNode {
     if (height >= 0 && (height >= this.blocks.length || this.blocks[height].hash !== hash)) {
       this.evmReceipts = new Map();
       this.evmTransactions = new Map();
+      this.snnTransactions = new Map();
       height = -1;
       hash = null;
     }
     for (let h = height + 1; h < this.blocks.length; h++) {
       const block = this.blocks[h];
+      for (const tx of block.txs ?? []) this.snnTransactions.set(txId(tx), { height: block.height, blockHash: block.hash });
       for (const { hash: txHash, receipt } of receiptsOfBlock(block)) this.evmReceipts.set(txHash, receipt);
       for (const { hash: txHash, transaction } of transactionsOfBlock(block)) this.evmTransactions.set(txHash, transaction);
       height = h;
@@ -1381,6 +1398,10 @@ export function createHttpServer(node, tlsOptions = null) {
         // JSON-RPC includes eth_sendRawTransaction and receipt-index reads; serialize the
         // entire dispatch with block commits, sync adoption, and the native transaction routes.
         return sendJson(res, 200, await node.run(() => handleRpc(node, body)));
+      }
+      if (req.method === "GET" && pathname === "/tx-status") {
+        const id = url.searchParams.get("txId");
+        return sendJson(res, 200, await node.run(() => node.transactionStatus(id)));
       }
       if (req.method === "POST" && pathname === "/tx") {
         const body = await readJson(req);

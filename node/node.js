@@ -25,6 +25,7 @@ import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
 import { introduce } from "./handshake.js";
+import { signHello } from "./identity.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
 
@@ -191,8 +192,46 @@ export class ChainNode {
     if (typeof trusted !== "string" && trusted.tlsFingerprint !== peerFingerprint) {
       throw new PeerBookError("TLS_PIN_MISMATCH", "peer TLS certificate does not match the operator trust entry");
     }
-    this.peerBook.admit(url, peerId);
-    this.peers.add(this.peerBook.normalize(url));
+
+    // The outbound /hello above proves our identity to the peer. Complete the reverse
+    // challenge too before recording the peer locally; /identity alone is not proof of key possession.
+    const challenge = this.handshake.challenge();
+    const proof = await peerRequest({
+      url,
+      method: "POST",
+      path: "/prove",
+      body: { verifierId: this.nodeIdentity.nodeId, nonce: challenge.nonce },
+      pins: this.pins,
+      identity: this.tlsIdentity,
+      timeoutMs: PEER_TIMEOUT_MS,
+    });
+    if (proof.status !== 200) {
+      throw new PeerBookError("PEER_PROOF_FAILED", "peer did not provide a valid reverse identity proof");
+    }
+    const verifiedPeer = await this.handshake.verify({
+      nodeId: proof.body?.nodeId,
+      publicKey: proof.body?.publicKey,
+      nonce: challenge.nonce,
+      signature: proof.body?.signature,
+    });
+    if (verifiedPeer.nodeId !== peerId || verifiedPeer.publicKey !== peerPublicKey) {
+      throw new PeerBookError("PEER_IDENTITY_CONFLICT", "peer reverse proof does not match the pinned identity");
+    }
+    this.authenticatedPeers ??= new Map();
+    this.authenticatedPeerCertificates ??= new Map();
+    if (!this.authenticatedPeers.has(peerId) && this.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
+      throw new PeerBookError("AUTHENTICATED_PEER_LIMIT", "authenticated peer limit reached");
+    }
+    const boundNodeId = this.authenticatedPeerCertificates.get(peerFingerprint);
+    if (boundNodeId !== undefined && boundNodeId !== peerId) {
+      throw new PeerBookError("PEER_IDENTITY_CONFLICT", "TLS certificate is already bound to another node identity");
+    }
+    // Admit first: PeerBook can reject capacity or identity conflicts. Do not publish
+    // authenticated identity state until its admission checks have completed successfully.
+    const admittedUrl = this.peerBook.admit(url, peerId);
+    this.authenticatedPeerCertificates.set(peerFingerprint, peerId);
+    this.authenticatedPeers.set(peerId, { publicKey: peerPublicKey, at: Date.now(), fingerprint: peerFingerprint });
+    this.peers.add(admittedUrl);
     return peerId;
   }
 
@@ -1396,6 +1435,32 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "GET" && pathname === "/challenge") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         return sendJson(res, 200, node.handshake.challenge());
+      }
+      if (req.method === "POST" && pathname === "/prove") {
+        if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
+        const body = await readJson(req);
+        if (typeof body?.verifierId !== "string" || !/^[0-9a-f]{64}$/.test(body.verifierId) ||
+            typeof body?.nonce !== "string" || !/^[0-9a-f]{64}$/.test(body.nonce)) {
+          throw new ChainError("BAD_PROOF_REQUEST", "طلب إثبات هوية النظير غير صالح.");
+        }
+        const authenticated = node.authenticatedPeers?.get(body.verifierId);
+        if (!authenticated) {
+          throw new ChainError("PEER_NOT_AUTHENTICATED", "يجب إثبات هوية النظير قبل إصدار إثبات عكسي.");
+        }
+        if (fingerprint === null ||
+            node.authenticatedPeerCertificates?.get(fingerprint) !== body.verifierId) {
+          throw new ChainError("PEER_CERTIFICATE_MISMATCH", "شهادة TLS الحالية غير مرتبطة بهوية النظير المثبتة.");
+        }
+        const signature = await signHello(node.nodeIdentity, {
+          chainId: node.genesis.chainId,
+          verifierId: body.verifierId,
+          nonce: body.nonce,
+        });
+        return sendJson(res, 200, {
+          nodeId: node.nodeIdentity.nodeId,
+          publicKey: node.nodeIdentity.publicKey,
+          signature,
+        });
       }
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });

@@ -39,8 +39,12 @@ export function normalizeUrl(url) {
 
 export class PeerBook {
   // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
-  constructor({ trusted = new Map(), maxCandidates = 64, maxActive = 16, selfUrl = null, now = () => Date.now() } = {}) {
+  constructor({
+    trusted = new Map(), maxCandidates = 64, maxCandidatesPerSource = 8, maxActive = 16,
+    selfUrl = null, now = () => Date.now(),
+  } = {}) {
     if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 0 ||
+        !Number.isSafeInteger(maxCandidatesPerSource) || maxCandidatesPerSource < 0 ||
         !Number.isSafeInteger(maxActive) || maxActive < 0 || typeof now !== "function") {
       throw new TypeError("peer limits must be non-negative safe integers and now must be a function");
     }
@@ -48,23 +52,46 @@ export class PeerBook {
     this.rejected = new Map(); // url -> time until which it is ignored
     this.trusted = new Map(trusted);
     this.maxCandidates = maxCandidates;
+    this.maxCandidatesPerSource = maxCandidatesPerSource;
     this.maxActive = maxActive;
     this.selfUrl = selfUrl ? normalizeUrl(selfUrl) : null;
     this.candidates = new Set();
+    this.candidateSources = new Map(); // candidate url -> gossip source url (or null)
+    this.sourceCandidateCounts = new Map(); // source url (or null) -> candidate count
     this.active = new Map(); // url -> nodeId
+  }
+
+  removeCandidate(url) {
+    if (!this.candidateSources.has(url)) return;
+    const source = this.candidateSources.get(url);
+    this.candidates.delete(url);
+    this.candidateSources.delete(url);
+    const count = this.sourceCandidateCounts.get(source) ?? 0;
+    if (count <= 1) this.sourceCandidateCounts.delete(source);
+    else this.sourceCandidateCounts.set(source, count - 1);
   }
 
   // The node's own address, set whenever it is known, so gossip never adds us to our own candidates.
   setSelf(url) {
     const previous = this.selfUrl;
     this.selfUrl = url ? normalizeUrl(url) : null;
-    if (previous) this.candidates.delete(previous);
-    if (this.selfUrl) this.candidates.delete(this.selfUrl);
+    if (previous) this.removeCandidate(previous);
+    if (this.selfUrl) this.removeCandidate(this.selfUrl);
   }
 
   // Gossip entry point. Returns how many new candidates were stored.
-  learn(urls) {
+  // source is the authenticated active peer that supplied this list. Each source has its own quota,
+  // so one peer cannot fill the global candidate pool and block honest peers.
+  learn(urls, source = null) {
     if (!Array.isArray(urls)) throw new PeerBookError("BAD_LIST", "peer list must be an array");
+    let sourceKey = null;
+    if (source !== null) {
+      try {
+        sourceKey = normalizeUrl(source);
+      } catch {
+        throw new PeerBookError("BAD_SOURCE", "gossip source must be a valid https URL");
+      }
+    }
     let added = 0;
     for (const raw of urls.slice(0, 100)) {
       let url;
@@ -76,7 +103,11 @@ export class PeerBook {
       if (url === this.selfUrl || this.active.has(url) || this.candidates.has(url)) continue;
       if ((this.rejected.get(url) ?? 0) > this.now()) continue;
       if (this.candidates.size >= this.maxCandidates) break;
+      const sourceCount = this.sourceCandidateCounts.get(sourceKey) ?? 0;
+      if (sourceCount >= this.maxCandidatesPerSource) continue;
       this.candidates.add(url);
+      this.candidateSources.set(url, sourceKey);
+      this.sourceCandidateCounts.set(sourceKey, sourceCount + 1);
       added += 1;
     }
     return added;
@@ -97,7 +128,7 @@ export class PeerBook {
     if (!this.active.has(key) && this.active.size >= this.maxActive) {
       throw new PeerBookError("FULL", "active peer set is full");
     }
-    this.candidates.delete(key);
+    this.removeCandidate(key);
     this.active.set(key, nodeId);
     return key;
   }
@@ -121,7 +152,7 @@ export class PeerBook {
   // A candidate that failed to connect, or was not trusted, is removed. Gossip can supply it again later.
   reject(url) {
     const key = normalizeUrl(url);
-    this.candidates.delete(key);
+    this.removeCandidate(key);
     if (this.rejected.size >= MAX_REJECTED) this.rejected.delete(this.rejected.keys().next().value);
     this.rejected.set(key, this.now() + REJECT_MS);
   }

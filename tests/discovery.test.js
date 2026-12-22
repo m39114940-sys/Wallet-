@@ -78,7 +78,14 @@ test("a node learns a trusted peer's address from gossip and admits it only afte
     assert.equal(w1.node.peerBook.isActive(w3.url), true);
 
     // Round 1 on W2: connects to W1, then asks W1 for its peers. W3's address arrives as a candidate only.
+    let gossipSource = null;
+    const originalLearn = w2.node.peerBook.learn.bind(w2.node.peerBook);
+    w2.node.peerBook.learn = (urls, source = null) => {
+      gossipSource = source;
+      return originalLearn(urls, source);
+    };
     await w2.node.maintainPeers();
+    assert.equal(gossipSource, w1.url, "learned candidates are attributed to the active gossip source");
     assert.equal(w2.node.peerBook.isActive(w1.url), true);
     assert.equal(w2.node.peerBook.isActive(w3.url), false, "gossip alone must not admit a peer");
     assert.ok(w2.node.peerBook.candidateUrls().includes(w3.url), "W3's address is learned as a candidate");

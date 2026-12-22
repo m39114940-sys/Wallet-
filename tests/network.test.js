@@ -371,6 +371,58 @@ test("rate limiter rejects an invalid capacity", () => {
   assert.throws(() => makeLimiter({ maxBuckets: 1.5 }), TypeError);
 });
 
+test("rate limiter enforces the 400-request burst and refills 200 per second", () => {
+  const originalNow = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  try {
+    const allow = makeLimiter();
+    for (let i = 0; i < 400; i++) {
+      assert.equal(allow("remote"), true, `burst request ${i + 1} is allowed`);
+    }
+    assert.equal(allow("remote"), false, "the request beyond the burst is refused");
+    now += 5; // 200 tokens per second -> exactly one token
+    assert.equal(allow("remote"), true, "the refilled token is allowed");
+    assert.equal(allow("remote"), false, "a second request at the same instant is refused");
+    now += 1_000; // one second -> 200 tokens
+    for (let i = 0; i < 200; i++) {
+      assert.equal(allow("remote"), true, `refilled request ${i + 1} is allowed`);
+    }
+    assert.equal(allow("remote"), false, "refill stops at the sustained rate");
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("HTTP rate limiter refuses over-limit requests deterministically and recovers after refill", async () => {
+  const originalNow = Date.now;
+  let now = 3_000_000;
+  Date.now = () => now;
+  const server = createHttpServer({ status: () => ({ ok: true }) });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    for (let i = 0; i < 400; i++) {
+      const response = await fetch(`${base}/status`);
+      assert.equal(response.status, 200, `request ${i + 1} inside the burst is allowed`);
+      await response.arrayBuffer();
+    }
+    const limited = await fetch(`${base}/status`);
+    assert.equal(limited.status, 429);
+    assert.equal((await limited.json()).code, "RATE_LIMITED");
+    now += 5;
+    const refilled = await fetch(`${base}/status`);
+    assert.equal(refilled.status, 200, "the first request after a token refills is allowed");
+    await refilled.arrayBuffer();
+    const limitedAgain = await fetch(`${base}/status`);
+    assert.equal(limitedAgain.status, 429, "a second request at the same instant is refused");
+    await limitedAgain.arrayBuffer();
+  } finally {
+    Date.now = originalNow;
+    await new Promise((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+  }
+});
+
 
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
@@ -726,19 +778,17 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   assert.equal(foreignSync.status, 400);
   assert.equal(foreignSync.body.code, "PEER_NOT_ALLOWED");
 
-  // 8. A flood from one address is throttled, and the node recovers once the bucket refills.
-  // This HTTP integration test cannot guarantee a server-side single burst: Promise.all only starts
-  // client requests concurrently, while TLS setup and scheduling spread arrivals as the 400-token
-  // bucket refills at 200 requests per second. Keep this as sustained pressure, not burst evidence.
-  let refused = false;
-  for (let batch = 0; batch < 40 && !refused; batch++) {
+  // 8. A bounded flood leaves the node serving requests. The deterministic 400-token burst,
+  //    over-limit refusal, refill boundary and 429 response are covered by the direct limiter
+  //    and HTTP rate-limiter tests above; this TLS integration step must not depend on client
+  //    scheduling to exceed the refill rate.
+  for (let batch = 0; batch < 2; batch++) {
     const statuses = await Promise.all(
       Array.from({ length: 50 }, () => get(v1, "/status").then((r) => r.status)),
     );
-    refused = statuses.includes(429);
+    assert.ok(statuses.every((status) => status === 200 || status === 429), "flood responses are only allowed or rate limited");
   }
-  assert.ok(refused, "a flood above the limit is refused");
-  await waitFor(async () => (await get(v1, "/status")).status === 200, "rate limit recovers", 10_000);
+  await waitFor(async () => (await get(v1, "/status")).status === 200, "node serves requests after the flood", 10_000);
 });
 
 

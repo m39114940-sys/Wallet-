@@ -3,11 +3,20 @@
 ## Default behavior
 
 The remote signer CLI refuses to start unless the operator explicitly supplies
-`--allow-legacy-witness-v1`. This is a temporary fail-closed interlock: the
-current CLI still connects the journal to the legacy single-witness
-`advance/updateDigest` interface and does not yet route each signing operation
-through the mandatory operation-specific Witness committee INTENT → key
-invocation → RESULT flow.
+one of two signing modes. `--witness-v2-module <path>` loads an operator-supplied
+module that constructs the four-authority INTENT/key gates; the CLI composes
+them with the durable startup-evidence gate (`node/signer-startup-evidence-gate.js`
+over `node/signer-evidence-file-store.js`), the durable checkpoint/replay store
+(`node/witness-v2-file-checkpoint-store.js`), and the composed INTENT → key
+invocation → RESULT pipeline (`node/witness-v2-signing-pipeline.js`). Every
+signature is refused until startup evidence is durable, durable state integrity
+passes, and a repeated height/round/operation tuple is rejected.
+
+`--allow-legacy-witness-v1` selects the legacy single-witness
+`advance/updateDigest` path. It is only available when `NODE_ENV=test`, is
+refused in production, and cannot be combined with `--witness-v2-module`. This
+remains a temporary fail-closed interlock until the v2 deployment prerequisites
+below are satisfied.
 
 ## Legacy compatibility override
 
@@ -20,8 +29,8 @@ provider-enforced idempotency/fencing are present.
 
 ## Exit criteria for removing the override
 
-Remove the legacy path only after all of the following are implemented and
-verified together:
+The v2 runtime path is now implemented and tested, but the override is removed
+only after all of the following are implemented and verified together:
 
 1. The actual `ValidatorSignerJournal.signOne()` production path constructs a
    canonical v2 operation from trusted consensus context, obtains and verifies

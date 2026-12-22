@@ -25,6 +25,16 @@ const ALLOWED_WITNESS_MODULES = new Set([
   // test backends stay outside the production graph. Added with the signOne()/CLI
   // wiring and requires security review before any production signing.
   "node/signer-anti-rollback-witness.js",
+  // Phase 1 P0 (issue #239): the composed Witness v2 signer runtime is now the
+  // only v2 signing path reachable from the signer CLI (--witness-v2-module).
+  // The runtime enforces durable startup evidence, durable replay refusal, and
+  // the INTENT -> key -> RESULT pipeline. The legacy prototype wrapper
+  // node/witness-v2-signing-gate.js stays excluded. Added with the runtime
+  // wiring; production activation still needs independent security review.
+  "node/witness-v2-signer-runtime.js",
+  "node/witness-v2-signing-pipeline.js",
+  "node/witness-v2-file-checkpoint-store.js",
+  "node/witness-safe-record.js",
 ]);
 
 function staticImports(file) {
@@ -72,7 +82,7 @@ test("every node/ Witness module stays outside the production import graph unles
 });
 
 test("production code has no dynamic import other than the signer's operator-supplied modules", () => {
-  const allowed = new Map([["node/signer-cli.js", 2]]);
+  const allowed = new Map([["node/signer-cli.js", 3]]);
   for (const file of productionGraph()) {
     const count = (readFileSync(join(ROOT, file), "utf8").match(/\bimport\s*\(/g) ?? []).length;
     assert.equal(count, allowed.get(file) ?? 0, `${file}: unexpected dynamic import count`);

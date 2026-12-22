@@ -158,3 +158,20 @@
 **ملاحظة على الدمج:** كان هذا الفرع يحمل نسخة مؤقتة من إصلاح الجولات الخاملة في `chain/consensus.js` واختباراته (PR #433) لأن `tests/long-outage-load.test.js` كان يفشل على `main` بدونه. بعد دمج PR #433 في `main` (الالتزام `a98f47b`) صار `main` يحمل الإصلاح نفسه، والدمج يعتمد نسخة `main` ولا يعدّل هذا القسم ملفات الإجماع أو التصويت.
 
 **نتيجة الاختبارات المحلية على هذه الدفعة:** `npm test` كامل: 1376 اختباراً، 1372 ناجح، 0 فاشل، 4 متخطّى. لا تفعيل لـV2 ولا تعديل على V1 أو Genesis.
+
+## 15. دفعة 2026-12-22/23 — المرحلة 1: ربط Witness v2 بمسار التوقيع الإنتاجي
+
+**النطاق:** إغلاق أول ثغرة P0 في خطة الإنهاء V1.0 (Witness والتوقيع) بتوصيل خط التوقيع المركب بمسار `signer-cli` و`RemoteValidatorSignerService`، بلا تفعيل على mainnet أو testnet وبلا تغيير في Genesis أو قواعد التصويت أو الاقتصاد.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| توصيل خط التوقيع المركب بمسار التوقيع الإنتاجي (البند 1) | منفَّذ: `node/witness-v2-signer-runtime.js` يبني `createWitnessV2SigningPipeline` فوق تفويضي INTENT/key وRESULT؛ `signer-cli --witness-v2-module` ينشئ التشغيل ويستدعي `restore()` قبل فتح المستمع؛ `RemoteValidatorSignerService` يستخدم `signer` المحقون لكل توقيع ويرفض مغلقاً بلا توقيع عند رفض INTENT أو RESULT أو نقص النصاب. لا يُستخدم `witness-v2-signing-gate.js` القديم | `node/witness-v2-signer-runtime.js`، `node/witness-v2-signing-pipeline.js`، `node/signer-cli.js`، `node/remote-validator-signer-service.js`، `tests/witness-v2-signer-runtime.test.js`، `tests/production-signer-boundary.test.js` |
+| فتح التوقيع فقط على دليل دائم (البند 2) | منفَّذ: `restore()` يمر عبر `openSigningOnDurableEvidence` فوق `FileEvidenceStore`؛ غياب الدليل أو رفض المصالحة أو فشل الكتابة يُبقي التشغيل مغلقاً و`sign()` يرفض بـ`WITNESS_V2_RUNTIME_NOT_RESTORED` قبل أي استدعاء لبوابة INTENT أو المفتاح | `node/signer-startup-evidence-gate.js`، `node/signer-evidence-file-store.js`، `tests/witness-v2-signer-runtime.test.js` |
+| منع إعادة استخدام التوقيع (nonce/replay) عند نفس الارتفاع والجولة (البند 3) | منفَّذ: مخزن ملفات دائم `node/witness-v2-file-checkpoint-store.js` يحفظ نقطة الحفظ بمقارنة ومبادلة (CAS) ويحجز كل ثلاثية `chainId|validator|height|round|operationType` حجزاً حصرياً قبل INTENT أو المفتاح؛ التكرار يُرفض بـ`WITNESS_V2_REPLAY_DETECTED` (وفي الخدمة `SIGNER_WITNESS_V2_REPLAY_REJECTED`)، والسجل يصمد بعد إعادة التشغيل، والملف التالف يبقي التشغيل مغلقاً | `node/witness-v2-file-checkpoint-store.js`، `tests/witness-v2-signer-runtime.test.js` |
+| اختبارات إعادة التشغيل/الاستعادة (البند 4) | منفَّذ: لا توقيع قبل `restore()`؛ بعد إعادة التشغيل تُستأنف بوابة الدليل دون سجل ثانٍ، ويُرفض تكرار الطلب القديم من السجل الدائم، وتلف السجل يمنع الفتح | `tests/witness-v2-signer-runtime.test.js` |
+
+**نتيجة الاختبارات على هذه الدفعة:** `tests/witness-v2-signer-runtime.test.js` (7 اختبارات) و`tests/production-signer-boundary.test.js` (4) ناجحة؛ الاختبارات المستهدفة المجاورة (`signer-cli` و`remote-validator-signer-service`) ناجحة. `npm test` كامل مع `NODE_OPTIONS=--dns-result-order=ipv4first`: **1383 اختباراً، 1379 ناجح، 0 فاشل، 4 متخطّى** (الخروج 0).
+
+**ما لم يُفعل وما بقي مفتوحاً:** لا تفعيل على أي شبكة؛ المسار القديم (شاهد واحد) بقي كما هو، اختبارياً فقط ومرفوضاً في الإنتاج، ولا يمكن جمعه مع `--witness-v2-module`. لم تُغيَّر ملفات Genesis أو الإجماع/التصويت أو الاقتصاد أو V1. لا يزال النشر الإنتاجي يحتاج: أربع سلطات شاهد على مضيفات مستقلة، مرساة أحادية مقاومة للتراجع (TPM/HSM/خدمة خارجية)، idempotency وسياج (fencing) عند مزوّد المفتاح، اختبارات أعطال على backend حقيقي، ومراجعة أمنية مستقلة. المخزن الملفي المحلي ليس مرساة أحادية.
+
+**تحديث حدود الاستيراد:** أُضيفت إلى قائمة السماح في `tests/production-signer-boundary.test.js` فقط الوحدات الأربع التي يستوردها مسار v2 (`witness-v2-signer-runtime.js`، `witness-v2-signing-pipeline.js`، `witness-v2-file-checkpoint-store.js`، `witness-safe-record.js`)، وزاد عدد الاستيراد الديناميكي في `signer-cli` إلى 3 (وحدة البوابات التي يزوّدها المشغّل). البوابة القديمة `witness-v2-signing-gate.js` ما زالت خارج الرسم الإنتاجي.

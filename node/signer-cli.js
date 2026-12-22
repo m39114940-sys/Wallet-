@@ -19,6 +19,7 @@ import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signe
 import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
 import { loadSignerWitnessTrustAnchor } from "./signer-witness-trust-anchor.js";
 import { createRemoteSignerWitnessClient } from "./signer-anti-rollback-witness.js";
+import { createWitnessV2SignerRuntime } from "./witness-v2-signer-runtime.js";
 
 const MAX_GENESIS_BYTES = 16 * 1024 * 1024;
 const MAX_KEYFILE_BYTES = 256 * 1024;
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     "--startup-reconciliation-module", "--witness-trust-anchor",
     "--signer-instance-id", "--anti-rollback-witness-endpoint",
     "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
+    "--witness-v2-module",
   ]);
   const flags = new Set(["--initialize-signer-journal", "--allow-legacy-witness-v1"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -102,6 +104,9 @@ function validateArgs(args) {
   if (hasKeyfile && args["validator-public-key"]) {
     throw new Error("--validator-public-key is only valid with --provider-module");
   }
+  if (args["witness-v2-module"] && args["allow-legacy-witness-v1"]) {
+    throw new Error("SIGNER_WITNESS_V2_AND_LEGACY_EXCLUSIVE: --witness-v2-module cannot be combined with --allow-legacy-witness-v1");
+  }
   const port = Number(args.port);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
     throw new Error("--port must be an integer between 1 and 65535");
@@ -117,17 +122,21 @@ function validateArgs(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const port = validateArgs(args);
-  // The current CLI still uses the legacy single-witness journal path. Keep it
-  // available only through an explicit, conspicuous compatibility opt-in until
-  // the production Witness v2 runtime is wired end-to-end.
-  if (args["allow-legacy-witness-v1"] !== true) {
-    throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: legacy Witness v1 signing is disabled by default; use --allow-legacy-witness-v1 only for controlled test environments");
-  }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION: the compatibility path cannot be enabled in production");
-  }
-  if (process.env.NODE_ENV !== "test") {
-    throw new Error("LEGACY_WITNESS_V1_TEST_ONLY: the compatibility path is permitted only when NODE_ENV=test");
+  // Two explicit signing modes exist. The Witness v2 mode requires an operator
+  // module that supplies the four-authority INTENT/key gates; the CLI composes
+  // them with the durable evidence gate, checkpoint/replay store and pipeline.
+  // The legacy single-witness journal path stays a conspicuous test-only opt-in.
+  const v2Mode = Boolean(args["witness-v2-module"]);
+  if (!v2Mode) {
+    if (args["allow-legacy-witness-v1"] !== true) {
+      throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: legacy Witness v1 signing is disabled by default; use --witness-v2-module for the Witness v2 path or --allow-legacy-witness-v1 only for controlled test environments");
+    }
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("LEGACY_WITNESS_V1_FORBIDDEN_IN_PRODUCTION: the compatibility path cannot be enabled in production");
+    }
+    if (process.env.NODE_ENV !== "test") {
+      throw new Error("LEGACY_WITNESS_V1_TEST_ONLY: the compatibility path is permitted only when NODE_ENV=test");
+    }
   }
   const host = args.host ?? "127.0.0.1";
 
@@ -209,6 +218,8 @@ async function main() {
   const clientCa = readRegularFile(args["client-ca"], MAX_CA_BYTES, "signer client CA file");
   let provider = null;
   let reconciliationProvider = null;
+  let v2Gates = null;
+  let witnessV2Runtime = null;
   let reconciliationReceipt = null;
   let journal = null;
   let service;
@@ -310,12 +321,47 @@ async function main() {
       }
       journal.ensurePersisted();
     }
+    if (v2Mode) {
+      const modulePath = resolve(args["witness-v2-module"]);
+      const moduleStat = lstatSync(modulePath);
+      if (!moduleStat.isFile() || moduleStat.isSymbolicLink()) {
+        throw new Error("witness v2 module must be a regular, non-symlink file");
+      }
+      const witnessV2Module = await import(pathToFileURL(modulePath).href);
+      if (typeof witnessV2Module.createWitnessV2Gates !== "function") {
+        throw new Error("witness v2 module must export createWitnessV2Gates()");
+      }
+      v2Gates = await witnessV2Module.createWitnessV2Gates({
+        chainId: genesis.chainId,
+        validator: publicKey,
+        signerInstanceId: args["signer-instance-id"],
+        genesis: structuredClone(genesis),
+        dataDir: resolve(args.data),
+        journal,
+      });
+      if (!v2Gates || typeof v2Gates.createGates !== "function") {
+        throw new Error("witness v2 module must return an object exposing createGates()");
+      }
+      witnessV2Runtime = createWitnessV2SignerRuntime({
+        chainId: genesis.chainId,
+        validatorPublicKey: publicKey,
+        signerInstanceId: args["signer-instance-id"],
+        durableDir: resolve(args.data),
+        evidenceDir: join(resolve(args.data), "signer-startup-evidence"),
+        reconciliation: reconciliationReceipt,
+        createGates: v2Gates.createGates,
+      });
+      // Fail closed before the TLS listener starts: no signature is possible
+      // until the durable startup evidence passes and durable state is verified.
+      await witnessV2Runtime.restore();
+    }
     service = new RemoteValidatorSignerService({
       authorizations: args.clientFingerprints.map((clientFingerprint) => ({
         clientFingerprint,
         chainId: genesis.chainId,
         validator: publicKey,
         journal,
+        ...(witnessV2Runtime ? { signer: witnessV2Runtime } : {}),
       })),
     });
     server = createRemoteValidatorSignerHttpsServer({
@@ -344,6 +390,7 @@ async function main() {
     } finally {
       if (provider && typeof provider.close === "function") await provider.close();
       if (reconciliationProvider && typeof reconciliationProvider.close === "function") await reconciliationProvider.close();
+      if (v2Gates && typeof v2Gates.close === "function") await v2Gates.close();
     }
     throw error;
   }
@@ -375,6 +422,11 @@ async function main() {
         if (reconciliationProvider && typeof reconciliationProvider.close === "function") {
           await reconciliationProvider.close();
         }
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        if (v2Gates && typeof v2Gates.close === "function") await v2Gates.close();
       } catch (error) {
         failures.push(error);
       }

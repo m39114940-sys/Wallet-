@@ -25,15 +25,20 @@ function positiveLimit(value, name) {
 
 export class RemoteValidatorSignerService {
   constructor({ authorizations, maxPendingPerClient = 16, maxPendingTotal = 64 }) {
-    // Defense in depth: the CLI already refuses the legacy journal in production,
-    // but this service is also a public programmatic entry point. Until the complete
-    // Witness v2 pipeline is injected here, never allow a legacy journal to sign
-    // under a production environment, even if a caller bypasses the CLI.
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: remote signer service cannot use the legacy journal in production");
-    }
     if (!Array.isArray(authorizations) || authorizations.length === 0) {
       throw new TypeError("signer authorizations are required");
+    }
+    // Defense in depth: the CLI already refuses the legacy journal in production,
+    // but this service is also a public programmatic entry point. In production,
+    // every authorization must carry an injected Witness v2 signer runtime; the
+    // legacy journal path alone stays forbidden even if a caller bypasses the CLI.
+    if (process.env.NODE_ENV === "production") {
+      for (const entry of authorizations) {
+        if (!entry || !entry.signer || typeof entry.signer.sign !== "function" ||
+            typeof entry.signer.restore !== "function") {
+          throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: remote signer service cannot use the legacy journal in production without an injected Witness v2 signer runtime");
+        }
+      }
     }
     positiveLimit(maxPendingPerClient, "maxPendingPerClient");
     positiveLimit(maxPendingTotal, "maxPendingTotal");
@@ -46,11 +51,15 @@ export class RemoteValidatorSignerService {
     this.closed = false;
 
     for (const entry of authorizations) {
+      const hasJournal = entry?.journal && typeof entry.journal.sign === "function";
+      const hasSigner = entry?.signer && typeof entry.signer.sign === "function" &&
+        typeof entry.signer.restore === "function";
       if (!entry || typeof entry !== "object" ||
           typeof entry.clientFingerprint !== "string" || !HASH.test(entry.clientFingerprint) ||
           typeof entry.chainId !== "string" || entry.chainId.length < 1 ||
           typeof entry.validator !== "string" || !HASH.test(entry.validator) ||
-          !entry.journal || typeof entry.journal.sign !== "function") {
+          (!hasJournal && !hasSigner) ||
+          (entry.signer !== undefined && !hasSigner)) {
         throw new TypeError("invalid signer authorization");
       }
       if (this.authorizations.has(entry.clientFingerprint)) {
@@ -59,7 +68,8 @@ export class RemoteValidatorSignerService {
       this.authorizations.set(entry.clientFingerprint, Object.freeze({
         chainId: entry.chainId,
         validator: entry.validator,
-        journal: entry.journal,
+        journal: entry.journal ?? null,
+        signer: entry.signer ?? null,
       }));
     }
   }
@@ -82,7 +92,7 @@ export class RemoteValidatorSignerService {
       throw new RemoteSignerServiceError("SIGNER_HISTORY_REQUEST_INVALID");
     }
     const authorization = this.authorizations.get(clientFingerprint);
-    if (typeof authorization.journal.historySnapshot !== "function") {
+    if (typeof authorization.journal?.historySnapshot !== "function") {
       throw new RemoteSignerServiceError("SIGNER_HISTORY_UNAVAILABLE");
     }
     try {
@@ -126,9 +136,31 @@ export class RemoteValidatorSignerService {
 
     const operation = (async () => {
       try {
-        // The journal independently parses and validates the consensus preimage,
-        // persists the write-ahead intent, and enforces anti-equivocation.
-        const signature = await authorization.journal.sign(validated.message);
+        let signature;
+        if (authorization.signer) {
+          // Witness v2 path: the runtime admits the request only after durable
+          // state restore, replay reservation, and the composed INTENT -> key ->
+          // RESULT pipeline. Any refusal fails closed with no signature.
+          try {
+            const result = await authorization.signer.sign({ request: validated });
+            signature = typeof result === "string" ? result : result?.signature;
+          } catch (error) {
+            if (error instanceof RemoteSignerServiceError) throw error;
+            if (error?.code === "WITNESS_V2_REPLAY_DETECTED") {
+              throw new RemoteSignerServiceError("SIGNER_WITNESS_V2_REPLAY_REJECTED");
+            }
+            if (error?.code === "WITNESS_V2_RUNTIME_NOT_RESTORED" ||
+                error?.code === "WITNESS_V2_RUNTIME_CLOSED") {
+              throw new RemoteSignerServiceError("SIGNER_WITNESS_V2_NOT_OPEN");
+            }
+            // Do not expose authority, key-provider, or checkpoint internals.
+            throw new RemoteSignerServiceError("SIGNER_WITNESS_V2_REFUSED");
+          }
+        } else {
+          // The journal independently parses and validates the consensus preimage,
+          // persists the write-ahead intent, and enforces anti-equivocation.
+          signature = await authorization.journal.sign(validated.message);
+        }
         if (!(await verifyText(authorization.validator, validated.message, signature))) {
           throw new RemoteSignerServiceError("SIGNER_BACKEND_SIGNATURE_INVALID");
         }
@@ -155,12 +187,24 @@ export class RemoteValidatorSignerService {
     this.closed = true;
     this.closePromise = (async () => {
       await Promise.allSettled([...this.inFlight]);
-      const journals = new Set([...this.authorizations.values()].map((authorization) => authorization.journal));
+      const journals = new Set([...this.authorizations.values()]
+        .map((authorization) => authorization.journal)
+        .filter(Boolean));
       const failures = [];
       for (const journal of journals) {
         try {
           if (typeof journal.closeAsync === "function") await journal.closeAsync();
           else if (typeof journal.close === "function") await journal.close();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      const signers = new Set([...this.authorizations.values()]
+        .map((authorization) => authorization.signer)
+        .filter(Boolean));
+      for (const signer of signers) {
+        try {
+          if (typeof signer.close === "function") signer.close();
         } catch (error) {
           failures.push(error);
         }

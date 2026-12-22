@@ -1278,7 +1278,7 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
-export async async function readRawBody(req) {
+export async function readRawBody(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
@@ -1301,7 +1301,7 @@ function parseJsonBody(rawBody) {
   }
 }
 
-async function readJsonWithRawBody(req) {
+export async function readJsonWithRawBody(req) {
   const rawBody = await readRawBody(req);
   return Object.freeze({ body: parseJsonBody(rawBody), rawBody });
 }
@@ -1433,15 +1433,24 @@ export function createHttpServer(node, tlsOptions = null) {
         const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
           ? admissionChallenge.payloadDigest : null;
         if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");
-        authorizeP2PAdmission({
-          secret: node.admissionSecret,
-          challenge: admissionChallenge,
-          solutionNonce,
-          expectedChainId: node.genesis.chainId,
-          expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
-          expectedPayloadDigest: payloadDigest,
-          ledger: node.admissionReplayLedger,
-        });
+        try {
+          authorizeP2PAdmission({
+            secret: node.admissionSecret,
+            challenge: admissionChallenge,
+            solutionNonce,
+            expectedChainId: node.genesis.chainId,
+            expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
+            expectedPayloadDigest: payloadDigest,
+            ledger: node.admissionReplayLedger,
+          });
+        } catch (error) {
+          // A duplicate proof is an expected client rejection, not an internal
+          // server error. Keep storage/capacity failures distinct and fail closed.
+          if (error?.code === "ADMISSION_REPLAY_DETECTED") {
+            throw new ChainError("ADMISSION_REPLAY_DETECTED", "إثبات Admission سبق استخدامه.");
+          }
+          throw error;
+        }
         const body = parseJsonBody(rawBody);
         const peer = await node.handshake.verify(body);
         if (fingerprint !== null) {

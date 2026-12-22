@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { StorageLock } from "../node/storage-lock.js";
+import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
 import { createNodeIdentity, loadNodeIdentity, nodeIdOf, saveNodeIdentity, signHello } from "../node/identity.js";
 import { Handshake, introduce } from "../node/handshake.js";
 import { createHttpServer } from "../node/node.js";
@@ -188,6 +191,10 @@ test("full exchange over pinned HTTPS: a node proves itself to another node and 
   const clientId = await createNodeIdentity();
   const serverTls = createTlsIdentity("snn-id-server");
   const clientTls = createTlsIdentity("snn-id-client");
+  const dataDir = mkdtempSync(join(tmpdir(), "snn-identity-admission-"));
+  const storageLock = new StorageLock(dataDir);
+  storageLock.acquire();
+  const admissionReplayLedger = new DurableAdmissionReplayLedger(join(dataDir, "replay.log"), { storageLock });
   const node = {
     genesis: { chainId: CHAIN },
     pins: new Set([clientTls.fingerprint]),
@@ -195,8 +202,17 @@ test("full exchange over pinned HTTPS: a node proves itself to another node and 
     nodeIdentity: serverId,
     handshake: new Handshake({ chainId: CHAIN, verifierId: serverId.nodeId }),
     authenticatedPeers: new Map(),
+    authenticatedPeerCertificates: new Map(),
+    initialized: true,
+    admissionSecret: randomBytes(32),
+    admissionReplayLedger,
   };
   const server = createHttpServer(node, { key: serverTls.key, cert: serverTls.cert });
+  server.once("close", () => {
+    admissionReplayLedger.close();
+    storageLock.release();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `https://127.0.0.1:${server.address().port}`;
   try {

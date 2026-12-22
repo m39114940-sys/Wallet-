@@ -1,0 +1,28 @@
+# Durable mining lease and submission store v1
+
+Status: isolated single-writer reference store with unit tests. It is not wired into `ChainNode`, the mining job broker, proposer assembly, consensus, or reward accounting.
+
+## What it does
+
+- Allocates non-overlapping nonce ranges for a job and proposer epoch.
+- Persists each lease with chain/job ID, proposer epoch, miner pseudonymous ID, request ID, lease ID, nonce start/count, expiry, and status.
+- Makes duplicate lease requests idempotent. A request with the same scope returns the same lease; changed parameters for that request fail closed.
+- Persists the authoritative terminal response for a submission keyed by job ID, lease ID, nonce, and solution hash in the same durable record.
+- Returns the same frozen response for an exact retry, including after restart. A conflicting nonce or hash for the same lease fails closed.
+- Appends JSONL records with sequence numbers and a SHA-256 hash chain.
+- Calls `fsync` before returning success. A partial tail, altered record, duplicate or overlapping allocation, malformed response, or failed write/fsync fails closed.
+- Uses an exclusive lock file so a second store instance on the same path cannot allocate overlapping ranges. A stale lock after a crash fails closed until an operator inspects the directory.
+- Uses owner-only file modes (`0600`) and refuses a symlinked ledger path where `O_NOFOLLOW` exists.
+
+## Limits
+
+- Single process and single writer only. It does not provide inter-process coordination beyond refusing the second writer, nor distributed atomicity.
+- It is not a consensus rule and does not enable PoW consensus, rewards, validator rights, or Mainnet changes.
+- A local backup or snapshot restore can roll back committed leases or accepted submissions. This store can reject expired leases at submission time, but it cannot detect that an older consistent file was restored. Production recovery needs an external monotonic anchor or independent witness.
+- Capacity exhaustion fails closed. The store does not prune old leases or submissions automatically.
+- Miner IDs are pseudonymous client labels, not device identity, stake, or Sybil resistance. Every proof must still be verified by the proposer.
+- A multi-proposer deployment needs a shared linearizable allocator or partitioned non-overlapping nonce space. This local store cannot make independent proposers globally unique.
+
+## Validation
+
+`tests/mining-lease-store.test.js` covers disjoint allocation under concurrent requests, idempotent lease retry, conflicting retry rejection, restart recreation of leases and cursors, submission idempotency after restart, conflicting submission rejection, expired leases, nonce bounds, accessor-backed inputs, partial/tampered files, symlink refusal, writer locking, capacity exhaustion, and uncertain `fsync`.

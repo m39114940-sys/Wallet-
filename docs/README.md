@@ -91,6 +91,7 @@
 - [security/validator-scoped-signer-fencing-design.md](security/validator-scoped-signer-fencing-design.md)
 - [security/validator-scoped-signer-fencing-reference.md](security/validator-scoped-signer-fencing-reference.md)
 - [security/validator-signing-interface.md](security/validator-signing-interface.md)
+- [security/mining-lease-store-v1.md](security/mining-lease-store-v1.md)
 - [security/wallet-temporary-key-bytes.md](security/wallet-temporary-key-bytes.md)
 - [security/witness-abci-command-protocol-v1.md](security/witness-abci-command-protocol-v1.md)
 - [security/witness-abci-commit-boundary-design.md](security/witness-abci-commit-boundary-design.md)

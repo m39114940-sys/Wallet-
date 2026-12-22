@@ -12,7 +12,7 @@ import net from "node:net";
 import https from "node:https";
 import { fileURLToPath } from "node:url";
 import { initNetwork } from "../node/tools.js";
-import { applyCommitted, buildBlock, genesisBlock, voteMessage } from "../chain/core.js";
+import { applyCommitted, buildBlock, genesisBlock, txId, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 import { peerRequest, createTlsIdentity } from "../node/tls.js";
@@ -57,6 +57,39 @@ test("node shutdown awaits an attached durable validator signer before releasing
   assert.equal(signerClosed, true);
   assert.equal(storageReleased, true);
   assert.equal(node.closed, true);
+});
+
+test("SNN transaction status distinguishes local pending, committed, and local not-found", async () => {
+  const sender = await makeAccount();
+  const committedTx = await signedTransfer(sender, "snn1recipient", "1", 0);
+  const pendingTx = await signedTransfer(sender, "snn1recipient", "1", 1);
+  const committedId = txId(committedTx);
+  const pendingId = txId(pendingTx);
+  const missingId = "f".repeat(64);
+  const node = Object.create(ChainNode.prototype);
+  node.storageFault = null;
+  node.blocks = [
+    { height: 0, hash: "genesis", txs: [] },
+    { height: 1, hash: "block-one", txs: [committedTx] },
+  ];
+  node.mempool = new Map([[pendingId, pendingTx]]);
+  node.evmReceipts = new Map();
+  node.evmTransactions = new Map();
+  node.snnTransactions = new Map();
+  node.receiptIndex = { height: -1, hash: null };
+
+  assert.deepEqual(node.transactionStatus(committedId), {
+    txId: committedId, status: "COMMITTED", scope: "local-chain",
+    height: 1, blockHash: "block-one",
+  });
+  assert.deepEqual(node.transactionStatus(pendingId), {
+    txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
+    durable: false, finality: false,
+  });
+  assert.deepEqual(node.transactionStatus(missingId), {
+    txId: missingId, status: "NOT_FOUND", scope: "local-node", finality: false,
+  });
+  assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
 });
 
 test("block pagination clamps hostile limits and bounds serialized page size", () => {

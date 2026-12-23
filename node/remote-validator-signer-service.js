@@ -157,6 +157,14 @@ export class RemoteValidatorSignerService {
             throw new RemoteSignerServiceError("SIGNER_WITNESS_V2_REFUSED");
           }
         } else {
+          // Fail closed when an attached key provider reports unhealthy.
+          const provider = authorization.journal?.keyProvider;
+          if (provider && typeof provider.health === "function") {
+            const health = provider.health();
+            if (!health || health.ok !== true) {
+              throw new RemoteSignerServiceError("SIGNER_PROVIDER_UNHEALTHY");
+            }
+          }
           // The journal independently parses and validates the consensus preimage,
           // persists the write-ahead intent, and enforces anti-equivocation.
           signature = await authorization.journal.sign(validated.message);

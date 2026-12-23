@@ -89,3 +89,24 @@
 - `tests/stage5-integration.test.js` (12 اختبارات): lifecycle, double-spend, insufficient, reorg, forged evidence, numeric overflow, batch, crash recovery, fuzz (reward conservation, idempotency).
 
 **نتيجة `npm test`:** 1570 اختباراً، 1566 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).
+
+## 22. دفعة 2026-12-23 — المرحلة 6: جاهزية Testnet
+
+**النطاق:** تشغيل/إيقاف العقدة، تفعيل متدرج، config testnet، مراقبة، أدلة.
+
+### 22.1 تشغيل/إيقاف
+- `node/node-lifecycle.js` (alias: node-lifecycle-alias.js): init → recover → start → shutdown → restart.
+
+### 22.2 تفعيل متدرج
+- `node/activation-ladder.js` (alias: activation-ladder-alias.js): مستويات 0-3، kill-switch فوري، step-up/step-down.
+
+### 22.3 Testnet config
+- `node/testnet-config.js` (alias: testnet-config-alias.js): تحقق، رفض production.
+
+### 22.4 مراقبة
+- `node/health-status.js` (alias: health-status-alias.js): metrics محدودة، بلا أسرار.
+
+### 22.5 أدلة
+- `docs/testnet-runbook.md`, `docs/security/testnet-readiness.md`, `scripts/testnet-drills.sh`.
+
+**نتيجة npm test:** 1578 اختباراً، 1574 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).

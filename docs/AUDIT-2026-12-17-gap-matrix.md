@@ -316,3 +316,25 @@
 ### 31.1 ما لم يُنجز، وسببه
 - **ربط witness authority high-water store:** seam موجود في `assertSigningAllowed` (epoch comparison)، والربط runtime مع witness-authority-highwater-store يبقى لمرحلة لاحقة.
 - **HSM/PKCS#11:** خارج النطاق (seam موجود عبر external provider).
+
+## 32. دفعة 2026-12-23 — المرحلة 16: التعدين عبر P2P فالعقدة الحية
+
+**النطاق:** ربط broker + registry + رسائل التعدين بعقدة حية، بلا تغيير فـGenesis ولا الاقتصاد.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `MiningP2PService`: إعلان وظيفة لعقدة موثوقة فكل بلوك | منفَّذ | `node/mining-p2p-service.js` |
+| إعادة استعمال `MiningJobBroker` (حدود لكل peer، حصص إرسال) | منفَّذ | `node/mining-job-broker.js` |
+| تحقق PoW + target + tip + منع الإعادة عبر registry وdurable store | منفَّذ | `node/mining-job-contract.js` |
+| رفض العمل القديم (`MINING_JOB_STALE`) قبل ما يتم prune | منفَّذ | `tests/mining-p2p-service.test.js` |
+| الـnonce كيتلصق فالبلوك المرشح بلا تبديل | منفَّذ | `node/mining-work-attachment.js` |
+| `GET /mining/status` و`POST /mining/solution` تحت `node.run` | منفَّذ | `node/chain-node.js` |
+| peer من هوية TLS مثبتة فقط، بلا هوية = 403 | منفَّذ | `node/chain-node.js` |
+| مطفأ افتراضياً (`peerMining: false`)، وأي فشل يرجع للتعدين المحلي | منفَّذ | `node/chain-node.js` |
+| اختبارات (9) | خضر | `tests/mining-p2p-service.test.js` |
+| وثائق | منفَّذ | `docs/mining/p2p-mining-live.md`, قسم 32 |
+
+### 32.1 ما لم يُنجز، وسبته
+- **حل تلقائي عند الـpeer:** loop ديال التعدين فالعقدة اللي كتستقبل الإعلان باقي ما تدارش؛ الـpeer كيحسب الحل بكودو.
+- **WORK_REQUEST negotiation:** الإعلان كيوصل بالوظيفة مباشرة.
+- **محاكاة متعددة الـminers + قطع الاتصال فـActions:** الدفعة M2/M3.

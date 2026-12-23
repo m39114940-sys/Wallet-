@@ -165,6 +165,7 @@
 ## التعدين (docs/mining)
 
 - [mining/external-provider.md](mining/external-provider.md)
+- [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
 
 ## قياسات الأداء (docs/perf)
 

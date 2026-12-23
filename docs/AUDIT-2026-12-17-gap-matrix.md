@@ -338,3 +338,20 @@
 - **حل تلقائي عند الـpeer:** loop ديال التعدين فالعقدة اللي كتستقبل الإعلان باقي ما تدارش؛ الـpeer كيحسب الحل بكودو.
 - **WORK_REQUEST negotiation:** الإعلان كيوصل بالوظيفة مباشرة.
 - **محاكاة متعددة الـminers + قطع الاتصال فـActions:** الدفعة M2/M3.
+
+## 33. دفعة 2026-12-23 — المرحلة 17: حل تلقائي عند الـpeer + محاكاة فـActions
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `POST /mining/work`: peer موثوق يحل `WORK_ANNOUNCE` ويعطي `WORK_SOLUTION` | منفَّذ | `node/chain-node.js`, `node/mining-p2p-service.js` (`answerWorkRequest`) |
+| target كيتحسب من جديد عند الـpeer، target مخالف = `MINING_JOB_TARGET_MISMATCH` | منفَّذ | `tests/mining-p2p-service.test.js` |
+| عمل قديم عند الـpeer = `MINING_JOB_STALE` | منفَّذ | `tests/mining-p2p-service.test.js` |
+| `timestamp` فـ`WORK_ANNOUNCE` باش الـpeer يحل الـheader | منفَّذ | `node/p2p-mining-messages.js`, `tests/p2p-mining-protocol.test.js` |
+| حصة الإرسال: 40 إرسال من peer واحد = `MINING_BROKER_RATE_LIMITED` | منفَّذ | `tests/mining-p2p-service.test.js`, `scripts/mining-simulation.js` |
+| رفض غير المعالَج ما يطيحش العقدة | منفَّذ | `mineWithPeers` catch على promise الحل |
+| محاكاة 12 بلوك + 3 miners + قطع/رجوع + abuse فـActions | منفَّذ | `scripts/mining-simulation.js`, `.github/workflows/mining-simulation.yml` |
+| تقرير جاهزية بالنسب | منفَّذ | `docs/mining/mining-readiness-report.md` |
+
+### 33.1 ما لم يُنجز، وسبته
+- شبكة عقدتين حقيقيتين بTLS مثبت: المحاكاة transport داخلي.
+- `WORK_REQUEST` negotiation وbenchmark nonce/s.

@@ -46,9 +46,17 @@
 | رسالة من سلسلة أخرى | `MINING_MSG_WRONG_CHAIN` |
 | peer فوق الحصة | `MINING_BROKER_BACKPRESSURE` |
 
-## ما مازال ناقص (M2)
+## حل تلقائي عند الـpeer
 
-- الـpeer ما كيسولفيش تلقائياً: ما كاينش بعد loop ديال التعدين فالعقدة اللي كتستقبل `WORK_ANNOUNCE`. فهاد الدفعة الـpeer كيحسب الحل بكودو (SDK ولا miner خارجي) وكيصيفط `WORK_SOLUTION`.
-- `WORK_REQUEST` negotiation ما مستعملش بعد؛ الوظيفة كتجي فالإعلان.
-- محاكاة شبكة كاملة فـGitHub Actions مع miners متعددين وقطع الاتصال: الدفعة الجاية.
+`POST /mining/work` كيقبل `WORK_ANNOUNCE` من peer موثوق، يعاود يحسب الـtarget من عندو (proposer ما يقدرش يفرض target أسهل)، يرفض العمل القديم أو target مخالف، ومن بعد يحل الـheader ويعطي `WORK_SOLUTION` فنفس الجواب. الـproposer كيعاود يتحقق من كلشي.
+
+## المحاكاة فـGitHub Actions
+
+`scripts/mining-simulation.js` + `.github/workflows/mining-simulation.yml`: proposer و3 miners، 12 بلوك، peer يقطع الاتصال ويرجع، عمل قديم، target مبدل، وflood ديال 40 إرسال من peer واحد. النتيجة كتطلع فـartifact `mining-simulation-report.json` (كتخدم كل يوم 04:30 UTC وكل PR كيمس التعدين).
+
+## ما مازال ناقص (M3)
+
+- اختبار على شبكة حقيقية بين عقدتين بTLS مثبت (المحاكاة كتستعمل transport داخلي).
+- `WORK_REQUEST` negotiation؛ الإعلان كيوصل بالوظيفة مباشرة.
+- قياس أداء (nonce/s) وضغط متزامن على broker تحت حمل شبكي حقيقي.
 - بلا Mainnet، وبلا تغيير فـGenesis ولا الاقتصاد.

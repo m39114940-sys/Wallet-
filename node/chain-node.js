@@ -1665,6 +1665,20 @@ export function createHttpServer(node, tlsOptions = null) {
         if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
         return sendJson(res, 200, node.miningP2PService.status({ height: node.tip.height, tipHash: node.tip.hash }));
       }
+      if (req.method === "POST" && pathname === "/mining/work") {
+        if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
+        const peerId = fingerprint === null ? null : node.authenticatedPeerCertificates?.get(fingerprint) ?? null;
+        if (!peerId) return sendJson(res, 403, { error: "unknown peer", code: "MINING_PEER_UNKNOWN" });
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.miningP2PService.answerWorkRequest({
+          peerId,
+          raw: body?.message,
+          config: node.genesis,
+          currentTip: node.tip,
+          expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
+          signal: node.miningAbortController?.signal,
+        })));
+      }
       if (req.method === "POST" && pathname === "/mining/solution") {
         if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
         // The peer identity comes from the pinned TLS certificate bound during admission,

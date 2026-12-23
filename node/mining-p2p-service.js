@@ -18,6 +18,7 @@ import {
   MAX_MINING_JOB_TTL_MS,
 } from "./mining-job-contract.js";
 import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
+import { mineAsync } from "../chain/pow.js";
 import {
   MiningProtocolError,
   createWorkMessage,
@@ -172,11 +173,15 @@ export class MiningP2PService {
     this.broker.issue(peer.peerId, job, { now });
 
     const solution = this.#awaitSolution({ job, peer, target, timeoutMs, signal });
+    // A rejection can arrive while the announce is still being delivered; mark it handled
+    // so it reaches the caller's await instead of surfacing as an unhandled rejection.
+    solution.catch(() => {});
     const announce = this.#message("WORK_ANNOUNCE", {
       jobId: job.jobId,
       height: job.height,
       parentHash: job.parentHash,
       merkleRoot: job.merkleRoot,
+      timestamp: job.timestamp,
       target: job.target,
       expiresAtJob: job.expiresAt,
     }, now);
@@ -186,13 +191,28 @@ export class MiningP2PService {
       fail("MINING_P2P_MESSAGE_TOO_LARGE", "Mining announce message exceeds the protocol byte limit.");
     }
 
-    let delivered = false;
+    let response = null;
     try {
-      delivered = await this.send(peer.url, "/mining/work", { message: announce });
+      response = await this.send(peer.url, "/mining/work", { message: announce });
     } catch {
-      delivered = false;
+      response = null;
     }
-    if (!delivered) {
+    if (response && typeof response === "object" && response.message !== undefined) {
+      // A peer may solve the job inline and return the solution as the HTTP response.
+      const result = this.handleSolution({
+        peerId: peer.peerId,
+        raw: response.message,
+        config,
+        currentTip: parentRef,
+        expectedTarget: target,
+      });
+      if (!result.accepted) {
+        this.#settle(job.jobId, new MiningP2PServiceError(
+          typeof result.response?.reason === "string" ? result.response.reason : "MINING_P2P_REJECTED",
+          "Mining peer rejected the announced work.",
+        ));
+      }
+    } else if (!response) {
       this.#settle(job.jobId, new MiningP2PServiceError("MINING_P2P_DELIVERY_FAILED", "Mining work could not be delivered to the peer."));
     }
 
@@ -306,6 +326,63 @@ export class MiningP2PService {
     if (message.type !== expectedType) throw new MiningProtocolError("MINING_MSG_TYPE_INVALID", "Unexpected mining message type.");
     if (message.hopCount > MAX_HOP_COUNT) throw new MiningProtocolError("MINING_MSG_HOP_INVALID", "Hop count out of bounds.");
     return message;
+  }
+
+  // Peer-miner side: answer an announced job with a solution for the exact header.
+  // The target is re-derived locally: a proposer cannot make a peer mine an easier target.
+  // A stale or mismatched job is refused with WORK_REJECT and nothing is solved.
+  async answerWorkRequest({
+    peerId,
+    raw,
+    config,
+    currentTip,
+    expectedTarget: target,
+    maxAttempts = 200_000,
+    signal,
+  } = {}) {
+    const now = this.now();
+    const reject = (jobId, error) => ({ message: this.rejectMessage(jobId, error) });
+    let announce;
+    try {
+      announce = this.#validate(raw, "WORK_ANNOUNCE", now);
+    } catch (error) {
+      return reject(raw?.jobId, error);
+    }
+    const tip = tipRef(currentTip);
+    if (announce.height !== tip.height + 1 || announce.parentHash !== tip.hash) {
+      return reject(announce.jobId, new MiningJobError("MINING_JOB_STALE", "Announced work does not extend the current tip."));
+    }
+    if (typeof target !== "bigint" || announce.target !== target.toString(16)) {
+      return reject(announce.jobId, new MiningJobError("MINING_JOB_TARGET_MISMATCH", "Announced target differs from the locally derived chain target."));
+    }
+    if (typeof config?.chainId !== "string" || config.chainId !== this.chainId) {
+      return reject(announce.jobId, new MiningJobError("MINING_JOB_WRONG_CHAIN", "Announced work belongs to another chain."));
+    }
+    let solved;
+    try {
+      solved = await mineAsync({
+        chainId: this.chainId,
+        height: announce.height,
+        parentHash: announce.parentHash,
+        merkleRoot: announce.merkleRoot,
+        timestamp: announce.timestamp,
+        target,
+        nonce: 0,
+      }, { maxAttempts, signal });
+    } catch (error) {
+      return reject(announce.jobId, new MiningJobError(
+        error?.code === "POW_NOT_FOUND" ? "MINING_P2P_NO_SOLUTION" : "MINING_P2P_MINING_FAILED",
+        "Peer could not produce a solution for this job.",
+      ));
+    }
+    this.log(`solved announced mining job for peer ${peerId}`);
+    return {
+      message: this.#message("WORK_SOLUTION", {
+        jobId: announce.jobId,
+        nonce: solved.nonce,
+        submissionId: announce.jobId,
+      }, this.now()),
+    };
   }
 
   // Bounded status for operators. No keys, signatures, peer addresses or job IDs are exposed.

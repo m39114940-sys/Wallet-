@@ -124,7 +124,7 @@ export function receiptsOfBlock(block) {
         logs: [],
         logsBloom: ZERO_BLOOM,
         status: "0x1",
-        type: "0x0",
+        type: toHex(tx.type ?? 0),
       },
     };
   });

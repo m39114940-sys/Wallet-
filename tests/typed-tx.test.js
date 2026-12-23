@@ -12,7 +12,8 @@ import { createGenesisConfig } from "../chain/core.js";
 import { createTestnetCommon } from "../evm/engine.js";
 import { BASE_PER_SNN, EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { INTRINSIC_GAS, applyTransferEntry } from "../evm/transfer.js";
-import { decodeTypedTx } from "../evm/typed-tx.js";
+import { decodeTypedTx, validateAccessList } from "../evm/typed-tx.js";
+import { receiptsOfBlock } from "../chain/receipts.js";
 import { applyBlock, buildBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 
@@ -160,5 +161,19 @@ test("raw hash equals receipt hash for typed 2930", async () => {
     const receipt = handleRpc(node, { jsonrpc: "2.0", id: 2, method: "eth_getTransactionReceipt", params: [hash] }).result;
     assert.equal(receipt.transactionHash, hash);
     assert.equal(receipt.status, "0x1");
+    assert.equal(receipt.type, "0x1");
   });
+});
+
+
+test("receipt preserves the EIP-1559 transaction type", () => {
+  const entry = decodeTypedTx(raw1559({ nonce: 0 }), EVM_CHAIN_IDS.testnet).entry;
+  const [result] = receiptsOfBlock({ evmTxs: [entry], hash: "0x" + "ab".repeat(32), height: 7 });
+  assert.equal(result.receipt.type, "0x2");
+});
+
+test("access-list addresses and storage keys require the 0x prefix", () => {
+  assert.throws(() => validateAccessList([{ address: "1".repeat(40), storageKeys: [] }]), /bad address/i);
+  assert.throws(() => validateAccessList([{ address: RECIPIENT, storageKeys: ["1".repeat(64)] }]), /bad key/i);
+  assert.doesNotThrow(() => validateAccessList([{ address: RECIPIENT, storageKeys: ["0x" + "1".repeat(64)] }]));
 });

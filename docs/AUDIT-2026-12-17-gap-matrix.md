@@ -237,3 +237,11 @@
 
 ### 27.2 الثمن الحقيقي
 - `maxFeePerGas` عالي كيتقبل، ولكن اللي كيتخصم هو `gasPriceBase`، بحال legacy بالضبط.
+
+
+## 28. تصحيح تناقض receipts والتحقق من accessList — 2026-12-23
+
+- **إصلاح مؤكد:** `chain/receipts.js` صار يشتق `receipt.type` من النوع الفعلي للمعاملة الموقعة (`tx.type`) بدلاً من تثبيته على `0x0`. بذلك تتطابق receipts للأنواع legacy/0x01/0x02 مع `transactionView`.
+- **تحصين التحقق:** `evm/typed-tx.js` يفرض بادئة `0x` صراحةً على عنوان كل access-list وعلى كل storage key؛ لم يعد الاقتصار على فحص الطول بعد حذف أول محرفين يسمح بصيغ غير canonical.
+- **اختبارات مضافة:** receipt للنوع 0x01، receipt للنوع 0x02، ورفض address/storage key بلا `0x` مع قبول الصيغة canonical.
+- **الحالة:** التغييرات على فرع مستقل `fix/typed-receipt-type-access-list`. لا تُعد مدمجة أو مثبتة النجاح حتى تنتهي CI ومراجعة PR.

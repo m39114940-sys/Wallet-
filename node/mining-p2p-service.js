@@ -19,6 +19,7 @@ import {
 } from "./mining-job-contract.js";
 import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
+import { sha256Hex } from "../chain/crypto.js";
 import {
   MiningProtocolError,
   createWorkMessage,
@@ -30,6 +31,12 @@ import {
 const HASH = /^[0-9a-f]{64}$/;
 const NODE_ID = /^[A-Za-z0-9:._-]{1,128}$/;
 const ZERO_JOB = "0".repeat(64);
+// Nonce range handed to a peer that asks for work instead of solving the whole space.
+export const MINING_NONCE_RANGE = Object.freeze({
+  rangeSize: 65_536,
+  maxTotalPerJob: 1_048_576,
+  maxLeasesPerJob: 16,
+});
 
 export class MiningP2PServiceError extends Error {
   constructor(code, message) {
@@ -100,6 +107,8 @@ export class MiningP2PService {
     this.log = log;
     this.sequence = 0;
     this.pending = new Map(); // jobId -> { peerId, peerUrl, resolve, reject, timer, target }
+    this.leases = new Map(); // jobId -> { next, allocated, byPeer: Map<peerId, count> }
+    this.counters = { announced: 0, accepted: 0, rejected: 0 };
     this.rotation = 0;
     this.closed = false;
   }
@@ -171,6 +180,7 @@ export class MiningP2PService {
     this.rotation += 1;
     this.registry.prune({ now, currentTip: parentRef });
     this.broker.issue(peer.peerId, job, { now });
+    this.counters.announced += 1;
 
     const solution = this.#awaitSolution({ job, peer, target, timeoutMs, signal });
     // A rejection can arrive while the announce is still being delivered; mark it handled
@@ -255,6 +265,7 @@ export class MiningP2PService {
     const entry = this.pending.get(jobId);
     if (!entry) return;
     this.pending.delete(jobId);
+    this.leases.delete(jobId);
     clearTimeout(entry.timer);
     entry.signal?.removeEventListener("abort", entry.onAbort);
     this.broker.release(jobId);
@@ -271,9 +282,11 @@ export class MiningP2PService {
     try {
       message = this.#validate(raw, "WORK_SOLUTION", now);
     } catch (error) {
+      this.counters.rejected += 1;
       return { accepted: false, response: this.rejectMessage(raw?.jobId, error) };
     }
     if (!this.pending.has(message.jobId)) {
+      this.counters.rejected += 1;
       return {
         accepted: false,
         response: this.rejectMessage(message.jobId, new MiningJobError("MINING_BROKER_JOB_UNKNOWN", "Mining job is not active for this peer.")),
@@ -286,6 +299,7 @@ export class MiningP2PService {
       const tip = tipRef(currentTip);
       const job = waiting.job;
       if (job.height !== tip.height + 1 || job.parentHash !== tip.hash || job.timestamp <= tip.timestamp) {
+        this.counters.rejected += 1;
         this.#settle(message.jobId, new MiningP2PServiceError("MINING_JOB_STALE", "Mining job no longer extends the current chain tip."));
         return {
           accepted: false,
@@ -312,8 +326,10 @@ export class MiningP2PService {
       if (["MINING_JOB_STALE", "MINING_JOB_EXPIRED", "MINING_JOB_WRONG_CHAIN", "MINING_JOB_TARGET_MISMATCH"].includes(mapped.code) && entry) {
         this.#settle(message.jobId, new MiningP2PServiceError(mapped.code, mapped.message));
       }
+      this.counters.rejected += 1;
       return { accepted: false, response: this.rejectMessage(message.jobId, mapped) };
     }
+    this.counters.accepted += 1;
     this.#settle(message.jobId, null, accepted);
     return {
       accepted: true,
@@ -385,6 +401,56 @@ export class MiningP2PService {
     };
   }
 
+  // A peer asks for a bounded nonce range of a job this node announced. The range never
+  // exceeds MINING_NONCE_RANGE, never overlaps another range of the same job, and stops at
+  // maxTotalPerJob so a peer cannot reserve the whole nonce space. Ownership and expiry still
+  // come from the broker and the registry; the lease is only a search hint.
+  handleWorkRequest({ peerId, raw, config } = {}) {
+    const now = this.now();
+    const reject = (jobId, error) => ({ accepted: false, response: this.rejectMessage(jobId, error) });
+    let message;
+    try {
+      message = this.#validate(raw, "WORK_REQUEST", now);
+    } catch (error) {
+      return reject(raw?.jobId, error);
+    }
+    const entry = this.pending.get(message.jobId);
+    if (!entry || entry.peerId !== peerId) {
+      return reject(message.jobId, new MiningJobError("MINING_BROKER_JOB_UNKNOWN", "Mining job is not active for this peer."));
+    }
+    if (typeof config?.chainId !== "string" || config.chainId !== this.chainId) {
+      return reject(message.jobId, new MiningJobError("MINING_JOB_WRONG_CHAIN", "Mining job belongs to another chain."));
+    }
+    if (entry.job.expiresAt <= now) {
+      return reject(message.jobId, new MiningJobError("MINING_JOB_EXPIRED", "Mining job has expired."));
+    }
+    const lease = this.leases.get(message.jobId) ?? { next: 0, allocated: 0, byPeer: new Map() };
+    const perPeer = lease.byPeer.get(peerId) ?? 0;
+    if (lease.byPeer.size >= MINING_NONCE_RANGE.maxLeasesPerJob || perPeer >= MINING_NONCE_RANGE.maxLeasesPerJob) {
+      return reject(message.jobId, new MiningJobError("MINING_BROKER_BACKPRESSURE", "This job already handed out the maximum number of nonce ranges."));
+    }
+    const remaining = MINING_NONCE_RANGE.maxTotalPerJob - lease.allocated;
+    if (remaining <= 0) {
+      return reject(message.jobId, new MiningJobError("MINING_BROKER_BACKPRESSURE", "This job already handed out its whole nonce range budget."));
+    }
+    const nonceCount = Math.min(MINING_NONCE_RANGE.rangeSize, remaining);
+    const nonceStart = lease.next;
+    lease.next += nonceCount;
+    lease.allocated += nonceCount;
+    lease.byPeer.set(peerId, perPeer + 1);
+    this.leases.set(message.jobId, lease);
+    const leaseId = sha256Hex(`snn-mining-range-v1:${message.jobId}:${peerId}:${nonceStart}:${nonceCount}`);
+    return {
+      accepted: true,
+      response: this.#message("WORK_RESPONSE", {
+        jobId: message.jobId,
+        nonceStart,
+        nonceCount,
+        leaseId,
+      }, now),
+    };
+  }
+
   // Bounded status for operators. No keys, signatures, peer addresses or job IDs are exposed.
   status({ height = null, tipHash = null } = {}) {
     const stats = this.broker.stats();
@@ -395,6 +461,9 @@ export class MiningP2PService {
       peers: stats.peers,
       jobs: stats.jobs,
       pending: this.pending.size,
+      announced: this.counters.announced,
+      accepted: this.counters.accepted,
+      rejected: this.counters.rejected,
       limits: stats.limits,
     });
   }

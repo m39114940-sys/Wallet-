@@ -8,7 +8,7 @@ import { buildBlock } from "../chain/core.js";
 import { createHttpServer } from "../node/chain-node.js";
 import { mine, meetsTarget, workHash } from "../chain/pow.js";
 import { MiningJobRegistry } from "../node/mining-job-contract.js";
-import { MiningP2PService } from "../node/mining-p2p-service.js";
+import { MiningP2PService, MINING_NONCE_RANGE } from "../node/mining-p2p-service.js";
 import { createWorkMessage } from "../node/p2p-mining-messages.js";
 
 const chainId = "snn-mining-p2p-service-test";
@@ -350,6 +350,77 @@ test("a flood of invalid submissions from one peer hits the broker quota", async
   assert.equal(last.response.reason, "MINING_BROKER_RATE_LIMITED");
   messenger.close();
   await waiting.catch(() => {});
+});
+
+test("a work request from the owning peer gets a bounded, non-overlapping nonce range", async () => {
+  const { block } = fixture();
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const request = () => createWorkMessage("WORK_REQUEST", { jobId, preferredHeight: block.height }, {
+    chainId, genesisHash, senderNodeId: "peer-a", sequence: 1, ttlMs: 30_000,
+  });
+  const first = messenger.handleWorkRequest({ peerId: "peer-a", raw: request(), config });
+  const second = messenger.handleWorkRequest({ peerId: "peer-a", raw: request(), config });
+  assert.equal(first.accepted, true);
+  assert.equal(first.response.type, "WORK_RESPONSE");
+  assert.equal(first.response.nonceStart, 0);
+  assert.equal(first.response.nonceCount, MINING_NONCE_RANGE.rangeSize);
+  assert.equal(second.response.nonceStart, MINING_NONCE_RANGE.rangeSize);
+  assert.notEqual(first.response.leaseId, second.response.leaseId);
+  const foreign = messenger.handleWorkRequest({ peerId: "peer-b", raw: request(), config });
+  assert.equal(foreign.accepted, false);
+  assert.equal(foreign.response.reason, "MINING_BROKER_JOB_UNKNOWN");
+  for (let i = 0; i < MINING_NONCE_RANGE.maxLeasesPerJob; i += 1) messenger.handleWorkRequest({ peerId: "peer-a", raw: request(), config });
+  const over = messenger.handleWorkRequest({ peerId: "peer-a", raw: request(), config });
+  assert.equal(over.accepted, false);
+  assert.equal(over.response.reason, "MINING_BROKER_BACKPRESSURE");
+  messenger.close();
+  await waiting.catch(() => {});
+});
+
+test("status counts announced jobs and accepted or rejected solutions", async () => {
+  const { block } = fixture();
+  const nonce = solvedNonce(block);
+  const messenger = service({ send: async () => true });
+  const before = messenger.status();
+  assert.equal(before.announced, 0);
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  messenger.handleSolution({
+    peerId: "peer-a",
+    raw: solutionMessage({ jobId, nonce }),
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+  });
+  await waiting;
+  const after = messenger.status();
+  assert.equal(after.announced, 1);
+  assert.equal(after.accepted, 1);
+  const rejected = messenger.handleSolution({
+    peerId: "peer-b",
+    raw: solutionMessage({ jobId, nonce, senderNodeId: "peer-b" }),
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+  });
+  assert.equal(rejected.accepted, false);
+  assert.equal(messenger.status().rejected, 1);
 });
 
 test("status exposes limits without keys, signatures or job identifiers", () => {

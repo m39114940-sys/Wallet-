@@ -209,7 +209,7 @@ export function createTransportPair(options = {}) {
   return { bus, makeTransportFor };
 }
 
-export function withReconnect(fn, { attempts = 3, delayMs = 50 } = {}) {
+export async function withReconnect(fn, { attempts = 3, delayMs = 50 } = {}) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try { return await fn(); }

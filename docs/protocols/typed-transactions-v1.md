@@ -6,7 +6,8 @@ Stage 11 adds acceptance of EIP-2718 typed transactions on the real EVM path:
 - The sender is recovered from the signature; no base-fee market and no burn are introduced.
 - Fees remain fixed: `TESTNET_GAS_POLICY.gasPriceBase` is the actual price charged (`INTRINSIC_GAS * gasPriceBase`), identical to legacy. No double charge.
 - Strict validation: unknown type, extra fields, `maxPriorityFeePerGas > maxFeePerGas`, `maxFeePerGas < gasPriceBase`, invalid or oversized access list, bad signature, wrong chain id, and nonce mismatch are rejected.
-- `checkEvmEntryShape` allows only the fields valid for each type.
+- `checkEvmEntryShape` allows only the fields valid for each type: `{typed, chainId, nonce, gasLimit, to, value, v, r, s, accessList}` plus `gasPrice` for type 1, or `maxFeePerGas` and `maxPriorityFeePerGas` for type 2. A typed entry never carries extra keys, so the block hash commits to exactly what was signed.
+- `baseFeePerGas` in the block header equals `gasPriceBase`, so a 1559 wallet computes the same fee the node charges. It is informational only; nothing is burned.
 
 ## Why the fee market is still deferred
 

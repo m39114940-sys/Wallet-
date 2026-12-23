@@ -186,9 +186,26 @@ export const EVM_ENTRY_FIELDS = ["gasLimit", "nonce", "r", "s", "to", "v", "valu
 // Chain id used for EVM signatures on this chain. The Testnet value applies when the genesis names none.
 export const evmChainIdOf = (config) => config.evmChainId ?? Number(EVM_CHAIN_IDS.testnet);
 
+// Fields of one typed EVM transfer entry. A typed entry carries the same signed fields plus the
+// envelope fields it was signed with, so the block hash still commits to exactly what was signed.
+// Legacy entries keep their old field set, so existing block hashes do not change.
+export const EVM_ENTRY_FIELDS_TYPED = {
+  1: ["accessList", "chainId", "gasLimit", "gasPrice", "nonce", "r", "s", "to", "type", "v", "value"],
+  2: ["accessList", "chainId", "gasLimit", "maxFeePerGas", "maxPriorityFeePerGas", "nonce", "r", "s", "to", "type", "v", "value"],
+};
+
 // Strict shape check for one EVM entry, shared by the block rules and the node's mempool.
 export function checkEvmEntryShape(entry) {
-  if (entry === null || typeof entry !== "object" || Object.keys(entry).sort().join() !== EVM_ENTRY_FIELDS.join()) {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
+  }
+  const keys = Object.keys(entry).sort().join();
+  if (entry.type === undefined) {
+    if (keys !== EVM_ENTRY_FIELDS.join()) throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
+    return;
+  }
+  const typed = typeof entry.type === "number" ? EVM_ENTRY_FIELDS_TYPED[entry.type] : undefined;
+  if (typed === undefined || keys !== typed.join()) {
     throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
   }
 }

@@ -176,9 +176,10 @@ function gasUsedOf(block) {
 }
 
 // Ethereum-shaped header for wallets. Fields this chain has no equivalent for (uncles, logs bloom,
-// receipts root, miner) are returned as their empty value instead of a fabricated one, and
-// baseFeePerGas is omitted on purpose: with no base fee a wallet signs a legacy transaction, the only
-// type this node accepts. Full transaction objects are refused by the caller, not approximated here.
+// receipts root, miner) are returned as their empty value instead of a fabricated one.
+// baseFeePerGas is the fixed Testnet gas price and priority fee is zero: a 1559 wallet then charges
+// exactly what this node charges, and the base fee is not burned, so no supply changes.
+// Full transaction objects are refused by the caller, not approximated here.
 function blockView(block) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
   return {
@@ -196,6 +197,7 @@ function blockView(block) {
     extraData: "0x",
     gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
     gasUsed: toHex(gasUsedOf(block)),
+    baseFeePerGas: toHex(TESTNET_GAS_POLICY.gasPriceBase),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
     transactions: block.txs.map((tx) => dataHex(txId(tx))),
     uncles: [],
@@ -285,7 +287,7 @@ function handleOne(node, request) {
     return rpcError(id, RPC_ERRORS.INVALID_REQUEST, "Invalid Request");
   }
   if (params !== undefined && !Array.isArray(params)) {
-    return rpcError(id, RPC_ERRORS.INVALID_PARAMS, "params must be an array when present");
+    return rpcError(id, RPC_ERRORS.INVALID_REQUEST, "params must be an array when present");
   }
   const entry = Object.prototype.hasOwnProperty.call(METHODS, method) ? METHODS[method] : null;
   if (entry === null) return rpcError(id, RPC_ERRORS.METHOD_NOT_FOUND, "Method not found");

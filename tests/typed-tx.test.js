@@ -11,7 +11,8 @@ import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { createTestnetCommon } from "../evm/engine.js";
 import { BASE_PER_SNN, EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
-import { INTRINSIC_GAS } from "../evm/transfer.js";
+import { INTRINSIC_GAS, applyTransferEntry } from "../evm/transfer.js";
+import { decodeTypedTx } from "../evm/typed-tx.js";
 import { applyBlock, buildBlock, voteMessage } from "../chain/core.js";
 import { signText } from "../chain/crypto.js";
 
@@ -94,51 +95,32 @@ test("typed transaction with wrong chainId is rejected", async () => {
   });
 });
 
-test("typed 1559 with maxPriority > maxFee is rejected", async () => {
-  // Cannot build via @ethereumjs/tx (validates ordering), so tamper a valid tx's bytes is not trivial.
-  // Instead exercise applyTransferEntry-level rejection via a crafted entry is not exposed.
-  // We verify the decode path rejects an undecodable payload.
+test("malformed 0x02 payload is rejected as invalid params", async () => {
   await withNode(async (node) => {
-    // A 0x02-prefixed but malformed payload must be rejected as invalid params.
     const res = send(node, "0x02c0");
     assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
-  });
-});
-
-test("typed transaction with oversized accessList is rejected", async () => {
-  await withNode(async (node) => {
-    const big = [];
-    for (let i = 0; i < 17; i++) big.push({ address: RECIPIENT, storageKeys: [] });
-    let raw;
-    try { raw = raw2930({ nonce: 0, accessList: big }); } catch (e) { raw = null; }
-    if (raw) {
-      const res = send(node, raw);
-      assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
-    } else {
-      // construction itself rejected; acceptable
-      assert.ok(true);
-    }
     assert.equal(node.evmMempool.size, 0);
   });
 });
 
+// A wallet cannot build these through @ethereumjs/tx, but a peer can send such an entry inside a block,
+// so the execution path itself must refuse it. Validation runs before any account is read.
+test("execution refuses maxPriority > maxFee and an oversized accessList", () => {
+  const base = decodeTypedTx(raw1559({ nonce: 0 }), EVM_CHAIN_IDS.testnet).entry;
+  const tooMuchPriority = { ...base, maxPriorityFeePerGas: String(BigInt(base.maxFeePerGas) + 1n) };
+  assert.throws(() => applyTransferEntry({}, tooMuchPriority, EVM_CHAIN_IDS.testnet), /priority/i);
+  const bigList = { ...base, accessList: Array.from({ length: 17 }, () => ({ address: RECIPIENT, storageKeys: [] })) };
+  assert.throws(() => applyTransferEntry({}, bigList, EVM_CHAIN_IDS.testnet), /too many entries/i);
+  const wrongChain = { ...base, chainId: 999999 };
+  assert.throws(() => applyTransferEntry({}, wrongChain, EVM_CHAIN_IDS.testnet), /chain/i);
+});
+
 test("typed transaction with bad signature is rejected", async () => {
   await withNode(async (node) => {
-    // tamper r in a valid raw tx by rebuilding with r+1
-    const tx = createAccessList2930Tx(
-      { chainId: BigInt(EVM_CHAIN_IDS.testnet), nonce: 0n, gasPrice: TESTNET_GAS_POLICY.gasPriceBase, gasLimit: INTRINSIC_GAS, to: hexToBytes(RECIPIENT), value: BASE_PER_SNN, data: new Uint8Array(0), accessList: [] },
-      { common: createTestnetCommon() },
-    ).sign(KEY1);
-    // tamper s
-    const tampered = createAccessList2930Tx(
-      { chainId: tx.chainId, nonce: tx.nonce, gasPrice: tx.gasPrice, gasLimit: tx.gasLimit, to: tx.to, value: tx.value, data: tx.data, accessList: tx.accessList, v: tx.v, r: tx.r, s: tx.s + 1n },
-      { common: createTestnetCommon() },
-    );
-    // tampered is unsigned internally but has fields; serialize unsigned won't include sig? Need signed. Instead send original with one byte flipped.
-    const bytes = Buffer.from(tx.serialize());
-    bytes[bytes.length - 1] ^= 1;
-    const raw = toHex(bytes);
-    const res = send(node, raw);
+    const raw = raw2930({ nonce: 0 });
+    const bytes = Buffer.from(hexToBytes(raw));
+    bytes[bytes.length - 1] ^= 1; // flip one signature byte
+    const res = send(node, toHex(bytes));
     assert.ok(res.error, "expected rejection");
     assert.equal(node.evmMempool.size, 0);
   });

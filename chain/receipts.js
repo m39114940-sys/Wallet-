@@ -6,6 +6,7 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { createTestnetCommon } from "../evm/engine.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "../evm/params.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
+import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js";
 
 const hexOf = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const toHex = (n) => "0x" + BigInt(n).toString(16);
@@ -103,9 +104,16 @@ export function pendingTransaction(entry, hash) {
 // Every entry in a certified block succeeded, so each receipt reports success.
 export function receiptsOfBlock(block) {
   if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return [];
+  const blockBaseFee = block.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
   let cumulative = 0n;
   return block.evmTxs.map((entry, index) => {
     const tx = signedTxOf(entry);
+    const entryType = entry.type === undefined ? 0 : Number(entry.type);
+    let effectiveGasPrice = TESTNET_GAS_POLICY.gasPriceBase;
+    if (entryType === 1) effectiveGasPrice = BigInt(entry.gasPrice);
+    if (entryType === 2) {
+      effectiveGasPrice = computeEffectiveGasPrice({ baseFee: blockBaseFee, maxFeePerGas: BigInt(entry.maxFeePerGas), maxPriorityFeePerGas: BigInt(entry.maxPriorityFeePerGas) });
+    }
     cumulative += INTRINSIC_GAS;
     const hash = hexOf(keccak_256(tx.serialize()));
     return {
@@ -119,12 +127,13 @@ export function receiptsOfBlock(block) {
         to: entry.to,
         cumulativeGasUsed: toHex(cumulative),
         gasUsed: toHex(INTRINSIC_GAS),
-        effectiveGasPrice: toHex(TESTNET_GAS_POLICY.gasPriceBase),
+        effectiveGasPrice: toHex(effectiveGasPrice),
+        baseFeePerGas: toHex(blockBaseFee),
         contractAddress: null,
         logs: [],
         logsBloom: ZERO_BLOOM,
         status: "0x1",
-        type: "0x0",
+        type: toHex(entryType),
       },
     };
   });

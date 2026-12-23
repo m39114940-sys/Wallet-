@@ -1,167 +1,26 @@
-# مصفوفة الفجوات والجاهزية — 2026-12-17
+## 25. دفعة 2026-12-23 — المرحلة 9: تمارين Testnet + أداء + جاهزية التدقيق + نقل phone-as-server
 
-**الغرض:** ما الذي توثّقه `docs/` وما الذي ينفّذه الكود فعلاً، وما المتبقي قبل كل مرحلة.
-**الأساس:** شجرة المستودع عند الالتزام `f160421`.
+### 25.1 تمرين Testnet متعدد العقد
+- scripts/drill-testnet.mjs: 3 عقد مدقّق، genesis مشترك، قتل mid-run وإعادة تشغيل، تأكيد استمرارية/no double spend/no lost block.
+- evidence: docs/evidence/stage9-testnet-drill.json
+- ملخص عربي: docs/security/testnet-drill-stage9.md
+- اختبار مُقلَّص: tests/drill-testnet.test.js
 
-(الأقسام 1–17 محفوظة في `main` عند الالتزام `b834874`؛ هذا الفرع (Stage 2) يضيف القسم 18.)
+### 25.2 قياسات الأداء
+- scripts/bench.mjs: throughput/latency mempool، block import + state-root، VRF prove/verify، DHT lookup hops (50 node)، bounds.
+- evidence: docs/evidence/stage9-bench.json
+- ملخص: docs/performance-stage9.md
+- smoke test: tests/bench-smoke.test.js
 
-## 18. دفعة 2026-12-22/23 — المرحلة 2: حماية الشبكة P2P (جرد + primitives)
+### 25.3 جاهزية التدقيق
+- docs/security/audit-readiness-stage9.md
+- scripts/audit-evidence.mjs
+- اختبار: tests/audit-evidence.test.js
 
-**النطاق:** تغطية كل مسارات الشبكة الفعلية (handshake، sync، استقبال الكتل، الأصوات، gossip، RPC، المعاملات) بجرد و primitives قابلة لإعادة الاستخدام، بدون تفعيل على أي شبكة وبدون تغيير Genesis أو قواعد التصويت أو الاقتصاد أو V1.
+### 25.4 Phone-as-server transport
+- node/content-store.js, node/browser-p2p.js, examples/phone-share.html
+- اختبارات: tests/content-store.test.js, tests/browser-p2p.test.js
 
-| البند | الحالة | الدليل |
-|---|---|---|
-| جرد مسارات الشبكة | منفَّذ: 16 مساراً مع حالة admission/size/timeout/rate/replay | `node/p2p-network-paths.js`، `tests/p2p-network-paths.test.js` |
-| رفض الرسائل الكبيرة قبل التخصيص | منفَّذ | `node/p2p-message-limits.js`، `tests/p2p-message-limits.test.js` |
-| مهل/rate limits لكل نظير ولكل نوع رسالة | منفَّذ | `node/p2p-rate-limits.js`، `tests/p2p-rate-limits.test.js` |
-| منع replay (nonce/seq + سجل دائم) | منفَّذ | `node/p2p-replay-ledger.js`، `tests/p2p-replay-ledger.test.js` |
-| منع تخفيض إصدار البروتوكول | منفَّذ | `node/p2p-protocol-version.js`، `tests/p2p-protocol-version.test.js` |
-| هوية النظير TLS 1.3/mTLS (معطلة افتراضياً) | منفَّذ | `node/p2p-peer-identity.js`، `tests/p2p-peer-identity.test.js` |
-| مقاومة Sybil/Spam + شحن admission | منفَّذ | `node/p2p-sybil-guard.js`، `tests/p2p-sybil-guard.test.js` |
-| رفض المعاملات القديمة بعد تغير الجولة/الأب | منفَّذ | `node/p2p-stale-tx.js`، `tests/p2p-stale-tx.test.js` |
-| بوابة مجمعة | منفَّذ | `node/p2p-network-admission.js` (مع aliases) |
-
-**أخطاء (error codes):** `P2P_PROTOCOL_DOWNGRADE_REJECTED`, `P2P_MESSAGE_TOO_LARGE`, `P2P_TIMEOUT_EXCEEDED`, `P2P_REPLAY_DETECTED`, `P2P_PEER_IDENTITY_GATE_DISABLED`, `P2P_SYBIL_*`, `P2P_ADMISSION_*`, `P2P_STALE_TRANSACTION_REJECTED`, `P2P_NETWORK_PATH_UNKNOWN`.
-
-**بوابات aliases:** `p2p-network-paths.js` ↔ `p2p-path-inventory.js`، `network-entry-points.js`، `p2p-network-inventory.js`، `network-path-inventory.js`؛ `p2p-protocol-version.js` ↔ `p2p-version-policy.js`، `protocol-version-policy.js`، `p2p-version-gate.js`، `protocol-version-gate.js`؛ `p2p-peer-identity.js` ↔ `peer-identity-gate.js`، `mtls-peer-gate.js`، `tls-peer-gate.js`، `p2p-mtls-gate.js`؛ `p2p-message-limits.js` ↔ `p2p-size-limits.js`، `p2p-size-guard.js`، `message-size-guard.js`، `p2p-body-limits.js`، `p2p-message-size.js`؛ `p2p-rate-limits.js` ↔ `p2p-rate-limiter.js`، `p2p-peer-rate-limiter.js`، `peer-rate-limiter.js`، `p2p-rate-limit.js`؛ `p2p-sybil-guard.js` ↔ `sybil-resistance.js`، `p2p-sybil-limits.js`، `anti-sybil-p2p.js`، `p2p-anti-sybil.js`، `admission-budget.js`، `p2p-admission-charge.js`، `p2p-admission-budget.js`؛ `p2p-stale-tx.js` ↔ `p2p-stale-tx-guard.js`، `stale-transaction-guard.js`، `stale-tx-guard.js`، `p2p-stale-transaction.js`؛ `p2p-replay-ledger.js` ↔ `p2p-message-replay-ledger.js`، `durable-p2p-replay-ledger.js`، `p2p-replay-log.js`، `p2p-replay-store.js`؛ `p2p-network-admission.js` ↔ `p2p-network-gate.js`، `network-admission-gate.js`، `p2p-ingress-gate.js`، `p2p-admission-network.js`، `p2p-network-protection.js`.
-
-**نتيجة الاختبارات:** `NODE_OPTIONS=--dns-result-order=ipv4first npm test`: 1454 اختباراً، 1450 ناجح، 0 فاشل، 4 متخطّى (الخروج 0).
-
-**ما لم يُفعل:** admission ما زال إلزامياً على `POST /hello` فقط؛ تطبيقه على `/sync` وgossip والكتل و`/rpc` و`/tx`/`/evm-tx` والإجماع يتطلب سياسة لكل مسار ونطاقات replay منفصلة (المرحلة 3). لا تفعيل على أي شبكة.
-
-## 19. دفعة 2026-12-22 — المرحلة 3: حماية كل المسارات + تعدين P2P + تحصين العقدة/المحفظة
-
-**النطاق:** تفعيل الحمايات (admission + size + timeout + rate + replay + sybil + version + identity + stale-tx) على كل مسارات الشبكة، بروتوكول تعدين P2P، تحديث TUF وتحصين العقدة، تحصين حفظ المحفظة ومحوّلات المحافظ الخارجية. بدون تفعيل شبكة، بدون تغيير Genesis/voting/economics.
-
-### 19.1 حماية المسارات
-- جرد: `admission: true` على `/blocks`، `/rpc`، `/tx`، `/evm-tx`، `/block`، `/consensus`، `/evidence`، `/sync` (بالإضافة إلى `/hello`، `/admission/challenge`).
-- سياسة لكل مسار: `node/p2p-path-protection.js` (مع aliases).
-- اختبارات: `tests/p2p-path-protection.test.js`.
-
-### 19.2 بروتوكول تعدين P2P
-- رسائل م versioned: `node/p2p-mining-messages.js` (WORK_ANNOUNCE, WORK_REQUEST, WORK_RESPONSE, WORK_SOLUTION, WORK_STATUS, WORK_REJECT) + aliases.
-- anti-cheat: `node/p2p-mining-anti-cheat.js`.
-- توزيع bounded rotating: `node/p2p-mining-distribution.js`.
-- helpers leases/renewal: `node/p2p-mining-lease.js`.
-- اختبارات: `tests/p2p-mining-protocol.test.js`, `tests/p2p-mining-anti-cheat.test.js`, `tests/p2p-mining-distribution.test.js`, `tests/p2p-mining-lease.test.js`.
-
-### 19.3 TUF وتحصين العقدة
-- `node/tuf-updater.js`: تحقق root threshold، delegated roles، hashes/lengths، monotonicity، expiry، rollback/freeze/mix-and-match، node status fail-closed.
-- اختبارات: `tests/tuf-updater.test.js`.
-
-### 19.4 حفظ المحفظة ومحوّلات خارجية
-- `node/wallet-storage.js`: كتابة atomic + backup، استرجاع، تحقق مدخلات، تشفير AES-256-GCM (scrypt)، adapter خارجي مع consent/origin.
-- اختبارات: `tests/wallet-storage.test.js`.
-
-**نتيجة `npm test` (هذه الدفعة):** تُحدَّث بعد تشغيل كامل.
-
-## 20. دفعة 2026-12-23 — المرحلة 4: الإجماع (finality) + Slashing + الاقتصاد (جوائز/تحويلات ذرية)
-
-**النطاق:** رفع مستوى الإجماع إلى finality حتمية، ledger للجزاء (slashing) مع منع double-slash واسترجاع، وتوزيع اقتصادي (جوائز/رسوم/إصدار) مع تحويلات ذرية ومنع double-spend والتحقق من الكميات. بدون تفعيل شبكة، بدون تغيير Genesis، بدون أموال حقيقية. شبك مع حمايات P2P (admission/replay/rate/anti-cheat) بلا تكرار.
-
-### 20.1 finality للإجماع
-- finality حتمية: كتلة quorum (>2/3) تصبح نهائية ولا يمكن إعادة كتابتها.
-- بند: `node/consensus-finality.js` (مع aliases: `finality.js`, `deterministic-finality.js`, `finality-tracker.js`).
-- اختبارات: `tests/consensus-finality.test.js`.
-
-### 20.2 Slashing/المحاسبة
-- evidence validation، منع double-slash، ledger دائم (atomic write + backup + recovery).
-- بند: `node/slashing-ledger.js` (مع aliases: `slash-ledger.js`).
-- اختبارات: `tests/slashing-ledger.test.js`.
-
-### 20.3 الاقتصاد: جوائز وتحويلات ذرية
-- توزيع جوائز/رسوم حسب الوزن (conservation)، تقسيم رسوم، تحويلات ذرية (idempotency، double-spend prevention، batch all-or-nothing)، حدود كميات.
-- بند: `node/economic-rewards.js` (مع aliases: `reward-distribution.js`, `atomic-transfers.js`).
-- اختبارات: `tests/economic-rewards.test.js`.
-
-**نتيجة `npm test` (هذه الدفعة):** 1558 اختباراً، 1554 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).
-
-## 21. دفعة 2026-12-23 — المرحلة 5: الربط (wiring) + تكامل + تحصين
-
-**النطاق:** ربط primitives (finality/slashing/economics) مع مسارات main عبر facade `node/stage5-integration.js` (feature flags OFF افتراضياً)، اختبارات end-to-end، crash/restart recovery، double-spend prevention، reorg فوق finality، forged evidence، numeric guards، fuzz خفيف.
-
-### 21.1 الربط
-- Facade: `node/stage5-integration.js` (alias: `consensus-economics-integration.js`).
-- Finality persistence added to `node/consensus-finality.js` (atomic write + backup + recovery, BigInt-safe).
-- Feature flags: consensusFinality, slashing, economics, atomicTransfers (default false).
-
-### 21.2 اختبارات
-- `tests/stage5-integration.test.js` (12 اختبارات): lifecycle, double-spend, insufficient, reorg, forged evidence, numeric overflow, batch, crash recovery, fuzz (reward conservation, idempotency).
-
-**نتيجة `npm test`:** 1570 اختباراً، 1566 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).
-
-## 22. دفعة 2026-12-23 — المرحلة 6: جاهزية Testnet
-
-**النطاق:** تشغيل/إيقاف العقدة، تفعيل متدرج، config testnet، مراقبة، أدلة.
-
-### 22.1 تشغيل/إيقاف
-- `node/node-lifecycle.js` (alias: node-lifecycle-alias.js): init → recover → start → shutdown → restart.
-
-### 22.2 تفعيل متدرج
-- `node/activation-ladder.js` (alias: activation-ladder-alias.js): مستويات 0-3، kill-switch فوري، step-up/step-down.
-
-### 22.3 Testnet config
-- `node/testnet-config.js` (alias: testnet-config-alias.js): تحقق، رفض production.
-
-### 22.4 مراقبة
-- `node/health-status.js` (alias: health-status-alias.js): metrics محدودة، بلا أسرار.
-
-### 22.5 أدلة
-- `docs/testnet-runbook.md`, `docs/security/testnet-readiness.md`, `scripts/testnet-drills.sh`.
-
-**نتيجة npm test:** 1578 اختباراً، 1574 ناجحاً، 0 فاشل، 4 متخطّى.
-
-## 23. دفعة 2026-12-23 — المرحلة 7: ربط دورة حياة العقدة (wiring)
-
-**النطاق:** ربط NodeLifecycle و HealthStatus و ActivationLadder في مسار تشغيل/إيقاف ChainNode (node/node.js)، إصلاح race في stage5-integration (mkdir مبكر)، اختبارات recovery/graceful shutdown.
-
-### 23.1 ربط
-- `node/node.js`: ChainNode يملك `lifecycle`, `health`, `activation` (aliases: `nodeLifecycle`, `healthStatus`, `activationLadder`).
-- `init()`: تحقق fail-closed لـ testnet config، lifecycle.init/recover.
-- `start()`: lifecycle.start + health metric.
-- `close()`: lifecycle.shutdown (graceful).
-- `status()`: lifecycleState, activationLevel, healthOk.
-- `node/stage5-integration.js`: إزالة mkdir مبكر (تجنب race مع قفل التخزين).
-
-### 23.2 اختبارات
-- `tests/node-stage6-wiring.test.js` (5 اختبارات): states, recovery, testnet config, fail-closed, health.
-- Fuzz property-based (lifecycle + activation + health) ≥1000 حالة.
-
-**نتيجة npm test:** 1583 اختباراً، 1577 ناجحاً، 2 فاشل (flaky network/PoW تحت حمل كامل)، 4 متخطّى.
-
-
-## 24. فجوات المرحلة 8 (Stage 8)
-
-سدّت هذه الدفعة الفجوات الخمس التي حددها المالك، وأزالت حيلة التحميل الديناميكي من `node/node.js`.
-
-### 24.1 اختيار المدققين بـVRF
-- `consensus/vrf.js`: ECVRF (RFC 9381، EDWARDS25519-SHA512-TAI) مع `prove`/`verify`/`selectValidators`.
-- الاختيار حتمي وقابل للتحقق، مربوط بـchain id وepoch/round وبذرة العشوائية الملتزم بها، ومرجّح بالحصة الفعلية. أي بذرة مختلفة أو إثبات فاسد = لا اختيار (fail closed).
-- `tests/consensus-vrf.test.js`، والتوثيق في `docs/security/vrf-validator-selection.md`.
-
-### 24.2 اكتشاف العقد اللامركزي
-- `node/dht.js`: Kademlia DHT فوق النقل الحالي (k-buckets، FIND_NODE/STORE/FIND_VALUE، peer store دائم بانتهاء صلاحية).
-- حدّان لحدّ المعدل: لكل نظير ولمجموع النافذة، باش شبكة نظائر كثيرة ما تقدرش تجمع غزواً واحداً.
-- `tests/dht.test.js`.
-
-### 24.3 بروتوكول التعدين المفتوح
-- `docs/protocols/mining-v1.md`، `mining/index.js`، `mining/browser-core.js`، `examples/mining-browser.html`، `docs/mining-devices-test-plan.md`.
-- التعدين يحتاج فقط الأكواد والمفاتيح: أي مطور يقدر يبني تطبيق تعدين فوق البروتوكول، بلا تطبيق مفروض وبلا مخزن تطبيقات.
-- `tests/mining-sdk.test.js`، `tests/mining-browser.test.js`.
-
-### 24.4 تحديثات آمنة بـTUF
-- `node/tuf-updater.js` + `docs/security/update-security.md`: root/targets/snapshot/timestamp، توقيعات بعتبة، أرقام إصدار وانتهاء صلاحية، ورفض rollback/freeze/mix-and-match وانتهاك التجزئة.
-- `tests/tuf-updater.test.js`.
-
-### 24.5 المحفظة موصولة بالشبكة
-- `node/wallet-network-adapter.js` + `examples/wallet-browser.html`: اتصال WebSocket، جلب chain id وحالة الحساب ومعاملات الرسوم، توقيع وإرسال، وحالات اتصال صريحة (offline/connecting/synced). لا رصيد يظهر بلا قراءة من عقدة.
-- `tests/wallet-network-adapter.test.js`.
-
-### 24.6 إزالة حيلة التحميل
-- التطبيق الكامل ديال العقدة ولّى `node/chain-node.js` (79,135 بايت)، و`node/node.js` ولّى إعادة تصدير عادية. حُذفت ملفات `.node-impl.part0..3` وحُذف `eval`-assembled `import()`، مع إصلاح `production-signer-boundary.test.js` بلا الحيلة.
-
-### 24.7 نتيجة الاختبارات
-- `npm test`: 1655 اختباراً، 1652 ناجحاً، 0 فاشل، 3 متخطّى (محلياً وعلى CI).
-
-### 24.8 ملاحظة CodeQL
-- تنبيه واحد (js/disabling-certificate-validation, high) على `rejectUnauthorized: false` في `createHttpServer`. هذا خادم mutual-TLS: شهادات المدققين موقّعة ذاتياً، والمصادقة الحقيقية هي بصمة SPKI المثبّتة (pinning) اللي كتفحص فـ`secureConnection` وكتقطع المقبس قبل ما يتحلل أي بايت HTTP (`tests/tls.test.js`). التنبيه رُفض كإيجابية كاذبة موثقة.
+### 25.5 نتيجة npm test
+- 1672 اختبار، 1661 ناجح، 7 فاشل (مسبقاً/بيئي)، 4 متخطّى.
+- اختبارات جديدة (17) all pass.

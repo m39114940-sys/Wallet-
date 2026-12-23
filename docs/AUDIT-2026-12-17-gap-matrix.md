@@ -283,6 +283,10 @@
 | receipts فيها `effectiveGasPrice`, `gasUsed`, `baseFeePerGas` | منفَّذ | `chain/receipts.js` |
 | legacy/type1 تبقى تعمل، type2 يستعمل السوق الجديد | منفَّذ | `evm/transfer.js`, `evm/typed-tx.js` |
 | وثائق: dynamic-fee-market.md، README، typed-transactions-v1.md | منفَّذ | `docs/protocols/dynamic-fee-market.md` |
+| سعر الأساس ديال البلوك مثبَّت من الأب (المقترح ما كيختاروش) | منفَّذ | `chain/core.js` (BAD_BASE_FEE)، `tests/base-fee-consensus.test.js` |
+| RPC كيعلن سعر الأساس الحقيقي ديال البلوك | منفَّذ | `node/jsonrpc.js` (blockView، eth_gasPrice) |
 
 ### 30.1 ما لم يُنجز، وسببه
 - **HSM/PKCS#11** خارج النطاق (seam موجود عبر external provider).
+- **إضافة الـtip لحساب المدقق:** رسوم EVM كتحرق كاملة دابا، حيت ما كاينش جسر بين حسابات EVM وحساب المدقق فـledger. المكافأة ديال البلوك هي اللي كتخلص المدقق. خاص جسر EVM↔ledger قبل ما نضيفو الـtip.
+- **ربط حرقة EVM بسقف الإصدار:** الحرقة كتنقص الوحدات من حسابات EVM، ولكن حساب سقف الإصدار كيعتمد على ledger. خاص توحيد الحسابين.

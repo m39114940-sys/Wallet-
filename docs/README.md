@@ -144,7 +144,7 @@
 - [security/witness-record-proof-v1.md](security/witness-record-proof-v1.md)
 - [security/witness-server-runtime.md](security/witness-server-runtime.md)
 - [security/witness-signer-runtime-integration-gate.md](security/witness-signer-runtime-integration-gate.md)
-- [security/witness-source-integration-gap-review.md](security/witness-source-integration-gate-review.md)
+- [security/witness-source-integration-gap-review.md](security/witness-source-integration-gap-review.md)
 - [security/witness-startup-reconciliation-commitment-design.md](security/witness-startup-reconciliation-commitment-design.md)
 - [security/witness-state-proof-and-startup-challenge-plan.md](security/witness-state-proof-and-startup-challenge-plan.md)
 - [security/witness-untrusted-record-snapshot-v1.md](security/witness-untrusted-record-snapshot-v1.md)

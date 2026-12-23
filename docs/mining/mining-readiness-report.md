@@ -14,7 +14,7 @@
 | محاكاة واختبارات فـActions | 80٪ | 12 بلوك، 3 miners، قطع/رجوع، stale، target مبدل، quota، artifact يومي | عدة عمليات حقيقية فـCI |
 | miner مستقل / بروتوكول مفتوح للهواتف | 75٪ | نقل HTTPS مخصص للـminers + SDK + رسائل موثقة | عمل فعلي من هاتف بلا تطبيق إلزامي |
 | توزيع المكافآت والنقاط | 40٪ | lease store، distribution، anti-cheat باختبارات | ربط المكافأة بالإجماع والاقتصاد (موقوف بموافقة المالك) |
-| قياس الأداء | 50٪ | status endpoint | benchmark nonce/s وضغط متزامن |
+| قياس الأداء | 70٪ | status endpoint + `scripts/mining-benchmark.js` فـActions (nonce/s) | ضغط متزامن بين عدة عقد |
 
 **التقدير الإجمالي المرجّح: ≈78٪.**
 
@@ -23,6 +23,7 @@
 - `tests/mining-*.test.js`, `tests/p2p-mining-*.test.js`, `tests/external-min*.test.js`: خضر محلياً (96+ اختبار قبل المرحلة 17).
 - `tests/mining-p2p-service.test.js`: 12 اختبار بعد المرحلة 17.
 - `scripts/mining-simulation.js`: كل الفحوصات true (12/12 بلوك من الـpeers، 0 fallback، stale وtarget وquota مرفوضين).
+- `scripts/mining-benchmark.js`: 3 قياسات، median nonce/s، artifact فـActions.
 - `.github/workflows/mining-simulation.yml`: كيخدم على PR، push لـmain، وكل يوم 04:30 UTC.
 
 ## شنو كيمنع 80٪ كاملة

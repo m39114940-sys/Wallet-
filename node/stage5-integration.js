@@ -36,7 +36,8 @@ export class ConsensusEconomicsIntegration {
     }
     this.dataDir = dataDir;
     if (dataDir && !existsSync(dataDir)) {
-      try { mkdirSync(dataDir, { recursive: true }); } catch { fail("INTEGRATION_DATADIR_INVALID", "Cannot create data dir."); }
+      // Defer directory creation to the caller; do not create during construction.
+      // (ChainNode creates it via its storage lock; standalone tests use mkdtemp.)
     }
     const fp = (name) => (dataDir ? join(dataDir, name) : null);
     this.finality = new FinalityTracker({ ...finalityConfig, filePath: null });

@@ -34,6 +34,7 @@ export class DHT {
     this.values = new Map();
     this.seenRequests = new Map();
     this.rateWindowStart = Date.now();
+    this.rateWindowCount = 0;
     this.bootnodes = [];
   }
 
@@ -41,10 +42,15 @@ export class DHT {
     const now = Date.now();
     if (now - this.rateWindowStart > 1000) {
       this.seenRequests.clear();
+      this.rateWindowCount = 0;
       this.rateWindowStart = now;
     }
+    // Two limits: per peer (a single peer cannot flood) and global (many peers
+    // cannot sum into a flood inside one window).
+    if (this.rateWindowCount >= this.rateLimit) return false;
     const c = this.seenRequests.get(peerId) ?? 0;
     if (c >= this.rateLimit) return false;
+    this.rateWindowCount += 1;
     this.seenRequests.set(peerId, c + 1);
     return true;
   }

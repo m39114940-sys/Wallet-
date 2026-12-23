@@ -177,9 +177,14 @@ function gasUsedOf(block) {
 
 // Ethereum-shaped header for wallets. Fields this chain has no equivalent for (uncles, logs bloom,
 // receipts root, miner) are returned as their empty value instead of a fabricated one.
-// baseFeePerGas is the fixed Testnet gas price and priority fee is zero: a 1559 wallet then charges
-// exactly what this node charges, and the base fee is not burned, so no supply changes.
+// baseFeePerGas is the base fee the block really carries. A chain that does not use a dynamic fee
+// carries none, and then the fixed Testnet gas price is reported, so a 1559 wallet charges exactly
+// what this node charges.
 // Full transaction objects are refused by the caller, not approximated here.
+function baseFeeOf(block) {
+  return block?.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
+}
+
 function blockView(block) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
   return {
@@ -197,7 +202,7 @@ function blockView(block) {
     extraData: "0x",
     gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
     gasUsed: toHex(gasUsedOf(block)),
-    baseFeePerGas: toHex(TESTNET_GAS_POLICY.gasPriceBase),
+    baseFeePerGas: toHex(baseFeeOf(block)),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
     transactions: block.txs.map((tx) => dataHex(txId(tx))),
     uncles: [],
@@ -229,7 +234,7 @@ const METHODS = {
       return blockView(blockAt(node, params?.[0]));
     },
   },
-  eth_gasPrice: { needsEvm: true, run: () => toHex(TESTNET_GAS_POLICY.gasPriceBase) },
+  eth_gasPrice: { needsEvm: true, run: (node) => toHex(baseFeeOf(node.tip)) },
   eth_estimateGas: { needsEvm: true, run: (node, params) => estimateTransferGas(node, params) },
   // Simulates a plain transfer: "0x" (no return data) when it would go through, a rejection with the reason otherwise.
   eth_call: {

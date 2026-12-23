@@ -8,19 +8,21 @@ import { checkGasLimit } from "./gas.js";
 import { isEvmAddress } from "./accounts.js";
 import { validateAccessList } from "./typed-tx.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "./params.js";
+import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js";
 
 export const INTRINSIC_GAS = 21_000n; // a plain value transfer always uses exactly this much gas
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
 const SIGNED_FIELDS = ["nonce", "gasLimit", "value", "v", "r", "s"];
 
 // entry: legacy { nonce, gasLimit, to, value, v, r, s } or typed { type:1|2, ... }.
-export function applyTransferEntry(accounts, entry, chainId) {
+export function applyTransferEntry(accounts, entry, chainId, baseFee = TESTNET_GAS_POLICY.gasPriceBase) {
   if (chainId !== EVM_CHAIN_IDS.testnet && chainId !== Number(EVM_CHAIN_IDS.testnet)) {
     throw new EvmError("EVM_GAS_POLICY_UNAVAILABLE", "EVM gas policy is not configured for this chain");
   }
   if (entry === null || typeof entry !== "object") throw new EvmError("BAD_ENTRY", "transfer entry must be an object");
 
   const type = entry.type === undefined ? 0 : Number(entry.type);
+  const blockBaseFee = typeof baseFee === "bigint" ? baseFee : BigInt(baseFee ?? TESTNET_GAS_POLICY.gasPriceBase);
   if (type !== 0 && type !== 1 && type !== 2) {
     throw new EvmError("BAD_ENTRY", "unknown transaction type");
   }
@@ -68,7 +70,7 @@ export function applyTransferEntry(accounts, entry, chainId) {
     accounts.debit(sender, value + fee);
     accounts.credit(entry.to, value);
     accounts.bumpNonce(sender);
-    return { sender, fee };
+    return { sender, fee, effectiveGasPrice: TESTNET_GAS_POLICY.gasPriceBase, baseFee: blockBaseFee };
   }
 
   // ---- typed (type 1 or 2) ----
@@ -95,6 +97,7 @@ export function applyTransferEntry(accounts, entry, chainId) {
     if (typeof entry.maxPriorityFeePerGas !== "string" || !DECIMAL.test(entry.maxPriorityFeePerGas)) throw new EvmError("BAD_ENTRY", "maxPriorityFeePerGas must be a decimal string");
     if (BigInt(entry.maxPriorityFeePerGas) > BigInt(entry.maxFeePerGas)) throw new EvmError("BAD_PRIORITY", "max priority fee must not exceed max fee");
     if (BigInt(entry.maxFeePerGas) < TESTNET_GAS_POLICY.gasPriceBase) throw new EvmError("BAD_FEE", "max fee per gas must be at least the Testnet gas price");
+    if (BigInt(entry.maxFeePerGas) < blockBaseFee) throw new EvmError("BAD_FEE", "max fee per gas must be at least the block base fee");
   }
   validateAccessList(entry.accessList);
 
@@ -129,9 +132,17 @@ export function applyTransferEntry(accounts, entry, chainId) {
     throw new EvmError("BAD_NONCE", "nonce does not match the sender account");
   }
   const value = BigInt(entry.value);
-  const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
+  let effectiveGasPrice;
+  if (type === 1) {
+    effectiveGasPrice = BigInt(entry.gasPrice);
+  } else if (type === 2) {
+    effectiveGasPrice = computeEffectiveGasPrice({ baseFee: blockBaseFee, maxFeePerGas: BigInt(entry.maxFeePerGas), maxPriorityFeePerGas: BigInt(entry.maxPriorityFeePerGas) });
+  } else {
+    effectiveGasPrice = TESTNET_GAS_POLICY.gasPriceBase;
+  }
+  const fee = INTRINSIC_GAS * effectiveGasPrice;
   accounts.debit(sender, value + fee);
   accounts.credit(entry.to, value);
   accounts.bumpNonce(sender);
-  return { sender, fee };
+  return { sender, fee, effectiveGasPrice, baseFee: blockBaseFee };
 }

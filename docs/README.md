@@ -88,6 +88,7 @@
 - [security/remote-signer-integration-gap-matrix.md](security/remote-signer-integration-gap-matrix.md)
 - [protocols/mining-v1.md](protocols/mining-v1.md)
 - [protocols/typed-transactions-v1.md](protocols/typed-transactions-v1.md)
+- [protocols/dynamic-fee-market.md](protocols/dynamic-fee-market.md)
 - [mining-devices-test-plan.md](mining-devices-test-plan.md)
 - [security/p2p-admission-hashcash-v1.md](security/p2p-admission-hashcash-v1.md)
 - [security/durable-admission-replay-ledger-v1.md](security/durable-admission-replay-ledger-v1.md)

@@ -12,8 +12,9 @@ import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { EvmAccounts } from "../evm/state.js";
-import { applyTransferEntry } from "../evm/transfer.js";
-import { EVM_CHAIN_IDS } from "../evm/params.js";
+import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
+import { nextBaseFee } from "./fees.js";
+import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { EvmError } from "../evm/errors.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINATOR, EconError } from "../econ/rules.js";
@@ -25,7 +26,8 @@ import { checkBlockLimits, validateBlockLimits, BlockLimitError } from "./blockl
 export const GENESIS_PREV_HASH = "0".repeat(64);
 export const SLASH_PERCENT = 5n; // double signing burns 5% of the stake and jails the validator
 export const NIL = "nil"; // vote for "no block"
-export const MAX_CLOCK_DRIFT_MS = 15_000; // a new block may not be stamped more than this far ahead of our clock
+export const MAX_CLOCK_DRIFT_MS = 15_000;
+export const BLOCK_GAS_LIMIT = 30_000_000n; // gas limit used by the base fee rule when a chain names none // a new block may not be stamped more than this far ahead of our clock
 export const EVIDENCE_TYPES = ["prevote", "precommit"];
 
 const HEX_64 = /^[0-9a-f]{64}$/;
@@ -638,13 +640,24 @@ export const blockHashOf = (block) =>
       ...(block.stateRoot !== undefined ? { stateRoot: block.stateRoot } : {}),
       // The Merkle root covers only SNN transactions, so EVM entries must be hashed on their own.
       ...(block.evmTxs !== undefined ? { evmTxs: block.evmTxs } : {}),
+      ...(block.baseFeePerGas !== undefined ? { baseFeePerGas: block.baseFeePerGas } : {}),
     }),
   );
 
 const evidenceRootOf = (evidence) => merkleRoot(evidence.map((e) => sha256Hex(canonicalJson(e))));
 
 // Builds an unsigned block. Evidence is sorted by key, so the block bytes do not depend on arrival order.
-export function buildBlock({ height, timestamp, prevHash, txs, evidence = [], work, evmTxs }) {
+export function buildBlock({ height, timestamp, prevHash, txs, evidence = [], work, evmTxs, baseFeePerGas, parentBaseFee, parentGasUsed, gasLimit, parent }) {
+  // A dynamic base fee may be given directly, derived from parent fields, or derived from a parent block.
+  let resolvedBaseFee = baseFeePerGas;
+  if (resolvedBaseFee === undefined) {
+    const pb = parentBaseFee ?? parent?.baseFeePerGas;
+    const pu = parentGasUsed ?? (parent !== undefined ? BigInt(parent.evmTxs?.length ?? 0) * INTRINSIC_GAS : undefined);
+    const gl = gasLimit ?? (parent !== undefined ? undefined : undefined);
+    if (pb !== undefined && pu !== undefined) {
+      resolvedBaseFee = nextBaseFee({ parentBaseFee: pb, parentGasUsed: pu, gasLimit: gl ?? BLOCK_GAS_LIMIT });
+    }
+  }
   const normalized = txs.map(normalizeTx);
   const sorted = evidence.map(normalizeEvidence).sort((a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1));
   if (evmTxs !== undefined && !Array.isArray(evmTxs)) throw new ChainError("BAD_EVM_TX", "حقل معاملات EVM يجب أن يكون قائمة.");
@@ -660,6 +673,7 @@ export function buildBlock({ height, timestamp, prevHash, txs, evidence = [], wo
   };
   if (work !== undefined) block.work = work;
   if (evmTxs !== undefined) block.evmTxs = evmTxs.map((entry) => ({ ...entry }));
+  if (resolvedBaseFee !== undefined) block.baseFeePerGas = String(resolvedBaseFee);
   block.hash = blockHashOf(block);
   return block;
 }
@@ -881,11 +895,24 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // Testnet default when the genesis names no EVM chain id. The id is part of every signature, so a transfer
     // signed for another chain cannot be replayed here.
     const evmChainId = evmChainIdOf(config);
+    const blockBaseFee = block.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : undefined;
+    // The base fee of a block is not the proposer's choice: it is fixed by the parent, the same way
+    // the PoW target is. A block that carries a base fee must carry exactly the expected one, and once
+    // a chain starts carrying base fees every following block must carry it too.
+    const parentBaseFee = parent.baseFeePerGas !== undefined ? BigInt(parent.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
+    const parentGasUsed = BigInt(parent.evmTxs?.length ?? 0) * INTRINSIC_GAS;
+    const expectedBaseFee = nextBaseFee({ parentBaseFee, parentGasUsed, gasLimit: BLOCK_GAS_LIMIT });
+    if (parent.baseFeePerGas !== undefined && block.baseFeePerGas === undefined) {
+      throw new ChainError("BAD_BASE_FEE", "البلوك خاصو يحمل سعر أساسي حيت الأب حملو.");
+    }
+    if (block.baseFeePerGas !== undefined && (blockBaseFee !== expectedBaseFee)) {
+      throw new ChainError("BAD_BASE_FEE", "سعر الأساس ديال البلوك ما كيطابقش السعر المتوقع من الأب.");
+    }
     let blockGasLimit = 0n;
     for (const entry of block.evmTxs) {
       checkEvmEntryShape(entry);
       try {
-        applyTransferEntry(next.evm, entry, evmChainId);
+        applyTransferEntry(next.evm, entry, evmChainId, blockBaseFee);
         // Enforce the Testnet cap on the sum of declared gas limits across this block.
         blockGasLimit = checkBlockGas(blockGasLimit + BigInt(entry.gasLimit));
       } catch (err) {

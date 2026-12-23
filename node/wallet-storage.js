@@ -25,6 +25,7 @@ export const IV_LENGTH = 12;
 export const TAG_LENGTH = 16;
 export const SALT_LENGTH = 16;
 
+// Strict schema validation for a wallet record (plaintext, pre-encryption).
 const WALLET_KEYS = Object.freeze(["version", "createdAt", "accounts", "metadata"]);
 
 export function validateWalletInput(wallet) {
@@ -44,6 +45,7 @@ export function validateWalletInput(wallet) {
     if (!a || typeof a !== "object" || Array.isArray(a)) fail("WALLET_ACCOUNT_INVALID", "Account invalid.");
     if (typeof a.address !== "string" || a.address.length < 1 || a.address.length > 128) fail("WALLET_ACCOUNT_INVALID", "Account address invalid.");
     if (typeof a.publicKey !== "string" || a.publicKey.length < 1) fail("WALLET_ACCOUNT_INVALID", "Account publicKey invalid.");
+    // private key material must never be stored in plaintext wallet record
     if (Object.prototype.hasOwnProperty.call(a, "privateKey") || Object.prototype.hasOwnProperty.call(a, "seed")) {
       fail("WALLET_SECRET_LEAK", "Private key or seed must not be stored in wallet record.");
     }
@@ -54,6 +56,7 @@ export function validateWalletInput(wallet) {
   return true;
 }
 
+// Atomic write: write to temp, fsync, rename. Keep .bak of previous.
 export function atomicWrite(filePath, data) {
   if (typeof filePath !== "string" || filePath.length === 0) fail("WALLET_PATH_INVALID", "Invalid file path.");
   if (typeof data !== "string") fail("WALLET_DATA_INVALID", "Data must be a string.");
@@ -61,6 +64,7 @@ export function atomicWrite(filePath, data) {
   const base = basename(filePath);
   const tmp = join(dir, `.${base}.tmp`);
   const bak = join(dir, `${base}.bak`);
+  // backup previous
   if (existsSync(filePath)) {
     try { copyFileSync(filePath, bak); } catch { fail("WALLET_BACKUP_FAILED", "Failed to create backup."); }
   }
@@ -86,6 +90,7 @@ export function readWalletFile(filePath) {
   return parsed;
 }
 
+// Recovery: if main file corrupt/missing, restore from .bak.
 export function recoverWallet(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0) fail("WALLET_PATH_INVALID", "Invalid file path.");
   const bak = join(dirname(filePath), `${basename(filePath)}.bak`);
@@ -93,6 +98,7 @@ export function recoverWallet(filePath) {
     copyFileSync(bak, filePath);
     return { recovered: true, source: "backup" };
   }
+  // try main
   if (existsSync(filePath)) {
     try {
       const parsed = readWalletFile(filePath);
@@ -113,6 +119,7 @@ export function recoverWallet(filePath) {
   fail("WALLET_NOT_FOUND", "No wallet or backup found.");
 }
 
+// Encryption at rest: AES-256-GCM with scrypt KDF.
 export function encryptWallet(wallet, password) {
   validateWalletInput(wallet);
   if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
@@ -152,7 +159,7 @@ export function decryptWallet(blob, password) {
     fail("WALLET_BLOB_INVALID", "Invalid salt/iv/tag length.");
   }
   const key = scryptSync(password, salt, KEY_LENGTH, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P });
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_LENGTH });
   decipher.setAuthTag(tag);
   let plaintext;
   try {
@@ -166,6 +173,7 @@ export function decryptWallet(blob, password) {
   return parsed;
 }
 
+// Adapter interface (provider-agnostic) for external wallets: capability negotiation + origin consent.
 export class ExternalWalletAdapter {
   constructor({ origin, capabilities = [] } = {}) {
     if (typeof origin !== "string" || origin.length === 0) fail("WALLET_ADAPTER_ORIGIN_INVALID", "Origin required.");
@@ -183,10 +191,12 @@ export class ExternalWalletAdapter {
   disconnect() { this.connected = false; return true; }
   revoke() { this.connected = false; this.revoked = true; return true; }
   hasCapability(cap) { return this.capabilities.has(cap); }
+  // External wallets sign explicit canonical payloads; adapter never receives seed/private key.
   requestSign(payload) {
     if (!this.connected) fail("WALLET_ADAPTER_NOT_CONNECTED", "Not connected.");
     if (this.revoked) fail("WALLET_ADAPTER_REVOKED", "Revoked.");
     if (!payload || typeof payload !== "object") fail("WALLET_ADAPTER_PAYLOAD_INVALID", "Invalid payload.");
+    // require chain id + domain binding
     if (typeof payload.chainId !== "string") fail("WALLET_ADAPTER_CHAIN_INVALID", "chainId required.");
     if (typeof payload.domain !== "string") fail("WALLET_ADAPTER_DOMAIN_INVALID", "signing domain required.");
     return { requested: true, origin: this.origin };

@@ -1,0 +1,45 @@
+name: Mining P2P simulation
+
+on:
+  pull_request:
+    paths:
+      - "node/mining-*.js"
+      - "node/p2p-mining-*.js"
+      - "chain/pow.js"
+      - "scripts/mining-simulation.js"
+      - "tests/mining-p2p-service.test.js"
+      - ".github/workflows/mining-simulation.yml"
+  push:
+    branches: [main]
+    paths:
+      - "node/mining-*.js"
+      - "node/p2p-mining-*.js"
+      - "scripts/mining-simulation.js"
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mining-simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Peer-to-peer mining simulation
+        run: node scripts/mining-simulation.js artifacts/mining-simulation-report.json
+      - name: Mining P2P tests
+        run: node --test tests/mining-p2p-service.test.js tests/p2p-mining-protocol.test.js tests/mining-job-broker.test.js tests/mining-job-contract.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mining-simulation-report
+          path: artifacts/mining-simulation-report.json
+          if-no-files-found: warn
+          retention-days: 30

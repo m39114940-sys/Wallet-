@@ -246,6 +246,112 @@ test("missing peers and missing transport fail closed", async () => {
   );
 });
 
+test("a trusted peer solves the announced work inline and the block carries valid work", async () => {
+  const { block } = fixture();
+  const proposer = service();
+  const miner = new MiningP2PService({
+    registry: new MiningJobRegistry(),
+    chainId,
+    genesisHash,
+    selfNodeId: "peer-a",
+  });
+  proposer.send = async (url, path, body) => {
+    assert.equal(path, "/mining/work");
+    // The peer re-derives the target locally and solves the announced header.
+    const answer = await miner.answerWorkRequest({
+      peerId: "proposer-node",
+      raw: body.message,
+      config,
+      currentTip: parent,
+      expectedTarget: target,
+    });
+    assert.equal(answer.message.type, "WORK_SOLUTION");
+    const accepted = proposer.handleSolution({
+      peerId: "peer-a",
+      raw: answer.message,
+      config,
+      currentTip: parent,
+      expectedTarget: target,
+    });
+    assert.equal(accepted.accepted, true);
+    return { message: answer.message };
+  };
+  const completed = await proposer.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  assert.equal(typeof completed.work.nonce, "number");
+  assert.equal(completed.work.target, target.toString(16));
+});
+
+test("a peer refuses stale work and work with a tampered target", async () => {
+  const { block } = fixture();
+  const miner = new MiningJobRegistry();
+  const peer = new MiningP2PService({ registry: miner, chainId, genesisHash, selfNodeId: "peer-a" });
+  const announce = createWorkMessage("WORK_ANNOUNCE", {
+    jobId: "b".repeat(64),
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target: target.toString(16),
+    expiresAtJob: Date.now() + 30_000,
+  }, { chainId, genesisHash, senderNodeId: "proposer-node", ttlMs: 30_000 });
+  const stale = await peer.answerWorkRequest({
+    peerId: "proposer-node",
+    raw: announce,
+    config,
+    currentTip: { ...parent, hash: "22".repeat(32) },
+    expectedTarget: target,
+  });
+  assert.equal(stale.message.type, "WORK_REJECT");
+  assert.equal(stale.message.reason, "MINING_JOB_STALE");
+  const easyTarget = 1n << 254n;
+  const tampered = await peer.answerWorkRequest({
+    peerId: "proposer-node",
+    raw: announce,
+    config,
+    currentTip: parent,
+    expectedTarget: easyTarget,
+  });
+  assert.equal(tampered.message.type, "WORK_REJECT");
+  assert.equal(tampered.message.reason, "MINING_JOB_TARGET_MISMATCH");
+});
+
+test("a flood of invalid submissions from one peer hits the broker quota", async () => {
+  const { block } = fixture();
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const badNonce = solvedNonce(block) + 1;
+  let last = null;
+  for (let i = 0; i < 40; i += 1) {
+    last = messenger.handleSolution({
+      peerId: "peer-a",
+      raw: solutionMessage({ jobId, nonce: badNonce, now: Date.now() }),
+      config,
+      currentTip: parent,
+      expectedTarget: target,
+    });
+  }
+  assert.equal(last.accepted, false);
+  assert.equal(last.response.type, "WORK_REJECT");
+  assert.equal(last.response.reason, "MINING_BROKER_RATE_LIMITED");
+  messenger.close();
+  await waiting.catch(() => {});
+});
+
 test("status exposes limits without keys, signatures or job identifiers", () => {
   const messenger = service();
   const status = messenger.status({ height: 5, tipHash: parent.hash });

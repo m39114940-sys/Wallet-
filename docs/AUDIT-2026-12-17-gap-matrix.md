@@ -271,3 +271,18 @@
 
 ### 29.1 ما لم يُنجز، وسببه
 - **HSM/PKCS#11** خارج النطاق (seam موجود عبر external provider).
+
+## 30. دفعة 2026-12-23 — المرحلة 14: سوق الرسوم الديناميكي
+
+**النطاق:** سياسة رسوم ديناميكية لمعاملات EIP-1559 (base fee متغير، priority fee، حرقة، tip)، مع بقاء legacy/type1 على السعر الثابت.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `nextBaseFee`, `effectiveGasPrice`, `splitFee`, `MIN_BASE_FEE` | منفَّذ | `chain/fees.js`, `tests/dynamic-fee-market.test.js` |
+| base fee للبلوك الجديد يُحسب من الأب | منفَّذ | `node/chain-node.js`, `chain/core.js` |
+| receipts فيها `effectiveGasPrice`, `gasUsed`, `baseFeePerGas` | منفَّذ | `chain/receipts.js` |
+| legacy/type1 تبقى تعمل، type2 يستعمل السوق الجديد | منفَّذ | `evm/transfer.js`, `evm/typed-tx.js` |
+| وثائق: dynamic-fee-market.md، README، typed-transactions-v1.md | منفَّذ | `docs/protocols/dynamic-fee-market.md` |
+
+### 30.1 ما لم يُنجز، وسببه
+- **HSM/PKCS#11** خارج النطاق (seam موجود عبر external provider).

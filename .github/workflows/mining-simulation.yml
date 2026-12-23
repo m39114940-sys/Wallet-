@@ -35,11 +35,13 @@ jobs:
       - run: npm ci
       - name: Peer-to-peer mining simulation
         run: node scripts/mining-simulation.js artifacts/mining-simulation-report.json
+      - name: Mining throughput benchmark
+        run: node scripts/mining-benchmark.js artifacts/mining-benchmark-report.json
       - name: Mining P2P tests
         run: node --test tests/mining-p2p-service.test.js tests/p2p-mining-protocol.test.js tests/mining-job-broker.test.js tests/mining-job-contract.test.js
       - uses: actions/upload-artifact@v4
         with:
           name: mining-simulation-report
-          path: artifacts/mining-simulation-report.json
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 30

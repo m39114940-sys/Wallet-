@@ -355,3 +355,14 @@
 ### 33.1 ما لم يُنجز، وسبته
 - شبكة عقدتين حقيقيتين بTLS مثبت: المحاكاة transport داخلي.
 - `WORK_REQUEST` negotiation وbenchmark nonce/s.
+
+## 34. دفعة 2026-12-23 — المرحلة 18: قياس سرعة التعدين
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `scripts/mining-benchmark.js`: 3 قياسات، median nonce/s، JSON report | منفَّذ | `scripts/mining-benchmark.js` |
+| فـCI مع المحاكاة، نفس الـartifact | منفَّذ | `.github/workflows/mining-simulation.yml` |
+| وثائق | منفَّذ | `docs/mining/mining-benchmark.md`, تقرير الجاهزية (70٪ للقياس) |
+
+### 34.1 ما لم يُنجز، وسبته
+- ضغط متزامن بين عدة عقد فـوقت واحد: باقي.

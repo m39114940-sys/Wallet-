@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><body>
+<h1>Wallet</h1>
+<input id="node" placeholder="node url" />
+<button id="connect">Connect</button>
+<span id="status">offline</span>
+<pre id="bal"></pre>
+<script type="module">
+import { WalletNetworkAdapter } from "../node/wallet-network-adapter.js";
+const a = new WalletNetworkAdapter();
+document.getElementById("connect").onclick = async () => {
+  const s = await a.connect(document.getElementById("node").value);
+  document.getElementById("status").textContent = s;
+  if (s === "synced") {
+    document.getElementById("bal").textContent = "chainId=" + a.chainId;
+  }
+};
+</script>
+</body></html>

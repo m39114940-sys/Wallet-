@@ -75,3 +75,17 @@
 - اختبارات: `tests/economic-rewards.test.js`.
 
 **نتيجة `npm test` (هذه الدفعة):** 1558 اختباراً، 1554 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).
+
+## 21. دفعة 2026-12-23 — المرحلة 5: الربط (wiring) + تكامل + تحصين
+
+**النطاق:** ربط primitives (finality/slashing/economics) مع مسارات main عبر facade `node/stage5-integration.js` (feature flags OFF افتراضياً)، اختبارات end-to-end، crash/restart recovery، double-spend prevention، reorg فوق finality، forged evidence، numeric guards، fuzz خفيف.
+
+### 21.1 الربط
+- Facade: `node/stage5-integration.js` (alias: `consensus-economics-integration.js`).
+- Finality persistence added to `node/consensus-finality.js` (atomic write + backup + recovery, BigInt-safe).
+- Feature flags: consensusFinality, slashing, economics, atomicTransfers (default false).
+
+### 21.2 اختبارات
+- `tests/stage5-integration.test.js` (12 اختبارات): lifecycle, double-spend, insufficient, reorg, forged evidence, numeric overflow, batch, crash recovery, fuzz (reward conservation, idempotency).
+
+**نتيجة `npm test`:** 1570 اختباراً، 1566 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).

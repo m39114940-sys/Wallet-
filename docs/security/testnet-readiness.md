@@ -4,3 +4,4 @@
 - Testnet config separate, production rejected.
 - Health/status bounded, no secrets.
 - Node lifecycle with graceful shutdown and recovery.
+EOF

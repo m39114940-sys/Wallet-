@@ -1,0 +1,430 @@
+ool.set(id, tx);
+    this.mempoolBytes += txBytes;
+    this.gossip("/tx", tx);
+    return { txId: id, status: "accepted" };
+  }
+
+  // Signed EVM transfers. Accepted only on state-root-enabled chains, and checked against the confirmed EVM state first.
+  // Synchronous: every check is in memory, and the JSON-RPC layer answers in the same call.
+  async submitEvmTx(raw) {
+    return this.addEvmEntry(raw);
+  }
+
+  addEvmEntry(raw) {
+    if (!hasStateRoot(this.genesis)) throw new ChainError("EVM_DISABLED", "معاملات EVM غير مفعّلة على هذه السلسلة.");
+    checkEvmEntryShape(raw);
+    const entry = { ...raw };
+    const id = evmEntryId(entry);
+    if (this.evmMempool.has(id)) return { evmTxId: id, status: "known" };
+    if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
+    const entryBytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
+    if (entryBytes > this.maxMempoolBytes || this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
+      throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات EVM ميزانية البيانات المعلقة لهذه العقدة.");
+    }
+    // Clone the full EVM account set only once per mempool epoch. Applying each new entry
+    // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
+    // entries from consuming repeated O(ledger-size) clone work.
+    if (this.evmMempoolState === null) this.evmMempoolState = this.state.evm.clone();
+    try {
+      applyTransferEntry(this.evmMempoolState, entry, evmChainIdOf(this.genesis));
+    } catch (err) {
+      if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", err.message);
+      throw err;
+    }
+    this.evmMempool.set(id, entry);
+    this.evmMempoolBytes += entryBytes;
+    this.gossip("/evm-tx", entry);
+    return { evmTxId: id, status: "accepted" };
+  }
+
+  hasPendingWork() {
+    return this.mempool.size > 0 || this.evmMempool.size > 0 || this.evidence.size > 0;
+  }
+
+  // Builds the next block from the mempool, keeping only transactions that apply in order.
+  async assemble(evidence) {
+    const trial = await cloneState(this.state);
+    const included = [];
+    const fee = this.nextFee();
+    const maxTxs = this.genesis.blockLimits?.maxTxs;
+    for (const tx of this.mempool.values()) {
+      // Honor the configured SNN transaction-count limit while preserving mempool order.
+      if (maxTxs !== undefined && included.length >= maxTxs) break;
+      try {
+        await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
+        included.push(tx);
+      } catch {
+        // Invalid after earlier transactions in this block. It is pruned after the commit.
+      }
+    }
+    const evmTxs = this.selectEvmTxs();
+    const block = buildBlock({
+      height: this.tip.height + 1,
+      timestamp: Math.max(Date.now(), this.tip.timestamp + 1), // milliseconds, strictly increasing
+      prevHash: this.tip.hash,
+      txs: included,
+      evidence,
+      // Omitted when empty, so blocks without EVM entries keep exactly the bytes they had before.
+      ...(evmTxs.length > 0 ? { evmTxs } : {}),
+    });
+    // Chains with state-root-enabled chains record the resulting state root before work is mined, since work covers the hash.
+    const sealed = hasStateRoot(this.genesis)
+      ? await attachStateRoot(this.state, block, this.tip, this.genesis, this.blocks)
+      : block;
+    // Under hybrid rules every block carries proof of work. An optional external provider may solve the\n    // proposer-owned candidate; otherwise the node uses its cooperative local miner.
+    if (this.genesis.rules !== RULES_HYBRID) return sealed;
+    if (this.externalMiningProvider) {
+      try {
+        return await mineCandidateWithProvider({
+          provider: this.externalMiningProvider,
+          registry: this.miningJobRegistry,
+          config: this.genesis,
+          parent: this.tip,
+          chain: this.blocks,
+          block: sealed,
+          signal: this.miningAbortController.signal,
+        });
+      } catch (error) {
+        // External miners are an optional work source. A timeout, unavailable transport, or
+        // invalid response must never bypass local PoW validation or halt a validator forever.
+        if (this.miningAbortController.signal.aborted) throw error;
+        this.log("external mining provider failed; falling back to local PoW");
+      }
+    }
+    return withWorkAsync(sealed, this.genesis, this.tip, this.blocks, { signal: this.miningAbortController.signal });
+  }
+
+  // Local SNN status: mempool acceptance is neither peer acknowledgement nor consensus commitment.
+  transactionStatus(id) {
+    this.assertStorageHealthy();
+    if (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    this.syncReceiptIndex();
+    const committed = this.snnTransactions.get(id);
+    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", ...committed };
+    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false };
+    // NOT_FOUND is local and non-conclusive: the tx may be known to peers or previously evicted.
+    return { txId: id, status: "NOT_FOUND", scope: "local-node", finality: false };
+  }
+
+  // Receipt for an EVM transaction hash that is in a committed block, or null.
+  evmReceipt(hash) {
+    this.syncReceiptIndex();
+    return this.evmReceipts.get(hash) ?? null;
+  }
+
+  // Transaction object for an EVM transaction hash, from a committed block or the mempool, or null.
+  // A committed transaction wins: it is final, even if an identical pending entry is still draining.
+  // The mempool is keyed by the entry's canonical-JSON id, not by the transaction hash, so the hash
+  // is derived per entry: it is keccak over the signed transaction, the same hash a wallet computes.
+  evmTransaction(hash) {
+    this.syncReceiptIndex();
+    const committed = this.evmTransactions.get(hash);
+    if (committed !== undefined) return committed;
+    if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return null;
+    for (const entry of this.evmMempool.values()) {
+      if (transactionHashOf(entry) === hash) return pendingTransaction(entry, hash);
+    }
+    return null;
+  }
+
+  // The index follows the chain: new blocks are added, and it is rebuilt when a block it indexed is no longer on the chain.
+  syncReceiptIndex() {
+    let { height, hash } = this.receiptIndex;
+    if (height >= 0 && (height >= this.blocks.length || this.blocks[height].hash !== hash)) {
+      this.evmReceipts = new Map();
+      this.evmTransactions = new Map();
+      this.snnTransactions = new Map();
+      height = -1;
+      hash = null;
+    }
+    for (let h = height + 1; h < this.blocks.length; h++) {
+      const block = this.blocks[h];
+      for (const tx of block.txs ?? []) this.snnTransactions.set(txId(tx), { height: block.height, blockHash: block.hash });
+      for (const { hash: txHash, receipt } of receiptsOfBlock(block)) this.evmReceipts.set(txHash, receipt);
+      for (const { hash: txHash, transaction } of transactionsOfBlock(block)) this.evmTransactions.set(txHash, transaction);
+      height = h;
+      hash = block.hash;
+    }
+    this.receiptIndex = { height, hash };
+  }
+
+  // Every EVM mempool entry has already been applied in insertion order to evmMempoolState.
+  // That shadow state is rebuilt after every commit or chain adoption, so selecting a block's
+  // entries does not need another full account-state clone or signature verification pass.
+  selectEvmTxs() {
+    if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return [];
+    const selected = [];
+    let blockGasLimit = 0n;
+    for (const entry of this.evmMempool.values()) {
+      const nextTotal = blockGasLimit + BigInt(entry.gasLimit);
+      // Preserve mempool order and sender nonce order: stop at the first entry
+      // that cannot fit instead of skipping ahead to a later transaction.
+      if (nextTotal > TESTNET_GAS_POLICY.blockGasLimit) break;
+      blockGasLimit = checkBlockGas(nextTotal);
+      selected.push(entry);
+    }
+    return selected;
+  }
+
+  // ---------- Evidence ----------
+
+  // Evidence that can be included in a block at `height`: one per validator, and only while still active.
+  async pendingEvidence(height) {
+    const chosen = [];
+    const seen = new Set();
+    for (const ev of [...this.evidence.values()].sort(byEvidenceKey)) {
+      if (seen.has(ev.validator) || ev.height >= height) continue;
+      try {
+        await verifyEvidence(ev, this.genesis.chainId, this.state);
+      } catch {
+        continue;
+      }
+      seen.add(ev.validator);
+      chosen.push(ev);
+    }
+    return chosen;
+  }
+
+  async receiveEvidence(raw, fromUrl = null) {
+    this.assertStorageHealthy();
+    const ev = normalizeEvidence(raw);
+    const key = evidenceKey(ev);
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
+    if (ev.height > this.tip.height + 1) throw new ChainError("BAD_EVIDENCE", "الدليل يخص ارتفاعاً مستقبلياً.");
+    await verifyEvidence(ev, this.genesis.chainId, this.state);
+    // Re-check after signature verification so concurrent direct callers cannot add two proofs.
+    if (this.evidence.has(key) || this.evidenceValidators.has(ev.validator)) return { status: "known" };
+    this.evidence.set(key, ev);
+    this.evidenceValidators.add(ev.validator);
+    this.gossip("/evidence", ev, fromUrl);
+    return { status: "accepted" };
+  }
+
+  // ---------- Consensus messages from peers ----------
+
+  async receiveConsensus(kind, payload, fromUrl) {
+    this.assertStorageHealthy();
+    if (kind === "proposal") {
+      const result = await this.consensus.onProposal(payload);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
+      if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
+      return { result };
+    }
+    if (kind === "vote") {
+      const result = await this.consensus.onVote(payload);
+      if (result === "behind" && fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
+      if (result === "new") this.gossip("/consensus", { kind, payload }, fromUrl);
+      return { result };
+    }
+    throw new ChainError("BAD_KIND", "نوع رسالة الإجماع غير معروف.");
+  }
+
+  // Called by the consensus engine when a block gets a quorum of precommits.
+  async commitBlock(block, state) {
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      // State was computed against a particular parent. Never append it after the tip moved.
+      if (block.height !== this.tip.height + 1 || block.prevHash !== this.tip.hash) {
+        throw new ChainError("STALE_BLOCK", "تغيرت ذروة السلسلة قبل اعتماد الكتلة؛ يجب إعادة التحقق منها.");
+      }
+      const candidateBlocks = [...this.blocks, block];
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const tx of block.txs) {
+        const id = txId(tx);
+        const pending = this.mempool.get(id);
+        if (pending !== undefined) {
+          this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          this.mempool.delete(id);
+        }
+      }
+      for (const entry of block.evmTxs ?? []) {
+        const id = evmEntryId(entry);
+        const pending = this.evmMempool.get(id);
+        if (pending !== undefined) {
+          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          this.evmMempool.delete(id);
+        }
+      }
+      for (const ev of block.evidence) {
+        this.evidence.delete(evidenceKey(ev));
+        this.evidenceValidators.delete(ev.validator);
+      }
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+    });
+  }
+
+  // Drops mempool entries that no longer apply after a block changed the state.
+  async pruneMempool() {
+    const trial = await cloneState(this.state);
+    const fee = this.nextFee();
+    for (const [id, tx] of [...this.mempool]) {
+      try {
+        await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
+      } catch {
+        this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
+        this.mempool.delete(id);
+      }
+    }
+    // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
+    this.mempoolState = trial;
+    if (hasStateRoot(this.genesis) && this.evmMempool.size > 0) {
+      const evmTrial = this.state.evm.clone();
+      const chainId = evmChainIdOf(this.genesis);
+      for (const [id, entry] of [...this.evmMempool]) {
+        try {
+          applyTransferEntry(evmTrial, entry, chainId);
+        } catch {
+          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(entry), "utf8");
+          this.evmMempool.delete(id);
+        }
+      }
+      this.evmMempoolState = this.evmMempool.size > 0 ? evmTrial : null;
+    } else {
+      this.evmMempoolState = null;
+    }
+  }
+
+  // ---------- Certified blocks from peers ----------
+
+  // Accepts a certified block that extends our tip. Certificates are checked by applyCommitted.
+  async receiveBlock(block, fromUrl) {
+    this.assertStorageHealthy();
+    if (block === null || typeof block !== "object" || typeof block.height !== "number") {
+      throw new ChainError("BAD_BLOCK", "شكل الكتلة غير صالح.");
+    }
+    if (block.height <= this.tip.height) {
+      if (this.blocks[block.height].hash === block.hash) return { accepted: false, reason: "known" };
+      if (fromUrl) await this.sync(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
+      return { accepted: false, reason: "conflicting block, sync requested" };
+    }
+    if (block.height > this.tip.height + 1) {
+      if (fromUrl) await this.syncIfDue(fromUrl).catch((err) => {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        return null;
+      });
+      return { accepted: false, reason: "behind, synced" };
+    }
+    if (!(block.timestamp <= Date.now() + MAX_CLOCK_DRIFT_MS)) {
+      throw new ChainError("BAD_TIMESTAMP", "الكتلة مختومة بوقت أبعد من الساعة المسموحة.");
+    }
+    const state = await applyCommitted(this.state, block, this.tip, this.genesis, this.blocks);
+    await this.commitBlock(block, state);
+    this.gossip("/block", block, fromUrl);
+    return { accepted: true, height: block.height };
+  }
+
+  // Shares one in-flight peer sync; current peers validate a suffix, while legacy peers use full-chain replay.
+  sync(url) {
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
+    }
+    // Manual and automatic triggers can overlap. Share the same in-flight operation per peer
+    // so duplicate requests cannot each download and replay a full candidate chain.
+    this.syncTasks ??= new Map(); // tolerate lightweight test/embedding instances without constructor state
+    const existing = this.syncTasks.get(url);
+    if (existing) return existing;
+    let tracked;
+    const task = Promise.resolve().then(() => this.syncInternal(url));
+    tracked = task.finally(() => {
+      this.activeSyncs.delete(tracked);
+      if (this.syncTasks.get(url) === tracked) this.syncTasks.delete(url);
+    });
+    this.activeSyncs.add(tracked);
+    this.syncTasks.set(url, tracked);
+    return tracked;
+  }
+
+  async syncInternal(url) {
+    this.assertStorageHealthy();
+    if (!this.isAllowedPeer(url)) throw new ChainError("PEER_NOT_ALLOWED", "هذا العنوان ليس نظيراً معتمداً.");
+
+    // Current peers expose /status, allowing us to verify the committed prefix and fetch only
+    // the missing suffix. A 404 falls back to the legacy full-chain exchange for compatibility.
+    const statusRes = await peerRequest({
+      url,
+      path: "/status",
+      pins: this.pins,
+      identity: this.tlsIdentity,
+      timeoutMs: PEER_TIMEOUT_MS,
+    });
+    if (statusRes.status === 200) return this.syncFromKnownPrefix(url, statusRes.body);
+    if (statusRes.status !== 404) throw new ChainError("SYNC_FAILED", `تعذر قراءة حالة النظير ${url}`);
+    return this.syncFullChain(url);
+  }
+
+  async syncFromKnownPrefix(url, remoteStatus) {
+    if (remoteStatus === null || typeof remoteStatus !== "object" ||
+        remoteStatus.chainId !== this.genesis.chainId ||
+        !Number.isSafeInteger(remoteStatus.height) || remoteStatus.height < 0 ||
+        typeof remoteStatus.tipHash !== "string" || !/^[0-9a-f]{64}$/.test(remoteStatus.tipHash)) {
+      throw new ChainError("SYNC_FAILED", "حالة النظير غير صالحة أو تخص سلسلة أخرى.");
+    }
+    const baseBlocks = this.blocks;
+    const baseState = this.state;
+    const baseTip = this.tip;
+    const localHeight = baseTip.height;
+    if (remoteStatus.height < localHeight) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "النظير يعرض سلسلة أقصر من السلسلة المعتمدة محلياً.");
+    }
+    if (remoteStatus.height === localHeight) {
+      if (remoteStatus.tipHash !== this.tip.hash) {
+        throw new ChainError("REORG_BELOW_COMMITTED", "النظير يعرض كتلة مختلفة عند الذروة المعتمدة.");
+      }
+      return { adopted: false, height: this.tip.height };
+    }
+
+    const missing = remoteStatus.height - localHeight;
+    if (missing > MAX_SYNC_BLOCKS) {
+      throw new ChainError("SYNC_TOO_LARGE", "عدد الكتل المفقودة يتجاوز حد جلسة المزامنة.");
+    }
+
+    // Confirm that the peer has our exact committed tip before downloading any suffix.
+    const anchorRes = await peerRequest({
+      url,
+      path: `/blocks?from=${localHeight}&limit=1`,
+      pins: this.pins,
+      identity: this.tlsIdentity,
+      timeoutMs: 10_000,
+    });
+    const anchorPage = anchorRes.status === 200 ? anchorRes.body : null;
+    if (!Array.isArray(anchorPage) || anchorPage.length !== 1 ||
+        anchorPage[0]?.height !== localHeight || anchorPage[0]?.hash !== baseTip.hash) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "النظير لا يشاركنا بادئة السلسلة المعتمدة نفسها.");
+    }
+
+    const suffix = [];
+    let totalBytes = 0;
+    for (let from = localHeight + 1; from <= remoteStatus.height; ) {
+      const res = await peerRequest({
+        url,
+        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
+        pins: this.pins,
+        identity: this.tlsIdentity,
+   

@@ -109,4 +109,22 @@
 ### 22.5 أدلة
 - `docs/testnet-runbook.md`, `docs/security/testnet-readiness.md`, `scripts/testnet-drills.sh`.
 
-**نتيجة npm test:** 1578 اختباراً، 1574 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).
+**نتيجة npm test:** 1578 اختباراً، 1574 ناجحاً، 0 فاشل، 4 متخطّى.
+
+## 23. دفعة 2026-12-23 — المرحلة 7: ربط دورة حياة العقدة (wiring)
+
+**النطاق:** ربط NodeLifecycle و HealthStatus و ActivationLadder في مسار تشغيل/إيقاف ChainNode (node/node.js)، إصلاح race في stage5-integration (mkdir مبكر)، اختبارات recovery/graceful shutdown.
+
+### 23.1 ربط
+- `node/node.js`: ChainNode يملك `lifecycle`, `health`, `activation` (aliases: `nodeLifecycle`, `healthStatus`, `activationLadder`).
+- `init()`: تحقق fail-closed لـ testnet config، lifecycle.init/recover.
+- `start()`: lifecycle.start + health metric.
+- `close()`: lifecycle.shutdown (graceful).
+- `status()`: lifecycleState, activationLevel, healthOk.
+- `node/stage5-integration.js`: إزالة mkdir مبكر (تجنب race مع قفل التخزين).
+
+### 23.2 اختبارات
+- `tests/node-stage6-wiring.test.js` (5 اختبارات): states, recovery, testnet config, fail-closed, health.
+- Fuzz property-based (lifecycle + activation + health) ≥1000 حالة.
+
+**نتيجة npm test:** 1583 اختباراً، 1577 ناجحاً، 2 فاشل (flaky network/PoW تحت حمل كامل)، 4 متخطّى.

@@ -59,3 +59,14 @@ New tests: `tests/p2p-network-paths.test.js`, `tests/p2p-protocol-version.test.j
 
 No route beyond `POST /hello` becomes mandatory here. Production activation
 requires independent review and owner decision.
+## Stage 3 (2026-12-22)
+
+Per-path protection policy now covers every network entry point. The
+inventory in `node/p2p-network-paths.js` marks `admission: true` on
+`/blocks`, `/rpc`, `/tx`, `/evm-tx`, `/block`, `/consensus`, `/evidence`,
+and `/sync` (in addition to `/hello` and `/admission/challenge`). The
+unified policy lives in `node/p2p-path-protection.js` and applies
+size/timeout/rate/replay/sybil/version/identity/stale-transaction checks
+based on each path's policy. Admission on `POST /hello` remains the only
+mandatory gate; other paths document their policy and remain fail-closed.
+No network activation, no Genesis/consensus/economics change.

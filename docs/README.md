@@ -153,8 +153,33 @@
 - [security/witness-v2-signing-gate.md](security/witness-v2-signing-gate.md)
 - [security/witness-v3-security-review-2026-12-11.md](security/witness-v3-security-review-2026-12-11.md)
 
+## محاكي EVM والمحفظة (docs/evm)
+
+- [evm/01-architecture-analysis.md](evm/01-architecture-analysis.md)
+- [evm/02-account-signature-design.md](evm/02-account-signature-design.md)
+- [evm/03-approved-decisions-and-checks.md](evm/03-approved-decisions-and-checks.md)
+- [evm/04-phase-c-report.md](evm/04-phase-c-report.md)
+- [evm/05-wallet-network-guide.md](evm/05-wallet-network-guide.md)
+- [evm/README.md](evm/README.md)
+
+## التعدين (docs/mining)
+
+- [mining/external-provider.md](mining/external-provider.md)
+- [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
+- [mining/mining-readiness-report.md](mining/mining-readiness-report.md)
+- [mining/mining-benchmark.md](mining/mining-benchmark.md)
+
+## قياسات الأداء (docs/perf)
+
+- [perf/block-size-benchmark.md](perf/block-size-benchmark.md)
+- [perf/full-block-benchmark.md](perf/full-block-benchmark.md)
+- [perf/ledger-benchmark.md](perf/ledger-benchmark.md)
+- [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
+- [performance-stage9.md](performance-stage9.md)
+
 ## العمليات (docs/operations)
 
 - [Metrics scrape](operations/metrics-scrape.md)
 - [Key provider](operations/key-provider.md)
+- [Tx lifecycle and recovery](operations/tx-lifecycle-and-recovery.md)
 - [State root and witness high-water](operations/state-root-and-witness-highwater.md)

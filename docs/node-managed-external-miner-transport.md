@@ -57,6 +57,28 @@ Opt-in durable lease mode (`leaseStorePath` set):
 - The lease journal is the sole durable acceptance record for the listener; the node uses an in-memory replay registry while lease mode is active. Only one proposer process can hold the store lock; a second proposer fails closed. If the process stops abruptly, the stale lock must be removed by an operator after inspection.
 - If the durable lease commit fails, the listener returns an error and rejects pending provider work. It does not acknowledge the solution as accepted.
 
+### Reference miner client in lease mode
+
+Lease mode is opt-in. Without a `lease` option, `node/external-miner-client.js` keeps the legacy `/job` and two-field `/solution` behavior unchanged.
+
+```js
+import { randomBytes } from "node:crypto";
+import { runExternalMiner } from "./node/external-miner-client.js";
+
+const minerId = randomBytes(32).toString("hex"); // keep stable for a miner identity
+const result = await runExternalMiner({
+  url: "https://your-node.example:9443",
+  lease: { minerId },
+  onStatus: (status) => process.stdout.write(JSON.stringify(status) + "\n"),
+});
+```
+
+- The client gets an initial lease with `GET /job?minerId=<64 hex>`, mines only inside `[nonceStart, nonceStart + nonceCount)`, and submits `{ jobId, nonce, minerId, leaseId }`.
+- When the initial range is exhausted, the client requests `GET /job?minerId=<64 hex>&renew=1` and mines only the renewed range. It rejects a renewed job ID change, reuse of the same lease ID, or an overlapping range.
+- The client never submits after the job or lease expiry. A server `410` or `MINING_LEASE_EXPIRED` / `JOB_EXPIRED` response stops as `MINER_LEASE_EXPIRED`. A `409` lease rejection stops as `MINER_LEASE_LOST` with the server code. Lost-lease submissions are surfaced as errors and are never retried as plain two-field submissions.
+- A valid server response must include `leaseId`, `nonceStart`, and `nonceCount`. Invalid lease fields fail closed with `MINER_LEASE_INVALID`. A second exhausted lease in the same job fails closed with `MINER_LEASE_EXHAUSTED`.
+- The miner ID is a pseudonymous client label, not identity, stake, or Sybil resistance. The proposer still verifies every proof.
+
 ## Security and deployment limits
 
 - Use a dedicated miner TLS certificate and distribute its trust anchor to miners. The reference client performs normal HTTPS certificate validation; it does not disable TLS verification.

@@ -86,6 +86,19 @@ const result = await runExternalMiner({
 
 The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same two endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
 
+### Reference client lease mode
+
+The reference client supports the durable lease protocol as an explicit option. The default stays the legacy non-leased protocol:
+
+```js
+const result = await runExternalMiner({
+  url: "https://your-node.example:9443",
+  lease: { minerId }, // 64 lowercase hex; keep stable per miner
+});
+```
+
+In lease mode the client acquires a lease from `GET /job?minerId=...`, mines only its assigned nonce range, and submits `{ jobId, nonce, minerId, leaseId }`. If the initial range is exhausted, it asks for `renew=1` and mines the next range. Expired work is never submitted. A server rejection for an expired lease (`410`) fails with `MINER_LEASE_EXPIRED`. A rejected or lost lease (`409`) fails with `MINER_LEASE_LOST` and the server code. The client does not retry a lost-lease submission as a plain two-field submission. The miner ID is only a pseudonymous label; it gives no stake or Sybil protection.
+
 
 ## Remaining transport limitations
 

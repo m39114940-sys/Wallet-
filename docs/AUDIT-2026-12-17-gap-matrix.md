@@ -165,6 +165,7 @@
 
 ### 24.8 ملاحظة CodeQL
 - تنبيه واحد (js/disabling-certificate-validation, high) على `rejectUnauthorized: false` في `createHttpServer`. هذا خادم mutual-TLS: شهادات المدققين موقّعة ذاتياً، والمصادقة الحقيقية هي بصمة SPKI المثبّتة (pinning) اللي كتفحص فـ`secureConnection` وكتقطع المقبس قبل ما يتحلل أي بايت HTTP (`tests/tls.test.js`). التنبيه رُفض كإيجابية كاذبة موثقة.
+
 ## 25. دفعة 2026-12-23 — المرحلة 9: Drill حقيقي + قياسات أداء + جاهزية التدقيق + P2P فالمتصفح
 
 **النطاق:** إثبات التشغيل بثلاث عقد حقيقية على localhost (بما فيه قتل عقدة وإرجاعها)، قياسات أداء قابلة للتكرار، حزمة أدلة جاهزة للتدقيق المستقل، وتخزين content-addressed ونقل ملفات بين المتصفحات (WebRTC) باش الهواتف تخدم كسيرفرات بلا استضافة ثابتة.
@@ -207,7 +208,7 @@
 | استجابة للحوادث: تصنيف، أدوار، إيقاف/استعادة، حدود صلاحيات | منفَّذ كوثيقة | `docs/operations/incident-response.md` |
 
 ### 26.1 ما لم يُنجز في هذه الدفعة، وسببه
-- **المعاملات المطبوعة EIP-2930 وEIP-1559 ما كانتش مدعومة فهاد الدفعة** (تعاودات فـ§27). المسار الحالي `evm/transfer.js` كيعاود يبني `createLegacyTx` وكتحسب الرسوم من سعر ثابت؛ قبول معاملة من نوع 0x02 بلا مسار رسوم baseFee/priority وreceipts متوافق = خطر خصم مزدوج أو رصيد خاطئ. ما زدتش ديك الحاجة بلا تصميم رسوم مكتوب واختبارات reorg/receipt. كتبقى فـالمرحلة الجاية، ومعاها سياسة الرسوم.
+- **المعاملات المطبوعة EIP-2930 وEIP-1559 ما كانتش مدعومة فهاد الدفعة** (تعاودات فـ§27). المسار الحالي `evm/transfer.js` كيُعيد يبني `createLegacyTx` وكتحسب الرسوم من سعر ثابت؛ قبول معاملة من نوع 0x02 بلا مسار رسوم baseFee/priority وreceipts متوافق = خطر خصم مزدوج أو رصيد خاطئ. ما زدتش ديك الحاجة بلا تصميم رسوم مكتوب واختبارات reorg/receipt. كتبقى فـالمرحلة الجاية، ومعاها سياسة الرسوم.
 - **القیاسات ما زالت مكتبة داخلية.** ما كاينش endpoint HTTP ولا مصادقة scrape؛ `node/health-status.js` و`status()` هما المصدر حالياً.
 - **مزوّد المفاتيح ما زال غير موصول بمسارات التوقيع ديال المدقق.** التوقيع الحالي كيدوز عبر Witness/journal؛ هاد الحد هو الأساس اللي غادي يتوصل من بعد، وما بدلناش أي مفتاح إنتاج.
 - **Drill النسخ الاحتياطي/الاستعادة تأجل.** النسخة الأولية كانت كتكتب ارتفاع 42 وتجزئة ثابتة، وهادي شهادة كاذبة. ما دخلاتش. الاستعادة الحقيقية خاصها عقدة بسلسلة غير فارغة وأدلة من نفس التشغيل.
@@ -253,3 +254,19 @@
 ### 28.1 ما لم يُنجز، وسببه
 - **سوق الرسوم الديناميكي** لا يزال مؤجلاً (قرار اقتصادي).
 - **CI** غير مُتحقق من هذا المحيط (انظر تقرير PR).
+
+## 29. دفعة 2026-12-23 — المرحلة 13: ربط مزوّد المفتاح بتوقيع المدقق
+
+**النطاق:** helper `signMessageWithKeyProvider`، ربط `keyProvider` فـjournal، health fail-closed فـremote service/CLI، وثائق.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `signMessageWithKeyProvider(provider)` يحسب digest ويدعو provider.sign ويتحقق بـverifyWithPublicKey | منفَّذ | `node/key-provider.js` |
+| journal يقبل `keyProvider` كبديل لـ`privateKeyDer`، publicKey يجب أن يطابق | منفَّذ | `node/validator-signer-journal.js` |
+| remote service/CLI يقبلان keyProvider ويتفحصان health قبل التوقيع (fail closed) | منفَّذ | `node/remote-validator-signer-service.js`, `node/signer-cli.js` |
+| provider خارجي ناقص/خارج بـnonzero = فشل توقيع بلا signature ولا تقدم السجل | منفَّذ | `node/key-provider.js`, journal |
+| local-file بلا 0600 = throw | منفَّذ (موجود) | `node/key-provider.js` |
+| وثائق: key-provider.md، README، تعليق الرأس | منفَّذ | `docs/operations/key-provider.md` |
+
+### 29.1 ما لم يُنجز، وسببه
+- **HSM/PKCS#11** خارج النطاق (seam موجود عبر external provider).

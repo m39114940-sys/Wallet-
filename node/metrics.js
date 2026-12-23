@@ -1,35 +1,83 @@
+// Prometheus text exposition for one ChainNode. Read-only: every value comes from the
+// node's own status(); nothing here changes node state.
+//
+// Scope today: the renderer and the snapshot, covered by tests. It is not yet exposed on
+// an HTTP endpoint, and no scrape authentication exists. See docs/AUDIT-2026-12-17-gap-matrix.md §26.
+
+const NAME = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
+const HELP_ESCAPE = (text) => String(text).replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+const LABEL_ESCAPE = (text) => String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+
+function labelText(labels) {
+  const entries = Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  if (entries.length === 0) return "";
+  return "{" + entries.map(([key, value]) => `${key}="${LABEL_ESCAPE(value)}"`).join(",") + "}";
+}
+
 export class MetricsRegistry {
-  constructor() { this.gauges = new Map(); this.counters = new Map(); }
-  setGauge(name, value, labels = {}) { this.gauges.set(name + JSON.stringify(labels), { name, value, labels }); }
-  incCounter(name, delta = 1, labels = {}) {
-    const key = name + JSON.stringify(labels);
-    const cur = this.counters.get(key) || { name, value: 0, labels };
-    cur.value += delta;
-    this.counters.set(key, cur);
+  constructor() {
+    this.series = new Map();
   }
+
+  #add(name, type, help, labels, value) {
+    if (!NAME.test(name)) throw new Error(`invalid metric name: ${name}`);
+    const number = Number(value);
+    if (!Number.isFinite(number)) throw new Error(`metric ${name} must be a finite number`);
+    this.series.set(`${type}|${name}|${JSON.stringify(labels)}`, { name, type, help, labels: { ...labels }, value: number });
+  }
+
+  setGauge(name, value, labels = {}, help = "") {
+    this.#add(name, "gauge", help, labels, value);
+  }
+
+  setCounter(name, value, labels = {}, help = "") {
+    this.#add(name, "counter", help, labels, value);
+  }
+
   render() {
+    const groups = new Map();
+    for (const series of this.series.values()) {
+      if (!groups.has(series.name)) groups.set(series.name, []);
+      groups.get(series.name).push(series);
+    }
     const lines = [];
-    for (const g of this.gauges.values()) {
-      const lbl = Object.entries(g.labels).map(([k,v]) => `${k}="${v}"`).join(",");
-      lines.push(`# TYPE ${g.name} gauge`);
-      lines.push(`${g.name}${lbl ? "{"+lbl+"}" : ""} ${g.value}`);
+    for (const name of [...groups.keys()].sort()) {
+      const group = groups.get(name).sort((a, b) => labelText(a.labels).localeCompare(labelText(b.labels)));
+      const { type, help } = group[0];
+      if (help) lines.push(`# HELP ${name} ${HELP_ESCAPE(help)}`);
+      lines.push(`# TYPE ${name} ${type}`);
+      for (const series of group) lines.push(`${name}${labelText(series.labels)} ${series.value}`);
     }
-    for (const c of this.counters.values()) {
-      const lbl = Object.entries(c.labels).map(([k,v]) => `${k}="${v}"`).join(",");
-      lines.push(`# TYPE ${c.name} counter`);
-      lines.push(`${c.name}_total${lbl ? "{"+lbl+"}" : ""} ${c.value}`);
-    }
-    return lines.join("\n") + "\n";
+    return lines.join("\n") + (lines.length > 0 ? "\n" : "");
   }
 }
 
 export function nodeMetrics(node) {
-  const r = new MetricsRegistry();
-  r.setGauge("snn_block_height", node.tip?.height ?? 0);
-  r.setGauge("snn_mempool_size", node.evmMempool?.size ?? node.mempool?.size ?? 0);
-  r.setGauge("snn_peer_count", (node.peers?.size ?? node.peerCount ?? 0));
-  r.setGauge("snn_last_block_age_seconds", node.tip?.timestamp ? Math.max(0, (Date.now() - node.tip.timestamp)/1000) : 0);
-  r.setGauge("snn_consensus_round", node.round ?? 0);
-  r.incCounter("snn_admission_errors", node.admissionErrors ?? 0);
-  return r;
+  const status = node.status();
+  const snapshot = typeof node.healthSnapshot === "function" ? node.healthSnapshot() : null;
+  const tip = node.tip ?? null;
+  const registry = new MetricsRegistry();
+  registry.setGauge("snn_block_height", status.height ?? 0, {}, "Height of the node tip.");
+  registry.setGauge("snn_mempool_transactions", status.mempool ?? 0, {}, "Transactions waiting in the mempool.");
+  registry.setGauge("snn_mempool_bytes", status.mempoolBytes ?? 0, {}, "Bytes used by the mempool.");
+  registry.setGauge("snn_mempool_bytes_limit", status.mempoolBytesLimit ?? 0, {}, "Mempool byte budget.");
+  registry.setGauge("snn_evm_mempool_transactions", status.evmMempool ?? 0, {}, "EVM transactions waiting in the mempool.");
+  registry.setGauge("snn_peer_count", Array.isArray(status.peers) ? status.peers.length : 0, {}, "Known peers.");
+  registry.setGauge("snn_consensus_round", status.round ?? 0, {}, "Current consensus round.");
+  registry.setGauge("snn_evidence_records", status.evidence ?? 0, {}, "Stored evidence records.");
+  registry.setGauge("snn_activation_level", status.activationLevel ?? 0, {}, "Activation ladder level.");
+  registry.setGauge("snn_lifecycle_running", status.lifecycleState === "RUNNING" ? 1 : 0, {}, "1 when the node lifecycle is RUNNING.");
+  if (tip !== null && Number.isFinite(Number(tip.timestamp))) {
+    const ageSeconds = Math.max(0, (Date.now() - Number(tip.timestamp)) / 1000);
+    registry.setGauge("snn_last_block_age_seconds", Math.round(ageSeconds * 1000) / 1000, {}, "Seconds since the tip timestamp.");
+  }
+  if (snapshot !== null) {
+    registry.setGauge("snn_health_ok", snapshot.ok ? 1 : 0, {}, "1 when the health snapshot is ok.");
+    registry.setGauge("snn_health_errors", snapshot.errorCount ?? 0, {}, "Errors counted by the health monitor.");
+  }
+  return registry;
+}
+
+export function renderMetrics(node) {
+  return nodeMetrics(node).render();
 }

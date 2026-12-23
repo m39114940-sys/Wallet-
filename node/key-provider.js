@@ -1,64 +1,147 @@
-import { readFileSync, existsSync } from "node:fs";
+// Key provider boundary. A signer asks a provider for a public key and a signature;
+// the private key never leaves the provider.
+//
+// Scope today: Ed25519 keys held in the node process (memory) or read from a hex seed
+// file, plus an external process provider (the seam a PKCS#11 / HSM agent plugs into).
+// No provider is wired into validator signing yet. See docs/AUDIT-2026-12-17-gap-matrix.md §26.
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+
+const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420";
+const SPKI_ED25519_PREFIX = "302a300506032b6570032100";
+const SEED_HEX = /^[0-9a-fA-F]{64}$/;
+const SIG_HEX = /^[0-9a-fA-F]{128}$/;
 
 export class KeyProviderError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
-}
-
-export class InMemoryKeyProvider {
-  constructor(secretKey, publicKey) { this._sk = secretKey; this._pk = publicKey; }
-  get publicKey() { return this._pk; }
-  async sign(digest) {
-    const d = digest instanceof Uint8Array ? digest : new Uint8Array(Buffer.from(String(digest), "utf8"));
-    const out = new Uint8Array(d.length);
-    for (let i = 0; i < d.length; i++) out[i] = d[i] ^ (this._sk[i % this._sk.length] || 0);
-    return out;
+  constructor(code, message) {
+    super(message);
+    this.name = "KeyProviderError";
+    this.code = code;
   }
-  health() { return { ok: true, detail: "in-memory" }; }
 }
 
-export class LocalFileKeyProvider {
+function keyObjectFromSeed(seedHex) {
+  const der = Buffer.from(PKCS8_ED25519_PREFIX + seedHex, "hex");
+  return createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+}
+
+function rawPublicKey(privateKey) {
+  const der = createPublicKey(privateKey).export({ format: "der", type: "spki" });
+  return der.subarray(SPKI_ED25519_PREFIX.length / 2).toString("hex");
+}
+
+function toDigestBytes(digest) {
+  if (digest instanceof Uint8Array) return Buffer.from(digest);
+  if (typeof digest === "string" && /^[0-9a-fA-F]+$/.test(digest) && digest.length % 2 === 0) {
+    return Buffer.from(digest, "hex");
+  }
+  throw new KeyProviderError("BAD_DIGEST", "digest must be bytes or an even-length hex string");
+}
+
+class Ed25519KeyProvider {
+  constructor(seedHex, detail) {
+    const privateKey = keyObjectFromSeed(seedHex);
+    this.#privateKey = privateKey;
+    this.#publicKeyHex = rawPublicKey(privateKey);
+    this.#detail = detail;
+  }
+  #privateKey;
+  #publicKeyHex;
+  #detail;
+
+  get publicKey() {
+    return this.#publicKeyHex;
+  }
+
+  async sign(digest) {
+    const bytes = toDigestBytes(digest);
+    if (bytes.length !== 32) throw new KeyProviderError("BAD_DIGEST", "Ed25519 signs a 32-byte digest");
+    return new Uint8Array(cryptoSign(null, bytes, this.#privateKey));
+  }
+
+  health() {
+    return { ok: true, detail: this.#detail };
+  }
+}
+
+export class InMemoryKeyProvider extends Ed25519KeyProvider {
+  constructor(seedHex) {
+    if (typeof seedHex !== "string" || !SEED_HEX.test(seedHex)) {
+      throw new KeyProviderError("BAD_KEY", "seed must be 32 bytes of hex");
+    }
+    super(seedHex, "in-memory ed25519");
+  }
+}
+
+export class LocalFileKeyProvider extends Ed25519KeyProvider {
   constructor(path) {
-    if (!path) throw new KeyProviderError("BAD_CONFIG", "key file path required");
+    if (typeof path !== "string" || path.length === 0) throw new KeyProviderError("BAD_CONFIG", "key file path required");
+    if (!existsSync(path)) throw new KeyProviderError("NOT_FOUND", "key file not found");
+    const mode = statSync(path).mode & 0o777;
+    if ((mode & 0o077) !== 0) throw new KeyProviderError("BAD_PERMISSIONS", "key file must not be group/world accessible");
+    const raw = readFileSync(path, "utf8").trim();
+    if (!SEED_HEX.test(raw)) throw new KeyProviderError("BAD_KEY", "key file must contain a 32-byte hex seed");
+    super(raw, "local file ed25519");
     this.path = path;
   }
-  _read() {
-    if (!existsSync(this.path)) throw new KeyProviderError("NOT_FOUND", "key file not found");
-    const raw = readFileSync(this.path, "utf8").trim();
-    if (!/^[0-9a-fA-F]{64}$/.test(raw)) throw new KeyProviderError("BAD_KEY", "key file must contain 32-byte hex");
-    return raw;
-  }
-  get publicKey() { return "local-file-provider"; }
-  async sign(digest) { throw new KeyProviderError("NOT_IMPLEMENTED", "local file provider sign requires external tooling"); }
-  health() { try { this._read(); return { ok: true, detail: "loaded" }; } catch (e) { return { ok: false, detail: e.message }; } }
 }
 
 export class ExternalKeyProvider {
   constructor(command, args = []) {
-    if (!command) throw new KeyProviderError("BAD_CONFIG", "command required");
+    if (typeof command !== "string" || command.length === 0) throw new KeyProviderError("BAD_CONFIG", "command required");
     this.command = command;
     this.args = args;
+    this.#publicKey = null;
   }
+  #publicKey;
+
   get publicKey() {
-    try { return execFileSync(this.command, [...this.args, "pubkey"], { encoding: "utf8", timeout: 5000 }).trim(); }
-    catch (e) { throw new KeyProviderError("UNAVAILABLE", "external provider unavailable: " + (e.message || e)); }
-  }
-  async sign(digest) {
-    const hex = digest instanceof Uint8Array ? Buffer.from(digest).toString("hex") : String(digest);
+    if (this.#publicKey !== null) return this.#publicKey;
+    let out;
     try {
-      const out = execFileSync(this.command, [...this.args, "sign", hex], { encoding: "utf8", timeout: 10000 }).trim();
-      return Uint8Array.from(Buffer.from(out, "hex"));
-    } catch (e) { throw new KeyProviderError("SIGN_FAILED", "external provider sign failed: " + (e.message || e)); }
+      out = execFileSync(this.command, [...this.args, "pubkey"], { encoding: "utf8", timeout: 5000 }).trim();
+    } catch (err) {
+      throw new KeyProviderError("UNAVAILABLE", "external key provider unavailable: " + err.message);
+    }
+    if (!/^[0-9a-fA-F]{64}$/.test(out)) throw new KeyProviderError("BAD_KEY", "external provider returned a malformed public key");
+    this.#publicKey = out.toLowerCase();
+    return this.#publicKey;
   }
+
+  async sign(digest) {
+    const hex = toDigestBytes(digest).toString("hex");
+    let out;
+    try {
+      out = execFileSync(this.command, [...this.args, "sign", hex], { encoding: "utf8", timeout: 10000 }).trim();
+    } catch (err) {
+      throw new KeyProviderError("SIGN_FAILED", "external key provider refused or failed: " + err.message);
+    }
+    if (!SIG_HEX.test(out)) throw new KeyProviderError("BAD_SIGNATURE", "external provider returned a malformed signature");
+    return new Uint8Array(Buffer.from(out, "hex"));
+  }
+
   health() {
-    try { execFileSync(this.command, [...this.args, "health"], { encoding: "utf8", timeout: 5000 }); return { ok: true, detail: "healthy" }; }
-    catch (e) { return { ok: false, detail: e.message || String(e) }; }
+    try {
+      execFileSync(this.command, [...this.args, "health"], { encoding: "utf8", timeout: 5000 });
+      return { ok: true, detail: "external provider healthy" };
+    } catch (err) {
+      return { ok: false, detail: err.message || String(err) };
+    }
   }
 }
 
 export function createKeyProvider(type, config = {}) {
+  if (type === "memory") return new InMemoryKeyProvider(config.seedHex);
   if (type === "local-file") return new LocalFileKeyProvider(config.path);
   if (type === "external") return new ExternalKeyProvider(config.command, config.args);
-  if (type === "memory") return new InMemoryKeyProvider(config.secretKey, config.publicKey);
-  throw new KeyProviderError("BAD_TYPE", "unknown provider type: " + type);
+  throw new KeyProviderError("BAD_TYPE", "unknown key provider type: " + String(type));
+}
+
+// Test helper: verify a signature with a provider public key, the way an external
+// verifier would. Kept here so the provider test does not need its own key plumbing.
+export function verifyWithPublicKey(publicKeyHex, digest, signature) {
+  const spki = Buffer.from(SPKI_ED25519_PREFIX + publicKeyHex, "hex");
+  const key = createPublicKey({ key: spki, format: "der", type: "spki" });
+  return cryptoVerify(null, toDigestBytes(digest), key, Buffer.from(signature));
 }

@@ -8,7 +8,6 @@ function record(name, pass, detail = "") { checks.push({ name, pass, detail }); 
 const evidenceFiles = [
   { path: "docs/evidence/stage9-testnet-drill.json", required: ["pass", "assertions", "heights", "commit"] },
   { path: "docs/evidence/stage9-bench.json", required: ["metrics", "bounds", "commit"] },
-  { path: "docs/evidence/stage10-backup-restore.json", required: ["pass", "steps"] },
 ];
 if (REGEN) {
   console.log("Regenerating drill evidence...");

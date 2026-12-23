@@ -82,7 +82,7 @@ test("sending the same raw transaction again returns the same hash and adds noth
   });
 });
 
-test("a malformed typed transaction is refused as invalid params", async () => {
+test("a typed (non-legacy) transaction is refused as invalid params", async () => {
   await withNode({}, async (node) => {
     assert.equal(send(node, "0x02c0").error.code, RPC_ERRORS.INVALID_PARAMS);
   });

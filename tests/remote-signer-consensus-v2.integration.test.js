@@ -45,7 +45,7 @@ async function startRemoteSigner({ signer, signerDataDir, clientIdentity, server
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "localhost", resolve);
+    server.listen(0, "127.0.0.1", resolve);
   });
   const client = createRemoteValidatorSignerClient({
     endpoint: `https://localhost:${server.address().port}`,

@@ -36,7 +36,7 @@ function fixture() {
   writeFileSync(clientCaFile, clientIdentity.cert);
   const config = {
     version: 1,
-    listen: { host: "localhost", port: 0 },
+    listen: { host: "127.0.0.1", port: 0 },
     tls: { keyFile, certFile, clientCaFile },
     stateDirectory,
     clients: { [clientIdentity.fingerprint]: [clientKey] },

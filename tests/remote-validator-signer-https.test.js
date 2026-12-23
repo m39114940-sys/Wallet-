@@ -167,7 +167,7 @@ test("remote signer client plugs into the Consensus signer interface over verifi
   const server = createRemoteValidatorSignerHttpsServer({
     service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const client = createRemoteValidatorSignerClient({
       endpoint: `https://localhost:${server.address().port}`,
@@ -262,7 +262,7 @@ test("remote signer client validates complete history snapshots over pinned mTLS
   const server = createRemoteValidatorSignerHttpsServer({
     service, key: serverIdentity.key, cert: serverIdentity.cert, clientCa: clientIdentity.cert,
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const client = createRemoteValidatorSignerClient({
       endpoint: `https://localhost:${server.address().port}`,

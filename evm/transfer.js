@@ -1,56 +1,124 @@
 // Applies one signed value transfer to EVM account state. Deterministic: the same entry on the same state gives the same result.
 // The entry carries only the signed fields. The sender is recovered from the signature, never supplied.
 // Any invalid entry throws, and the caller refuses the whole block.
-import { createLegacyTx } from "@ethereumjs/tx";
+import { createLegacyTx, createTx } from "@ethereumjs/tx";
 import { EvmError } from "./errors.js";
 import { createTestnetCommon } from "./engine.js";
 import { checkGasLimit } from "./gas.js";
 import { isEvmAddress } from "./accounts.js";
+import { validateAccessList } from "./typed-tx.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "./params.js";
 
 export const INTRINSIC_GAS = 21_000n; // a plain value transfer always uses exactly this much gas
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
 const SIGNED_FIELDS = ["nonce", "gasLimit", "value", "v", "r", "s"];
 
-// entry: { nonce, gasLimit, to, value, v, r, s } where numbers are decimal strings and `to` is a 0x address.
+// entry: legacy { nonce, gasLimit, to, value, v, r, s } or typed { type:1|2, ... }.
 export function applyTransferEntry(accounts, entry, chainId) {
   if (chainId !== EVM_CHAIN_IDS.testnet && chainId !== Number(EVM_CHAIN_IDS.testnet)) {
     throw new EvmError("EVM_GAS_POLICY_UNAVAILABLE", "EVM gas policy is not configured for this chain");
   }
   if (entry === null || typeof entry !== "object") throw new EvmError("BAD_ENTRY", "transfer entry must be an object");
-  for (const field of SIGNED_FIELDS) {
-    if (typeof entry[field] !== "string" || !DECIMAL.test(entry[field])) {
-      throw new EvmError("BAD_ENTRY", `${field} must be a decimal string`);
-    }
-  }
-  if (!isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");
 
-  // v = 27/28 is a pre-EIP-155 signature: it has no chain id, so it is valid on every
-  // EVM network and could be replayed here. Only chain-bound signatures are executed.
-  if (entry.v === "27" || entry.v === "28") {
-    throw new EvmError("UNPROTECTED_SIGNATURE", "transaction must be EIP-155 replay-protected");
+  const type = entry.type === undefined ? 0 : Number(entry.type);
+  if (type !== 0 && type !== 1 && type !== 2) {
+    throw new EvmError("BAD_ENTRY", "unknown transaction type");
   }
+
+  // ---- legacy (type 0) ----
+  if (type === 0) {
+    for (const field of SIGNED_FIELDS) {
+      if (typeof entry[field] !== "string" || !DECIMAL.test(entry[field])) {
+        throw new EvmError("BAD_ENTRY", `${field} must be a decimal string`);
+      }
+    }
+    if (!isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");
+    if (entry.v === "27" || entry.v === "28") {
+      throw new EvmError("UNPROTECTED_SIGNATURE", "transaction must be EIP-155 replay-protected");
+    }
+    const gasLimit = BigInt(entry.gasLimit);
+    if (gasLimit < INTRINSIC_GAS) throw new EvmError("GAS_TOO_LOW", "gas limit is below the transfer's intrinsic gas");
+    checkGasLimit(gasLimit, TESTNET_GAS_POLICY);
+    let sender;
+    try {
+      const tx = createLegacyTx(
+        {
+          nonce: BigInt(entry.nonce),
+          gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
+          gasLimit,
+          to: Uint8Array.from(Buffer.from(entry.to.slice(2), "hex")),
+          value: BigInt(entry.value),
+          data: new Uint8Array(0),
+          v: BigInt(entry.v),
+          r: BigInt(entry.r),
+          s: BigInt(entry.s),
+        },
+        { common: createTestnetCommon(chainId) },
+      );
+      sender = tx.getSenderAddress().toString().toLowerCase();
+    } catch {
+      throw new EvmError("BAD_SIGNATURE", "transaction signature cannot be verified for this chain");
+    }
+    const account = accounts.get(sender);
+    if (BigInt(account.nonce) !== BigInt(entry.nonce)) {
+      throw new EvmError("BAD_NONCE", "nonce does not match the sender account");
+    }
+    const value = BigInt(entry.value);
+    const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
+    accounts.debit(sender, value + fee);
+    accounts.credit(entry.to, value);
+    accounts.bumpNonce(sender);
+    return { sender, fee };
+  }
+
+  // ---- typed (type 1 or 2) ----
+  if (typeof entry.nonce !== "string" || !DECIMAL.test(entry.nonce)) throw new EvmError("BAD_ENTRY", "nonce must be a decimal string");
+  if (typeof entry.gasLimit !== "string" || !DECIMAL.test(entry.gasLimit)) throw new EvmError("BAD_ENTRY", "gasLimit must be a decimal string");
+  if (typeof entry.value !== "string" || !DECIMAL.test(entry.value)) throw new EvmError("BAD_ENTRY", "value must be a decimal string");
+  if (typeof entry.v !== "string" || !DECIMAL.test(entry.v)) throw new EvmError("BAD_ENTRY", "v must be a decimal string");
+  if (typeof entry.r !== "string" || !DECIMAL.test(entry.r)) throw new EvmError("BAD_ENTRY", "r must be a decimal string");
+  if (typeof entry.s !== "string" || !DECIMAL.test(entry.s)) throw new EvmError("BAD_ENTRY", "s must be a decimal string");
+  if (typeof entry.to !== "string" || !isEvmAddress(entry.to)) throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");
+  if (typeof entry.chainId !== "number") throw new EvmError("BAD_ENTRY", "chainId must be a number");
+  if (entry.chainId !== chainId && entry.chainId !== Number(chainId)) throw new EvmError("BAD_CHAIN", "chain id does not match");
 
   const gasLimit = BigInt(entry.gasLimit);
   if (gasLimit < INTRINSIC_GAS) throw new EvmError("GAS_TOO_LOW", "gas limit is below the transfer's intrinsic gas");
   checkGasLimit(gasLimit, TESTNET_GAS_POLICY);
 
+  if (type === 1) {
+    if (typeof entry.gasPrice !== "string" || !DECIMAL.test(entry.gasPrice)) throw new EvmError("BAD_ENTRY", "gasPrice must be a decimal string");
+    if (BigInt(entry.gasPrice) !== TESTNET_GAS_POLICY.gasPriceBase) throw new EvmError("BAD_GAS_PRICE", "gas price must equal the Testnet gas price");
+  }
+  if (type === 2) {
+    if (typeof entry.maxFeePerGas !== "string" || !DECIMAL.test(entry.maxFeePerGas)) throw new EvmError("BAD_ENTRY", "maxFeePerGas must be a decimal string");
+    if (typeof entry.maxPriorityFeePerGas !== "string" || !DECIMAL.test(entry.maxPriorityFeePerGas)) throw new EvmError("BAD_ENTRY", "maxPriorityFeePerGas must be a decimal string");
+    if (BigInt(entry.maxPriorityFeePerGas) > BigInt(entry.maxFeePerGas)) throw new EvmError("BAD_PRIORITY", "max priority fee must not exceed max fee");
+    if (BigInt(entry.maxFeePerGas) < TESTNET_GAS_POLICY.gasPriceBase) throw new EvmError("BAD_FEE", "max fee per gas must be at least the Testnet gas price");
+  }
+  validateAccessList(entry.accessList);
+
   let sender;
   try {
-    const tx = createLegacyTx(
-      {
-        nonce: BigInt(entry.nonce),
-        gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
-        gasLimit,
-        to: Uint8Array.from(Buffer.from(entry.to.slice(2), "hex")),
-        value: BigInt(entry.value),
-        data: new Uint8Array(0),
-        v: BigInt(entry.v),
-        r: BigInt(entry.r),
-        s: BigInt(entry.s),
-      },
-      { common: createTestnetCommon(chainId) },
-    );
+    const txData = {
+      type,
+      chainId: BigInt(entry.chainId),
+      nonce: BigInt(entry.nonce),
+      gasLimit,
+      to: entry.to,
+      value: BigInt(entry.value),
+      data: new Uint8Array(0),
+      accessList: entry.accessList,
+      v: BigInt(entry.v),
+      r: BigInt(entry.r),
+      s: BigInt(entry.s),
+    };
+    if (type === 1) txData.gasPrice = BigInt(entry.gasPrice);
+    if (type === 2) {
+      txData.maxFeePerGas = BigInt(entry.maxFeePerGas);
+      txData.maxPriorityFeePerGas = BigInt(entry.maxPriorityFeePerGas);
+    }
+    const tx = createTx(txData, { common: createTestnetCommon(chainId) });
     sender = tx.getSenderAddress().toString().toLowerCase();
   } catch {
     throw new EvmError("BAD_SIGNATURE", "transaction signature cannot be verified for this chain");
@@ -61,7 +129,7 @@ export function applyTransferEntry(accounts, entry, chainId) {
     throw new EvmError("BAD_NONCE", "nonce does not match the sender account");
   }
   const value = BigInt(entry.value);
-  const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase; // burned, per the agreed Testnet fee rule
+  const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
   accounts.debit(sender, value + fee);
   accounts.credit(entry.to, value);
   accounts.bumpNonce(sender);

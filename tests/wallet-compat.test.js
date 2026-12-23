@@ -1,15 +1,15 @@
 // Ethereum-wallet compatibility matrix for the node's JSON-RPC surface.
 // A transaction is built and signed with @ethereumjs/tx exactly as an external
 // wallet would (EIP-155 legacy, chain id read from eth_chainId), then every call a
-// standard wallet makes on "send" is exercised. Unsupported transaction types and
-// methods must fail cleanly with JSON-RPC errors, never be accepted or crash.
+// standard wallet makes on "send" is exercised. A transaction the node cannot execute
+// must fail cleanly with a JSON-RPC error, never be accepted or crash.
 // docs/wallet-compatibility.md records the matrix; update both together.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLegacyTx, createFeeMarket1559Tx, createAccessList2930Tx } from "@ethereumjs/tx";
+import { createLegacyTx, createFeeMarket1559Tx } from "@ethereumjs/tx";
 import { Common, Mainnet, Hardfork } from "@ethereumjs/common";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ChainNode } from "../node/node.js";
@@ -17,7 +17,7 @@ import { handleRpc, RPC_ERRORS } from "../node/jsonrpc.js";
 import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
 import { createGenesisConfig } from "../chain/core.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { BASE_PER_SNN, EVM_CHAIN_IDS } from "../evm/params.js";
+import { BASE_PER_SNN, EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 
 const KEY = new Uint8Array(32);
@@ -104,11 +104,10 @@ test("transactions the node cannot execute are rejected with JSON-RPC errors and
         createLegacyTx(base, { common: new Common({ chain: Mainnet, hardfork: Hardfork.TangerineWhistle }) }).sign(KEY),
       "ERC-20 style call data": createLegacyTx({ ...base, data: hexToBytes("0xa9059cbb") }, { common }).sign(KEY),
       "contract creation": createLegacyTx({ ...base, to: undefined, gasLimit: 100_000n }, { common }).sign(KEY),
-      "EIP-1559 typed transaction": createFeeMarket1559Tx(
-        { nonce: 0n, maxFeePerGas: gasPrice, maxPriorityFeePerGas: 0n, gasLimit: INTRINSIC_GAS, to: hexToBytes(RECIPIENT), value: 1n, chainId: common.chainId() },
+      "EIP-1559 typed call with calldata": createFeeMarket1559Tx(
+        { nonce: 0n, maxFeePerGas: gasPrice, maxPriorityFeePerGas: 0n, gasLimit: INTRINSIC_GAS, to: hexToBytes(RECIPIENT), value: 1n, data: hexToBytes("0xa9059cbb"), chainId: common.chainId() },
         { common },
       ).sign(KEY),
-      "EIP-2930 typed transaction": createAccessList2930Tx({ ...base, chainId: common.chainId() }, { common }).sign(KEY),
     };
     assert.equal(cases["pre-EIP-155 unprotected signature"].v, 27n, "fixture must really be unprotected");
     for (const [name, tx] of Object.entries(cases)) {
@@ -139,7 +138,7 @@ test("the block, code, account and sync methods a wallet calls before a send ans
     assert.equal(block.parentHash, dataHex(node.tip.prevHash));
     assert.equal(block.transactionsRoot, dataHex(node.tip.merkleRoot));
     assert.equal(block.timestamp, "0x" + Math.floor(node.tip.timestamp / 1000).toString(16));
-    assert.equal(block.baseFeePerGas, undefined, "a base fee would push wallets onto unsupported EIP-1559");
+    assert.equal(block.baseFeePerGas, "0x" + TESTNET_GAS_POLICY.gasPriceBase.toString(16), "the base fee is the fixed gas price, so a 1559 wallet charges the same");
     assert.deepEqual(block.uncles, []);
     assert.ok(Array.isArray(block.transactions));
     assert.equal(block.gasUsed, "0x0", "the genesis block carries no EVM entries");

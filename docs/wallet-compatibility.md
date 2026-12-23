@@ -12,7 +12,7 @@
 | Pre-EIP-155 unprotected signature (`v` = 27/28) | ❌ rejected at RPC | Was **accepted** before this change. The block-level rule is tracked separately (see below) |
 | Call data (ERC-20 `transfer`, any contract call) | ❌ rejected | `only plain value transfers are supported` |
 | Contract creation | ❌ rejected | `contract creation is not supported` |
-| EIP-1559 / EIP-2930 typed transactions | ❌ rejected | `only legacy transactions are supported` |
+| EIP-1559 / EIP-2930 typed transactions (plain transfer) | ✅ accepted | Signed by the wallet, fee fields checked against the fixed gas price. See [protocols/typed-transactions-v1.md](protocols/typed-transactions-v1.md) |
 | Gas price different from the Testnet price | ❌ rejected | Fixed gas price policy |
 
 ## JSON-RPC methods
@@ -37,11 +37,11 @@
 
 - **Libraries (ethers.js, viem, web3.js) with a raw signed legacy transaction:** compatible for SNN transfers, provided they set `type: 0` and use the node's gas price.
 - **Browser wallets such as MetaMask:** **network setup and legacy sends are supported.** The four calls below now answer, so a wallet can add the network and sign a legacy transfer:
-  - `eth_getBlockByNumber` for `latest` (header fields with no `baseFeePerGas`, so wallets fall back to legacy pricing);
+  - `eth_getBlockByNumber` for `latest` (header carries `baseFeePerGas` equal to the fixed gas price, so a 1559 wallet charges exactly the node's price);
   - `eth_getCode` returning `0x`, which is accurate while contracts do not exist;
   - `eth_accounts` returning `[]`;
   - `eth_syncing` returning `false`.
-  A wallet can now follow its own transaction to confirmation: `eth_getTransactionByHash` answers for a pending mempool entry (with the mined fields `null`) and for a committed block, and `eth_getTransactionReceipt` takes over once the block is committed. One gap remains for a full MetaMask experience: an EIP-1559 transaction is still refused. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
+  A wallet can now follow its own transaction to confirmation: `eth_getTransactionByHash` answers for a pending mempool entry (with the mined fields `null`) and for a committed block, and `eth_getTransactionReceipt` takes over once the block is committed. Typed transactions (0x01, 0x02) are accepted for plain transfers. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
 - **Smart contracts (ERC-20, ERC-721, any Solidity):** **not supported.** The node executes plain transfers only; contract execution, logs and receipts with logs do not exist. This is a product decision, not a test gap.
 
 ## Open item

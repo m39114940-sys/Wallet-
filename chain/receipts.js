@@ -1,32 +1,55 @@
 // EVM receipts for the new Testnet. They are derived from certified blocks and never stored in them,
 // so block hashes and state roots do not change. Each receipt is rebuilt from the entry's signed fields,
 // so its transaction hash is the one the wallet computed for the raw transaction.
-import { createLegacyTx } from "@ethereumjs/tx";
+import { createLegacyTx, createTx } from "@ethereumjs/tx";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { TESTNET_GAS_POLICY } from "../evm/params.js";
+import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "../evm/params.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 
 const hexOf = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const ZERO_BLOOM = "0x" + "00".repeat(256);
 
-// The signed legacy transaction an entry stands for.
+// The signed transaction an entry stands for (legacy or typed).
 function signedTxOf(entry) {
-  return createLegacyTx(
-    {
-      nonce: BigInt(entry.nonce),
-      gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
-      gasLimit: BigInt(entry.gasLimit),
-      to: Uint8Array.from(Buffer.from(entry.to.slice(2), "hex")),
-      value: BigInt(entry.value),
-      data: new Uint8Array(0),
-      v: BigInt(entry.v),
-      r: BigInt(entry.r),
-      s: BigInt(entry.s),
-    },
-    { common: createTestnetCommon() },
-  );
+  const type = entry.type === undefined ? 0 : Number(entry.type);
+  const chainId = entry.chainId !== undefined ? entry.chainId : EVM_CHAIN_IDS.testnet;
+  if (type === 0) {
+    return createLegacyTx(
+      {
+        nonce: BigInt(entry.nonce),
+        gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
+        gasLimit: BigInt(entry.gasLimit),
+        to: Uint8Array.from(Buffer.from(entry.to.slice(2), "hex")),
+        value: BigInt(entry.value),
+        data: new Uint8Array(0),
+        v: BigInt(entry.v),
+        r: BigInt(entry.r),
+        s: BigInt(entry.s),
+      },
+      { common: createTestnetCommon(chainId) },
+    );
+  }
+  const txData = {
+    type,
+    chainId: BigInt(chainId),
+    nonce: BigInt(entry.nonce),
+    gasLimit: BigInt(entry.gasLimit),
+    to: entry.to,
+    value: BigInt(entry.value),
+    data: new Uint8Array(0),
+    accessList: entry.accessList || [],
+    v: BigInt(entry.v),
+    r: BigInt(entry.r),
+    s: BigInt(entry.s),
+  };
+  if (type === 1) txData.gasPrice = BigInt(entry.gasPrice);
+  if (type === 2) {
+    txData.maxFeePerGas = BigInt(entry.maxFeePerGas);
+    txData.maxPriorityFeePerGas = BigInt(entry.maxPriorityFeePerGas);
+  }
+  return createTx(txData, { common: createTestnetCommon(chainId) });
 }
 
 // Transaction hash of one entry: keccak over the signed legacy transaction, the same hash the wallet
@@ -48,9 +71,9 @@ function transactionView(entry, tx, hash, where) {
     to: entry.to,
     value: toHex(tx.value),
     gas: toHex(tx.gasLimit),
-    gasPrice: toHex(tx.gasPrice),
+    gasPrice: toHex(tx.gasPrice ?? TESTNET_GAS_POLICY.gasPriceBase),
     input: "0x",
-    type: "0x0",
+    type: toHex(tx.type ?? 0),
     v: toHex(tx.v),
     r: toHex(tx.r),
     s: toHex(tx.s),

@@ -4,8 +4,9 @@
 // Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
 // Wallets also need a block header and an answer for code, accounts and sync before they sign; those are
 // header-only views, never fabricated values.
-// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
+// Not yet here: contract calls and creation, logs.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
+import { decodeTypedTx } from "../evm/typed-tx.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
@@ -107,6 +108,15 @@ function entryFromRawTx(raw, chainId) {
     throw new RpcParamError("raw transaction must be a 0x-prefixed hex string");
   }
   const bytes = Uint8Array.from(Buffer.from(raw.slice(2), "hex"));
+  // Typed transactions: EIP-2930 (0x01) and EIP-1559 (0x02).
+  if (bytes[0] === 0x01 || bytes[0] === 0x02) {
+    try {
+      const { entry, hash } = decodeTypedTx(raw, chainId);
+      return { entry, hash };
+    } catch (err) {
+      throw new RpcParamError(err && err.message ? err.message : "transaction cannot be decoded");
+    }
+  }
   if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported");
   let tx;
   try {
@@ -166,9 +176,10 @@ function gasUsedOf(block) {
 }
 
 // Ethereum-shaped header for wallets. Fields this chain has no equivalent for (uncles, logs bloom,
-// receipts root, miner) are returned as their empty value instead of a fabricated one, and
-// baseFeePerGas is omitted on purpose: with no base fee a wallet signs a legacy transaction, the only
-// type this node accepts. Full transaction objects are refused by the caller, not approximated here.
+// receipts root, miner) are returned as their empty value instead of a fabricated one.
+// baseFeePerGas is the fixed Testnet gas price and priority fee is zero: a 1559 wallet then charges
+// exactly what this node charges, and the base fee is not burned, so no supply changes.
+// Full transaction objects are refused by the caller, not approximated here.
 function blockView(block) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
   return {
@@ -186,6 +197,7 @@ function blockView(block) {
     extraData: "0x",
     gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
     gasUsed: toHex(gasUsedOf(block)),
+    baseFeePerGas: toHex(TESTNET_GAS_POLICY.gasPriceBase),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
     transactions: block.txs.map((tx) => dataHex(txId(tx))),
     uncles: [],

@@ -1,5 +1,5 @@
-// Browser/phone P2P transport: content-addressed chunk exchange over a pluggable
-// transport. The node side exposes an interface (requestChunk / serveChunk /
+// Browser/phone P2P transport: content-addressed chunk exchange over a pluggable transport.
+// The node side exposes an interface (requestChunk / serveChunk /
 // handleIncoming) that both a browser (WebRTC data channel) and an HTTP server
 // can implement. Signalling is expected to ride the existing node transport
 // (WebSocket adapter or HTTP peer channel); this module only defines the
@@ -18,8 +18,6 @@ import { randomUUID } from "node:crypto";
 
 const CHUNK_REQUEST = "chunk-request";
 const CHUNK_RESPONSE = "chunk-response";
-const PIN_REQUEST = "pin-request";
-const PIN_RESPONSE = "pin-response";
 
 export class PeerNode {
   constructor({ id, transport, store, timeoutMs = 10000 }) {

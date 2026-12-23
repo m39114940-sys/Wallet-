@@ -70,6 +70,21 @@ test("node CLI forbids local-key fallback when remote signer mode is selected", 
   assert.match(result.stderr, /mutually exclusive; local fallback is not permitted/);
 });
 
+test("rollback guard is opt-in and requires its checkpoint and policy files", () => {
+  let result = runCli([
+    "--mode", "relay", "--port", "8001", "--data", "./unused",
+    "--genesis", "./missing-genesis.json", "--rollback-guard",
+  ]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--rollback-guard requires --rollback-guard-checkpoint and --rollback-guard-policy/);
+  result = runCli([
+    "--mode", "relay", "--port", "8001", "--data", "./unused",
+    "--genesis", "./missing-genesis.json", "--rollback-guard-checkpoint", "./checkpoint.json",
+  ]);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /rollback guard options require --rollback-guard/);
+});
+
 test("relay mode rejects remote validator signer configuration", () => {
   const result = runCli([
     "--mode", "relay", "--port", "8001", "--data", "./unused",

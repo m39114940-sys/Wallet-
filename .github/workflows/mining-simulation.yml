@@ -41,5 +41,5 @@ jobs:
         with:
           name: mining-simulation-report
           path: artifacts/mining-simulation-report.json
-          if-no-files-found: warning
+          if-no-files-found: warn
           retention-days: 30

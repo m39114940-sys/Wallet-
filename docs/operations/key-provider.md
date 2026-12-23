@@ -15,3 +15,4 @@ Config example:
 Wiring: `ValidatorSignerJournal({ ..., keyProvider })` (alternative to `privateKeyDer`). `publicKey` must equal `keyProvider.publicKey`.
 
 Fail-closed: `health()` is checked before signing; `ok: false` rejects the signing request with no signature. External command missing or non-zero exit fails signing; the journal keeps the intent and does not advance to a signed record. HSM/PKCS#11 plugs in via the `external` type.
+EOF

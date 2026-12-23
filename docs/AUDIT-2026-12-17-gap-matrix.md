@@ -380,3 +380,16 @@
 
 ### 35.1 ما لم يُنجز، وسبته
 - عقدتان `ChainNode` كاملتان بconsensus فـCI: الاختبار كيستعمل node stub بنفس المسار.
+
+## 36. دفعة 2026-12-23 — المرحلة 20: مجالات nonce للـpeers + عدادات التعدين
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `handleWorkRequest`: `WORK_REQUEST` → `WORK_RESPONSE` بمجال nonce محدود | منفَّذ | `node/mining-p2p-service.js` |
+| مجالات ما كيتلاقاوش + حد 1,048,576 nonce و16 مجال لكل وظيفة | منفَّذ | `MINING_NONCE_RANGE`, `tests/mining-p2p-service.test.js` |
+| peer غير صاحب الوظيفة / سلسلة غالطة / وظيفة منتهية = رفض بكود صريح | منفَّذ | `tests/mining-p2p-service.test.js` |
+| عدادات `announced/accepted/rejected` فـ`status()` بلا مفاتيح | منفَّذ | `node/mining-p2p-service.js`, `tests/mining-p2p-service.test.js` |
+| وثائق | منفَّذ | `docs/mining/p2p-mining-live.md`, تقرير الجاهزية ≈81٪ |
+
+### 36.1 ما لم يُنجز، وسبته
+- ربط طلب المجال فloop ديال miner مستقل (الـSDK الخارجي): الدفعة الجاية.

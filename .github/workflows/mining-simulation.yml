@@ -38,7 +38,7 @@ jobs:
       - name: Mining throughput benchmark
         run: node scripts/mining-benchmark.js artifacts/mining-benchmark-report.json
       - name: Mining P2P tests
-        run: node --test tests/mining-p2p-service.test.js tests/p2p-mining-protocol.test.js tests/mining-job-broker.test.js tests/mining-job-contract.test.js
+        run: node --test tests/mining-p2p-service.test.js tests/mining-p2p-https.test.js tests/p2p-mining-protocol.test.js tests/mining-job-broker.test.js tests/mining-job-contract.test.js
       - uses: actions/upload-artifact@v4
         with:
           name: mining-simulation-report

@@ -366,3 +366,17 @@
 
 ### 34.1 ما لم يُنجز، وسبته
 - ضغط متزامن بين عدة عقد فـوقت واحد: باقي.
+
+## 35. دفعة 2026-12-23 — المرحلة 19: مسار التعدين عبر HTTPS مثبت
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `POST /mining/work` عبر TLS متبادل مع pinning، peer من الشهادة | منفَّذ | `tests/mining-p2p-https.test.js` |
+| الـpeer كيحل وي رجع `WORK_SOLUTION`، الـproposer كيتحقق وكيلصق الـnonce | منفَّذ | `tests/mining-p2p-https.test.js` |
+| شهادة غير مربوطة = 403 `MINING_PEER_UNKNOWN` | منفَّذ | `tests/mining-p2p-https.test.js` |
+| بلا `peerMining` = 404 `MINING_OFF` | منفَّذ | `tests/mining-p2p-https.test.js` |
+| اختبارات HTTPS فـworkflow التعدين | منفَّذ | `.github/workflows/mining-simulation.yml` |
+| تقرير الجاهزية ≈80٪ | منفَّذ | `docs/mining/mining-readiness-report.md` |
+
+### 35.1 ما لم يُنجز، وسبته
+- عقدتان `ChainNode` كاملتان بconsensus فـCI: الاختبار كيستعمل node stub بنفس المسار.

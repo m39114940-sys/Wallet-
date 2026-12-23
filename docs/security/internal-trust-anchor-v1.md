@@ -1,6 +1,6 @@
 # Internal trust anchor v1: monotonic counter, StateRoot, and anchor quorum
 
-**Status:** design plus isolated verifier/store module and offline operator key tooling only. It is not wired into block headers, consensus, validator signing, or production activation. Production signing stays disabled until the full design is built end to end, reviewed, the owner approves the anchor set, and activation is explicitly decided.
+**Status:** design, isolated verifier/store module, offline operator key tooling, and an opt-in startup rollback guard only. It is not wired into block headers, consensus, validator signing, or production activation. Production signing stays disabled until the full design is built end to end, reviewed, the owner approves the anchor set, and activation is explicitly decided.
 
 **Owner decision:** on 2026-12-22 the owner approved building the rollback-resistant anchor inside SmartNode Network itself: a monotonic security counter and StateRoot hash committed by block headers, with majority-quorum signatures from independent anchors, failing closed on any doubt. This document defines the design and the first isolated building block. It does not activate any part of it.
 
@@ -160,13 +160,13 @@ This design is honest about its strength:
 
 - No change to block headers, Genesis, consensus rules, validator permissions, rewards, fees, issuance, or Mainnet economics.
 - No change to validator signing paths, remote signer paths, or `signer-cli`.
-- No activation flag, default enablement, or automatic checkpoint production.
+- No block-header activation flag, default enablement, or automatic checkpoint production. The startup rollback guard in section 12 is opt-in and off by default.
 - No new network service or dependency.
 - No claim that Testnet or Mainnet is ready.
 
 ## 10. Validation and next gate
 
-`tests/anchor-quorum-store.test.js` covers majority persistence and reopen continuity, quorum shortfall, duplicate/unknown/invalid signatures, payload tamper, StateRoot mismatch, wrong chain/genesis/version, duplicate and stale checkpoints, same-counter equivocation with a full quorum, bad previous-checkpoint linkage, policy independence and threshold rejection, tampered/partial store files, writer locking and stale locks, failed writes with poisoning, malformed/accessor-backed input, and revocation handling. `tests/anchor-key-tool.test.js` covers key generation, file modes, secret-free output, self-signed entries, manifest verification, duplicate anchors and keys, replay and rollback, epoch gaps, rotation history, revocation, and quorum-store revocation integration.
+`tests/anchor-quorum-store.test.js` covers majority persistence and reopen continuity, quorum shortfall, duplicate/unknown/invalid signatures, payload tamper, StateRoot mismatch, wrong chain/genesis/version, duplicate and stale checkpoints, same-counter equivocation with a full quorum, bad previous-checkpoint linkage, policy independence and threshold rejection, tampered/partial store files, writer locking and stale locks, failed writes with poisoning, malformed/accessor-backed input, and revocation handling. `tests/anchor-key-tool.test.js` covers key generation, file modes, secret-free output, self-signed entries, manifest verification, duplicate anchors and keys, replay and rollback, epoch gaps, rotation history, revocation, and quorum-store revocation integration. `tests/startup-rollback-guard.test.js` covers rollback detection, equal and higher counters, floor advancement, corrupt and missing checkpoint files, bad signatures, revocation-driven quorum shortfall, guard-off compatibility, floor persistence across restarts, restored-floor backup detection, and concurrent startup writers.
 
 Before any production signing enablement, the project still needs:
 
@@ -277,5 +277,82 @@ node scripts/anchor-key-tool.js verify \
 - If the current key is unavailable, the owner must approve an explicit recovery or policy-version transition. A new key with the same anchor ID must use the next epoch and keep the old history; if that is impossible, treat the old anchor as retired and add a new anchor ID through a reviewed manifest and policy change. Never lower the quorum threshold to restore signing.
 - If fewer than the threshold of independent anchors remain usable, nodes halt or stay read-only. Recover only after enough independent anchors are restored or replaced, reviewed, and pinned. Preserve old keys, manifests, and revocation records for audit.
 - The isolated store re-verifies stored checkpoints with the supplied revocation list on reopen. If a previously stored checkpoint no longer meets quorum under the new revocation list, the store fails closed; do not bypass it by deleting the ledger.
+
+## 12. Startup rollback guard (opt-in, off by default)
+
+The startup guard uses the verified public manifest and policy from this document. It also uses a signed checkpoint file supplied by the operator. It does not add block-header fields, change consensus rules, or enable signing.
+
+### 12.1 Enable the guard
+
+The guard is off unless the operator supplies `--rollback-guard`. When it is off, node startup is unchanged and no checkpoint or floor file is read or created.
+
+```bash
+node node/cli.js --mode relay --port 8001 \
+  --data ./data/node-1 --genesis ./net/genesis.json \
+  --identity ./net/node-identity.json --trust ./net/trust.json \
+  --rollback-guard \
+  --rollback-guard-checkpoint /secure/checkpoints/current-checkpoint.json \
+  --rollback-guard-policy /secure/checkpoints/pinned-policy.json \
+  --rollback-guard-revocations /secure/checkpoints/manifest-rev3.json \
+  --rollback-guard-state-root <64 lowercase hex StateRoot>
+```
+
+Options:
+
+- `--rollback-guard-checkpoint`: required with the flag. Path to one signed checkpoint envelope `{ "payload": ..., "signatures": [...] }` in the format from section 3.
+- `--rollback-guard-policy`: required with the flag. Path to the pinned policy from section 4. The policy must match the manifest and anchor-set version approved by the owner.
+- `--rollback-guard-revocations`: optional. Path to a JSON revocations file, or to a manifest-like object whose `revocations` array is supplied to the guard. Use this when anchor revocations are configured. Revoked signatures still verify, then do not count toward quorum.
+- `--rollback-guard-ledger`: optional. Path to the append-only checkpoint floor. Default: `<data-dir>/anchor-checkpoints.jsonl`. It uses the existing `AnchorQuorumStore` append-only high-water file.
+- `--rollback-guard-state-root`: optional. Expected StateRoot for this checkpoint. If omitted, the guard uses the StateRoot inside the signed checkpoint payload. Until block headers commit the StateRoot, the checkpoint StateRoot is not compared with a locally computed chain StateRoot. Supply it explicitly when the expected value is known from another trusted source.
+
+Keep the checkpoint, policy, revocations, and manifest files outside the node data directory on an operator-controlled host. A copy inside the data directory can be rolled back with the node.
+
+### 12.2 Obtain and place the checkpoint file
+
+1. Obtain the current checkpoint envelope and pinned policy from the reviewed release or configuration channel. Do not fetch them from an untrusted node.
+2. Verify the checkpoint signatures and quorum through the public manifest and revocation records. Use the operator's separate verification step when available.
+3. Place the checkpoint, policy, and revocations files in a protected directory on the node host. Make them readable only by the node service account. Do not use symlinks.
+4. Before replacing the checkpoint file, keep the previous file for audit. Replace the checkpoint file atomically, and ensure the policy and revocations files match the same anchor-set version.
+
+### 12.3 What the guard checks at startup
+
+The CLI runs the guard before node initialization, before any server listener, signing, or mining work. The append-only floor keeps its own single-writer lock through `AnchorQuorumStore`.
+
+1. It reads the checkpoint file as a regular, bounded, non-symlink file and rejects duplicate JSON keys.
+2. It verifies the checkpoint with `verifyAnchorCheckpoint`: protocol, chain ID, Genesis hash, anchor-set version, StateRoot when configured, signatures, threshold quorum, and revocations when configured.
+3. It compares the verified checkpoint counter with the persisted floor in `AnchorQuorumStore` and any explicitly supplied stored counter.
+
+Rules:
+
+- A valid higher checkpoint that links to the persisted floor advances the appended floor.
+- An equal checkpoint is accepted and does not append a duplicate record.
+- A valid older checkpoint is accepted only because the floor is higher; it never lowers the floor.
+- If the persisted floor is below the verified checkpoint and the checkpoint does not continue the stored floor, or an explicit stored counter is below the checkpoint counter, startup fails with `STARTUP_ROLLBACK_DETECTED`.
+- A missing, corrupt, malformed, stale-link, wrong-chain, or bad-signature checkpoint file fails closed. Startup stops before any server listener or signer work starts.
+
+### 12.4 Failure meanings
+
+| Code or error | Meaning | Operator action |
+|---|---|---|
+| `STARTUP_ROLLBACK_GUARD_CHECKPOINT_MISSING` | The checkpoint path is absent or not readable as a regular file. | Place the approved checkpoint file and restart. Do not disable the guard to bypass the check. |
+| `STARTUP_ROLLBACK_GUARD_CHECKPOINT_CORRUPT` | The file is not valid strict JSON, is a symlink, is too large, or fails file checks. | Preserve the file for review and replace it with a verified copy from the trusted channel. |
+| `STARTUP_ROLLBACK_DETECTED` | The stored security counter is below the verified checkpoint counter. This is a rollback or a non-continuing floor. | Stop. Preserve the data directory and floor file. Restore the node from a verified backup at or above the checkpoint and resync. Do not delete the floor. |
+| `ANCHOR_SIGNATURE_INVALID` | A checkpoint signature is invalid or covers another payload. | Reject the file. Obtain a correctly signed checkpoint. |
+| `ANCHOR_QUORUM_SHORTFALL` | Too few valid non-revoked signatures remain for the threshold. | Halt. Restore enough independent anchors or update the reviewed policy; do not lower the threshold. |
+| `ANCHOR_CHAIN_MISMATCH` or `ANCHOR_POLICY_VERSION_MISMATCH` | Checkpoint, Genesis, chain, or anchor-set version does not match the pinned policy. | Use the checkpoint and policy for this chain and anchor-set version. |
+| `ANCHOR_STATE_ROOT_MISMATCH` | The checkpoint StateRoot differs from the explicitly configured expected StateRoot. | Check the chain state and checkpoint. Do not bypass the mismatch. |
+| `ANCHOR_REVOCATION_*` | The revocation file is malformed, forged, duplicate, or names an unknown anchor or wrong key. | Fix the revocation file from the signed manifest and restart. |
+| `ANCHOR_STORE_CORRUPT` or `ANCHOR_STORE_LOCKED` | The append-only floor is corrupt, another writer holds it, or a stale lock exists. | Stop. Preserve the floor. Confirm no node process runs, inspect the file, and recover only from a verified floor. |
+| `STARTUP_ROLLBACK_GUARD_CONFIG_INVALID` | Guard options are missing or conflicting, or the policy/profile file is invalid. | Fix the node configuration. |
+
+A clean startup failure is intentional. Do not remove the guard or delete the floor file to make the node start. The guard exits with a startup error and does not serve signing or mining work.
+
+### 12.5 Limits
+
+- The guard is a startup check. It does not yet compare against block-header counters because the header fields are not implemented.
+- An attacker who restores both the node data directory and the external checkpoint file to the same old snapshot can still present a consistent older state. Keep the checkpoint under separate operator control and update it from the reviewed channel.
+- A first run with no recorded floor records the verified checkpoint as the initial floor. This cannot detect a rollback that happened before the guard was first enabled. Choose the first checkpoint from a trusted source.
+- The floor is local append-only storage. It detects a restored old floor together with a newer external checkpoint. Full remote or hardware monotonic protection still requires the future header counter and independent anchor operations.
+- The guard never signs, mines, or accepts checkpoint writes from the network. It only verifies an operator file at startup.
 
 Production signing stays disabled until the block-header and consensus design is implemented end to end, reviewed, and the owner explicitly approves both the design and the real anchor set.

@@ -23,6 +23,8 @@ import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
 import { isIP } from "node:net";
 import { createRemoteValidatorSignerClient } from "./remote-validator-signer-client.js";
+import { runStartupRollbackGuard } from "./startup-rollback-guard.js";
+import { genesisBlock } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 
@@ -58,9 +60,18 @@ function parseArgs(argv) {
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self", "--max-mempool-bytes",
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
+    "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
+    "--rollback-guard-ledger", "--rollback-guard-state-root",
   ]);
+  const flagOptions = new Set(["--rollback-guard"]);
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
+    if (flagOptions.has(key)) {
+      const name = key.slice(2);
+      if (Object.hasOwn(args, name)) throw new Error(`duplicate option: ${key}`);
+      args[name] = true;
+      continue;
+    }
     if (!valueOptions.has(key)) throw new Error(`unknown option: ${key}`);
     const value = argv[++i];
     if (value === undefined || value.startsWith("--")) throw new Error(`missing value for ${key}`);
@@ -125,6 +136,32 @@ if (args["wallet-api-port"] !== undefined) {
 } else if (args["wallet-api-host"] !== undefined) {
   fail("--wallet-api-host requires --wallet-api-port");
 }
+
+const rollbackGuardOptionNames = [
+  "rollback-guard-checkpoint", "rollback-guard-policy", "rollback-guard-revocations",
+  "rollback-guard-ledger", "rollback-guard-state-root",
+];
+if (args["rollback-guard"] === true) {
+  if (!args["rollback-guard-checkpoint"] || !args["rollback-guard-policy"]) {
+    fail("--rollback-guard requires --rollback-guard-checkpoint and --rollback-guard-policy");
+  }
+  if (args["rollback-guard-state-root"] !== undefined &&
+      !/^[0-9a-f]{64}$/.test(args["rollback-guard-state-root"])) {
+    fail("--rollback-guard-state-root must be a lowercase 64-hex hash");
+  }
+} else if (rollbackGuardOptionNames.some((name) => args[name] !== undefined)) {
+  fail("rollback guard options require --rollback-guard");
+}
+const rollbackGuard = args["rollback-guard"] === true
+  ? {
+    enabled: true,
+    checkpointPath: args["rollback-guard-checkpoint"],
+    policyPath: args["rollback-guard-policy"],
+    ...(args["rollback-guard-revocations"] !== undefined ? { revocationsPath: args["rollback-guard-revocations"] } : {}),
+    ...(args["rollback-guard-ledger"] !== undefined ? { ledgerPath: args["rollback-guard-ledger"] } : {}),
+    ...(args["rollback-guard-state-root"] !== undefined ? { stateRoot: args["rollback-guard-state-root"] } : {}),
+  }
+  : null;
 
 let genesis;
 try {
@@ -304,6 +341,15 @@ async function shutdown() {
 }
 
 try {
+  if (rollbackGuard !== null) {
+    runStartupRollbackGuard({
+      dataDir: args.data,
+      chainId: genesis.chainId,
+      genesisHash: genesisBlock(genesis).hash,
+      guard: rollbackGuard,
+      log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
+    });
+  }
   await node.init();
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);

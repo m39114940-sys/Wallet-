@@ -19,3 +19,4 @@
 
 ## Emergency kill-switch
 Call `triggerKillSwitch(reason)`; node forces level 0 immediately.
+EOF

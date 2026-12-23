@@ -7,10 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBlock, RULES_HYBRID } from "../chain/core.js";
 import { mine, workHash } from "../chain/pow.js";
-import { MiningJobRegistry } from "../node/mining-job-contract.js";
+import { createMiningJob, MiningJobRegistry } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
-import { runExternalMiner } from "../node/external-miner-client.js";
+import { DurableMiningLeaseStore } from "../node/mining-lease-store.js";
+import {
+  fetchExternalMiningJob,
+  runExternalMiner,
+  submitExternalMiningSolution,
+} from "../node/external-miner-client.js";
 import { createTlsIdentity } from "../node/tls.js";
 import { ChainNode } from "../node/node.js";
 import { initNetwork } from "../node/tools.js";
@@ -24,6 +29,7 @@ const config = {
   powRetargetWindow: 0,
 };
 const parent = { height: 4, hash: "ab".repeat(32), timestamp: 1_700_000_000_000 };
+const MINER = "1".repeat(64);
 
 function candidate() {
   return buildBlock({
@@ -455,6 +461,241 @@ test("expired matching submissions reject provider work with the typed expiry er
   }
 });
 
+
+function leaseJobWithInitialRangeMiss(expiresAt) {
+  for (let i = 0; i < 10_000; i += 1) {
+    const block = buildBlock({
+      height: parent.height + 1,
+      timestamp: parent.timestamp + 1_000 + i,
+      prevHash: parent.hash,
+      txs: [],
+      evidence: [],
+    });
+    const header = {
+      chainId: config.chainId,
+      height: block.height,
+      parentHash: block.prevHash,
+      merkleRoot: block.merkleRoot,
+      timestamp: block.timestamp,
+      target,
+    };
+    if (workHash({ ...header, nonce: 0 }) > target && workHash({ ...header, nonce: 1 }) <= target) {
+      return createMiningJob({ config, parent, block, expectedTarget: target, expiresAt });
+    }
+  }
+  throw new Error("could not build a lease job with a range miss on nonce 0");
+}
+
+test("reference miner client acquires a lease, renews its nonce range, and submits a leased solution over HTTPS", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-lease-"));
+  const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({
+    tlsOptions: identity,
+    leaseStore: store,
+    proposerEpoch: 0,
+    leaseNonceCount: 1,
+  });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  const controller = new AbortController();
+  try {
+    const job = leaseJobWithInitialRangeMiss(Date.now() + 30_000);
+    const pending = transport.provider(job, { acceptSolution: async () => {} });
+    const statuses = [];
+    const result = await runExternalMiner({
+      url: `https://127.0.0.1:${port}`,
+      signal: controller.signal,
+      pollIntervalMs: 10,
+      maxAttempts: 1,
+      chunkSize: 1,
+      ca: identity.cert,
+      servername: "localhost",
+      lease: { minerId: MINER },
+      onStatus: (status) => {
+        statuses.push(status);
+        if (status.state === "accepted") controller.abort();
+      },
+    });
+    assert.equal(result.acceptedCount, 1);
+    assert.equal(result.aborted, true);
+    const completed = await pending;
+    assert.equal(completed.nonce, 1);
+    const mining = statuses.filter((status) => status.state === "mining");
+    assert.equal(mining.length, 2);
+    assert.equal(mining[0].nonceStart, 0);
+    assert.equal(mining[0].nonceCount, 1);
+    assert.equal(mining[1].nonceStart, 1);
+    assert.notEqual(mining[0].leaseId, mining[1].leaseId);
+    const initial = store.getLease(mining[0].leaseId);
+    const renewed = store.getLease(mining[1].leaseId);
+    assert.equal(initial.status, "active");
+    assert.equal(renewed.status, "accepted");
+    assert.equal(renewed.nonceStart, 1);
+    assert.equal(store.size, 3);
+  } finally {
+    controller.abort();
+    await transport.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("lease expiry rejection fails closed over HTTPS without accepting work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-expiry-"));
+  const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({
+    tlsOptions: identity,
+    leaseStore: store,
+    proposerEpoch: 0,
+    leaseNonceCount: 1_000_000,
+  });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  let acceptCalls = 0;
+  try {
+    const job = createMiningJob({
+      config,
+      parent,
+      block: candidate(),
+      expectedTarget: target,
+      expiresAt: Date.now() + 2_000,
+    });
+    const pending = transport.provider(job, { acceptSolution: async () => { acceptCalls += 1; } });
+    pending.catch(() => {});
+    const url = `https://127.0.0.1:${port}`;
+    const leased = await fetchExternalMiningJob(url, {
+      ca: identity.cert,
+      servername: "localhost",
+      lease: { minerId: MINER },
+    });
+    assert.equal(leased.jobId, job.jobId);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 60_000;
+    try {
+      await assert.rejects(
+        submitExternalMiningSolution(url, job.jobId, 0, {
+          ca: identity.cert,
+          servername: "localhost",
+          lease: { minerId: MINER, leaseId: leased.leaseId },
+        }),
+        (error) => error.code === "MINER_LEASE_EXPIRED" && error.status === 410 &&
+          error.serverCode === "MINING_LEASE_EXPIRED",
+      );
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal(acceptCalls, 0);
+  } finally {
+    await transport.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reference client surfaces a lost lease from the real HTTPS transport", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-lost-"));
+  const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
+  const identity = createTlsIdentity("localhost");
+  const transport = new ExternalMinerHttpsTransport({
+    tlsOptions: identity,
+    leaseStore: store,
+    proposerEpoch: 0,
+    leaseNonceCount: 1_000_000,
+  });
+  const server = transport.listen({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  const port = server.address().port;
+  try {
+    const job = createMiningJob({
+      config,
+      parent,
+      block: candidate(),
+      expectedTarget: target,
+      expiresAt: Date.now() + 30_000,
+    });
+    const pending = transport.provider(job, { acceptSolution: async () => {} });
+    pending.catch(() => {});
+    const url = `https://127.0.0.1:${port}`;
+    const leased = await fetchExternalMiningJob(url, {
+      ca: identity.cert,
+      servername: "localhost",
+      lease: { minerId: MINER },
+    });
+    await assert.rejects(
+      submitExternalMiningSolution(url, job.jobId, 0, {
+        ca: identity.cert,
+        servername: "localhost",
+        lease: { minerId: "2".repeat(64), leaseId: leased.leaseId },
+      }),
+      (error) => error.code === "MINER_LEASE_LOST" && error.status === 409 &&
+        error.serverCode === "MINER_LEASE_INVALID",
+    );
+  } finally {
+    await transport.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("leased miner surfaces a lost lease and never retries the solution as a plain submission", async () => {
+  const identity = createTlsIdentity("localhost");
+  const easyTarget = (1n << 256n) - 1n;
+  const job = createMiningJob({
+    config,
+    parent,
+    block: candidate(),
+    expectedTarget: easyTarget,
+    expiresAt: Date.now() + 30_000,
+  });
+  const leaseId = "a".repeat(64);
+  const posts = [];
+  const server = https.createServer({ key: identity.key, cert: identity.cert }, async (req, res) => {
+    const url = new URL(req.url, "https://localhost");
+    if (req.method === "GET" && url.pathname === "/job") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ...job, leaseId, nonceStart: 0, nonceCount: 10 }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/solution") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      posts.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "solution is outside the assigned miner lease", code: "MINER_LEASE_INVALID" }));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ code: "NOT_FOUND" }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const port = server.address().port;
+  try {
+    await assert.rejects(
+      runExternalMiner({
+        url: `https://127.0.0.1:${port}`,
+        pollIntervalMs: 10,
+        maxAttempts: 10,
+        chunkSize: 10,
+        ca: identity.cert,
+        servername: "localhost",
+        lease: { minerId: MINER },
+      }),
+      (error) => error.code === "MINER_LEASE_LOST" && error.status === 409 &&
+        error.serverCode === "MINER_LEASE_INVALID",
+    );
+    assert.equal(posts.length, 1);
+    assert.deepEqual(Object.keys(posts[0]).sort(), ["jobId", "leaseId", "minerId", "nonce"]);
+    assert.equal(posts[0].minerId, MINER);
+    assert.equal(posts[0].leaseId, leaseId);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 test("transport rejects malformed request targets without escaping the handler", async () => {
   const identity = createTlsIdentity("localhost");

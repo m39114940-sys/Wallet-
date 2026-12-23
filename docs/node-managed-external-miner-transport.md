@@ -83,7 +83,7 @@ const result = await runExternalMiner({
 
 - Use a dedicated miner TLS certificate and distribute its trust anchor to miners. The reference client performs normal HTTPS certificate validation; it does not disable TLS verification.
 - The default bind address is loopback. Public exposure requires an explicit host choice and operator-managed network firewalling, TLS certificate rotation, and monitoring.
-- Request body size, request rate, connection count, header size, and request timeouts are bounded.
+- Request body size, request rate, per-peer and global connection count, per-peer and total outstanding requests, bounded queue length, header size, and request timeouts are bounded. Rejections use the stable reason codes documented in `docs/security/p2p-network-protection-v1.md` and are logged through the optional `log` callback.
 - This listener is a single-proposer job transport, not a decentralized job coordinator.
 - Durable submission acceptance remains node-local. It does not create a cross-replica atomic replay barrier. The HTTP acknowledgement is explicitly provisional until normal validator consensus commits the resulting block; it does not prove global at-most-once inclusion by itself.
 - No Genesis, consensus rules, rewards, fees, issuance, validator permissions, or Mainnet activation are changed.

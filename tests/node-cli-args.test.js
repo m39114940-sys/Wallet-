@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
@@ -83,6 +86,22 @@ test("rollback guard is opt-in and requires its checkpoint and policy files", ()
   ]);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /rollback guard options require --rollback-guard/);
+});
+
+test("node CLI rejects an invalid P2P abuse config before reading Genesis", () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-p2p-abuse-config-"));
+  try {
+    const config = join(dir, "abuse.json");
+    writeFileSync(config, JSON.stringify({ maxMessageBytes: 9_000_000 }));
+    const result = runCli([
+      "--mode", "relay", "--port", "8001", "--data", "./unused",
+      "--genesis", "./missing-genesis.json", "--p2p-abuse-config", config,
+    ]);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /invalid P2P abuse config/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("relay mode rejects remote validator signer configuration", () => {

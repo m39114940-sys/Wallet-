@@ -104,3 +104,4 @@ test("config validation in lifecycle", () => {
   assert.throws(() => lc.init(validateTestnetConfig), Error);
   rmSync(dir, { recursive: true, force: true });
 });
+

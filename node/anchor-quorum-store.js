@@ -23,6 +23,7 @@ import { canonicalJson } from "../chain/crypto.js";
 
 export const ANCHOR_CHECKPOINT_PROTOCOL = "SNN-ANCHOR-CHECKPOINT-V1";
 const SIGNING_DOMAIN = Buffer.from("SNN-INTERNAL-TRUST-ANCHOR-CHECKPOINT-V1\n", "utf8");
+const REVOCATION_DOMAIN = Buffer.from("SNN-INTERNAL-TRUST-ANCHOR-REVOCATION-V1\n", "utf8");
 const RECORD_DOMAIN = "SNN-INTERNAL-TRUST-ANCHOR-RECORD-V1\n";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const ZERO_HASH = "0".repeat(64);
@@ -46,7 +47,11 @@ const RECORD_KEYS = Object.freeze([
   "schemaVersion", "sequence", "previousRecordHash", "checkpointHash", "checkpoint", "recordHash",
 ]);
 const VERIFY_OPTION_KEYS = Object.freeze(["policy", "chainId", "genesisHash", "stateRoot", "highest"]);
+const VERIFY_OPTION_OPTIONAL_KEYS = Object.freeze(["revocations"]);
+const REVOCATION_UNSIGNED_KEYS = Object.freeze(["anchorId", "keyEpoch", "publicKey", "revokedAt", "reason"]);
+const REVOCATION_KEYS = Object.freeze([...REVOCATION_UNSIGNED_KEYS, "selfSignature"]);
 const ACCEPT_OPTION_KEYS = Object.freeze(["stateRoot"]);
+const MAX_REVOCATIONS = 4096;
 
 export class AnchorQuorumError extends Error {
   constructor(code, message = code) {
@@ -79,6 +84,38 @@ function exactObject(value, keys, code) {
     let descriptor;
     try { descriptor = Object.getOwnPropertyDescriptor(value, key); } catch { fail(code); }
     if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, "value")) fail(code);
+    copy[key] = descriptor.value;
+  }
+  return copy;
+}
+
+function exactObjectWithOptional(value, requiredKeys, optionalKeys, code) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) fail(code);
+  let prototype;
+  let own;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    own = Reflect.ownKeys(value);
+  } catch {
+    fail(code);
+  }
+  if ((prototype !== Object.prototype && prototype !== null) ||
+      own.some((key) => typeof key !== "string" ||
+        (!requiredKeys.includes(key) && !optionalKeys.includes(key)))) {
+    fail(code);
+  }
+  const copy = {};
+  for (const key of requiredKeys) {
+    let descriptor;
+    try { descriptor = Object.getOwnPropertyDescriptor(value, key); } catch { fail(code); }
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, "value")) fail(code);
+    copy[key] = descriptor.value;
+  }
+  for (const key of optionalKeys) {
+    let descriptor;
+    try { descriptor = Object.getOwnPropertyDescriptor(value, key); } catch { fail(code); }
+    if (descriptor === undefined) continue;
+    if (descriptor.enumerable !== true || !Object.hasOwn(descriptor, "value")) fail(code);
     copy[key] = descriptor.value;
   }
   return copy;
@@ -219,6 +256,69 @@ export function anchorCheckpointHash(payload) {
   return createHash("sha256").update(anchorCheckpointSigningBytes(normalized)).digest("hex");
 }
 
+function validateRevocationFields(raw) {
+  validateChainId(raw.anchorId, "ANCHOR_REVOCATION_INVALID");
+  if (typeof raw.anchorId !== "string" || !IDENTIFIER.test(raw.anchorId) ||
+      !Number.isSafeInteger(raw.keyEpoch) || raw.keyEpoch < 1) {
+    fail("ANCHOR_REVOCATION_INVALID");
+  }
+  validateHash(raw.publicKey, "ANCHOR_REVOCATION_INVALID");
+  if (typeof raw.revokedAt !== "string" || raw.revokedAt.length < 1 || raw.revokedAt.length > 40) {
+    fail("ANCHOR_REVOCATION_INVALID");
+  }
+  const milliseconds = Date.parse(raw.revokedAt);
+  if (!Number.isFinite(milliseconds) || new Date(milliseconds).toISOString() !== raw.revokedAt) {
+    fail("ANCHOR_REVOCATION_INVALID");
+  }
+  if (typeof raw.reason !== "string" || raw.reason.length < 1 || raw.reason.length > 512 ||
+      raw.reason.trim().length === 0 || /[\u0000-\u001f\u007f]/.test(raw.reason)) {
+    fail("ANCHOR_REVOCATION_INVALID");
+  }
+}
+
+export function anchorRevocationSigningBytes(revocation) {
+  const raw = exactObject(revocation, REVOCATION_UNSIGNED_KEYS, "ANCHOR_REVOCATION_INVALID");
+  validateRevocationFields(raw);
+  return Buffer.concat([
+    REVOCATION_DOMAIN,
+    Buffer.from(canonicalJson(raw), "utf8"),
+  ]);
+}
+
+export function validateAnchorRevocations(revocations, policy) {
+  return validateRevocationsInternal(revocations, validatePolicy(policy));
+}
+
+function validateRevocationsInternal(revocations, normalizedPolicy) {
+  if (revocations === undefined) return new Set();
+  if (!Array.isArray(revocations) || revocations.length > MAX_REVOCATIONS) {
+    fail("ANCHOR_REVOCATION_INVALID");
+  }
+  const revoked = new Set();
+  for (let index = 0; index < revocations.length; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(revocations, String(index));
+    if (!descriptor || descriptor.enumerable !== true || !Object.hasOwn(descriptor, "value")) {
+      fail("ANCHOR_REVOCATION_INVALID");
+    }
+    const raw = exactObject(revocations[index], REVOCATION_KEYS, "ANCHOR_REVOCATION_INVALID");
+    const unsigned = {};
+    for (const key of REVOCATION_UNSIGNED_KEYS) unsigned[key] = raw[key];
+    validateRevocationFields(unsigned);
+    if (typeof raw.selfSignature !== "string" || !SIGNATURE.test(raw.selfSignature)) {
+      fail("ANCHOR_REVOCATION_INVALID");
+    }
+    const anchor = normalizedPolicy.byId.get(unsigned.anchorId);
+    if (!anchor) fail("ANCHOR_REVOCATION_UNKNOWN_ANCHOR");
+    if (unsigned.publicKey !== anchor.publicKey) fail("ANCHOR_REVOCATION_KEY_MISMATCH");
+    if (revoked.has(unsigned.anchorId)) fail("ANCHOR_REVOCATION_DUPLICATE");
+    if (!verifySignature(anchor.publicKey, anchorRevocationSigningBytes(unsigned), raw.selfSignature)) {
+      fail("ANCHOR_REVOCATION_SIGNATURE_INVALID");
+    }
+    revoked.add(unsigned.anchorId);
+  }
+  return revoked;
+}
+
 export function validateAnchorPolicy(policy) {
   return validatePolicy(policy);
 }
@@ -246,7 +346,14 @@ function normalizeHighest(highest) {
   return Object.freeze({ payload, hash });
 }
 
-function verifyCheckpointInternal(envelope, { policy: normalizedPolicy, chainId, genesisHash, stateRoot = null, highest = null }) {
+function verifyCheckpointInternal(envelope, {
+  policy: normalizedPolicy,
+  chainId,
+  genesisHash,
+  stateRoot = null,
+  highest = null,
+  revokedAnchorIds = new Set(),
+}) {
   validateChainId(chainId, "ANCHOR_VERIFY_OPTIONS_INVALID");
   validateHash(genesisHash, "ANCHOR_VERIFY_OPTIONS_INVALID");
   if (stateRoot !== null) validateHash(stateRoot, "ANCHOR_VERIFY_OPTIONS_INVALID");
@@ -263,10 +370,15 @@ function verifyCheckpointInternal(envelope, { policy: normalizedPolicy, chainId,
   }
   const bytes = Buffer.concat([SIGNING_DOMAIN, Buffer.from(canonicalJson(payload), "utf8")]);
   const signers = [];
+  const revokedSigners = [];
   for (const entry of signatures) {
     const anchor = normalizedPolicy.byId.get(entry.anchorId);
     if (!anchor) fail("ANCHOR_UNKNOWN_SIGNER");
     if (!verifySignature(anchor.publicKey, bytes, entry.signature)) fail("ANCHOR_SIGNATURE_INVALID");
+    if (revokedAnchorIds.has(entry.anchorId)) {
+      revokedSigners.push(entry.anchorId);
+      continue;
+    }
     signers.push(entry.anchorId);
   }
   if (signers.length < normalizedPolicy.threshold) fail("ANCHOR_QUORUM_SHORTFALL");
@@ -286,21 +398,30 @@ function verifyCheckpointInternal(envelope, { policy: normalizedPolicy, chainId,
     signatures,
     hash,
     signers: Object.freeze(signers.slice().sort()),
+    revokedSigners: Object.freeze(revokedSigners.slice().sort()),
     highest: Object.freeze({ payload, signatures, hash }),
   });
 }
 
 export function verifyAnchorCheckpoint(envelope, options) {
-  const raw = exactObject(options, VERIFY_OPTION_KEYS, "ANCHOR_VERIFY_OPTIONS_INVALID");
+  const raw = exactObjectWithOptional(
+    options,
+    VERIFY_OPTION_KEYS,
+    VERIFY_OPTION_OPTIONAL_KEYS,
+    "ANCHOR_VERIFY_OPTIONS_INVALID",
+  );
   validateChainId(raw.chainId, "ANCHOR_VERIFY_OPTIONS_INVALID");
   validateHash(raw.genesisHash, "ANCHOR_VERIFY_OPTIONS_INVALID");
   validateHash(raw.stateRoot, "ANCHOR_VERIFY_OPTIONS_INVALID");
+  const normalizedPolicy = validatePolicy(raw.policy);
+  const revokedAnchorIds = validateRevocationsInternal(raw.revocations, normalizedPolicy);
   return verifyCheckpointInternal(envelope, {
-    policy: validatePolicy(raw.policy),
+    policy: normalizedPolicy,
     chainId: raw.chainId,
     genesisHash: raw.genesisHash,
     stateRoot: raw.stateRoot,
     highest: raw.highest,
+    revokedAnchorIds,
   });
 }
 
@@ -318,8 +439,15 @@ export class AnchorQuorumStore {
   #chainId;
   #genesisHash;
   #maxRecords;
+  #revokedAnchorIds;
 
-  constructor(path, { policy, chainId, genesisHash, maxRecords = MAX_RECORDS_DEFAULT } = {}) {
+  constructor(path, {
+    policy,
+    chainId,
+    genesisHash,
+    maxRecords = MAX_RECORDS_DEFAULT,
+    revocations = undefined,
+  } = {}) {
     this.#policy = validatePolicy(policy);
     validateChainId(chainId, "ANCHOR_STORE_CONFIG_INVALID");
     validateHash(genesisHash, "ANCHOR_STORE_CONFIG_INVALID");
@@ -331,6 +459,7 @@ export class AnchorQuorumStore {
     this.#chainId = chainId;
     this.#genesisHash = genesisHash;
     this.#maxRecords = maxRecords;
+    this.#revokedAnchorIds = validateRevocationsInternal(revocations, this.#policy);
     const ledgerPath = resolve(path);
     this.#lockPath = ledgerPath + ".lock";
     let openedFd = null;
@@ -411,6 +540,7 @@ export class AnchorQuorumStore {
       chainId: this.#chainId,
       genesisHash: this.#genesisHash,
       highest: this.#highest,
+      revokedAnchorIds: this.#revokedAnchorIds,
     });
     if (verified.hash !== raw.checkpointHash) fail("ANCHOR_STORE_CORRUPT");
     this.#sequence = raw.sequence;
@@ -476,6 +606,7 @@ export class AnchorQuorumStore {
       genesisHash: this.#genesisHash,
       stateRoot: raw.stateRoot,
       highest: this.#highest,
+      revokedAnchorIds: this.#revokedAnchorIds,
     });
     this.#append(verified);
     this.#highest = verified.highest;

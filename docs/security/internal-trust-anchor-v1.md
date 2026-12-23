@@ -1,6 +1,6 @@
 # Internal trust anchor v1: monotonic counter, StateRoot, and anchor quorum
 
-**Status:** design plus isolated verifier/store module only. It is not wired into block headers, consensus, validator signing, or production activation. Production signing stays disabled until the full design is built, reviewed, and approved.
+**Status:** design plus isolated verifier/store module and offline operator key tooling only. It is not wired into block headers, consensus, validator signing, or production activation. Production signing stays disabled until the full design is built end to end, reviewed, the owner approves the anchor set, and activation is explicitly decided.
 
 **Owner decision:** on 2026-12-22 the owner approved building the rollback-resistant anchor inside SmartNode Network itself: a monotonic security counter and StateRoot hash committed by block headers, with majority-quorum signatures from independent anchors, failing closed on any doubt. This document defines the design and the first isolated building block. It does not activate any part of it.
 
@@ -56,7 +56,7 @@ The canonical payload has exactly these fields:
 - The signature envelope is `{ "payload": <payload>, "signatures": [{ "anchorId": "...", "signature": "<128 lowercase hex Ed25519>" }] }`. Signatures are sorted by anchor ID in normalized output. Signing the payload only means signature order cannot change its meaning.
 - Payload field values are strict: no extra fields, no accessors, no hidden properties, and no unknown protocol version.
 
-The isolated module exports `anchorCheckpointSigningBytes`, `anchorCheckpointHash`, `validateAnchorPolicy`, `verifyAnchorCheckpoint`, and `AnchorQuorumStore`.
+The isolated module exports `anchorCheckpointSigningBytes`, `anchorCheckpointHash`, `validateAnchorPolicy`, `anchorRevocationSigningBytes`, `validateAnchorRevocations`, `verifyAnchorCheckpoint`, and `AnchorQuorumStore`.
 
 ## 4. Anchor policy, quorum, and independence rules
 
@@ -97,6 +97,7 @@ Rules the module cannot verify and that operators must enforce:
 - Use at least four anchors operated by separate people or organizations with separate admin credentials. Three is the minimum accepted by the module, but it gives no tolerance for one unavailable anchor.
 - Keep anchor private keys outside node data directories, mining hosts, and validator hosts. Use hardware-backed key custody or clearly documented isolated signing infrastructure.
 - Record the policy version, public keys, operator IDs, activation time, and backup location in the operator runbook.
+- Use the offline `scripts/anchor-key-tool.js` to generate keys and public manifest entries. Never copy a key file to a node data directory or a shared host.
 - Do not reuse keys across anchor set versions or chains.
 - Start with a pinned initial checkpoint at the first activation counter if possible. A store with no prior checkpoint accepts a first checkpoint with `previousCheckpointHash: null`; if an older checkpoint is known to exist, the operator must provision the trusted highest checkpoint instead of accepting a new first checkpoint.
 
@@ -124,7 +125,12 @@ Rules the module cannot verify and that operators must enforce:
 | `ANCHOR_UNKNOWN_SIGNER` | Signature names an anchor not in the pinned set. | Reject checkpoint. |
 | `ANCHOR_DUPLICATE_SIGNER` | Same anchor ID appears twice in one envelope. | Reject checkpoint. |
 | `ANCHOR_SIGNATURE_INVALID` | Signature fails Ed25519 verification or covers another payload. | Reject checkpoint. |
-| `ANCHOR_QUORUM_SHORTFALL` | Fewer valid distinct signatures than the threshold. | Reject checkpoint. |
+| `ANCHOR_QUORUM_SHORTFALL` | Fewer valid distinct non-revoked signatures than the threshold. | Reject checkpoint. |
+| `ANCHOR_REVOCATION_INVALID` | Malformed revocation list or revocation record. | Reject before use. |
+| `ANCHOR_REVOCATION_UNKNOWN_ANCHOR` | Revocation names an anchor outside the pinned policy. | Reject before use. |
+| `ANCHOR_REVOCATION_KEY_MISMATCH` | Revocation public key differs from the pinned policy key. | Reject before use. |
+| `ANCHOR_REVOCATION_SIGNATURE_INVALID` | Revocation self-signature fails Ed25519 verification. | Reject before use. |
+| `ANCHOR_REVOCATION_DUPLICATE` | More than one revocation names the same anchor. | Reject before use. |
 | `ANCHOR_CHECKPOINT_DUPLICATE` | Exact checkpoint hash already equals the highest accepted checkpoint. | Reject; no state change. |
 | `ANCHOR_CHECKPOINT_STALE` | Counter is lower than the highest accepted counter. | Reject; no state change. |
 | `ANCHOR_CHECKPOINT_EQUIVOCATION` | Counter equals the highest accepted counter but the payload hash differs. | Reject; halt for review. |
@@ -160,7 +166,7 @@ This design is honest about its strength:
 
 ## 10. Validation and next gate
 
-`tests/anchor-quorum-store.test.js` covers majority persistence and reopen continuity, quorum shortfall, duplicate/unknown/invalid signatures, payload tamper, StateRoot mismatch, wrong chain/genesis/version, duplicate and stale checkpoints, same-counter equivocation with a full quorum, bad previous-checkpoint linkage, policy independence and threshold rejection, tampered/partial store files, writer locking and stale locks, failed writes with poisoning, and malformed/accessor-backed input.
+`tests/anchor-quorum-store.test.js` covers majority persistence and reopen continuity, quorum shortfall, duplicate/unknown/invalid signatures, payload tamper, StateRoot mismatch, wrong chain/genesis/version, duplicate and stale checkpoints, same-counter equivocation with a full quorum, bad previous-checkpoint linkage, policy independence and threshold rejection, tampered/partial store files, writer locking and stale locks, failed writes with poisoning, malformed/accessor-backed input, and revocation handling. `tests/anchor-key-tool.test.js` covers key generation, file modes, secret-free output, self-signed entries, manifest verification, duplicate anchors and keys, replay and rollback, epoch gaps, rotation history, revocation, and quorum-store revocation integration.
 
 Before any production signing enablement, the project still needs:
 
@@ -169,3 +175,107 @@ Before any production signing enablement, the project still needs:
 3. A reviewed anchor policy with real independent operators and key custody.
 4. Wiring into the signing freshness gate with explicit fail-closed tests and crash/rollback drills.
 5. Independent security review and explicit owner activation decision. Until then production signing stays disabled.
+
+## 11. Operator runbook: anchor key provisioning and rotation
+
+All commands below are offline. `scripts/anchor-key-tool.js` makes no network calls. Treat key files as secrets and manifest files as public data. The owner must approve the anchor set and the pinned policy before any production use.
+
+### 11.1 Generate an anchor key and provisioning entry
+
+```bash
+node scripts/anchor-key-tool.js generate \
+  --key-file /secure/offline/anchor-1.key.json \
+  --anchor-id anchor-1 \
+  --operator-id operator-1 \
+  --operator-name "Operator One" \
+  --epoch 1
+
+node scripts/anchor-key-tool.js entry \
+  --key-file /secure/offline/anchor-1.key.json \
+  --out /secure/offline/anchor-1.entry.json
+```
+
+- `generate` writes the key file with mode `0600`, refuses to overwrite an existing path, and prints only public metadata. It never prints private key material.
+- Keep the key file on an offline or hardware-backed host with restricted access. Do not copy it to a node data directory, mining host, validator host, or shared repository.
+- The entry file contains the anchor ID, operator ID and name, public key, creation time, key epoch, and a self-signature by the anchor key. It is safe to distribute. Verify that the public key in the entry matches the public key printed by `generate` through a separate authenticated channel.
+
+### 11.2 Build and distribute the public manifest
+
+The anchor coordinator collects one public entry per anchor and builds the initial manifest:
+
+```bash
+node scripts/anchor-key-tool.js init \
+  --entry anchor-1.entry.json \
+  --entry anchor-2.entry.json \
+  --entry anchor-3.entry.json \
+  --entry anchor-4.entry.json \
+  --out manifest-rev1.json
+
+node scripts/anchor-key-tool.js verify --manifest manifest-rev1.json
+```
+
+- Distribute the manifest through a reviewed configuration or release channel, not through an untrusted node. Operators and nodes must pin the manifest revision and its public keys.
+- `verify` rejects duplicate anchor IDs at the same epoch, replayed epochs, epoch gaps, duplicate public keys, malformed entries, operator changes across epochs, and invalid self-signatures.
+- Keep every previous manifest. To detect a rollback or rewritten history, verify against the last trusted manifest:
+
+```bash
+node scripts/anchor-key-tool.js verify --manifest manifest-rev2.json --previous manifest-rev1.json
+```
+
+- Map the verified current entries into the pinned quorum-store policy (`anchorId`, `operatorId`, `publicKey`) and bump `anchorSetVersion` only through the reviewed policy transition process.
+
+### 11.3 Rotate an anchor key
+
+Generate the next epoch key for the same anchor and operator, then publish a new manifest:
+
+```bash
+node scripts/anchor-key-tool.js generate \
+  --key-file /secure/offline/anchor-1-epoch2.key.json \
+  --anchor-id anchor-1 \
+  --operator-id operator-1 \
+  --operator-name "Operator One" \
+  --epoch 2
+
+node scripts/anchor-key-tool.js rotate \
+  --manifest manifest-rev1.json \
+  --key-file /secure/offline/anchor-1-epoch2.key.json \
+  --out manifest-rev2.json
+
+node scripts/anchor-key-tool.js verify \
+  --manifest manifest-rev2.json \
+  --previous manifest-rev1.json
+```
+
+- The new manifest keeps the full entry history. The retired epoch stays in the manifest so continuity is auditable.
+- Rotation requires the exact next epoch (`N+1`), a new public key, the same operator identity, and an anchor that is not revoked. Wrong epoch, reused key, operator change, unknown anchor, or rotation after revocation fails closed.
+- A policy that uses the new key needs a new `anchorSetVersion`; do not mix keys from different epochs under one pinned policy.
+
+### 11.4 Revoke an anchor
+
+Use the current epoch key to sign a revocation with a reason and timestamp:
+
+```bash
+node scripts/anchor-key-tool.js revoke \
+  --manifest manifest-rev2.json \
+  --key-file /secure/offline/anchor-1-epoch2.key.json \
+  --reason "key compromise" \
+  --out manifest-rev3.json
+
+node scripts/anchor-key-tool.js verify \
+  --manifest manifest-rev3.json \
+  --previous manifest-rev2.json
+```
+
+- The revocation record is self-signed by the current anchor key and names the anchor ID, epoch, public key, reason, and revocation time. Tampered, forged, duplicate, unknown, or stale-key revocations fail verification.
+- A manifest with a revoked anchor cannot rotate that anchor again. Removing a revocation from a later manifest fails the `--previous` history check.
+- Pass the verified `revocations` array (for example `manifest.revocations`) to `verifyAnchorCheckpoint` and `AnchorQuorumStore` as the `revocations` option. Signatures from revoked anchors are still checked, then excluded from quorum. If the remaining non-revoked signatures do not meet the threshold, the checkpoint fails closed with `ANCHOR_QUORUM_SHORTFALL` or another existing error. If they still meet the threshold, the checkpoint is accepted and the ignored signer appears in `revokedSigners`.
+- Without a revocation list, the existing API works unchanged.
+
+### 11.5 Recover a lost or compromised anchor key
+
+- If the key is lost or compromised, do not create an unofficial replacement key for the same epoch. Publish a signed revocation with the current key if it is available, and stop relying on that anchor for quorum.
+- If the current key is unavailable, the owner must approve an explicit recovery or policy-version transition. A new key with the same anchor ID must use the next epoch and keep the old history; if that is impossible, treat the old anchor as retired and add a new anchor ID through a reviewed manifest and policy change. Never lower the quorum threshold to restore signing.
+- If fewer than the threshold of independent anchors remain usable, nodes halt or stay read-only. Recover only after enough independent anchors are restored or replaced, reviewed, and pinned. Preserve old keys, manifests, and revocation records for audit.
+- The isolated store re-verifies stored checkpoints with the supplied revocation list on reopen. If a previously stored checkpoint no longer meets quorum under the new revocation list, the store fails closed; do not bypass it by deleting the ledger.
+
+Production signing stays disabled until the block-header and consensus design is implemented end to end, reviewed, and the owner explicitly approves both the design and the real anchor set.

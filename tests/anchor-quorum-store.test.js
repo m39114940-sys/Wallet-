@@ -17,6 +17,7 @@ import {
   AnchorQuorumStore,
   anchorCheckpointHash,
   anchorCheckpointSigningBytes,
+  anchorRevocationSigningBytes,
   validateAnchorPolicy,
   verifyAnchorCheckpoint,
 } from "../node/anchor-quorum-store.js";
@@ -435,6 +436,121 @@ test("a failed write leaves no checkpoint and poisons the open store", () => {
   } finally {
     fs.writeSync = originalWrite;
     syncBuiltinESMExports();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function makeRevocation(anchor, {
+  keyEpoch = 1,
+  revokedAt = "2026-12-23T00:00:00.000Z",
+  reason = "test revocation",
+  signature,
+} = {}) {
+  const unsigned = {
+    anchorId: anchor.anchorId,
+    keyEpoch,
+    publicKey: anchor.publicKey,
+    revokedAt,
+    reason,
+  };
+  return {
+    ...unsigned,
+    selfSignature: signature ??
+      signEd25519(null, anchorRevocationSigningBytes(unsigned), anchor.privateKey).toString("hex"),
+  };
+}
+
+test("revoked anchor signatures do not count and remaining quorum shortfall fails closed", () => {
+  const { dir, path } = tempLedger();
+  const anchors = makeAnchors(4);
+  const policy = makePolicy(anchors, 3);
+  const revocations = [makeRevocation(anchors[0])];
+  try {
+    const envelope = signCheckpoint(makePayload(), anchors, [0, 1, 2]);
+    assertRejectCode(envelope, policy, "ANCHOR_QUORUM_SHORTFALL", { revocations });
+    const store = openStore(path, policy, { revocations });
+    assert.throws(() => store.accept(envelope, { stateRoot: ROOT_A }), {
+      code: "ANCHOR_QUORUM_SHORTFALL",
+    });
+    assert.equal(store.highest, null);
+    assert.equal(store.size, 0);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("revocation does not break a checkpoint that still meets quorum", () => {
+  const { dir, path } = tempLedger();
+  const anchors = makeAnchors(4);
+  const policy = makePolicy(anchors, 3);
+  const revocations = [makeRevocation(anchors[0])];
+  try {
+    const envelope = signCheckpoint(makePayload(), anchors, [0, 1, 2, 3]);
+    const verified = verifyAnchorCheckpoint(envelope, {
+      policy,
+      chainId: CHAIN,
+      genesisHash: GENESIS,
+      stateRoot: ROOT_A,
+      highest: null,
+      revocations,
+    });
+    assert.deepEqual(verified.signers, ["anchor-2", "anchor-3", "anchor-4"]);
+    assert.deepEqual(verified.revokedSigners, ["anchor-1"]);
+
+    let store = openStore(path, policy, { revocations });
+    const accepted = store.accept(envelope, { stateRoot: ROOT_A });
+    assert.equal(accepted.payload.counter, 1);
+    assert.equal(store.size, 1);
+    store.close();
+
+    store = openStore(path, policy, { revocations });
+    assert.equal(store.highest.payload.counter, 1);
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("malformed, forged, duplicate, unknown, and mismatched revocations fail closed", () => {
+  const { dir, path } = tempLedger();
+  const anchors = makeAnchors(4);
+  const stranger = makeAnchors(1)[0];
+  const policy = makePolicy(anchors, 3);
+  const envelope = signCheckpoint(makePayload(), anchors, [0, 1, 2]);
+  const verify = (revocations) => verifyAnchorCheckpoint(envelope, {
+    policy,
+    chainId: CHAIN,
+    genesisHash: GENESIS,
+    stateRoot: ROOT_A,
+    highest: null,
+    revocations,
+  });
+  try {
+    const forged = makeRevocation(anchors[0]);
+    forged.reason = "changed after signing";
+    assert.throws(() => verify([forged]), { code: "ANCHOR_REVOCATION_SIGNATURE_INVALID" });
+    assert.throws(() => verify([makeRevocation({ ...stranger, anchorId: "anchor-outsider" })]), {
+      code: "ANCHOR_REVOCATION_UNKNOWN_ANCHOR",
+    });
+    assert.throws(() => verify([makeRevocation(anchors[0]), makeRevocation(anchors[0])]), {
+      code: "ANCHOR_REVOCATION_DUPLICATE",
+    });
+    const wrongKey = makeRevocation(anchors[0]);
+    wrongKey.publicKey = anchors[1].publicKey;
+    assert.throws(() => verify([wrongKey]), { code: "ANCHOR_REVOCATION_KEY_MISMATCH" });
+    assert.throws(() => verify("bad"), { code: "ANCHOR_REVOCATION_INVALID" });
+    assert.throws(() => verify([{ ...makeRevocation(anchors[0]), extra: true }]), {
+      code: "ANCHOR_REVOCATION_INVALID",
+    });
+    assert.throws(() => verify([makeRevocation(anchors[0], { signature: "00".repeat(64) })]), {
+      code: "ANCHOR_REVOCATION_SIGNATURE_INVALID",
+    });
+    assert.throws(() => openStore(path, policy, { revocations: [forged] }), {
+      code: "ANCHOR_REVOCATION_SIGNATURE_INVALID",
+    });
+    assert.equal(verify([]).payload.counter, 1);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -157,22 +157,13 @@ export async function transferOwnership(...args) {
     fail("OWNERSHIP_TRANSFER_INVALID_APPROVALS");
   }
 
-  // If no configured authority set was supplied, use the keys named by approvals.
-  // This keeps the function usable in small tests, while an explicit set still
-  // governs production transfers.
-  if (authorities.length === 0) {
-    for (const approval of authorityApprovals) {
-      const key = publicKeyFrom(approval);
-      if (typeof key === "string" && HEX64.test(key)) {
-        authorities.push({ id: key, publicKey: key });
-      }
-    }
-  }
+  // Fail closed: a transfer is authorized only by a caller-configured authority
+  // set. Approvals never define the authority set they are checked against.
   if (authorities.length === 0) fail("OWNERSHIP_TRANSFER_INVALID_AUTHORITIES");
 
-  let threshold = options.threshold ?? options.quorum ?? options.requiredApprovals;
-  if (threshold === undefined) threshold = 1;
+  const threshold = options.threshold ?? options.quorum ?? options.requiredApprovals;
   if (!SAFE_POSITIVE(threshold)) fail("OWNERSHIP_TRANSFER_INVALID_THRESHOLD");
+  if (threshold > authorities.length) fail("OWNERSHIP_TRANSFER_INVALID_THRESHOLD");
 
   const message = `SNN-OWNER-TRANSFER-v1|${chainId}|${validatorPublicKey}|${newSigningPublicKey}|${newEpoch}`;
 
@@ -198,13 +189,6 @@ export async function transferOwnership(...args) {
     } else {
       configured = authorities.find((entry) => String(entry.id) === String(authorityIdHint));
       authorityPublicKey = configured?.publicKey;
-    }
-
-    // Fall back to positional pairing only when the caller did not name an
-    // authority. This supports compact approval arrays in tests.
-    if (!configured && authorityPublicKey === null && index < authorities.length) {
-      configured = authorities[index];
-      authorityPublicKey = configured.publicKey;
     }
 
     if (!configured) fail("OWNERSHIP_TRANSFER_UNKNOWN_AUTHORITY");

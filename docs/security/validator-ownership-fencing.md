@@ -37,6 +37,7 @@ The signature is Ed25519 over the message bytes with no prehash. Verification us
 - Every approval verifies against the canonical message.
 - No authority appears twice.
 - No approval comes from an authority outside the configured set.
+- The configured authority set and the threshold are caller inputs. A missing set, a missing threshold, or a threshold above the set size fails closed (`OWNERSHIP_TRANSFER_INVALID_AUTHORITIES` / `OWNERSHIP_TRANSFER_INVALID_THRESHOLD`). Approvals never define the set they are checked against.
 
 A transfer returns a new record. It does not mutate the old record.
 

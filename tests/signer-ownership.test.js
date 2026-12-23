@@ -274,3 +274,82 @@ test("the transfer message verifies with verifyText", async () => {
   }), (error) => error.code === "OWNERSHIP_TRANSFER_INSUFFICIENT_APPROVALS");
   assert.equal(await verifyText(authority.publicKey, message, signature), true);
 });
+
+test("a transfer without a configured authority set fails closed", async () => {
+  const validator = await makeKey();
+  const oldSigning = await makeKey();
+  const newSigning = await makeKey();
+  const authorities = await makeAuthorities(2);
+  const message = `SNN-OWNER-TRANSFER-v1|chain-1|${validator.publicKey}|${newSigning.publicKey}|2`;
+  const approvals = await Promise.all(authorities.map(async (authority) => ({
+    authorityPublicKey: authority.publicKey,
+    signature: await signText(authority.privateKey, message),
+  })));
+  await assert.rejects(transferOwnership({
+    record: recordFor(validator.publicKey, oldSigning.publicKey),
+    newSigningPublicKey: newSigning.publicKey,
+    authorityApprovals: approvals,
+    threshold: 2,
+    chainId: "chain-1",
+    now: 200,
+  }), (error) => error.code === "OWNERSHIP_TRANSFER_INVALID_AUTHORITIES");
+});
+
+test("a transfer without an explicit threshold fails closed", async () => {
+  const validator = await makeKey();
+  const oldSigning = await makeKey();
+  const newSigning = await makeKey();
+  const authorities = await makeAuthorities(2);
+  const message = `SNN-OWNER-TRANSFER-v1|chain-1|${validator.publicKey}|${newSigning.publicKey}|2`;
+  const approvals = await Promise.all(authorities.map(async (authority) => ({
+    authorityPublicKey: authority.publicKey,
+    signature: await signText(authority.privateKey, message),
+  })));
+  await assert.rejects(transferOwnership({
+    record: recordFor(validator.publicKey, oldSigning.publicKey),
+    newSigningPublicKey: newSigning.publicKey,
+    authorityApprovals: approvals,
+    authorityPublicKeys: authorities.map((a) => a.publicKey),
+    chainId: "chain-1",
+    now: 200,
+  }), (error) => error.code === "OWNERSHIP_TRANSFER_INVALID_THRESHOLD");
+});
+
+test("a threshold above the authority set size fails closed", async () => {
+  const validator = await makeKey();
+  const oldSigning = await makeKey();
+  const newSigning = await makeKey();
+  const authorities = await makeAuthorities(2);
+  const message = `SNN-OWNER-TRANSFER-v1|chain-1|${validator.publicKey}|${newSigning.publicKey}|2`;
+  const approvals = await Promise.all(authorities.map(async (authority) => ({
+    authorityPublicKey: authority.publicKey,
+    signature: await signText(authority.privateKey, message),
+  })));
+  await assert.rejects(transferOwnership({
+    record: recordFor(validator.publicKey, oldSigning.publicKey),
+    newSigningPublicKey: newSigning.publicKey,
+    authorityApprovals: approvals,
+    threshold: 3,
+    authorityPublicKeys: authorities.map((a) => a.publicKey),
+    chainId: "chain-1",
+    now: 200,
+  }), (error) => error.code === "OWNERSHIP_TRANSFER_INVALID_THRESHOLD");
+});
+
+test("a signature with no named authority is refused", async () => {
+  const validator = await makeKey();
+  const oldSigning = await makeKey();
+  const newSigning = await makeKey();
+  const authorities = await makeAuthorities(2);
+  const message = `SNN-OWNER-TRANSFER-v1|chain-1|${validator.publicKey}|${newSigning.publicKey}|2`;
+  const signature = await signText(authorities[0].privateKey, message);
+  await assert.rejects(transferOwnership({
+    record: recordFor(validator.publicKey, oldSigning.publicKey),
+    newSigningPublicKey: newSigning.publicKey,
+    authorityApprovals: [{ signature }],
+    threshold: 1,
+    authorityPublicKeys: authorities.map((a) => a.publicKey),
+    chainId: "chain-1",
+    now: 200,
+  }), (error) => error.code === "OWNERSHIP_TRANSFER_UNKNOWN_AUTHORITY");
+});

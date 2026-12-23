@@ -1,5 +1,88 @@
-# Wallet docs
+# ÙÙ‡Ø±Ø³ Ø§Ù„ÙˆØ«Ø§Ø¦Ù‚
 
-- post-quantum readiness
-- Testnet Runbook
-- open mining protocol: see docs/protocols/mining-v1.md
+Ù…Ø¯Ø®Ù„ Ù…Ø¬Ù…ÙˆØ¹Ø© Ø§Ù„ÙˆØ«Ø§Ø¦Ù‚ ÙÙŠ Ù‡Ø°Ø§ Ø§Ù„Ù…Ø³ØªÙˆØ¯Ø¹. ÙŠØªØ­Ù‚Ù‚ `tests/docs-index.test.js` Ù…Ù† Ø£Ù…Ø±ÙŠÙ†: Ø£Ù† ÙƒÙ„ ÙˆØ«ÙŠÙ‚Ø© ØªØ­Øª `docs/` Ù…Ø°ÙƒÙˆØ±Ø© Ù‡Ù†Ø§ØŒ ÙˆØ£Ù† ÙƒÙ„ Ø±Ø§Ø¨Ø· ÙÙŠ Ù‡Ø°Ø§ Ø§Ù„Ù…Ù„Ù ÙŠØ´ÙŠØ± Ø¥Ù„Ù‰ Ù…Ù„Ù Ù…ÙˆØ¬ÙˆØ¯. Ø¥Ø¶Ø§ÙØ© ÙˆØ«ÙŠÙ‚Ø© Ø¬Ø¯ÙŠØ¯Ø© ØªØ¹Ù†ÙŠ Ø³Ø·Ø±Ø§Ù‹ Ø¬Ø¯ÙŠØ¯Ø§Ù‹ Ù‡Ù†Ø§ ÙÙŠ Ù†ÙØ³ Ø§Ù„ØªØºÙŠÙŠØ±.
+
+## Ù…Ù† Ø£ÙŠÙ† Ø£Ø¨Ø¯Ø£
+
+- [Ù…ÙŠØ²Ø§Ù†ÙŠØ© Ù…ÙˆØ§Ø±Ø¯ Mempool ÙˆØ­Ø¯ÙˆØ¯ Ø§Ù„Ø¨Ø§ÙŠØªØ§Øª](scaling/mempool-resource-budgets-v1.md)
+- [Ø­Ø§Ù„Ø© Ø§Ù„Ù…Ø´Ø±ÙˆØ¹ ÙˆÙ…Ø§ ØªØ¨Ù‚Ù‘Ù‰ Ù‚Ø¨Ù„ Ø§Ù„Ø¥Ø·Ù„Ø§Ù‚](hybrid-mainnet-report.md)
+- [Ù…ØµÙÙˆÙØ© Ø§Ù„ÙØ¬ÙˆØ§Øª ÙˆØ§Ù„Ø¬Ø§Ù‡Ø²ÙŠØ© (2026-12-17)](AUDIT-2026-12-17-gap-matrix.md)
+- [Ù‚Ø±Ø§Ø±Ø§Øª Ø§Ù„Ù…Ø§Ù„Ùƒ](owner-decisions.md)
+- [ÙˆØ§Ø¬Ù‡Ø§Øª Ø§Ù„Ø´Ø¨ÙƒØ© ÙˆØ­Ø¯ÙˆØ¯Ù‡Ø§](network.md)
+- [ØªØµÙ„Ù‘Ø¨ Ù…Ø­Ø±Ùƒ Ø§Ù„ØªØ¹Ø¯ÙŠÙ†](mining-engine-hardening-v1.md)
+- [Mining devices test plan](mining-devices-test-plan.md)
+- [Ø¬Ø§Ù‡Ø²ÙŠØ© Ù…Ø§ Ø¨Ø¹Ø¯ Ø§Ù„ÙƒÙ…](security/post-quantum-readiness.md)
+- [VRF validator selection](security/vrf-validator-selection.md)
+- [Update security (TUF)](security/update-security.md)
+- [Testnet Runbook](testnet-runbook.md)
+- [Open Mining Protocol v1](protocols/mining-v1.md)
+- [ØªÙ†ÙÙŠØ° ML-DSA-65 ÙˆØ§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† Ù…ØªØ¬Ù‡Ø§Øª NIST](security/pqc-ml-dsa-65-runtime.md)
+- [Ù…ØµÙÙˆÙØ© ÙØ¬ÙˆØ§Øª Ø§Ù„Ù…ÙˆÙ‚Ù‘Ø¹ Ø§Ù„Ø¨Ø¹ÙŠØ¯ ÙˆØ§Ù„Ø´Ø§Ù‡Ø¯](security/remote-signer-integration-gap-matrix.md)
+- [ØªÙˆØ§ÙÙ‚ Ø§Ù„Ù…Ø­ÙØ¸Ø© ÙˆEVM](wallet-compatibility.md)
+
+## ÙˆØ«Ø§Ø¦Ù‚ Ø§Ù„Ø¬Ø°Ø±
+
+- [AUDIT-2026-12-17-gap-matrix.md](AUDIT-2026-12-17-gap-matrix.md)
+- [ECONOMIC_SIMULATION_REPORT.md](ECONOMIC_SIMULATION_REPORT.md)
+- [consensus-design.md](consensus-design.md)
+- [economics-proposal.md](economics-proposal.md)
+- [faucet-referral-spec.md](faucet-referral-spec.md)
+- [hybrid-consensus.md](hybrid-consensus.md)
+- [hybrid-mainnet-report.md](hybrid-mainnet-report.md)
+- [mainnet-launch-plan.md](mainnet-launch-plan.md)
+- [mining-engine-hardening-v1.md](mining-engine-hardening-v1.md)
+- [mining/mining-job-broker.md](mining/mining-job-broker.md)
+- [network.md](network.md)
+- [node-managed-external-miner-transport.md](node-managed-external-miner-transport.md)
+- [owner-decisions.md](owner-decisions.md)
+- [peer-discovery.md](peer-discovery.md)
+- [phase5-design.md](phase5-design.md)
+- [snapshot-trust-and-recovery-design.md](snapshot-trust-and-recovery-design.md)
+- [issues-status-2026-12-22-ar.md](issues-status-2026-12-22-ar.md)
+- [state-root-v2-proposal.md](state-root-v2-proposal.md)
+- [state-root-v2-spec-ar.md](state-root-v2-spec-ar.md)
+- [storage-rollback-anchor-design.md](storage-rollback-anchor-design.md)
+- [vrf-proposer-safety-gate.md](vrf-proposer-safety-gate.md)
+- [vrf-unique-leader-draft.md](vrf-unique-leader-draft.md)
+- [wallet-compatibility.md](wallet-compatibility.md)
+
+## ÙˆØ§Ø¬Ù‡Ø§Øª API
+
+- [ÙˆØ§Ø¬Ù‡Ø© Ø­Ø§Ù„Ø© Ù…Ø¹Ø§Ù…Ù„Ø§Øª SNN ÙˆØ­Ø¯ÙˆØ¯Ù‡Ø§](api/snn-transaction-status.md)
+
+## Ø§Ù„Ø£Ù…Ø§Ù† ÙˆØ§Ù„ØªÙˆÙ‚ÙŠØ¹ ÙˆØ§Ù„Ø´Ù‡ÙˆØ¯ (docs/security)
+
+- [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
+- [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)
+- [security/signer-evidence-postgres-store.md](security/signer-evidence-postgres-store.md)
+- [security/2026-12-19-batch-20-task-review.md](security/2026-12-19-batch-20-task-review.md)
+- [security/2026-12-19-clock-bounds-coverage.md](security/2026-12-19-clock-bounds-coverage.md)
+- [security/2026-12-10-remote-signer-20-point-audit.md](security/2026-12-10-remote-signer-20-point-audit.md)
+- [security/decentralized-hybrid-witness-architecture.md](security/decentralized-hybrid-witness-architecture.md)
+- [security/external-checkpoint-design.md](security/external-checkpoint-design.md)
+- [security/internal-trust-anchor-v1.md](security/internal-trust-anchor-v1.md)
+- [security/external-signer-integration-assessment.md](security/external-signer-integration-assessment.md)
+- [security/external-signer-witness-integration-gate-2026-12-12.md](security/external-signer-witness-integration-gate-2026-12-12.md)
+- [security/first-validator-enrollment-readiness.md](security/first-validator-enrollment-readiness.md)
+- [security/funds-first-fail-safe-policy.md](security/funds-first-fail-safe-policy.md)
+- [security/hybrid-validator-key-registry-proposal.md](security/hybrid-validator-key-registry-proposal.md)
+- [security/hybrid-validator-signing-design.md](security/hybrid-validator-signing-design.md)
+- [security/main-consensus-safety-journal-bounded-read-audit.md](security/main-consensus-safety-journal-bounded-read-audit.md)
+- [security/pow-header-commitment-v2.md](security/pow-header-commitment-v2.md)
+- [security/post-quantum-readiness.md](security/post-quantum-readiness.md)
+- [security/pqc-ml-dsa-65-runtime.md](security/pqc-ml-dsa-65-runtime.md)
+- [security/pqc-acvp-kat-report.md](security/pqc-acvp-kat-report.md)
+- [security/pqc-algorithm-study.md](security/pqc-algorithm-study.md)
+- [security/pqc-independent-oracle.md](security/pqc-independent-oracle.md)
+- [security/pqc-runtime-probe-port.md](security/pqc-runtime-probe-port.md)
+- [security/pr185-first-production-gate-review.md](security/pr185-first-production-gate-review.md)
+- [security/first-proposal-signing-anti-equivocation-gap.md](security/first-proposal-signing-anti-equivocation-gap.md)
+- [security/remote-signer-anti-rollback-crash-recovery-protocol.md](security/remote-signer-anti-rollback-crash-recovery-protocol.md)
+- [security/integration-gap-matrix.md](security/integration-gap-matrix.md)
+- [security/remote-signer-history-api.md](security/remote-signer-history-api.md)
+- [security/remote-signer-integration-gap-matrix.md](security/remote-signer-integration-gap-matrix.md)
+- [security/p2p-admission-hashcash-v1.md](security/p2p-admission-hashcash-v1.md)
+- [security/durable-admission-replay-ledger-v1.md](security/durable-admission-replay-ledger-v1.md)
+- [security/p2p-admission-integration-v1.md](security/p2p-admission-integration-v1.md)
+- [security/p2p-admission-rollback-anchor-v1.md](security/p2p-admission-rollback-anchor-v1.md)
+- [security/p2p-networH§t¡Í•ÕÉ¥Ñä½ÀÉÀµ¹•Ñİ½É¬µÁÉ½Ñ•Ñ¥½¸µØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½½¹Í•¹ÍÕÌµ•½¹½µ¥ÌµÍÑ…”Ğ¹µ‘t¡Í•ÕÉ¥Ñä½½¹Í•¹ÍÕÌµ•½¹½µ¥ÌµÍÑ…”Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½½¹Í•¹ÍÕÌµ•½¹½µ¥ÌµÍÑ…”Ô¹µ‘t¡Í•ÕÉ¥Ñä½½¹Í•¹ÍÕÌµ•½¹½µ¥ÌµÍÑ…”Ô¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ•ÍÑ¹•ĞµÉ•…‘¥¹•ÍÌ¹µ‘t¡Í•ÕÉ¥Ñä½Ñ•ÍÑ¹•ĞµÉ•…‘¥¹•ÍÌ¹µ¤(´mÍ•ÕÉ¥Ñä½ÁÉ¥Ù…Ñ”µ‘å¹…µ¥ŒµÙ…±¥‘…Ñ½Èµ½µµ¥ÑÑ••ÌµØÄ¹µ‘t¡Í•ÕÉ¥Ñä½ÁÉ¥Ù…Ñ”µ‘å¹…µ¥ŒµÙ…±¥‘…Ñ½Èµ½µµ¥ÑÑ••ÌµØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½…¹Ñ¤µÍå‰¥°µÙÉ˜µ¡…É‘•¹¥¹œµØÄ¹µ‘t¡Í•ÕÉ¥Ñä½…¹Ñ¤µÍå‰¥°µÙÉ˜µ¡…É‘•¹¥¹œµØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½É•µ½Ñ”µÍ¥¹•ÈµÉ•…‘¥¹•ÍÌµ…Õ‘¥Ğ´ÈÀÈØ´ÄÈ´ÄÄ¹µ‘t¡Í•ÕÉ¥Ñä½É•µ½Ñ”µÍ¥¹•ÈµÉ•…‘¥¹•ÍÌµ…Õ‘¥Ğ´ÈÀÈØ´ÄÈ´ÄÄ¹µ¤(´mÍ•ÕÉ¥Ñä½É•µ½Ñ”µÍ¥¹•ÈµÉÕ¹Ñ¥µ”µ…Ñ”¹µ‘t¡Í•ÕÉ¥Ñä½É•µ½Ñ”µÍ¥¹•ÈµÉÕ¹Ñ¥µ”µ…Ñ”¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•ÈµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µÁÉ½Ñ½½°¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•ÈµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µÁÉ½Ñ½½°¹µ¤(´mÍ•ÕÉ¥Ñä½É•µ½Ñ”µÙ…±¥‘…Ñ½ÈµÍ¥¹•ÈµÉ•…‘¥¹•ÍÌµ…Õ‘¥Ğ¹µ‘t¡Í•ÕÉ¥Ñä½É•µ½Ñ”µÙ…±¥‘…Ñ½ÈµÍ¥¹•ÈµÉ•…‘¥¹•ÍÌµ…Õ‘¥Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•Èµ…¹Ñ¤µÉ½±±‰…¬µİ¥Ñ¹•ÍÌµ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•Èµ…¹Ñ¤µÉ½±±‰…¬µİ¥Ñ¹•ÍÌµ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•Èµ™¥ÉÍĞµ•¹É½±±µ•¹ĞµÉ•½Ù•ÉäµÉ•™•É•¹”¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•Èµ™¥ÉÍĞµ•¹É½±±µ•¹ĞµÉ•½Ù•ÉäµÉ•™•É•¹”¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•ÈµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µÁÉ½Ù¥‘•ÈµØÄ¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•ÈµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µÁÉ½Ù¥‘•ÈµØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµ¡ÑÑÀµ…Á¤¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµ¡ÑÑÀµ…Á¤¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµ¡ÑÑÁÌµÑÉ…¹ÍÁ½ÉĞ¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµ¡ÑÑÁÌµÑÉ…¹ÍÁ½ÉĞ¹µ¤(´mÍ•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµÍ•ÉÙ¥”µ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½Í¥¹•Èµİ¥Ñ¹•ÍÌµÍ•ÉÙ¥”µ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½ÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µ…Ñ”µÉ•™•É•¹”¹µ‘t¡Í•ÕÉ¥Ñä½ÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µ…Ñ”µÉ•™•É•¹”¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ…±­¥¹œµÁ½¥¹ÑÌµÍÑ…ÑÕÌ´ÈÀÈØ´ÄÈ´ÈÈ¹µ‘t¡Í•ÕÉ¥Ñä½Ñ…±­¥¹}Á½¥¹ÑÍ}ÍÑ…ÑÕÍ|ÈÀÈÙ|ÄÉ|ÈÈ¹µ¤(´mÍ•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ…¹Ñ¤µÉ½±±‰…¬µÑÉÕÍĞµ…¹¡½Èµ‘•Í¥¸¹µ‘t¡Í•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ…¹Ñ¤µÉ½±±‰…¬µÑÉÕÍĞµ…¹¡½Èµ‘•Í¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ…¹Ñ¤µÉ½±±‰…¬µİ¥Ñ¹•ÍÌµÁÉ½Á½Í…°¹µ‘t¡Í•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ…¹Ñ¤µÉ½±±‰…¬µİ¥Ñ¹•ÍÌµÁÉ½Á½Í…°¹µ¤(´mÍ•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ•¹É½±±µ•¹ĞµÁ½ÀµÁÉ½Á½Í…°¹µ‘t¡Í•ÕÉ¥Ñä½Ù…±¥‘…Ñ½Èµ•¹É½±±µ•¹ĞµÁ½ÀµÁÉ½Á½Í…°¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½Èµ©½ÕÉ¹…°µ¡•­Á½¥¹ĞµÉ•Ñ•¹Ñ¥½¸µ‘•Í¥¸¹µ‘t¡Í•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½Èµ©½ÕÉ¹…°µ¡•­Á½¥¹ĞµÉ•Ñ•¹Ñ¥½¸µ‘•Í¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½Èµ©½ÕÉ¹…°µØÄµØÈµµ¥É…Ñ¥½¸¹µ‘t¡Í•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½Èµ©½ÕÉ¹…°µØÄµØÈµµ¥É…Ñ¥½¸¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½ÈµÍ½Á•µÍ¥¹•Èµ™•¹¥¹œµ‘•Í¥¸¹µ‘t¡Í•ÕÉ¥Ñä½Ù…±¥‘…Ñ½ÈµÍ½Á•µÍ¥¹•Èµ™•¹¥¹œµ‘•Í¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½ÈµÍ½Á•µÍ¥¹•Èµ™•¹¥¹œµÉ•™•É•¹”¹µ‘t¡Í•ÕÉ¥Ñä½Ù…±¥‘…Ñ½ÈµÍ½Á•µÍ¥¹•Èµ™•¹¥¹œµÉ•™•É•¹”¹µ¤(´mÍ•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½ÈµÍ¥¹¥¹œµ¥¹Ñ•É™…”¹µ‘t¡Í•ÕÉ¥Ñä½Ñ¡”Ù…±¥‘…Ñ½ÈµÍ¥¹¥¹œµ¥¹Ñ•É™…”¹µ¤(´mÍ•ÕÉ¥Ñä½µ¥¹¥¹œµ±•…Í”µÍÑ½É”µØÄ¹µ‘t¡Í•ÕÉ¥Ñä½µ¥¹¥¹œµ±•…Í”µÍÑ½É”µØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½İ…±±•ĞµÑ•µÁ½É…Éäµ­•äµ‰åÑ•Ì¹µ‘t¡Í•ÕÉ¥Ñä½İ…±±•ĞµÑ•µÁ½É…Éäµ­•äµ‰åÑ•Ì¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…‰¤µ½µµ…¹µÁÉ½Ñ½½°µØÄ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…‰¤µ½µµ…¹µÁÉ½Ñ½½°µØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…‰¤µ½µµ¥Ğµ‰½Õ¹‘…Éäµ‘•Í¥¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…‰¤µ½µµ¥Ğµ‰½Õ¹‘…Éäµ‘•Í¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ¡¥¡İ…Ñ•ÈµÍÑ½É”¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ¡¥¡İ…Ñ•ÈµÍÑ½É”¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µ…‘…ÁÑ•Èµ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µ…‘…ÁÑ•Èµ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µ…Õ‘¥Ğµ¡…Í µ¡…¥¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µ…Õ‘¥Ğµ¡…Í µ¡…¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µµ¥É…Ñ¥½¸µÍ•ÕÉ¥ÑäµÉ•Ù¥•Ü¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µµ¥É…Ñ¥½¸µÍ•ÕÉ¥ÑäµÉ•Ù¥•Ü¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µÍÑ…Ñ”µµ…¡¥¹”µ…ÀµÉ•Ù¥•Ü¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥Ñäµ±½…°µÍÑ…Ñ”µµ…¡¥¹”µ…ÀµÉ•Ù¥•Ü¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥ÑäµÁÉ•™±¥¡Ğµ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥ÑäµÁÉ•™±¥¡Ğµ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥ÑäµÍ¥¹•µÉ••¥ÁĞµ™½Éµ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ…ÕÑ¡½É¥ÑäµÍ¥¹•µÉ••¥ÁĞµ™½Éµ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½µ•Ñ‰™ĞµÁÉ½Ñ½ÑåÁ”µ‘•¥Í¥½¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½µ•Ñ‰™ĞµÁÉ½Ñ½ÑåÁ”µ‘•¥Í¥½¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½¹Í•¹ÍÕÌµÁÉ½Ñ½½°µ•Ù…±Õ…Ñ¥½¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½¹Í•¹ÍÕÌµÁÉ½Ñ½½°µ•Ù…±Õ…Ñ¥½¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ¥¹‘•Á•¹‘•¹Ğµ…ÕÑ¡½É¥Ñäµ±½…°µÁÉ½Ñ½½°¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ¥¹‘•Á•¹‘•¹Ğµ…ÕÑ¡½É¥Ñäµ±½…°µÁÉ½Ñ½½°¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ¥¹‘•Á•¹‘•¹ĞµÅÕ½ÉÕ´µÁÉ½™¥±”¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ¥¹‘•Á•¹‘•¹ĞµÅÕ½ÉÕ´µÁÉ½™¥±”¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ±¥¡Ğµ±¥•¹Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ±¥¡Ğµ±¥•¹Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµµ…¹…•µÁ½ÍÑÉ•ÍÅ°µ‘•Á±½åµ•¹Ğµ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµµ…¹…•µÁ½ÍÑÉ•ÍÅ°µ‘•Á±½åµ•¹Ğµ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½Á•É…Ñ¥½¸µ±•‘•Èµ‰…­•¹µ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½Á•É…Ñ¥½¸µ±•‘•Èµ‰…­•¹µ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½Á•É…Ñ¥½¸µ±•‘•Èµ™…Õ±Ğµ¥¹©•Ñ¥½¸µÑ•ÍĞµÁ±…¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµ½Á•É…Ñ¥½¸µ±•‘•Èµ™…Õ±Ğµ¥¹©•Ñ¥½¸µÑ•ÍĞµÁ±…¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÁ•ÈµÍ¥¹…ÑÕÉ”µ±•‘•Èµ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÁ•ÈµÍ¥¹…ÑÕÉ”µ±•‘•Èµ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÁÉ½‘ÕÑ¥½¸µ‰…­•¹µ‘•¥Í¥½¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÁÉ½‘ÕÑ¥½¸µ‰…­•¹µ‘•¥Í¥½¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÅÕ½ÉÕ´µ‘•Á±½åµ•¹ĞµÑ½Á½±½äµÉ•Ù¥•Ü¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÅÕ½ÉÕ´µ‘•Á±½åµ•¹ĞµÑ½Á½±½äµÉ•Ù¥•Ü¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÉ•½ÉµÁÉ½½˜µØÄ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÉ•½ÉµÁÉ½½˜µØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ•ÉÙ•ÈµÉÕ¹Ñ¥µ”¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ•ÉÙ•ÈµÉÕ¹Ñ¥µ”¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ¥¹•ÈµÉÕ¹Ñ¥µ”µ¥¹Ñ•É…Ñ¥½¸µ…Ñ”¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ¥¹•ÈµÉÕ¹Ñ¥µ”µ¥¹Ñ•É…Ñ¥½¸µ…Ñ”¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ½ÕÉ”µ¥¹Ñ•É…Ñ¥½¸µ…ÀµÉ•Ù¥•Ü¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍ½ÕÉ”µ¥¹Ñ•É…Ñ¥½¸µ…ÀµÉ•Ù¥•Ü¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µ½µµ¥Ñµ•¹Ğµ‘•Í¥¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍÑ…ÉÑÕÀµÉ•½¹¥±¥…Ñ¥½¸µ½µµ¥Ñµ•¹Ğµ‘•Í¥¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍÑ…Ñ”µÁÉ½½˜µ…¹µÍÑ…ÉÑÕÀµ¡…±±•¹”µÁ±…¸¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÍÑ…Ñ”µÁÉ½½˜µ…¹µÍÑ…ÉÑÕÀµ¡…±±•¹”µÁ±…¸¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÕ¹ÑÉÕÍÑ•µÉ•½ÉµÍ¹…ÁÍ¡½ĞµØÄ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµÕ¹ÑÉÕÍÑ•µÉ•½ÉµÍ¹…ÁÍ¡½ĞµØÄ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÈµÍ¥¹•Èµ¥¹Ñ•É…Ñ¥½¸µ½¹ÑÉ…Ğ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÈµÍ¥¹•Èµ¥¹Ñ•É…Ñ¥½¸µ½¹ÑÉ…Ğ¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÈµÍ¥¹¥¹œµ…Ñ”¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÈµÍ¥¹¥¹œµ…Ñ”¹µ¤(´mÍ•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÌµÍ•ÕÉ¥ÑäµÉ•Ù¥•Ü´ÈÀÈØ´ÄÈ´ÄÄ¹µ‘t¡Í•ÕÉ¥Ñä½İ¥Ñ¹•ÍÌµØÌµÍ•ÕÉ¥ÑäµÉ•Ù¥•Ü´ÈÀÈØ´ÄÈ´ÄÄ¹µ¤((ŒŒƒfb·bŸff(Y4ƒbŸffb·fbãb¤€¡‘½Ì½•Ù´¤((´m•Ù´¼ÀÄµ…É¡¥Ñ•ÑÕÉ”µ…¹…±åÍ¥Ì¹µ‘t¡•Ù´¼ÀÄµ…É¡¥Ñ•ÑÕÉ”µ…¹…±åÍ¥Ì¹µ¤(´m•Ù´¼ÀÈµ…½Õ¹ĞµÍ¥¹…ÑÕÉ”µ‘•Í¥¸¹µ‘t¡•Ù´¼ÀÈµ…½Õ¹ĞµÍ¥¹…ÑÕÉ”µ‘•Í¥¸¹µ¤(´m•Ù´¼ÀÌµ…ÁÁÉ½Ù•µ‘•¥Í¥½¹Ìµ…¹µ¡•­Ì¹µ‘t¡•Ù´¼ÀÌµ…ÁÁÉ½Ù•µ‘•¥Í¥½¹Ìµ…¹µ¡•­Ì¹µ¤(´m•Ù´¼ÀĞµÁ¡…Í”µŒµÉ•Á½ÉĞ¹µ‘t¡•Ù´¼ÀĞµÁ¡…Í”µŒµÉ•Á½ÉĞ¹µ¤(´m•Ù´¼ÀÔµİ…±±•Ğµ¹•Ñİ½É¬µÕ¥‘”¹µ‘t¡•Ù´¼ÀÔµİ…±±•Ğµ¹•Ñİ½É¬µÕ¥‘”¹µ¤(´m•Ù´½I5¹µ‘t¡•Ù´½I5¹µ¤((ŒŒƒbŸfb«bçb¿f+f€¡‘½Ì½µ¥¹¥¹œ¤((´mµ¥¹¥¹œ½•áÑ•É¹…°µÁÉ½Ù¥‘•È¹µ‘t¡µ¥¹¥¹œ½•áÑ•É¹…°µÁÉ½Ù¥‘•È¹µ¤((ŒŒƒff+bŸbÏbŸb¨ƒbŸfbb¿bŸb„€¡‘½Ì½Á•É˜¤((´mÁ•É˜½‰±½¬µÍ¥é”µ‰•¹¡µ…É¬¹µ‘t¡Á•É˜½‰±½¬µÍ¥é”µ‰•¹¡µ…É¬¹µ¤(´mÁ•É˜½™Õ±°µ‰±½¬µ‰•¹¡µ…É¬¹µ‘t¡Á•É˜½™Õ±°µ‰±½¬µ‰•¹¡µ…É¬¹µ¤(´mÁ•É˜½±•‘•Èµ‰•¹¡µ…É¬¹µ‘t¡Á•É˜½±•‘•Èµ‰•¹¡µ…É¬¹µ¤(´mÁ•É˜½¹•Ñİ½É¬µÁÉ½Á……Ñ¥½¸µ‰•¹¡µ…É¬¹µ‘t¡Á•É˜½¹•Ñİ½É¬µÁÉ½Á……Ñ¥½¸µ‰•¹¡µ…É¬¹µ¤

@@ -16,7 +16,7 @@ import {
 const SEED = "11".repeat(32);
 const DIGEST = new Uint8Array(createHash("sha256").update("smartnode-key-provider").digest());
 
-test("in-memory provider signs a digest that its public key verifies", async () => {
+test("in-memory provider signs bytes that its public key verifies", async () => {
   const provider = new InMemoryKeyProvider(SEED);
   const signature = await provider.sign(DIGEST);
   assert.equal(signature.length, 64);
@@ -73,5 +73,6 @@ test("unknown provider type and bad digest are rejected", async () => {
   assert.throws(() => createKeyProvider("bogus", {}), (err) => err.code === "BAD_TYPE");
   const provider = createKeyProvider("memory", { seedHex: SEED });
   await assert.rejects(provider.sign("not-hex"), (err) => err.code === "BAD_DIGEST");
-  await assert.rejects(provider.sign(new Uint8Array(16)), (err) => err.code === "BAD_DIGEST");
+  await assert.rejects(provider.sign(new Uint8Array(0)), (err) => err.code === "BAD_DIGEST");
+  assert.equal((await provider.sign("00ff")).length, 64);
 });

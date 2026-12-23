@@ -19,7 +19,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
-import { signMessageWithKeyProvider, verifyWithPublicKey } from "./key-provider.js";
+import { signMessageWithKeyProvider } from "./key-provider.js";
 
 const MAX_SIGNER_JOURNAL_BYTES = 16 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
@@ -579,10 +579,7 @@ export class ValidatorSignerJournal {
       throw error;
     }
     if (prior?.status === "signed") {
-      const priorVerified = this.keyProvider
-        ? await verifyWithPublicKey(this.publicKey, createHash("sha256").update(message, "utf8").digest(), Buffer.from(prior.signature, "hex"))
-        : await verifyText(this.publicKey, message, prior.signature);
-      if (!priorVerified) {
+      if (!(await verifyText(this.publicKey, message, prior.signature))) {
         throw new Error("SIGNER_JOURNAL_SIGNATURE_INVALID");
       }
       return prior.signature;
@@ -635,10 +632,7 @@ export class ValidatorSignerJournal {
     let signature;
     try {
       signature = await this.signMessage(message);
-      const signatureVerified = this.keyProvider
-        ? await verifyWithPublicKey(this.publicKey, createHash("sha256").update(message, "utf8").digest(), Buffer.from(signature, "hex"))
-        : await verifyText(this.publicKey, message, signature);
-      if (!signatureVerified) {
+      if (!(await verifyText(this.publicKey, message, signature))) {
         throw new Error("SIGNER_KEY_IDENTITY_MISMATCH");
       }
     } catch (error) {

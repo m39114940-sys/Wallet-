@@ -6,8 +6,6 @@ import {
 } from "node:fs";
 import { validateGenesis } from "../chain/core.js";
 import { signText, verifyText } from "../chain/crypto.js";
-import { createHash } from "node:crypto";
-import { verifyWithPublicKey } from "./key-provider.js";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
@@ -294,7 +292,7 @@ async function main() {
       const challenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${publicKey}`;
       const signMessage = signMessageWithKeyProvider(kp);
       const challengeSignature = await signMessage(challenge);
-      if (!(await verifyWithPublicKey(publicKey, createHash("sha256").update(challenge, "utf8").digest(), challengeSignature))) {
+      if (!(await verifyText(publicKey, challenge, challengeSignature))) {
         throw new Error("key provider failed its startup key-identity challenge");
       }
       journalConfig.keyProvider = kp;

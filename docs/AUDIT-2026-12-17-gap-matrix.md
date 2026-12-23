@@ -261,11 +261,12 @@
 
 | البند | الحالة | الدليل |
 |---|---|---|
-| `signMessageWithKeyProvider(provider)` يحسب digest ويدعو provider.sign ويتحقق بـverifyWithPublicKey | منفَّذ | `node/key-provider.js` |
+| `signMessageWithKeyProvider(provider)` يوقّع بايتات الرسالة (Ed25519 بلا prehash) ويتحقق بـverifyWithPublicKey، فالتوقيع كيدوز `verifyText` بحال أي مدقق آخر | منفَّذ | `node/key-provider.js`, `tests/key-provider-signer-wiring.test.js` |
 | journal يقبل `keyProvider` كبديل لـ`privateKeyDer`، publicKey يجب أن يطابق | منفَّذ | `node/validator-signer-journal.js` |
 | remote service/CLI يقبلان keyProvider ويتفحصان health قبل التوقيع (fail closed) | منفَّذ | `node/remote-validator-signer-service.js`, `node/signer-cli.js` |
 | provider خارجي ناقص/خارج بـnonzero = فشل توقيع بلا signature ولا تقدم السجل | منفَّذ | `node/key-provider.js`, journal |
 | local-file بلا 0600 = throw | منفَّذ (موجود) | `node/key-provider.js` |
+| اختبارات ربط: توقيع متوافق مع `verifyText`، replay، publicKey غير مطابق، agent خارجي شغال/ناقص، provider كيرمي = صفر توقيع وصفر سجل موقَّع، intent غامض ما كيتعاودش | منفَّذ (7 اختبارات) | `tests/key-provider-signer-wiring.test.js` |
 | وثائق: key-provider.md، README، تعليق الرأس | منفَّذ | `docs/operations/key-provider.md` |
 
 ### 29.1 ما لم يُنجز، وسببه

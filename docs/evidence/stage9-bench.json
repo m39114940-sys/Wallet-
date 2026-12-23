@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-12-23T07:51:26.041Z",
+  "commit": "346740a58aba2b1bc0f9b68f96b5e6c8d881f98e",
+  "node_version": "v24.22.1",
+  "machine": {"os": "Linux 4.19.0-gvisor", "arch": "x64", "cpu": "unknown", "cores": 2, "memory_gb": 4, "node": "v24.22.1"},
+  "metrics": {
+    "mempool_submit_ms": {"median": 0.723, "min": 0.395, "max": 2.841, "samples": 200},
+    "mempool_tx_per_sec": 576.896,
+    "block_import_ms": {"median": 41.19, "min": 1.793, "max": 116.026, "samples": 200},
+    "vrf_select_ms": {"median": 151.78, "min": 138.553, "max": 207.56, "samples": 50},
+    "vrf_prove_verify_ms": {"median": 151.78, "min": 138.553, "max": 207.56, "samples": 50},
+    "vrf_prove_ms": {"median": 26.546, "min": 24.265, "max": 48.682, "samples": 50},
+    "vrf_verify_ms": {"median": 10.649, "min": 9.477, "max": 29.735, "samples": 50},
+    "dht_lookup_ms": {"median": 0.63, "min": 0.398, "max": 1.468, "samples": 20},
+    "dht_result_size": {"median": 20, "min": 20, "max": 20, "samples": 20}
+  },
+  "bounds": {
+    "memory_growth_bytes": 9911520,
+    "mempool_size": 200,
+    "mempool_bytes": 79290,
+    "mempool_limit_bytes": 8388608,
+    "mempool_max_entries": 10000,
+    "rate_limiter_accepted": 4,
+    "rate_limiter_rejected": 16,
+    "rate_limiter_holds": true,
+    "mempool_error": null,
+    "mempool_respects_limit": true
+  }
+}

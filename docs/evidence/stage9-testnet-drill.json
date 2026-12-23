@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-12-23T07:51:24.903Z",
+  "drill": "stage9 multi-node testnet",
+  "node_version": "v24.22.1",
+  "platform": "Linux 4.19.0-gvisor x64",
+  "validators": 3,
+  "round_ms": 500,
+  "easy_pow_target": "0000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "commands": {
+    "init": "SNN_VALIDATOR_PASSPHRASE=... node node/tools.js init <dir> snn-drill-1798012180031 <addr> <addr> (count=3)",
+    "node": "/usr/local/bin/node /workspace/chats/f6d5091bba8a101746f7c0e3/repo/node/cli.js --port <port> --data <dir> --genesis <genesis> --validator-key <key> --round-ms 500 --peer <peer>"
+  },
+  "timings_ms": {
+    "phase1_commit": 92471.913,
+    "kill_to_restart_ms": 1021.257,
+    "total": 101455.028
+  },
+  "heights": {
+    "after_phase1": 1,
+    "after_phase2_restart": null,
+    "final": [2, 2, 2]
+  },
+  "finality_rounds": [0, 0, 0],
+  "tip_hashes": ["7b059804be328558d7395f0fa3fd71b28c72733aeddcb3902c44a52a171232a4", "7b059804be328558d7395f0fa3fd71b28c72733aeddcb3902c44a52a171232a4", "7b059804be328558d7395f0fa3fd71b28c72733aeddcb3902c44a52a171232a4"],
+  "assertions": [
+    {"name": "phase1 all validators reach height 1", "pass": true, "detail": "height=1"},
+    {"name": "phase1 block hash agreement", "pass": true, "detail": "hashes=3ab4a7841d3f4011121139a9e54db1dfd8484b3a031093b5668c3e6091d867d5"},
+    {"name": "killed validator mid-run", "pass": true, "detail": "validator=3"},
+    {"name": "restarted validator rejoins mesh", "pass": true, "detail": "restartMs=1021.257"},
+    {"name": "phase4 all validators reach height 2 after restart", "pass": true, "detail": "height=2"},
+    {"name": "no lost committed block (height 1)", "pass": true, "detail": "before=3ab4a7841d3f4011121139a9e54db1dfd8484b3a031093b5668c3e6091d867d5"},
+    {"name": "double spend rejected (replay)", "pass": true, "detail": ""}
+  ],
+  "pass": true,
+  "commit": "346740a58aba2b1bc0f9b68f96b5e6c8d881f98e"
+}

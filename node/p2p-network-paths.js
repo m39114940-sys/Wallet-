@@ -11,15 +11,15 @@ export const P2P_NETWORK_PATHS = Object.freeze([
   { path: "/hello", method: "POST", family: "handshake", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "mandatory admission; signed identity proof after admission" },
   { path: "/validators", method: "GET", family: "discovery", admission: false, sizeLimit: false, timeout: false, rateLimit: true, replay: false, notes: "read-only validator list" },
   { path: "/peers", method: "GET", family: "discovery", admission: false, sizeLimit: false, timeout: false, rateLimit: true, replay: false, notes: "bounded peer list" },
-  { path: "/blocks", method: "GET", family: "sync", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: false, notes: "paginated; MAX_PAGE/MAX_PAGE_BYTES" },
+  { path: "/blocks", method: "GET", family: "sync", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "paginated; MAX_PAGE/MAX_PAGE_BYTES; admission+replay enforced" },
   { path: "/balance", method: "GET", family: "rpc", admission: false, sizeLimit: false, timeout: false, rateLimit: true, replay: false, notes: "read-only balance" },
-  { path: "/rpc", method: "POST", family: "rpc", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: false, notes: "JSON-RPC; serialized with chain mutations" },
-  { path: "/tx", method: "POST", family: "transaction", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: false, notes: "native SNN tx; mempool bounds" },
-  { path: "/evm-tx", method: "POST", family: "transaction", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: false, notes: "EVM tx; mempool bounds" },
-  { path: "/block", method: "POST", family: "gossip", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "block reception; reject stale/duplicate" },
-  { path: "/consensus", method: "POST", family: "consensus", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "vote messages; reject stale round" },
-  { path: "/evidence", method: "POST", family: "consensus", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "evidence submission" },
-  { path: "/sync", method: "POST", family: "sync", admission: false, sizeLimit: true, timeout: true, rateLimit: true, replay: false, notes: "chain sync; per-peer cooldown" },
+  { path: "/rpc", method: "POST", family: "rpc", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "JSON-RPC; serialized with chain mutations; admission+replay enforced" },
+  { path: "/tx", method: "POST", family: "transaction", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "native SNN tx; mempool bounds; admission+replay enforced" },
+  { path: "/evm-tx", method: "POST", family: "transaction", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "EVM tx; mempool bounds; admission+replay enforced" },
+  { path: "/block", method: "POST", family: "gossip", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "block reception; reject stale/duplicate; admission enforced" },
+  { path: "/consensus", method: "POST", family: "consensus", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "vote messages; reject stale round; admission enforced" },
+  { path: "/evidence", method: "POST", family: "consensus", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "evidence submission; admission enforced" },
+  { path: "/sync", method: "POST", family: "sync", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "chain sync; per-peer cooldown; admission+replay enforced" },
 ]);
 
 export function getNetworkPathInventory() {

@@ -28,3 +28,29 @@
 **نتيجة الاختبارات:** `NODE_OPTIONS=--dns-result-order=ipv4first npm test`: 1454 اختباراً، 1450 ناجح، 0 فاشل، 4 متخطّى (الخروج 0).
 
 **ما لم يُفعل:** admission ما زال إلزامياً على `POST /hello` فقط؛ تطبيقه على `/sync` وgossip والكتل و`/rpc` و`/tx`/`/evm-tx` والإجماع يتطلب سياسة لكل مسار ونطاقات replay منفصلة (المرحلة 3). لا تفعيل على أي شبكة.
+
+## 19. دفعة 2026-12-22 — المرحلة 3: حماية كل المسارات + تعدين P2P + تحصين العقدة/المحفظة
+
+**النطاق:** تفعيل الحمايات (admission + size + timeout + rate + replay + sybil + version + identity + stale-tx) على كل مسارات الشبكة، بروتوكول تعدين P2P، تحديث TUF وتحصين العقدة، تحصين حفظ المحفظة ومحوّلات المحافظ الخارجية. بدون تفعيل شبكة، بدون تغيير Genesis/voting/economics.
+
+### 19.1 حماية المسارات
+- جرد: `admission: true` على `/blocks`، `/rpc`، `/tx`، `/evm-tx`، `/block`، `/consensus`، `/evidence`، `/sync` (بالإضافة إلى `/hello`، `/admission/challenge`).
+- سياسة لكل مسار: `node/p2p-path-protection.js` (مع aliases).
+- اختبارات: `tests/p2p-path-protection.test.js`.
+
+### 19.2 بروتوكول تعدين P2P
+- رسائل م versioned: `node/p2p-mining-messages.js` (WORK_ANNOUNCE, WORK_REQUEST, WORK_RESPONSE, WORK_SOLUTION, WORK_STATUS, WORK_REJECT) + aliases.
+- anti-cheat: `node/p2p-mining-anti-cheat.js`.
+- توزيع bounded rotating: `node/p2p-mining-distribution.js`.
+- helpers leases/renewal: `node/p2p-mining-lease.js`.
+- اختبارات: `tests/p2p-mining-protocol.test.js`, `tests/p2p-mining-anti-cheat.test.js`, `tests/p2p-mining-distribution.test.js`, `tests/p2p-mining-lease.test.js`.
+
+### 19.3 TUF وتحصين العقدة
+- `node/tuf-updater.js`: تحقق root threshold، delegated roles، hashes/lengths، monotonicity، expiry، rollback/freeze/mix-and-match، node status fail-closed.
+- اختبارات: `tests/tuf-updater.test.js`.
+
+### 19.4 حفظ المحفظة ومحوّلات خارجية
+- `node/wallet-storage.js`: كتابة atomic + backup، استرجاع، تحقق مدخلات، تشفير AES-256-GCM (scrypt)، adapter خارجي مع consent/origin.
+- اختبارات: `tests/wallet-storage.test.js`.
+
+**نتيجة `npm test` (هذه الدفعة):** تُحدَّث بعد تشغيل كامل.

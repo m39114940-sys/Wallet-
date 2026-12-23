@@ -171,3 +171,5 @@
 - [perf/ledger-benchmark.md](perf/ledger-benchmark.md)
 - [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
 - [performance-stage9.md](performance-stage9.md)
+
+- [Metrics scrape](operations/metrics-scrape.md)

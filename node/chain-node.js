@@ -36,6 +36,14 @@ import { RULES_HYBRID, withWorkAsync, expectedTarget } from "../chain/core.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
+import {
+  P2PAbuseError,
+  P2PConnectionLimiter,
+  P2POutstandingLimiter,
+  BoundedQueue,
+  createConnectionRateLimiter,
+  normalizeP2PAbuseLimits,
+} from "./p2p-abuse-limits.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
@@ -74,6 +82,7 @@ import { TxLifecycle } from "./tx-lifecycle.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;
+const P2P_REQUEST_BODY_LIMIT = Symbol("p2pRequestBodyLimit");
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
 const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
@@ -123,8 +132,9 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {} }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
+    this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
@@ -1451,19 +1461,27 @@ export class ChainNode {
 
 // ---------- HTTP interface ----------
 
-function sendJson(res, status, body) {
+function sendJson(res, status, body, { close = false } = {}) {
   const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
+  const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(text) };
+  if (close) {
+    headers.connection = "close";
+    res.once("finish", () => res.socket?.destroy());
+  }
+  res.writeHead(status, headers);
   res.end(text);
 }
 
 export async function readRawBody(req) {
+  const context = req?.[P2P_REQUEST_BODY_LIMIT];
+  const maxBytes = context?.maxMessageBytes ?? MAX_BODY_BYTES;
+  const code = context ? "P2P_MESSAGE_TOO_LARGE" : "TOO_LARGE";
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
-    if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
+    if (size > maxBytes) throw new ChainError(code, "الطلب أكبر من الحد المسموح.");
     chunks.push(bytes);
   }
   return Buffer.concat(chunks);
@@ -1499,8 +1517,12 @@ function requirePeerUrl(body) {
 // Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
 // The hard cap prevents an attacker using many source addresses from growing this map without bound.
 // When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
-export function makeLimiter({ maxBuckets = 10_000 } = {}) {
-  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+export function makeLimiter({ maxBuckets = 10_000, ratePerSec = RATE_PER_SEC, burst = RATE_BURST } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1 ||
+      !Number.isSafeInteger(ratePerSec) || ratePerSec < 1 ||
+      !Number.isSafeInteger(burst) || burst < 1) {
+    throw new TypeError("rate limiter limits must be positive safe integers");
+  }
   const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
   let lastNow = 0;
   return (key) => {
@@ -1517,9 +1539,9 @@ export function makeLimiter({ maxBuckets = 10_000 } = {}) {
         if (!oldest || now - oldest[1].at <= 60_000) return false;
         buckets.delete(oldest[0]);
       }
-      b = { tokens: RATE_BURST, at: now };
+      b = { tokens: burst, at: now };
     } else {
-      b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
+      b.tokens = Math.min(burst, b.tokens + ((now - b.at) * ratePerSec) / 1000);
       b.at = now;
       buckets.delete(key); // move active bucket to the most-recently-used end
     }
@@ -1534,10 +1556,20 @@ export function makeLimiter({ maxBuckets = 10_000 } = {}) {
 }
 
 // tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
-export function createHttpServer(node, tlsOptions = null) {
-  const allow = makeLimiter();
+// abuseOptions: optional P2P abuse limit overrides; defaults come from node.p2pAbuseLimits or the shared defaults.
+export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p2pAbuseLimits ?? {}) {
+  const limits = normalizeP2PAbuseLimits(abuseOptions);
+  const log = typeof node?.log === "function" ? node.log : () => {};
+  const logReject = (code, peer) => {
+    try { log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
+  };
+  const allow = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPeerRatePerSec, burst: limits.maxPerPeerBurst });
+  const allowConnection = createConnectionRateLimiter({ ratePerSec: limits.maxPerConnectionRatePerSec, burst: limits.maxPerConnectionBurst });
+  const connections = new P2PConnectionLimiter({ maxPerPeer: limits.maxConnectionsPerPeer, maxGlobal: limits.maxConnectionsGlobal });
+  const outstanding = new P2POutstandingLimiter({ maxPerPeer: limits.maxOutstandingRequestsPerPeer, maxTotal: limits.maxOutstandingRequestsTotal });
+  const dispatch = new BoundedQueue({ maxConcurrent: limits.maxConcurrentRequests, maxLength: limits.maxQueueLength });
   const guard = node.guard ?? (node.guard = new PeerGuard());
-  const handler = async (req, res) => {
+  const processRequest = async (req, res, peer) => {
     const fingerprint = peerFingerprintOf(req.socket);
     // A banned pinned peer gets no answer at all.
     if (fingerprint !== null && guard.isBanned(fingerprint)) {
@@ -1545,9 +1577,6 @@ export function createHttpServer(node, tlsOptions = null) {
       return;
     }
     try {
-      if (!allow(req.socket.remoteAddress ?? "unknown")) {
-        return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
-      }
       const url = new URL(req.url, "http://localhost");
       const { pathname } = url;
       // Sent by peers, used only to skip them when re-gossiping. It never adds a peer.
@@ -1732,28 +1761,127 @@ export function createHttpServer(node, tlsOptions = null) {
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (err) {
-      const known = err instanceof LedgerError || err instanceof ChainError;
+      const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
+      const known = err instanceof LedgerError || err instanceof ChainError || abuse;
       const storageFault = err?.code === "STORAGE_FAULT";
+      if (abuse) logReject(err.code, peer);
       // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
-      if (known && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
-      return sendJson(res, storageFault ? 503 : known ? 400 : 500, {
+      if (known && !abuse && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
+      const status = abuse
+        ? (err.code === "P2P_MESSAGE_TOO_LARGE" ? 413 : (err.code === "P2P_QUEUE_FULL" ? 503 : 429))
+        : storageFault ? 503 : known ? 400 : 500;
+      return sendJson(res, status, {
         error: known ? err.message : "internal error",
         code: known ? err.code : "INTERNAL",
+      }, { close: err?.code === "P2P_MESSAGE_TOO_LARGE" });
+    }
+  };
+  const handler = (req, res) => {
+    const remote = req.socket.remoteAddress ?? "unknown";
+    const fingerprint = peerFingerprintOf(req.socket);
+    const peer = fingerprint ?? remote;
+    // A banned pinned peer gets no answer at all.
+    if (fingerprint !== null && guard.isBanned(fingerprint)) {
+      req.socket.destroy();
+      return;
+    }
+    if (!allow(remote)) {
+      logReject("RATE_LIMITED", peer);
+      return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    }
+    if (!allowConnection(req.socket)) {
+      logReject("P2P_CONNECTION_RATE_LIMITED", peer);
+      return sendJson(res, 429, { error: "connection rate limited", code: "P2P_CONNECTION_RATE_LIMITED" });
+    }
+    // Reject a declared oversized body before reading or queuing the request.
+    const declaredHeader = req.headers["content-length"];
+    if (declaredHeader !== undefined) {
+      const declared = Number(declaredHeader);
+      if (!Number.isSafeInteger(declared) || declared < 0) {
+        logReject("P2P_BAD_CONTENT_LENGTH", peer);
+        return sendJson(res, 400, { error: "invalid content-length", code: "P2P_BAD_CONTENT_LENGTH" });
+      }
+      if (declared > limits.maxMessageBytes) {
+        logReject("P2P_MESSAGE_TOO_LARGE", peer);
+        return sendJson(res, 413, { error: "message too large", code: "P2P_MESSAGE_TOO_LARGE" }, { close: true });
+      }
+    }
+    const admitted = outstanding.admit(peer);
+    if (!admitted.ok) {
+      logReject(admitted.code, peer);
+      return sendJson(res, 429, { error: "too many outstanding requests", code: admitted.code });
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      outstanding.release(peer);
+    };
+    res.once?.("finish", release);
+    res.once?.("close", release);
+    req[P2P_REQUEST_BODY_LIMIT] = { maxMessageBytes: limits.maxMessageBytes };
+    try {
+      dispatch.submit(() => processRequest(req, res, peer)).catch(() => {
+        if (!res.headersSent) {
+          logReject("P2P_INTERNAL", peer);
+          sendJson(res, 500, { error: "internal error", code: "INTERNAL" });
+        } else {
+          res.destroy();
+        }
+      }).finally(release);
+    } catch (error) {
+      release();
+      const code = error instanceof P2PAbuseError ? error.code : "P2P_QUEUE_FULL";
+      logReject(code, peer);
+      return sendJson(res, code === "P2P_QUEUE_FULL" ? 503 : 429, {
+        error: code === "P2P_QUEUE_FULL" ? "request queue is full" : "request rejected",
+        code,
       });
     }
   };
-  if (!tlsOptions) return http.createServer(handler);
-  // Mutual TLS: the server asks for a client certificate, and drops any connection whose
-  // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
-  const server = https.createServer(
-    // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
-    // codeql[js/disabling-certificate-validation]
-    // lgtm[js/disabling-certificate-validation]
-    { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
-    handler,
-  );
-  server.prependListener("secureConnection", (socket) => {
-    if (!isPinnedSocket(socket, node.pins)) socket.destroy();
+  let server;
+  if (!tlsOptions) {
+    server = http.createServer({ maxHeaderSize: limits.maxHeaderBytes }, handler);
+  } else {
+    // Mutual TLS: the server asks for a client certificate, and drops any connection whose
+    // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
+    server = https.createServer(
+      // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
+      // codeql[js/disabling-certificate-validation]
+      // lgtm[js/disabling-certificate-validation]
+      { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false, maxHeaderSize: limits.maxHeaderBytes }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+      handler,
+    );
+    server.prependListener("secureConnection", (socket) => {
+      if (!isPinnedSocket(socket, node.pins)) socket.destroy();
+    });
+  }
+  server.headersTimeout = limits.headersTimeoutMs;
+  server.requestTimeout = limits.requestTimeoutMs;
+  server.keepAliveTimeout = limits.keepAliveTimeoutMs;
+  server.maxHeadersCount = 64;
+  server.maxRequestsPerSocket = limits.maxRequestsPerSocket;
+  server.on("connection", (socket) => {
+    const peer = socket.remoteAddress ?? "unknown";
+    const admission = connections.admit(peer);
+    if (!admission.ok) {
+      logReject(admission.code, peer);
+      socket.destroy();
+      return;
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      connections.release(peer);
+    };
+    socket.once("close", release);
+  });
+  server.p2pAbuseLimits = limits;
+  server.p2pAbuseStats = () => ({
+    connections: connections.stats(),
+    outstanding: outstanding.stats(),
+    queue: dispatch.stats(),
   });
   return server;
 }

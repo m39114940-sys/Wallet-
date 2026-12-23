@@ -24,6 +24,7 @@ import { normalizeUrl } from "./peerbook.js";
 import { isIP } from "node:net";
 import { createRemoteValidatorSignerClient } from "./remote-validator-signer-client.js";
 import { runStartupRollbackGuard } from "./startup-rollback-guard.js";
+import { normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
 import { genesisBlock } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
@@ -31,6 +32,7 @@ import { readBoundedFileDescriptor } from "./bounded-file.js";
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
 const MAX_SIGNER_CA_FILE_BYTES = 256 * 1024;
+const MAX_P2P_ABUSE_CONFIG_BYTES = 64 * 1024;
 
 // Read security-sensitive startup files without following symlinks on platforms that support
 // O_NOFOLLOW. lstat + fstat validate the opened object; the descriptor read independently
@@ -61,7 +63,7 @@ function parseArgs(argv) {
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
-    "--rollback-guard-ledger", "--rollback-guard-state-root",
+    "--rollback-guard-ledger", "--rollback-guard-state-root", "--p2p-abuse-config",
   ]);
   const flagOptions = new Set(["--rollback-guard"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -162,6 +164,18 @@ const rollbackGuard = args["rollback-guard"] === true
     ...(args["rollback-guard-state-root"] !== undefined ? { stateRoot: args["rollback-guard-state-root"] } : {}),
   }
   : null;
+
+let p2pAbuseLimits = {};
+if (args["p2p-abuse-config"] !== undefined) {
+  try {
+    p2pAbuseLimits = parseJsonWithoutDuplicateKeys(
+      readStartupFile(args["p2p-abuse-config"], MAX_P2P_ABUSE_CONFIG_BYTES, "P2P abuse config file"),
+    );
+    normalizeP2PAbuseLimits(p2pAbuseLimits);
+  } catch (err) {
+    fail(`invalid P2P abuse config: ${err.message}`);
+  }
+}
 
 let genesis;
 try {
@@ -301,6 +315,7 @@ const node = new ChainNode({
   selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),
   maxMempoolBytes: Number(args["max-mempool-bytes"] ?? 8 * 1024 * 1024),
+  p2pAbuseLimits,
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),
   storage,
 });

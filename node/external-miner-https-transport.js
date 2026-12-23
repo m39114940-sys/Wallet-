@@ -6,6 +6,7 @@
 import https from "node:https";
 import { createHash } from "node:crypto";
 import { validateWork, PowError } from "../chain/pow.js";
+import { P2PConnectionLimiter, P2POutstandingLimiter, BoundedQueue, normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
@@ -158,6 +159,12 @@ export class ExternalMinerHttpsTransport {
     burst = 30,
     refillPerSecond = 10,
     maxConnections = 1_000,
+    maxConnectionsPerPeer = 64,
+    maxOutstandingRequestsPerPeer = 16,
+    maxOutstandingRequestsTotal = 64,
+    maxConcurrentRequests = 32,
+    maxQueueLength = 32,
+    log = () => {},
     leaseStore = null,
     proposerEpoch = 0,
     leaseNonceCount = MAX_LEASE_NONCE_COUNT,
@@ -172,6 +179,22 @@ export class ExternalMinerHttpsTransport {
         !Number.isSafeInteger(refillPerSecond) || refillPerSecond < 1 ||
         !Number.isSafeInteger(maxConnections) || maxConnections < 1 || maxConnections > 100_000) {
       throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport limits are invalid.");
+    }
+    if (typeof log !== "function") {
+      throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport logger is invalid.");
+    }
+    let sharedLimits;
+    try {
+      sharedLimits = normalizeP2PAbuseLimits({
+        maxConnectionsGlobal: maxConnections,
+        maxConnectionsPerPeer,
+        maxOutstandingRequestsPerPeer,
+        maxOutstandingRequestsTotal,
+        maxConcurrentRequests,
+        maxQueueLength,
+      });
+    } catch {
+      throw new ExternalMinerTransportError("MINER_LIMIT_CONFIG_INVALID", "Mining transport abuse limits are invalid.");
     }
     if (leaseStore !== null && (typeof leaseStore !== "object" ||
         typeof leaseStore.allocateLease !== "function" ||
@@ -198,6 +221,23 @@ export class ExternalMinerHttpsTransport {
     };
     this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
     this.maxConnections = maxConnections;
+    this.limits = sharedLimits;
+    this.log = log;
+    this.logReject = (code, peer) => {
+      try { this.log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
+    };
+    this.connections = new P2PConnectionLimiter({
+      maxPerPeer: sharedLimits.maxConnectionsPerPeer,
+      maxGlobal: sharedLimits.maxConnectionsGlobal,
+    });
+    this.outstanding = new P2POutstandingLimiter({
+      maxPerPeer: sharedLimits.maxOutstandingRequestsPerPeer,
+      maxTotal: sharedLimits.maxOutstandingRequestsTotal,
+    });
+    this.dispatch = new BoundedQueue({
+      maxConcurrent: sharedLimits.maxConcurrentRequests,
+      maxLength: sharedLimits.maxQueueLength,
+    });
     this.leaseStore = leaseStore;
     this.proposerEpoch = proposerEpoch;
     this.leaseNonceCount = leaseNonceCount;
@@ -238,9 +278,50 @@ export class ExternalMinerHttpsTransport {
     });
   }
 
-  handler = async (req, res) => {
+  handler = (req, res) => {
     const remote = req.socket.remoteAddress ?? "unknown";
-    if (!this.allow(remote)) return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    if (!this.allow(remote)) {
+      this.logReject("RATE_LIMITED", remote);
+      return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    }
+    const declaredHeader = req.headers?.["content-length"];
+    if (declaredHeader !== undefined) {
+      const declared = Number(declaredHeader);
+      if (!Number.isSafeInteger(declared) || declared < 0) {
+        this.logReject("MINER_BAD_REQUEST", remote);
+        return send(res, 400, { error: "invalid content-length", code: "MINER_BAD_REQUEST" });
+      }
+      if (declared > MAX_BODY_BYTES) {
+        this.logReject("MINER_BODY_TOO_LARGE", remote);
+        return send(res, 413, { error: "Request body exceeds the mining transport limit.", code: "MINER_BODY_TOO_LARGE" });
+      }
+    }
+    const admitted = this.outstanding.admit(remote);
+    if (!admitted.ok) {
+      this.logReject(admitted.code, remote);
+      return send(res, 429, { error: "too many outstanding requests", code: admitted.code });
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.outstanding.release(remote);
+    };
+    res.once?.("finish", release);
+    res.once?.("close", release);
+    try {
+      this.dispatch.submit(() => this.processRequest(req, res)).catch(() => {
+        if (!res.headersSent) send(res, 500, { error: "internal error", code: "MINER_INTERNAL" });
+        else res.destroy();
+      }).finally(release);
+    } catch (error) {
+      release();
+      this.logReject("P2P_QUEUE_FULL", remote);
+      return send(res, 503, { error: "request queue is full", code: "P2P_QUEUE_FULL" });
+    }
+  };
+
+  async processRequest(req, res) {
     let url;
     try {
       url = new URL(req.url, "https://miner.invalid");
@@ -298,6 +379,7 @@ export class ExternalMinerHttpsTransport {
         submission = await readSubmission(req);
       } catch (error) {
         const status = error.code === "MINER_BODY_TOO_LARGE" ? 413 : 400;
+        this.logReject(error.code ?? "MINER_BAD_REQUEST", req.socket.remoteAddress ?? "unknown");
         return send(res, status, { error: error.message, code: error.code ?? "MINER_BAD_REQUEST" });
       }
       if (this.leaseStore !== null) {
@@ -455,7 +537,7 @@ export class ExternalMinerHttpsTransport {
       return send(res, 200, { accepted: true, finalized: false, jobId: submission.jobId });
     }
     return send(res, 404, { error: "not found", code: "NOT_FOUND" });
-  };
+  }
 
   listen({ port, host = "0.0.0.0" }) {
     if (this.closed) throw new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport is closed.");
@@ -468,9 +550,29 @@ export class ExternalMinerHttpsTransport {
     this.server.requestTimeout = 10_000;
     this.server.keepAliveTimeout = 5_000;
     this.server.maxHeadersCount = 32;
-    this.server.maxConnections = this.maxConnections;
     this.server.maxRequestsPerSocket = 100;
     this.server.timeout = 15_000;
+    this.server.p2pAbuseStats = () => ({
+      connections: this.connections.stats(),
+      outstanding: this.outstanding.stats(),
+      queue: this.dispatch.stats(),
+    });
+    this.server.on("connection", (socket) => {
+      const peer = socket.remoteAddress ?? "unknown";
+      const admission = this.connections.admit(peer);
+      if (!admission.ok) {
+        this.logReject(admission.code, peer);
+        socket.destroy();
+        return;
+      }
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        this.connections.release(peer);
+      };
+      socket.once("close", release);
+    });
     this.server.on("clientError", (_error, socket) => socket.destroy());
     this.server.listen(port, host);
     return this.server;

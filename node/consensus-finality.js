@@ -7,6 +7,9 @@
 
 import { hasQuorum, hasOneThird } from "../chain/weights.js";
 import { keepsCommittedPrefix, decideAdoption } from "../chain/forkchoice.js";
+import { atomicWrite } from "./wallet-storage.js";
+import { readFileSync, existsSync, copyFileSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
 
 export class ConsensusFinalityError extends Error {
   constructor(code, message) {
@@ -28,7 +31,8 @@ const isBigInt = (v) => typeof v === "bigint";
 
 export class FinalityTracker {
   constructor({ finalityDepth = FINALITY_DEPTH, maxReorgDepth = MAX_REORG_DEPTH,
-                roundTimeoutMs = DEFAULT_ROUND_TIMEOUT_MS, maxRoundAhead = DEFAULT_MAX_ROUND_AHEAD } = {}) {
+                roundTimeoutMs = DEFAULT_ROUND_TIMEOUT_MS, maxRoundAhead = DEFAULT_MAX_ROUND_AHEAD,
+                filePath = null } = {}) {
     if (!isInt(finalityDepth) || finalityDepth < 1) fail("FINALITY_CONFIG_INVALID", "finalityDepth must be a positive safe integer.");
     if (!isInt(maxReorgDepth) || maxReorgDepth < 0) fail("FINALITY_CONFIG_INVALID", "maxReorgDepth must be a non-negative safe integer.");
     if (!isInt(roundTimeoutMs) || roundTimeoutMs < 1) fail("FINALITY_CONFIG_INVALID", "roundTimeoutMs must be a positive safe integer.");
@@ -37,6 +41,7 @@ export class FinalityTracker {
     this.maxReorgDepth = maxReorgDepth;
     this.roundTimeoutMs = roundTimeoutMs;
     this.maxRoundAhead = maxRoundAhead;
+    this.filePath = filePath;
     this.finalizedHeight = 0;
     this.finalizedHash = null;
     this.commits = new Map();          // height -> { hash, round, power, total, certificate }
@@ -46,6 +51,7 @@ export class FinalityTracker {
     this.timeouts = new Map();         // `${height}|${round}` -> timestamp
     this.currentHeight = 0;
     this.currentRound = 0;
+    if (this.filePath) this.load();
   }
 
   // Record a committed block certificate. Fail-closed on any inconsistency.
@@ -79,6 +85,7 @@ export class FinalityTracker {
       this.finalizedHash = this.commits.get(h).hash;
     }
     this.currentHeight = Math.max(this.currentHeight, height);
+    this._persist();
     return entry;
   }
 
@@ -197,6 +204,94 @@ export class FinalityTracker {
     const missed = validators.filter((v) => !online.has(v));
     for (const v of missed) this.handleMissedSlot(height, v);
     return Object.freeze({ missed: missed.length, total: validators.length });
+  }
+
+  _persist() {
+    if (!this.filePath) return;
+    const data = JSON.stringify({
+      version: 1,
+      finalizedHeight: this.finalizedHeight,
+      finalizedHash: this.finalizedHash,
+      commits: [...this.commits.values()].map((c) => ({
+        height: c.height, hash: c.hash, round: c.round,
+        power: c.power.toString(), total: c.total.toString(),
+        certificate: c.certificate, recordedAt: c.recordedAt,
+      })),
+      rejected: [...this.rejected.entries()],
+      missedSlots: [...this.missedSlots.entries()].map(([k, v]) => [k, [...v]]),
+      equivocations: [...this.equivocations.values()],
+      timeouts: [...this.timeouts.entries()],
+      currentHeight: this.currentHeight,
+      currentRound: this.currentRound,
+    });
+    atomicWrite(this.filePath, data);
+  }
+
+  load() {
+    if (!this.filePath || !existsSync(this.filePath)) return;
+    let raw;
+    try { raw = readFileSync(this.filePath, "utf8"); } catch { fail("FINALITY_READ_FAILED", "Failed to read finality state."); }
+    let parsed;
+    try { parsed = JSON.parse(raw); } catch { fail("FINALITY_CORRUPT", "Finality state corrupt."); }
+    if (!parsed || typeof parsed !== "object") return;
+    this.finalizedHeight = Number.isSafeInteger(parsed.finalizedHeight) ? parsed.finalizedHeight : 0;
+    this.finalizedHash = typeof parsed.finalizedHash === "string" ? parsed.finalizedHash : null;
+    this.commits.clear();
+    if (Array.isArray(parsed.commits)) {
+      for (const c of parsed.commits) {
+        if (c && Number.isSafeInteger(c.height)) {
+          this.commits.set(c.height, {
+            ...c,
+            power: typeof c.power === "string" ? BigInt(c.power) : c.power,
+            total: typeof c.total === "string" ? BigInt(c.total) : c.total,
+          });
+        }
+      }
+    }
+    this.rejected.clear();
+    if (Array.isArray(parsed.rejected)) {
+      for (const [h, v] of parsed.rejected) this.rejected.set(Number(h), v);
+    }
+    this.missedSlots.clear();
+    if (Array.isArray(parsed.missedSlots)) {
+      for (const [h, arr] of parsed.missedSlots) this.missedSlots.set(Number(h), new Set(arr));
+    }
+    this.equivocations.clear();
+    if (Array.isArray(parsed.equivocations)) {
+      for (const e of parsed.equivocations) {
+        if (e && typeof e.validator === "string") this.equivocations.set(`${e.validator}|${e.height}|${e.round}`, e);
+      }
+    }
+    this.timeouts.clear();
+    if (Array.isArray(parsed.timeouts)) {
+      for (const [k, v] of parsed.timeouts) this.timeouts.set(String(k), v);
+    }
+    if (Number.isSafeInteger(parsed.currentHeight)) this.currentHeight = parsed.currentHeight;
+    if (Number.isSafeInteger(parsed.currentRound)) this.currentRound = parsed.currentRound;
+  }
+
+  recover() {
+    if (!this.filePath) return { recovered: false, source: "memory" };
+    const bak = join(dirname(this.filePath), `${basename(this.filePath)}.bak`);
+    if (existsSync(this.filePath)) {
+      try {
+        this.load();
+        return { recovered: true, source: "main" };
+      } catch {
+        if (existsSync(bak)) {
+          copyFileSync(bak, this.filePath);
+          this.load();
+          return { recovered: true, source: "backup" };
+        }
+        fail("FINALITY_UNRECOVERABLE", "Finality state unrecoverable.");
+      }
+    }
+    if (existsSync(bak)) {
+      copyFileSync(bak, this.filePath);
+      this.load();
+      return { recovered: true, source: "backup" };
+    }
+    fail("FINALITY_NOT_FOUND", "No finality state found.");
   }
 
   stats() {

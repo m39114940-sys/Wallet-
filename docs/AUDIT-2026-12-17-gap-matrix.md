@@ -128,3 +128,40 @@
 - Fuzz property-based (lifecycle + activation + health) ≥1000 حالة.
 
 **نتيجة npm test:** 1583 اختباراً، 1577 ناجحاً، 2 فاشل (flaky network/PoW تحت حمل كامل)، 4 متخطّى.
+
+
+## 24. فجوات المرحلة 8 (Stage 8)
+
+سدّت هذه الدفعة الفجوات الخمس التي حددها المالك، وأزالت حيلة التحميل الديناميكي من `node/node.js`.
+
+### 24.1 اختيار المدققين بـVRF
+- `consensus/vrf.js`: ECVRF (RFC 9381، EDWARDS25519-SHA512-TAI) مع `prove`/`verify`/`selectValidators`.
+- الاختيار حتمي وقابل للتحقق، مربوط بـchain id وepoch/round وبذرة العشوائية الملتزم بها، ومرجّح بالحصة الفعلية. أي بذرة مختلفة أو إثبات فاسد = لا اختيار (fail closed).
+- `tests/consensus-vrf.test.js`، والتوثيق في `docs/security/vrf-validator-selection.md`.
+
+### 24.2 اكتشاف العقد اللامركزي
+- `node/dht.js`: Kademlia DHT فوق النقل الحالي (k-buckets، FIND_NODE/STORE/FIND_VALUE، peer store دائم بانتهاء صلاحية).
+- حدّان لحدّ المعدل: لكل نظير ولمجموع النافذة، باش شبكة نظائر كثيرة ما تقدرش تجمع غزواً واحداً.
+- `tests/dht.test.js`.
+
+### 24.3 بروتوكول التعدين المفتوح
+- `docs/protocols/mining-v1.md`، `mining/index.js`، `mining/browser-core.js`، `examples/mining-browser.html`، `docs/mining-devices-test-plan.md`.
+- التعدين يحتاج فقط الأكواد والمفاتيح: أي مطور يقدر يبني تطبيق تعدين فوق البروتوكول، بلا تطبيق مفروض وبلا مخزن تطبيقات.
+- `tests/mining-sdk.test.js`، `tests/mining-browser.test.js`.
+
+### 24.4 تحديثات آمنة بـTUF
+- `node/tuf-updater.js` + `docs/security/update-security.md`: root/targets/snapshot/timestamp، توقيعات بعتبة، أرقام إصدار وانتهاء صلاحية، ورفض rollback/freeze/mix-and-match وانتهاك التجزئة.
+- `tests/tuf-updater.test.js`.
+
+### 24.5 المحفظة موصولة بالشبكة
+- `node/wallet-network-adapter.js` + `examples/wallet-browser.html`: اتصال WebSocket، جلب chain id وحالة الحساب ومعاملات الرسوم، توقيع وإرسال، وحالات اتصال صريحة (offline/connecting/synced). لا رصيد يظهر بلا قراءة من عقدة.
+- `tests/wallet-network-adapter.test.js`.
+
+### 24.6 إزالة حيلة التحميل
+- التطبيق الكامل ديال العقدة ولّى `node/chain-node.js` (79,135 بايت)، و`node/node.js` ولّى إعادة تصدير عادية. حُذفت ملفات `.node-impl.part0..3` وحُذف `eval`-assembled `import()`، مع إصلاح `production-signer-boundary.test.js` بلا الحيلة.
+
+### 24.7 نتيجة الاختبارات
+- `npm test`: 1655 اختباراً، 1652 ناجحاً، 0 فاشل، 3 متخطّى (محلياً وعلى CI).
+
+### 24.8 ملاحظة CodeQL
+- تنبيه واحد (js/disabling-certificate-validation, high) على `rejectUnauthorized: false` في `createHttpServer`. هذا خادم mutual-TLS: شهادات المدققين موقّعة ذاتياً، والمصادقة الحقيقية هي بصمة SPKI المثبّتة (pinning) اللي كتفحص فـ`secureConnection` وكتقطع المقبس قبل ما يتحلل أي بايت HTTP (`tests/tls.test.js`). التنبيه رُفض كإيجابية كاذبة موثقة.

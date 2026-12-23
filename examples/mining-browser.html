@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><body>
+<h1>Miner</h1>
+<input id="nodeUrl" placeholder="node url" value="http://localhost:8080" />
+<button id="start">Start</button>
+<pre id="log"></pre>
+<script>
+const log = (m) => { document.getElementById('log').textContent += m + "\n"; };
+document.getElementById('start').onclick = async () => {
+  const url = document.getElementById('nodeUrl').value;
+  log("connecting to " + url);
+  try {
+    const r = await fetch(url + "/mining/job");
+    const job = await r.json();
+    log("job: " + JSON.stringify(job));
+  } catch (e) { log("error: " + e.message); }
+};
+</script>
+</body></html>

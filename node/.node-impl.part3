@@ -1,0 +1,396 @@
+     timeoutMs: 10_000,
+      });
+      if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
+      const page = res.body;
+      if (!Array.isArray(page) || page.length === 0 || page.length > MAX_PAGE) {
+        throw new ChainError("SYNC_FAILED", "صفحة الكتل غير صالحة أو انتهت قبل الارتفاع المعلن.");
+      }
+      const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
+        throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للاحقة السلسلة يتجاوز حد المزامنة الآمن.");
+      }
+      totalBytes += pageBytes;
+      const remaining = remoteStatus.height - from + 1;
+      const accepted = page.slice(0, remaining);
+      suffix.push(...accepted);
+      if (suffix.length > MAX_SYNC_BLOCKS) {
+        throw new ChainError("SYNC_TOO_LARGE", "عدد كتل المزامنة يتجاوز الحد المسموح.");
+      }
+      from += accepted.length;
+    }
+
+    const candidateBlocks = [...baseBlocks, ...suffix];
+    if (candidateBlocks[candidateBlocks.length - 1]?.hash !== remoteStatus.tipHash) {
+      throw new ChainError("SYNC_FAILED", "تغيرت ذروة النظير أثناء المزامنة؛ أعد المحاولة.");
+    }
+    if (!keepsCommittedPrefix(baseBlocks, candidateBlocks)) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
+    }
+
+    // The local prefix is already verified and immutable. Validate only the downloaded suffix,
+    // retaining the complete header history needed by hybrid PoW retarget checks.
+    let state = baseState;
+    let parent = baseTip;
+    for (const block of suffix) {
+      state = await applyCommitted(state, block, parent, this.genesis, candidateBlocks);
+      parent = block;
+    }
+    return this.adoptSyncedChain(candidateBlocks, state, baseTip);
+  }
+
+  async syncFullChain(url) {
+    const baseBlocks = this.blocks;
+    const baseTip = this.tip;
+    const blocks = [];
+    let totalBytes = 0;
+    for (let from = 0; ; ) {
+      const res = await peerRequest({
+        url,
+        path: `/blocks?from=${from}&limit=${MAX_PAGE}`,
+        pins: this.pins,
+        identity: this.tlsIdentity,
+        timeoutMs: 10_000,
+      });
+      if (res.status !== 200) throw new ChainError("SYNC_FAILED", `فشل الاتصال بـ ${url}`);
+      const page = res.body;
+      if (!Array.isArray(page) || page.length > MAX_PAGE) throw new ChainError("SYNC_FAILED", "استجابة المزامنة غير صالحة.");
+      const pageBytes = Buffer.byteLength(JSON.stringify(page), "utf8");
+      if (totalBytes + pageBytes > (this.maxSyncBytes ?? MAX_SYNC_BYTES)) {
+        throw new ChainError("SYNC_TOO_LARGE", "الحجم الإجمالي للسلسلة المعروضة يتجاوز حد المزامنة الآمن.");
+      }
+      totalBytes += pageBytes;
+      blocks.push(...page);
+      if (blocks.length > MAX_SYNC_BLOCKS) throw new ChainError("SYNC_FAILED", "السلسلة المعروضة أكبر من الحد المسموح.");
+      if (page.length === 0) break;
+      from += page.length;
+    }
+    if (!Array.isArray(blocks) || blocks.length === 0) return { adopted: false, height: this.tip.height };
+    if (!keepsCommittedPrefix(baseBlocks, blocks)) {
+      throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
+    }
+    if (this.genesis.rules !== RULES_HYBRID && blocks.length <= this.blocks.length) {
+      return { adopted: false, height: this.tip.height };
+    }
+    const state = await replayChain(blocks, this.genesis);
+    return this.adoptSyncedChain(blocks, state, baseTip);
+  }
+
+  async adoptSyncedChain(candidateBlocks, state, baseTip) {
+    return this.withChainMutation(async () => {
+      this.assertStorageHealthy();
+      if (this.tip.height !== baseTip.height || this.tip.hash !== baseTip.hash) {
+        throw new ChainError("SYNC_STALE", "تغيرت ذروة السلسلة أثناء تنزيل المزامنة؛ أُلغيت النتيجة القديمة وأعيدت المحاولة لاحقاً.");
+      }
+      if (!decideAdoption(this.blocks, candidateBlocks, this.genesis).adopt) {
+        return { adopted: false, height: this.tip.height };
+      }
+      this.assertConsensusChainCompatible(candidateBlocks);
+      try {
+        this.persist(candidateBlocks);
+        this.persistConsensusTip(candidateBlocks);
+      } catch (err) {
+        if (this.storageFault === null) this.storageFault = err;
+        this.stop();
+        throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
+      }
+      this.blocks = candidateBlocks;
+      this.state = state;
+      for (const [key, ev] of this.evidence) {
+        if (state.jailed.has(ev.validator)) {
+          this.evidence.delete(key);
+          this.evidenceValidators.delete(ev.validator);
+        }
+      }
+      await this.pruneMempool();
+      return { adopted: true, height: this.tip.height };
+    });
+  }
+
+  async syncFromPeers() {
+    for (const peer of this.peers) {
+      if (this.closing || this.closed) break;
+      try {
+        await this.sync(peer);
+      } catch (err) {
+        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+        // Ordinary peer/network failures must not prevent trying the remaining configured peers.
+      }
+    }
+  }
+}
+
+// ---------- HTTP interface ----------
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
+  res.end(text);
+}
+
+export async function readRawBody(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > MAX_BODY_BYTES) throw new ChainError("TOO_LARGE", "الطلب أكبر من الحد المسموح.");
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+
+function parseJsonBody(rawBody) {
+  try {
+    // Fatal UTF-8 decoding prevents replacement-character normalization from
+    // silently changing the bytes that an admission digest is meant to bind.
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBody);
+    return JSON.parse(text || "null");
+  } catch {
+    throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً أو ترميزه UTF-8 غير صالح.");
+  }
+}
+
+export async function readJsonWithRawBody(req) {
+  const rawBody = await readRawBody(req);
+  return Object.freeze({ body: parseJsonBody(rawBody), rawBody });
+}
+
+async function readJson(req) {
+  return parseJsonBody(await readRawBody(req));
+}
+
+function requirePeerUrl(body) {
+  if (typeof body?.url !== "string" || !/^https?:\/\//.test(body.url)) {
+    throw new ChainError("BAD_PEER", "عنوان النظير غير صالح.");
+  }
+  return body.url;
+}
+
+// Token bucket per remote address. The address comes from the socket, not from a header a peer can set.
+// The hard cap prevents an attacker using many source addresses from growing this map without bound.
+// When full, expired entries are reclaimed; new addresses fail closed until capacity is available.
+export function makeLimiter({ maxBuckets = 10_000 } = {}) {
+  if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) throw new TypeError("maxBuckets must be a positive safe integer");
+  const buckets = new Map(); // insertion order is least-recently-used to most-recently-used
+  let lastNow = 0;
+  return (key) => {
+    // Clamp clock rollback so LRU order and expiry timestamps remain consistent.
+    const now = Math.max(Date.now(), lastNow);
+    lastNow = now;
+    let b = buckets.get(key);
+    if (!b) {
+      // Only the oldest entry can be expired: every access moves its bucket to the end.
+      // This makes reclamation amortized O(number of removed buckets), not a full-map scan
+      // for every new address when the table is full.
+      while (buckets.size >= maxBuckets) {
+        const oldest = buckets.entries().next().value;
+        if (!oldest || now - oldest[1].at <= 60_000) return false;
+        buckets.delete(oldest[0]);
+      }
+      b = { tokens: RATE_BURST, at: now };
+    } else {
+      b.tokens = Math.min(RATE_BURST, b.tokens + ((now - b.at) * RATE_PER_SEC) / 1000);
+      b.at = now;
+      buckets.delete(key); // move active bucket to the most-recently-used end
+    }
+    if (b.tokens < 1) {
+      buckets.set(key, b);
+      return false;
+    }
+    b.tokens -= 1;
+    buckets.set(key, b);
+    return true;
+  };
+}
+
+// tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
+export function createHttpServer(node, tlsOptions = null) {
+  const allow = makeLimiter();
+  const guard = node.guard ?? (node.guard = new PeerGuard());
+  const handler = async (req, res) => {
+    const fingerprint = peerFingerprintOf(req.socket);
+    // A banned pinned peer gets no answer at all.
+    if (fingerprint !== null && guard.isBanned(fingerprint)) {
+      req.socket.destroy();
+      return;
+    }
+    try {
+      if (!allow(req.socket.remoteAddress ?? "unknown")) {
+        return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+      }
+      const url = new URL(req.url, "http://localhost");
+      const { pathname } = url;
+      // Sent by peers, used only to skip them when re-gossiping. It never adds a peer.
+      const fromUrl = req.headers["x-peer-url"] || null;
+
+      if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
+      if (req.method === "GET" && pathname === "/identity") {
+        if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
+        return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey, admission: { version: 1, required: true, purpose: P2P_HELLO_ADMISSION_PURPOSE } });
+      }
+      if (req.method === "POST" && pathname === "/admission/challenge") {
+        if (!node.admissionSecret || !node.admissionReplayLedger || !node.initialized) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        const request = await readJson(req);
+        if (!request || typeof request !== "object" || Array.isArray(request) ||
+            Object.getPrototypeOf(request) !== Object.prototype ||
+            Reflect.ownKeys(request).length !== 2 ||
+            !Object.hasOwn(request, "purpose") || !Object.hasOwn(request, "payloadDigest") ||
+            request.purpose !== P2P_HELLO_ADMISSION_PURPOSE) {
+          throw new ChainError("ADMISSION_CHALLENGE_REQUEST_INVALID", "طلب تحدي Admission غير صالح.");
+        }
+        return sendJson(res, 200, createAdmissionChallenge({
+          secret: node.admissionSecret,
+          chainId: node.genesis.chainId,
+          purpose: P2P_HELLO_ADMISSION_PURPOSE,
+          payloadDigest: request.payloadDigest,
+          difficultyBits: P2P_HELLO_ADMISSION_DIFFICULTY_BITS,
+          ttlMs: 60_000,
+        }));
+      }
+      if (req.method === "GET" && pathname === "/challenge") {
+        if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
+        return sendJson(res, 200, node.handshake.challenge());
+      }
+      if (req.method === "POST" && pathname === "/hello") {
+        if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
+        if (!node.admissionSecret || !node.admissionReplayLedger) {
+          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
+        }
+        // Read bounded raw bytes first. Do not parse attacker-controlled JSON until
+        // the scoped Hashcash proof has been verified and durably consumed.
+        const rawBody = await readRawBody(req);
+        const encodedChallenge = req.headers["x-snn-admission-challenge"];
+        const solutionNonce = req.headers["x-snn-admission-solution"];
+        if (typeof encodedChallenge !== "string" || encodedChallenge.length > 2048 ||
+            typeof solutionNonce !== "string" || !/^[0-9a-f]{32}$/.test(solutionNonce)) {
+          throw new ChainError("ADMISSION_PROOF_REQUIRED", "إثبات Admission مطلوب.");
+        }
+        let admissionChallenge;
+        try {
+          const decoded = Buffer.from(encodedChallenge, "base64url");
+          if (decoded.toString("base64url") !== encodedChallenge) throw new Error("non-canonical");
+          admissionChallenge = JSON.parse(decoded.toString("utf8"));
+        } catch {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "تحدي Admission غير صالح.");
+        }
+        if (typeof admissionChallenge?.payloadDigest !== "string" ||
+            !/^[0-9a-f]{64}$/.test(admissionChallenge.payloadDigest)) {
+          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "بصمة تحدي Admission غير صالحة.");
+        }
+        const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
+          ? admissionChallenge.payloadDigest : null;
+        if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");
+        try {
+          authorizeP2PAdmission({
+            secret: node.admissionSecret,
+            challenge: admissionChallenge,
+            solutionNonce,
+            expectedChainId: node.genesis.chainId,
+            expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
+            expectedPayloadDigest: payloadDigest,
+            ledger: node.admissionReplayLedger,
+          });
+        } catch (error) {
+          // A duplicate proof is an expected client rejection, not an internal
+          // server error. Keep storage/capacity failures distinct and fail closed.
+          if (error?.code === "ADMISSION_REPLAY_DETECTED") {
+            throw new ChainError("ADMISSION_REPLAY_DETECTED", "إثبات Admission سبق استخدامه.");
+          }
+          throw error;
+        }
+        const body = parseJsonBody(rawBody);
+        const peer = await node.handshake.verify(body);
+        if (fingerprint !== null) {
+          node.authenticatedPeerCertificates ??= new Map();
+          const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);
+          if (boundNodeId !== undefined && boundNodeId !== peer.nodeId) {
+            throw new ChainError("PEER_IDENTITY_CONFLICT", "شهادة TLS موثقة مرتبطة مسبقاً بهوية عقدة أخرى.");
+          }
+          if (boundNodeId === undefined && node.authenticatedPeerCertificates.size >= MAX_AUTHENTICATED_PEERS) {
+            throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد شهادات النظراء الموثقة الحد المسموح.");
+          }
+          node.authenticatedPeerCertificates.set(fingerprint, peer.nodeId);
+        }
+        if (!node.authenticatedPeers.has(peer.nodeId) && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
+          throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد النظراء الموثقين الحد المسموح.");
+        }
+        node.authenticatedPeers.set(peer.nodeId, { publicKey: peer.publicKey, at: Date.now() });
+        return sendJson(res, 200, { authenticated: peer.nodeId });
+      }
+      if (req.method === "GET" && pathname === "/validators") return sendJson(res, 200, node.validatorsInfo());
+      if (req.method === "GET" && pathname === "/peers") {
+        const peers = [...(node.selfUrl ? [node.selfUrl] : []), ...(node.peerBook?.activeUrls() ?? [])];
+        return sendJson(res, 200, { peers: peers.slice(0, MAX_PEER_LIST) });
+      }
+      if (req.method === "GET" && pathname === "/blocks") {
+        const from = Number(url.searchParams.get("from") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? MAX_PAGE);
+        return sendJson(res, 200, node.blocksFrom(Number.isInteger(from) && from >= 0 ? from : 0, limit));
+      }
+      if (req.method === "GET" && pathname === "/balance") {
+        return sendJson(res, 200, node.balance(url.searchParams.get("address") ?? ""));
+      }
+      if (req.method === "POST" && pathname === "/rpc") {
+        const body = await readJson(req);
+        // JSON-RPC includes eth_sendRawTransaction and receipt-index reads; serialize the
+        // entire dispatch with block commits, sync adoption, and the native transaction routes.
+        return sendJson(res, 200, await node.run(() => handleRpc(node, body)));
+      }
+      if (req.method === "GET" && pathname === "/tx-status") {
+        const id = url.searchParams.get("txId");
+        return sendJson(res, 200, await node.run(() => node.transactionStatus(id)));
+      }
+      if (req.method === "POST" && pathname === "/tx") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.submitTx(body)));
+      }
+      if (req.method === "POST" && pathname === "/evm-tx") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.submitEvmTx(body)));
+      }
+      if (req.method === "POST" && pathname === "/block") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.receiveBlock(body, fromUrl)));
+      }
+      if (req.method === "POST" && pathname === "/consensus") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.receiveConsensus(body?.kind, body?.payload, fromUrl)));
+      }
+      if (req.method === "POST" && pathname === "/evidence") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.receiveEvidence(body, fromUrl)));
+      }
+      if (req.method === "POST" && pathname === "/sync") {
+        const body = await readJson(req);
+        const peer = requirePeerUrl(body);
+        return sendJson(res, 200, await node.run(() => node.sync(peer)));
+      }
+      return sendJson(res, 404, { error: "not found" });
+    } catch (err) {
+      const known = err instanceof LedgerError || err instanceof ChainError;
+      const storageFault = err?.code === "STORAGE_FAULT";
+      // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
+      if (known && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
+      return sendJson(res, storageFault ? 503 : known ? 400 : 500, {
+        error: known ? err.message : "internal error",
+        code: known ? err.code : "INTERNAL",
+      });
+    }
+  };
+  if (!tlsOptions) return http.createServer(handler);
+  // Mutual TLS: the server asks for a client certificate, and drops any connection whose
+  // certificate fingerprint is not a validator pin, before any HTTP bytes are parsed.
+  const server = https.createServer(
+    // The validator's SPKI fingerprint is checked by the secureConnection listener below before HTTP handling.
+    // codeql[js/disabling-certificate-validation]
+    // lgtm[js/disabling-certificate-validation]
+    { ...tlsOptions, ...TLS_VERSION_OPTIONS, requestCert: true, rejectUnauthorized: false }, // nosemgrep: problem-based-packs.insecure-transport.js-node.bypass-tls-verification.bypass-tls-verification -- self-signed mTLS peers are authenticated by SPKI pinning before HTTP handling
+    handler,
+  );
+  server.prependListener("secureConnection", (socket) => {
+    if (!isPinnedSocket(socket, node.pins)) socket.destroy();
+  });
+  return server;
+}

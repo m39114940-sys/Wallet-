@@ -172,4 +172,7 @@
 - [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
 - [performance-stage9.md](performance-stage9.md)
 
+## العمليات (docs/operations)
+
 - [Metrics scrape](operations/metrics-scrape.md)
+- [Key provider](operations/key-provider.md)

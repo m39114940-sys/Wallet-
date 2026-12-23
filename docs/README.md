@@ -181,3 +181,4 @@
 
 - [Metrics scrape](operations/metrics-scrape.md)
 - [Key provider](operations/key-provider.md)
+- [Tx lifecycle and recovery](operations/tx-lifecycle-and-recovery.md)

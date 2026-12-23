@@ -393,3 +393,20 @@
 
 ### 36.1 ما لم يُنجز، وسبته
 - ربط طلب المجال فloop ديال miner مستقل (الـSDK الخارجي): الدفعة الجاية.
+
+## 37. دفعة 2026-12-23 — المرحلة 21: دورة حياة المعاملة + استرجاع التخزين بعد الانهيار
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| حالات المعاملة PENDING → INCLUDED → FINALIZED، ومعها DROPPED | منفَّذ | `node/tx-lifecycle.js`، مربوط فـ`node/chain-node.js` |
+| كل معاملة مقبولة فالميمبول كتتسجل، وكل بلوك معتمد كيحدّث حالتها | منفَّذ | `submitTx`، `commitBlock` |
+| معاملة كتخرج من الميمبول بلا بلوك كتولي DROPPED ماشي PENDING للأبد | منفَّذ | `dropPending` + `pruneMempool` |
+| إعادة تنظيم (sync) كترجع معاملات البلوكات المحذوفة، وكتسجل اللي فالبلوكات الجديدة | منفَّذ | `adoptSyncedChain` |
+| استرجاع `chain.json` التالف من نسخة `.bak` صالحة عند الإقلاع | منفَّذ | `node/chain-recovery.js` |
+| سطر ناقص فآخر segment ديال block log كيتقطع بلا فقدان السجلات السابقة | منفَّذ | `node/chain-recovery.js` |
+| بلا نسخة صالحة = توقف صريح `CHAIN_STORAGE_CORRUPT` بدل تشغيل بحالة مشكوك فيها | منفَّذ | `node/chain-recovery.js` |
+| اختبارات | منفَّذ | `tests/tx-lifecycle.test.js`، `tests/chain-recovery.test.js`، `tests/tx-lifecycle-node.test.js` |
+| وثائق | منفَّذ | `docs/operations/tx-lifecycle-and-recovery.md` |
+
+### 37.1 ما لم يُنجز، وسبته
+- استرجاع المقاعد (fsck) للسلسلة الطويلة ما تبدلش فهاد الدفعة: النطاق كان `chain.json` والـblock log.

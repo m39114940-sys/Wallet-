@@ -22,6 +22,7 @@ import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
 import { loadSignerWitnessTrustAnchor } from "./signer-witness-trust-anchor.js";
 import { createRemoteSignerWitnessClient } from "./signer-anti-rollback-witness.js";
 import { createWitnessV2SignerRuntime } from "./witness-v2-signer-runtime.js";
+import { transferOwnership, assertSigningAllowed, validateOwnershipRecord } from "./signer-ownership.js";
 
 const MAX_GENESIS_BYTES = 16 * 1024 * 1024;
 const MAX_KEYFILE_BYTES = 256 * 1024;
@@ -56,7 +57,7 @@ function parseArgs(argv) {
     "--startup-reconciliation-module", "--witness-trust-anchor",
     "--signer-instance-id", "--anti-rollback-witness-endpoint",
     "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
-    "--witness-v2-module",
+    "--witness-v2-module", "--ownership", "--signing-key",
   ]);
   const flags = new Set(["--initialize-signer-journal", "--allow-legacy-witness-v1"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -135,6 +136,47 @@ function validateArgs(args) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.ownership) {
+    let record;
+    try {
+      record = parseJsonWithoutDuplicateKeys(args.ownership);
+    } catch (error) {
+      console.error(JSON.stringify({ event: "signer-ownership-error", message: "invalid ownership JSON" }));
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      validateOwnershipRecord(record);
+    } catch (error) {
+      console.error(JSON.stringify({ event: "signer-ownership-error", message: error.code ?? error.message }));
+      process.exitCode = 2;
+      return;
+    }
+    if (args["signing-key"]) {
+      if (!/^[0-9a-fA-F]{64}$/.test(args["signing-key"])) {
+        console.error(JSON.stringify({ event: "signer-ownership-error", message: "invalid signing key" }));
+        process.exitCode = 2;
+        return;
+      }
+      try {
+        assertSigningAllowed({
+          record,
+          signingPublicKey: args["signing-key"],
+          epoch: record.ownerEpoch,
+        });
+      } catch (error) {
+        console.error(JSON.stringify({ event: "signer-ownership-error", message: error.code ?? error.message }));
+        process.exitCode = 2;
+        return;
+      }
+    }
+    console.log(JSON.stringify({
+      ownerEpoch: record.ownerEpoch,
+      activeSigningPublicKey: record.activeSigningPublicKey,
+    }));
+    process.exitCode = 0;
+    return;
+  }
   const port = validateArgs(args);
   // Two explicit signing modes exist. The Witness v2 mode requires an operator
   // module that supplies the four-authority INTENT/key gates; the CLI composes

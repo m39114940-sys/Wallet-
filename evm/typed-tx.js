@@ -27,12 +27,12 @@ export function validateAccessList(al){
   let total=0;
   for(const item of al){
     if(item===null||typeof item!=="object"||Array.isArray(item))throw new EvmError("BAD_ACCESS_LIST","invalid entry");
-    if(typeof item.address!=="string"||!/^[0-9a-fA-F]{40}$/.test(item.address.slice(2)))throw new EvmError("BAD_ACCESS_LIST","bad address");
+    if(typeof item.address!=="string"||!/^0x[0-9a-fA-F]{40}$/.test(item.address))throw new EvmError("BAD_ACCESS_LIST","bad address");
     if(!Array.isArray(item.storageKeys))throw new EvmError("BAD_ACCESS_LIST","storage keys must be an array");
     if(item.storageKeys.length>MAX_STORAGE_KEYS_PER_ENTRY)throw new EvmError("BAD_ACCESS_LIST","too many keys");
     total+=item.storageKeys.length;
     if(total>MAX_TOTAL_STORAGE_KEYS)throw new EvmError("BAD_ACCESS_LIST","too many keys total");
-    for(const k of item.storageKeys){if(typeof k!=="string"||!/^[0-9a-fA-F]{64}$/.test(k.slice(2)))throw new EvmError("BAD_ACCESS_LIST","bad key");}
+    for(const k of item.storageKeys){if(typeof k!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(k))throw new EvmError("BAD_ACCESS_LIST","bad key");}
   }
 }
 

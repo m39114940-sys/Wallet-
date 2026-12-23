@@ -1,0 +1,54 @@
+# التعدين عبر P2P بين العقد الموثوقة
+
+**الحالة:** منفَّذ ومختبَر، مطفأ افتراضياً (`peerMining: true` كيتم تفعيلو صراحة).
+
+هاد الوثيقة كتوضح كيفاش عقدة SmartNode كتطلب حل إثبات العمل من عقدة أخرى موثوقة، وشنو كتقبل وشنو كترفض. الهدف: النواة ما تبقاش كتعدن بوحدها فكل بلوك، بلا ما نعطيو للـminer أي سلطة على البلوك ولا على التصويت.
+
+## القطع
+
+| الملف | الدور |
+|---|---|
+| `node/mining-p2p-service.js` | الطبقة اللي كتجمع broker + registry + رسائل P2P. |
+| `node/mining-job-broker.js` | حدود لكل peer: 8 وظائف، 256 إجمالاً، 30 إرسال فـ10 ثواني. |
+| `node/mining-job-contract.js` | تحقق PoW، target مشتق محلياً، رفض العمل القديم، منع الإعادة. |
+| `node/p2p-mining-messages.js` | رسائل WORK_ANNOUNCE/WORK_SOLUTION/WORK_STATUS/WORK_REJECT. |
+| `node/mining-submission-store.js` | سجل دائم: نفس الوظيفة ما كتقبلش جوج مرات حتى من بعد restart. |
+
+## المسار الكامل
+
+1. المدقق (`ChainNode`) كيجمع البلوك المرشح محلياً.
+2. `mineWithPeers` كيحسب الـtarget من تاريخ السلسلة المحلي، وكيسجل الوظيفة فـbroker.
+3. كيصيفط `WORK_ANNOUNCE` لعقدة واحدة موثوقة، بترتيب دوري بين الـpeers.
+4. الـpeer كيرجع `WORK_SOLUTION` على `POST /mining/solution`.
+5. العقدة كتتحقق: الوظيفة ديال هاد الـpeer، الحصة، PoW، الـtarget، الـtip الحالي، ومنع الإعادة.
+6. الـnonce كيتلصق فالبلوك المرشح بالضبط، وأي تبديل فـtransactions ولا parent ولا timestamp = رفض.
+
+أي خطأ، timeout، ولا رفض = العقدة كترجع للتعدين المحلي. ما كتوقفش إنتاج البلوكات.
+
+## المسارات
+
+| المسار | الشرط | الجواب |
+|---|---|---|
+| `GET /mining/status` | التعدين P2P مفعّل | height, tipHash, peers, jobs, pending, limits |
+| `POST /mining/solution` | peer معروف من شهادة TLS مثبتة | `WORK_STATUS` ولا `WORK_REJECT` |
+
+بلا `peerMining`: الجوج كيرجعو 404. بلا هوية peer موثقة: 403 `MINING_PEER_UNKNOWN`.
+
+## شنو كيترفض
+
+| الحالة | الكود |
+|---|---|
+| tip تبدل من بعد الإعلان | `MINING_JOB_STALE` |
+| غير هاد الـpeer صاحب الوظيفة | `MINING_BROKER_JOB_UNKNOWN` |
+| نفس الوظيفة مقبولة من قبل | `MINING_JOB_ALREADY_CONSUMED` |
+| nonce ما كيحققش الـtarget | `POW_INVALID` |
+| رسالة منتهية الصلاحية | `MINING_MSG_EXPIRED` |
+| رسالة من سلسلة أخرى | `MINING_MSG_WRONG_CHAIN` |
+| peer فوق الحصة | `MINING_BROKER_BACKPRESSURE` |
+
+## ما مازال ناقص (M2)
+
+- الـpeer ما كيسولفيش تلقائياً: ما كاينش بعد loop ديال التعدين فالعقدة اللي كتستقبل `WORK_ANNOUNCE`. فهاد الدفعة الـpeer كيحسب الحل بكودو (SDK ولا miner خارجي) وكيصيفط `WORK_SOLUTION`.
+- `WORK_REQUEST` negotiation ما مستعملش بعد؛ الوظيفة كتجي فالإعلان.
+- محاكاة شبكة كاملة فـGitHub Actions مع miners متعددين وقطع الاتصال: الدفعة الجاية.
+- بلا Mainnet، وبلا تغيير فـGenesis ولا الاقتصاد.

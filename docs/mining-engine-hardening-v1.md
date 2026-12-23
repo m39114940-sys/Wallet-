@@ -27,7 +27,7 @@ The MiningJobRegistry provides only process-local, bounded single-use acceptance
 - A valid PoW result is only a candidate block. It does not grant authority to sign proposals, prevotes, precommits, or commit certificates.
 - This change does not prevent hash-power concentration, Sybil identities, pool concentration, or selfish-mining strategies.
 - Cooperative yielding protects node responsiveness; it does not make CPU mining fast or energy efficient.
-- The current proposer still assembles and mines its own block. A permissionless external-miner job/submission protocol is not connected to P2P or block production yet.
+- Historically the proposer assembled and mined its own block alone. That is now wired for trusted peers: `node/mining-p2p-service.js` (see `docs/mining/p2p-mining-live.md`) announces a job over P2P and accepts a verified solution. Permissionless external miners and an automatic peer-miner loop are still pending.
 - Live node assembly passes a node-lifecycle AbortSignal to the cooperative miner. Stopping or closing the node cancels the active search; a later restart creates a fresh signal. Round-change cancellation and stale-job replacement remain unimplemented.
 - No reward, issuance, fee, stake, Genesis, Testnet, Mainnet, quorum, or validator policy is changed.
 

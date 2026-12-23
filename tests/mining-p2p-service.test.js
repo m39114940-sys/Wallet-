@@ -1,0 +1,277 @@
+// The P2P mining service is the layer between a trusted peer transport and the bounded
+// broker/registry. These checks prove that: work is announced with a versioned message,
+// a solution is accepted only from the peer that owns the job, the nonce is bound to the
+// exact local candidate, and every rejection path is explicit and fail-closed.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildBlock } from "../chain/core.js";
+import { createHttpServer } from "../node/chain-node.js";
+import { mine, meetsTarget, workHash } from "../chain/pow.js";
+import { MiningJobRegistry } from "../node/mining-job-contract.js";
+import { MiningP2PService } from "../node/mining-p2p-service.js";
+import { createWorkMessage } from "../node/p2p-mining-messages.js";
+
+const chainId = "snn-mining-p2p-service-test";
+const genesisHash = "ab".repeat(32);
+const target = 1n << 250n;
+const config = { chainId, powTarget: target.toString(16), powRetargetWindow: 0 };
+const parent = { height: 4, hash: "11".repeat(32), timestamp: 1_700_000_000_000 };
+
+function fixture() {
+  const block = buildBlock({
+    height: parent.height + 1,
+    timestamp: parent.timestamp + 1_000,
+    prevHash: parent.hash,
+    txs: [],
+    evidence: [],
+  });
+  return { block };
+}
+
+function solvedNonce(block) {
+  return mine({
+    chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target,
+    nonce: 0,
+  }).nonce;
+}
+
+function solutionMessage({ jobId, nonce, senderNodeId = "peer-a", now = Date.now() }) {
+  return createWorkMessage("WORK_SOLUTION", {
+    jobId,
+    nonce,
+    submissionId: jobId,
+  }, { chainId, genesisHash, senderNodeId, sequence: 1, ttlMs: 30_000, now });
+}
+
+function service({ send = null, registry = new MiningJobRegistry(), now = Date.now } = {}) {
+  return new MiningP2PService({
+    registry,
+    chainId,
+    genesisHash,
+    selfNodeId: "proposer-node",
+    send,
+    now,
+  });
+}
+
+test("a trusted peer solution is accepted and bound to the local candidate", async () => {
+  const { block } = fixture();
+  const nonce = solvedNonce(block);
+  const messenger = service();
+  let announced = null;
+  let jobId = null;
+  messenger.send = async (url, path, body) => {
+    assert.equal(url, "https://peer-a.test");
+    assert.equal(path, "/mining/work");
+    announced = body.message;
+    jobId = announced.jobId;
+    // The peer solves the announced job and returns its solution to the proposer.
+    setTimeout(() => {
+      const result = messenger.handleSolution({
+        peerId: "peer-a",
+        raw: solutionMessage({ jobId, nonce }),
+        config,
+        currentTip: parent,
+        expectedTarget: target,
+      });
+      assert.equal(result.accepted, true);
+    }, 5);
+    return true;
+  };
+  const completed = await messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  assert.equal(announced.type, "WORK_ANNOUNCE");
+  assert.equal(announced.parentHash, parent.hash);
+  assert.equal(announced.merkleRoot, block.merkleRoot);
+  assert.deepEqual(completed.work, { nonce, target: target.toString(16) });
+  assert.equal(completed.prevHash, block.prevHash);
+  assert.equal(messenger.status().pending, 0);
+});
+
+test("a solution for a stale tip is rejected and fails the waiting assembly", async () => {
+  const { block } = fixture();
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const result = messenger.handleSolution({
+    peerId: "peer-a",
+    raw: solutionMessage({ jobId, nonce: solvedNonce(block) }),
+    config,
+    currentTip: { ...parent, hash: "22".repeat(32) },
+    expectedTarget: target,
+  });
+  assert.equal(result.accepted, false);
+  assert.equal(result.response.type, "WORK_REJECT");
+  assert.equal(result.response.reason, "MINING_JOB_STALE");
+  await assert.rejects(waiting, (error) => error.code === "MINING_JOB_STALE");
+});
+
+test("a job belongs to the peer it was announced to", async () => {
+  const { block } = fixture();
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const result = messenger.handleSolution({
+    peerId: "peer-b",
+    raw: solutionMessage({ jobId, nonce: solvedNonce(block), senderNodeId: "peer-b" }),
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+  });
+  assert.equal(result.accepted, false);
+  assert.equal(result.response.reason, "MINING_BROKER_JOB_UNKNOWN");
+  messenger.close();
+  await assert.rejects(waiting, (error) => error.code === "MINING_P2P_CLOSED");
+});
+
+test("an expired solution message is rejected before any work is checked", async () => {
+  let clock = 1_700_000_000_000;
+  const { block } = fixture();
+  const messenger = service({ send: async () => true, now: () => clock });
+  messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  }).catch(() => {});
+  const jobId = [...messenger.pending.keys()][0];
+  const expired = solutionMessage({ jobId, nonce: solvedNonce(block), now: clock - 60_000 });
+  clock += 1;
+  const result = messenger.handleSolution({
+    peerId: "peer-a",
+    raw: expired,
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+  });
+  assert.equal(result.accepted, false);
+  assert.equal(result.response.reason, "MINING_MSG_EXPIRED");
+  messenger.close();
+});
+
+test("a nonce that does not meet the target is rejected", async () => {
+  const { block } = fixture();
+  const header = {
+    chainId,
+    height: block.height,
+    parentHash: block.prevHash,
+    merkleRoot: block.merkleRoot,
+    timestamp: block.timestamp,
+    target,
+  };
+  let badNonce = 0;
+  while (meetsTarget(workHash({ ...header, nonce: badNonce }), target)) badNonce += 1;
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const result = messenger.handleSolution({
+    peerId: "peer-a",
+    raw: solutionMessage({ jobId, nonce: badNonce }),
+    config,
+    currentTip: parent,
+    expectedTarget: target,
+  });
+  assert.equal(result.accepted, false);
+  assert.equal(result.response.type, "WORK_REJECT");
+  assert.equal(typeof result.response.reason, "string");
+  messenger.close();
+  await assert.rejects(waiting, (error) => error.code === "MINING_P2P_CLOSED");
+});
+
+test("the same job cannot be accepted twice", async () => {
+  const { block } = fixture();
+  const nonce = solvedNonce(block);
+  const messenger = service({ send: async () => true });
+  const waiting = messenger.mineWithPeers({
+    config,
+    parent,
+    block,
+    chain: [parent, block],
+    peers: [{ peerId: "peer-a", url: "https://peer-a.test" }],
+    timeoutMs: 5_000,
+  });
+  const jobId = [...messenger.pending.keys()][0];
+  const raw = solutionMessage({ jobId, nonce });
+  const first = messenger.handleSolution({ peerId: "peer-a", raw, config, currentTip: parent, expectedTarget: target });
+  const second = messenger.handleSolution({ peerId: "peer-a", raw, config, currentTip: parent, expectedTarget: target });
+  assert.equal(first.accepted, true);
+  assert.equal(second.accepted, false);
+  assert.equal(second.response.type, "WORK_REJECT");
+  await waiting;
+});
+
+test("missing peers and missing transport fail closed", async () => {
+  const { block } = fixture();
+  await assert.rejects(
+    service({ send: async () => true }).mineWithPeers({ config, parent, block, chain: [parent, block], peers: [] }),
+    (error) => error.code === "MINING_P2P_NO_PEERS",
+  );
+  await assert.rejects(
+    service().mineWithPeers({ config, parent, block, chain: [parent, block], peers: [{ peerId: "peer-a", url: "https://peer-a.test" }] }),
+    (error) => error.code === "MINING_P2P_NO_TRANSPORT",
+  );
+});
+
+test("status exposes limits without keys, signatures or job identifiers", () => {
+  const messenger = service();
+  const status = messenger.status({ height: 5, tipHash: parent.hash });
+  const text = JSON.stringify(status);
+  assert.equal(status.height, 5);
+  assert.equal(status.pending, 0);
+  assert.equal(status.limits.maxPeers > 0, true);
+  for (const forbidden of ["key", "signature", "private", "jobId", "secret"]) {
+    assert.equal(text.includes(forbidden), false);
+  }
+});
+
+test("the mining routes are absent unless peer mining is enabled", async () => {
+  const node = { guard: null, miningP2PService: null, tip: { height: 5, hash: parent.hash } };
+  const server = createHttpServer(node);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  try {
+    const off = await fetch(`http://127.0.0.1:${port}/mining/status`);
+    assert.equal(off.status, 404);
+    node.miningP2PService = service();
+    const on = await fetch(`http://127.0.0.1:${port}/mining/status`);
+    assert.equal(on.status, 200);
+    const body = await on.json();
+    assert.equal(body.pending, 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

@@ -16,6 +16,7 @@ import { matchesAdmissionPayloadDigest } from "./p2p-admission-payload.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
+import { MiningP2PService } from "./mining-p2p-service.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
 import { ConsensusSafetyStore } from "./consensus-safety.js";
 import { NodeLifecycle } from "./node-lifecycle.js";
@@ -31,7 +32,7 @@ import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
 import { Handshake } from "./handshake.js";
-import { RULES_HYBRID, withWorkAsync } from "../chain/core.js";
+import { RULES_HYBRID, withWorkAsync, expectedTarget } from "../chain/core.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
@@ -120,7 +121,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {} }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {} }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
@@ -130,6 +131,10 @@ export class ChainNode {
       throw new TypeError("externalMiningProvider must be a function or null");
     }
     this.externalMiningProvider = externalMiningProvider;
+    // Peer mining is opt-in: when it is off the node never waits on a peer for work.
+    if (typeof peerMining !== "boolean") throw new TypeError("peerMining must be a boolean");
+    this.peerMiningEnabled = peerMining;
+    this.miningP2PService = null;
     this.externalMinerTransport = null;
     this.syncRunning = false;
     this.lastSyncError = null;
@@ -348,6 +353,7 @@ export class ChainNode {
 
   stop() {
     this.miningAbortController?.abort();
+    this.miningP2PService?.close();
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
     if (this.syncTimer) clearInterval(this.syncTimer);
@@ -397,6 +403,16 @@ export class ChainNode {
         this.log("mining submission journal compaction skipped: " + (err?.message ?? String(err)));
       }
       this.miningJobRegistry = new MiningJobRegistry({ submissionStore: this.miningSubmissionStore });
+      if (this.peerMiningEnabled) {
+        this.miningP2PService = new MiningP2PService({
+          registry: this.miningJobRegistry,
+          chainId: this.genesis.chainId,
+          genesisHash: this.blocks[0].hash,
+          selfNodeId: this.nodeIdentity?.nodeId ?? "self-node",
+          send: (url, path, body) => this.post(url, path, body),
+          log: this.log,
+        });
+      }
       const chainPath = join(this.dataDir, "chain.json");
       if (this.storage === "log") await this.recoverBlockLog();
       if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
@@ -870,6 +886,15 @@ export class ChainNode {
     return { evmTxId: id, status: "accepted" };
   }
 
+  // Trusted, already admitted peers that may receive mining work. Mining never adds a peer.
+  miningPeers() {
+    const out = [];
+    for (const [url, peerId] of this.peerBook?.active ?? []) {
+      if (typeof peerId === "string" && peerId.length > 0) out.push({ url, peerId });
+    }
+    return out;
+  }
+
   hasPendingWork() {
     return this.mempool.size > 0 || this.evmMempool.size > 0 || this.evidence.size > 0;
   }
@@ -906,6 +931,26 @@ export class ChainNode {
       : block;
     // Under hybrid rules every block carries proof of work. An optional external provider may solve the\n    // proposer-owned candidate; otherwise the node uses its cooperative local miner.
     if (this.genesis.rules !== RULES_HYBRID) return sealed;
+    // Trusted peer miners solve the exact candidate this proposer assembled. Any failure,
+    // timeout or rejection falls back to the local miner; a peer never blocks block production.
+    if (this.miningP2PService && this.externalMiningProvider === null) {
+      const peers = this.miningPeers();
+      if (peers.length > 0) {
+        try {
+          return await this.miningP2PService.mineWithPeers({
+            config: this.genesis,
+            parent: this.tip,
+            block: sealed,
+            chain: this.blocks,
+            peers,
+            signal: this.miningAbortController.signal,
+          });
+        } catch (error) {
+          if (this.miningAbortController.signal.aborted) throw error;
+          this.log("peer mining failed; falling back to local PoW: " + (error?.code ?? error?.message ?? "unknown"));
+        }
+      }
+    }
     if (this.externalMiningProvider) {
       try {
         return await mineCandidateWithProvider({
@@ -1615,6 +1660,25 @@ export function createHttpServer(node, tlsOptions = null) {
       if (req.method === "POST" && pathname === "/block") {
         const body = await readJson(req);
         return sendJson(res, 200, await node.run(() => node.receiveBlock(body, fromUrl)));
+      }
+      if (req.method === "GET" && pathname === "/mining/status") {
+        if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
+        return sendJson(res, 200, node.miningP2PService.status({ height: node.tip.height, tipHash: node.tip.hash }));
+      }
+      if (req.method === "POST" && pathname === "/mining/solution") {
+        if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
+        // The peer identity comes from the pinned TLS certificate bound during admission,
+        // never from a field the caller can set.
+        const peerId = fingerprint === null ? null : node.authenticatedPeerCertificates?.get(fingerprint) ?? null;
+        if (!peerId) return sendJson(res, 403, { error: "unknown peer", code: "MINING_PEER_UNKNOWN" });
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.miningP2PService.handleSolution({
+          peerId,
+          raw: body?.message,
+          config: node.genesis,
+          currentTip: node.tip,
+          expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
+        })));
       }
       if (req.method === "POST" && pathname === "/consensus") {
         const body = await readJson(req);

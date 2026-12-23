@@ -70,6 +70,8 @@ import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHa
 import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
+import { TxLifecycle } from "./tx-lifecycle.js";
+import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 const PEER_TIMEOUT_MS = 3000;
@@ -180,6 +182,8 @@ export class ChainNode {
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
     this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
+    // Local view of where each accepted transaction stands: PENDING, INCLUDED, FINALIZED, DROPPED.
+    this.txLifecycle = new TxLifecycle();
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
@@ -389,6 +393,9 @@ export class ChainNode {
     try {
       this.lifecycle.init(this.testnetConfig ? validateTestnetConfig : undefined);
       this.lifecycle.recover();
+      // Storage recovery before any read: restore a corrupt chain.json from its verified backup,
+      // or cut a torn last line off the block log. Fail closed when nothing valid can be restored.
+      recoverChainStorage(this.dataDir, { storageLock: this.storageLock, log: this.log });
 
       // Load a stable verifier secret only after acquiring the exclusive node data-directory lock.
       // Startup fails closed if the secret is missing-but-uncreatable, malformed, or unsafe.
@@ -849,6 +856,7 @@ export class ChainNode {
 
     this.mempool.set(id, tx);
     this.mempoolBytes += txBytes;
+    this.txLifecycle.trackAccepted(id);
     this.gossip("/tx", tx);
     return { txId: id, status: "accepted" };
   }
@@ -979,11 +987,14 @@ export class ChainNode {
       throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
     }
     this.syncReceiptIndex();
+    // Where the transaction stands on this node, without changing the legacy status names.
+    const state = this.txLifecycle ? this.txLifecycle.status(id).state : undefined;
+    const lifecycle = state === undefined ? {} : { state };
     const committed = this.snnTransactions.get(id);
-    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", ...committed };
-    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false };
+    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", ...committed, ...lifecycle };
+    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false, ...lifecycle };
     // NOT_FOUND is local and non-conclusive: the tx may be known to peers or previously evicted.
-    return { txId: id, status: "NOT_FOUND", scope: "local-node", finality: false };
+    return { txId: id, status: "NOT_FOUND", scope: "local-node", finality: false, ...lifecycle };
   }
 
   // Receipt for an EVM transaction hash that is in a committed block, or null.
@@ -1125,6 +1136,9 @@ export class ChainNode {
       }
       this.blocks = candidateBlocks;
       this.state = state;
+      // The block is committed with a quorum, and this chain finalizes at depth one.
+      this.txLifecycle.onBlockCommitted(block);
+      this.txLifecycle.onBlockFinalized(block.height);
       for (const tx of block.txs) {
         const id = txId(tx);
         const pending = this.mempool.get(id);
@@ -1165,6 +1179,7 @@ export class ChainNode {
       } catch {
         this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
         this.mempool.delete(id);
+        this.txLifecycle.dropPending(id);
       }
     }
     // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
@@ -1400,6 +1415,14 @@ export class ChainNode {
         this.stop();
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
+      const previousBlocks = this.blocks;
+      // Transactions only in the old chain are reverted; transactions only in the new one are included.
+      const keptHashes = new Set(candidateBlocks.map((b) => b.hash));
+      const addedHashes = new Set(previousBlocks.map((b) => b.hash));
+      this.txLifecycle.onReorg({
+        removedBlocks: previousBlocks.filter((b) => !keptHashes.has(b.hash)),
+        addedBlocks: candidateBlocks.filter((b) => !addedHashes.has(b.hash)),
+      });
       this.blocks = candidateBlocks;
       this.state = state;
       for (const [key, ev] of this.evidence) {

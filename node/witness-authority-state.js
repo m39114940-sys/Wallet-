@@ -9,6 +9,11 @@ const DOMAIN = Buffer.from("SNN-WITNESS-AUTHORITY-STATE-v1\n", "utf8");
 const HASH = /^[0-9a-f]{64}$/;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const SIGNATURE = /^[0-9a-f]{128}$/;
+const EXPECTED_KEYS = [
+  "protocol", "authoritySetVersion", "challenge", "chainId", "validatorPublicKey",
+  "signerInstanceId", "consensusHeight", "consensusRound", "consensusOperationType",
+  "operationId", "requestDigest",
+];
 const KEYS = [
   "protocol", "authoritySetVersion", "authorityId", "authorityKeyId", "challenge",
   "chainId", "validatorPublicKey", "signerInstanceId", "consensusHeight",
@@ -54,7 +59,11 @@ function validateAuthoritySet(set) {
         ids.has(authority.authorityId) || keyIds.has(authority.keyId) ||
         publicKeys.has(authority.publicKey)) fail("WITNESS_AUTHORITY_SET_INVALID");
     const prefix = Buffer.from("302a300506032b6570032100", "hex");
-    createPublicKey({ key: Buffer.concat([prefix, Buffer.from(authority.publicKey, "hex")]), format: "der", type: "spki" });
+    try {
+      createPublicKey({ key: Buffer.concat([prefix, Buffer.from(authority.publicKey, "hex")]), format: "der", type: "spki" });
+    } catch {
+      fail("WITNESS_AUTHORITY_SET_INVALID");
+    }
     ids.add(authority.authorityId);
     keyIds.add(authority.keyId);
     publicKeys.add(authority.publicKey);
@@ -120,14 +129,10 @@ export function verifyWitnessAuthorityStateStatement(input) {
       payload.statementSequence <= highestAcceptedSequence) {
     fail("WITNESS_AUTHORITY_STATE_REPLAY");
   }
-  if (!expected || typeof expected !== "object" || Array.isArray(expected)) {
+  if (!exactKeys(expected, EXPECTED_KEYS)) {
     fail("WITNESS_AUTHORITY_STATE_EXPECTATION_INVALID");
   }
-  for (const key of [
-    "protocol", "authoritySetVersion", "challenge", "chainId", "validatorPublicKey",
-    "signerInstanceId", "consensusHeight", "consensusRound", "consensusOperationType",
-    "operationId", "requestDigest",
-  ]) {
+  for (const key of EXPECTED_KEYS) {
     if (!Object.hasOwn(expected, key) || payload[key] !== expected[key]) {
       fail("WITNESS_AUTHORITY_STATE_BINDING_MISMATCH");
     }
@@ -174,6 +179,10 @@ export function verifyWitnessAuthorityStateQuorum(input) {
       Array.isArray(highestAcceptedSequences) ||
       (Object.getPrototypeOf(highestAcceptedSequences) !== Object.prototype &&
        Object.getPrototypeOf(highestAcceptedSequences) !== null)) {
+    fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
+  }
+  const pinnedAuthorities = validateAuthoritySet(authoritySet);
+  if (Object.keys(highestAcceptedSequences).some((id) => !pinnedAuthorities.has(id))) {
     fail("WITNESS_AUTHORITY_SEQUENCE_STORE_INVALID");
   }
   const accepted = new Map();

@@ -12,3 +12,7 @@ Stage 11 adds acceptance of EIP-2718 typed transactions on the real EVM path:
 ## Why the fee market is still deferred
 
 EIP-1559's dynamic base fee and priority-fee market are deliberately not implemented: the Testnet gas policy fixes a single `gasPriceBase`, and changing that is an economic decision reserved for a later stage. Typed transactions are accepted for wallet compatibility only; their fee fields are validated against `gasPriceBase` but do not alter pricing.
+
+## Reorg handling (Stage 12)
+
+Typed transactions follow the same reorg path as legacy transfers: receipts are derived from the committed blocks via `syncReceiptIndex`, so a replaced block removes its receipts; account nonce and balance are restored by replaying the surviving chain; after a reorg the transaction can be submitted again once.

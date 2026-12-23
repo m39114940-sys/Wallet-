@@ -54,3 +54,24 @@
 - اختبارات: `tests/wallet-storage.test.js`.
 
 **نتيجة `npm test` (هذه الدفعة):** تُحدَّث بعد تشغيل كامل.
+
+## 20. دفعة 2026-12-23 — المرحلة 4: الإجماع (finality) + Slashing + الاقتصاد (جوائز/تحويلات ذرية)
+
+**النطاق:** رفع مستوى الإجماع إلى finality حتمية، ledger للجزاء (slashing) مع منع double-slash واسترجاع، وتوزيع اقتصادي (جوائز/رسوم/إصدار) مع تحويلات ذرية ومنع double-spend والتحقق من الكميات. بدون تفعيل شبكة، بدون تغيير Genesis، بدون أموال حقيقية. شبك مع حمايات P2P (admission/replay/rate/anti-cheat) بلا تكرار.
+
+### 20.1 finality للإجماع
+- finality حتمية: كتلة quorum (>2/3) تصبح نهائية ولا يمكن إعادة كتابتها.
+- بند: `node/consensus-finality.js` (مع aliases: `finality.js`, `deterministic-finality.js`, `finality-tracker.js`).
+- اختبارات: `tests/consensus-finality.test.js`.
+
+### 20.2 Slashing/المحاسبة
+- evidence validation، منع double-slash، ledger دائم (atomic write + backup + recovery).
+- بند: `node/slashing-ledger.js` (مع aliases: `slash-ledger.js`).
+- اختبارات: `tests/slashing-ledger.test.js`.
+
+### 20.3 الاقتصاد: جوائز وتحويلات ذرية
+- توزيع جوائز/رسوم حسب الوزن (conservation)، تقسيم رسوم، تحويلات ذرية (idempotency، double-spend prevention، batch all-or-nothing)، حدود كميات.
+- بند: `node/economic-rewards.js` (مع aliases: `reward-distribution.js`, `atomic-transfers.js`).
+- اختبارات: `tests/economic-rewards.test.js`.
+
+**نتيجة `npm test` (هذه الدفعة):** 1558 اختباراً، 1554 ناجحاً، 0 فاشل، 4 متخطّى (الخروج 0).

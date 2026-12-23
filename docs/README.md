@@ -55,6 +55,7 @@
 - [security/2026-12-10-remote-signer-20-point-audit.md](security/2026-12-10-remote-signer-20-point-audit.md)
 - [security/decentralized-hybrid-witness-architecture.md](security/decentralized-hybrid-witness-architecture.md)
 - [security/external-checkpoint-design.md](security/external-checkpoint-design.md)
+- [security/internal-trust-anchor-v1.md](security/internal-trust-anchor-v1.md)
 - [security/external-signer-integration-assessment.md](security/external-signer-integration-assessment.md)
 - [security/external-signer-witness-integration-gate-2026-12-12.md](security/external-signer-witness-integration-gate-2026-12-12.md)
 - [security/first-validator-enrollment-readiness.md](security/first-validator-enrollment-readiness.md)

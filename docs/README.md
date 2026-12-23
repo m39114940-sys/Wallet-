@@ -14,6 +14,8 @@
 - [جاهزية ما بعد الكم](security/post-quantum-readiness.md)
 - [VRF validator selection](security/vrf-validator-selection.md)
 - [Update security (TUF)](security/update-security.md)
+- [Testnet drill Stage 9](security/testnet-drill-stage9.md)
+- [Audit readiness Stage 9](security/audit-readiness-stage9.md)
 - [Testnet Runbook](testnet-runbook.md)
 - [Open Mining Protocol v1](protocols/mining-v1.md)
 - [تنفيذ ML-DSA-65 والتحقق من متجهات NIST](security/pqc-ml-dsa-65-runtime.md)
@@ -165,3 +167,4 @@
 - [perf/full-block-benchmark.md](perf/full-block-benchmark.md)
 - [perf/ledger-benchmark.md](perf/ledger-benchmark.md)
 - [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
+- [performance-stage9.md](performance-stage9.md)

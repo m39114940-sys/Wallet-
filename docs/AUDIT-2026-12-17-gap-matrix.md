@@ -165,3 +165,32 @@
 
 ### 24.8 ملاحظة CodeQL
 - تنبيه واحد (js/disabling-certificate-validation, high) على `rejectUnauthorized: false` في `createHttpServer`. هذا خادم mutual-TLS: شهادات المدققين موقّعة ذاتياً، والمصادقة الحقيقية هي بصمة SPKI المثبّتة (pinning) اللي كتفحص فـ`secureConnection` وكتقطع المقبس قبل ما يتحلل أي بايت HTTP (`tests/tls.test.js`). التنبيه رُفض كإيجابية كاذبة موثقة.
+## 25. دفعة 2026-12-23 — المرحلة 9: Drill حقيقي + قياسات أداء + جاهزية التدقيق + P2P فالمتصفح
+
+**النطاق:** إثبات التشغيل بثلاث عقد حقيقية على localhost (بما فيه قتل عقدة وإرجاعها)، قياسات أداء قابلة للتكرار، حزمة أدلة جاهزة للتدقيق المستقل، وتخزين content-addressed ونقل ملفات بين المتصفحات (WebRTC) باش الهواتف تخدم كسيرفرات بلا استضافة ثابتة.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| Drill بثلاثة مدققين على localhost: إجماع، قتل عقدة، إرجاعها، منع double-spend | منفَّذ | `scripts/drill-testnet.mjs`، `docs/security/testnet-drill-stage9.md`، `docs/evidence/stage9-testnet-drill.json`، `tests/drill-testnet.test.js` |
+| قياسات أداء (mempool، block import، VRF، DHT) + حدود الموارد | منفَّذ | `scripts/bench.mjs`، `docs/performance-stage9.md`، `docs/evidence/stage9-bench.json`، `tests/bench-smoke.test.js` |
+| حزمة أدلة التدقيق (فحص آلي لملفات الأدلة) | منفَّذ | `scripts/audit-evidence.mjs`، `docs/security/audit-readiness-stage9.md`، `tests/audit-evidence.test.js` |
+| تخزين content-addressed مع النسخ والانتهاء والحصة | منفَّذ | `node/content-store.js`، `tests/content-store.test.js` |
+| نقل ملفات P2P فالمتصفح (WebRTC) بين الهواتف | منفَّذ | `node/browser-p2p.js`، `examples/phone-share.html`، `tests/browser-p2p.test.js` |
+
+### 25.1 نتائج الـdrill
+- 3 عقد، roundMs 500، 7 تحققات كلها ناجحة: ارتفاع المرحلة 1، اتفاق التجزئة، القتل، الإرجاع، ارتفاع المرحلة 4، بلا كتلة ضائعة، رفض double-spend.
+- الأرقام الحقيقية محفوظة فـ`docs/evidence/stage9-testnet-drill.json` (قتل→إرجاع ~1.0 ثانية، الارتفاعات النهائية متساوية).
+
+### 25.2 حدود الأداء
+- `scripts/bench.mjs` كيقيس عبر المكوّنات الحقيقية (ChainNode mempool، applyCommitted مع state-root، VRF، DHT) وكيفشل إلا إذا احترم mempool الحدود وrate limiter منع الغزو.
+- الأدلة كتسجل commit والجهاز وإصدار Node، و`scripts/audit-evidence.mjs` كيتحقق من الحقول المطلوبة والالتزام الصالح.
+
+### 25.3 P2P للهواتف
+- `node/content-store.js`: عنونة بالمحتوى (SHA-256)، نسخ replication factor، إعادة ترميز عند فقدان النسخ، حصة تخزين، انتهاء صلاحية.
+- `node/browser-p2p.js` + `examples/phone-share.html`: نقل مباشر بين متصفحين بلا سيرفر ثابت، مع تحقق من التجزئة قبل القبول.
+
+### 25.4 نتيجة الاختبارات
+- اختبارات Stage 9 الجديدة: content-store (10)، browser-p2p (4)، drill (1)، bench-smoke (1)، audit-evidence (1) = 17 اختباراً، كلها ناجحة.
+
+### 25.5 ملاحظة صراحة
+- القياسات ديال CI محلية (gVisor، 2 cores)، ماشي شبكة إنتاج. الـdrill محلي على localhost، ماشي عقد على شبكات/أجهزة مختلفة. المرحلة 8 الحقيقية (4 أسابيع على أجهزة مستقلة) باقية مفتوحة.

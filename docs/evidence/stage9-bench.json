@@ -1,0 +1,84 @@
+{
+  "generated_at": "2026-12-23T09:07:43.021Z",
+  "commit": "67703b61302a4bc8c9af03493ab5cc38c1da4c0b",
+  "node_version": "v24.24.0",
+  "machine": {
+    "os": "Linux 6.18.39",
+    "arch": "x64",
+    "cpu": "AMD EPYC",
+    "cores": 2,
+    "memory_gb": 8,
+    "node": "v24.24.0"
+  },
+  "params": {
+    "txs": 200,
+    "nodes": 50,
+    "vrf": 50
+  },
+  "metrics": {
+    "mempool_submit_ms": {
+      "median": 0.109025,
+      "min": 0.10044,
+      "max": 1.329721,
+      "samples": 200
+    },
+    "mempool_tx_per_sec": 9172.208209,
+    "block_import_ms": {
+      "median": 9.518062,
+      "min": 0.67676,
+      "max": 21.740795,
+      "samples": 200
+    },
+    "vrf_select_ms": {
+      "median": 15.645541,
+      "min": 14.40494,
+      "max": 18.597183,
+      "samples": 50
+    },
+    "vrf_prove_verify_ms": {
+      "median": 15.645166,
+      "min": 14.527581,
+      "max": 25.191758,
+      "samples": 50
+    },
+    "vrf_prove_ms": {
+      "median": 11.168503,
+      "min": 10.345458,
+      "max": 20.366105,
+      "samples": 50
+    },
+    "vrf_verify_ms": {
+      "median": 4.454758,
+      "min": 4.171893,
+      "max": 5.387014,
+      "samples": 50
+    },
+    "dht_lookup_ms": {
+      "median": 0.00017,
+      "min": 0.00014,
+      "max": 0.02357,
+      "samples": 50
+    },
+    "dht_result_size": {
+      "median": 20,
+      "min": 20,
+      "max": 20,
+      "samples": 50
+    }
+  },
+  "bounds": {
+    "memory_growth_bytes": 6957152,
+    "mempool_size": 200,
+    "mempool_bytes": 78090,
+    "mempool_limit_bytes": 8388608,
+    "mempool_max_entries": 5000,
+    "mempool_limit_test_accepted": 10,
+    "mempool_limit_test_bytes": 3950,
+    "mempool_limit_test_limit_bytes": 4096,
+    "rate_limiter_accepted": 4,
+    "rate_limiter_rejected": 16,
+    "rate_limiter_holds": true,
+    "mempool_error": "MEMPOOL_BYTES_FULL",
+    "mempool_respects_limit": true
+  }
+}

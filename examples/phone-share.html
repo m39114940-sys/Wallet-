@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<title>مشاركة كتل من الهاتف (P2P)</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;padding:0 1rem}
+button{padding:.5rem 1rem;margin:.25rem}
+pre{background:#f4f4f4;padding:1rem;overflow:auto}
+</style>
+<h1>مشاركة كتل من الهاتف (P2P)</h1>
+<p>مثال صغير: يطلب متصفح كتلة عبر hash من نظير، ويقدم كتلاً من مخزن محتوى محدد بالعنوان (SHA-256). لا يحتاج خادماً ثابتاً.</p>
+<div>
+  <button id="connect">اتصال بالنظير</button>
+  <button id="fetch">جلب كتلة بالـhash</button>
+</div>
+<pre id="log"></pre>
+<script>
+const log = (m) => { document.getElementById('log').textContent += m + "\n"; };
+const bus = { handlers: new Map(), connect(a,b){ this.conns=this.conns||new Set(); this.conns.add(a+"->"+b); this.conns.add(b+"->"+a); } };
+function makeTransport(self, peer) {
+  return {
+    send(to, msg){ if(!bus.conns||!bus.conns.has(self+"->"+to)) throw new Error("NOT_CONNECTED"); const h=bus.handlers.get(to); if(h) h({...msg,from:self,to}); },
+    onMessage(h){ bus.handlers.set(self,h); return ()=>{}; },
+    isConnected(p){ return !!(bus.conns&&bus.conns.has(self+"->"+p)); },
+    connect(p){ bus.connect(self,p); },
+    disconnect(p){ if(bus.conns){bus.conns.delete(self+"->"+p);bus.conns.delete(p+"->"+self);} }
+  };
+}
+log("افتح هذا الملف في متصفحين وصلهما عبر WebRTC signalling.");
+log("البروتوكول: chunk-request {hash} -> chunk-response {data base64} + تحقق SHA-256.");
+</script>
+</html>

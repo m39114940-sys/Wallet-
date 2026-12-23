@@ -290,3 +290,29 @@
 - **HSM/PKCS#11** خارج النطاق (seam موجود عبر external provider).
 - **إضافة الـtip لحساب المدقق:** رسوم EVM كتحرق كاملة دابا، حيت ما كاينش جسر بين حسابات EVM وحساب المدقق فـledger. المكافأة ديال البلوك هي اللي كتخلص المدقق. خاص جسر EVM↔ledger قبل ما نضيفو الـtip.
 - **ربط حرقة EVM بسقف الإصدار:** الحرقة كتنقص الوحدات من حسابات EVM، ولكن حساب سقف الإصدار كيعتمد على ledger. خاص توحيد الحسابين.
+
+## 31. دفعة 2026-12-23 — المرحلة 15: fencing ملكية المدقق
+
+**النطاق:** سجل ملكية المدقق، انتقال ملكية موقّع من authorities مستقلة، epoch متصاعد، وإيقاف المفتاح القديم (rollback-resistant).
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `node/signer-ownership.js`: `transferOwnership`, `assertSigningAllowed` | منفَّذ | `node/signer-ownership.js`, `tests/signer-ownership.test.js` |
+| سجل الملكية: validatorPublicKey, ownerEpoch, activeSigningPublicKey, previousSigningPublicKey, changedAt, authoritySignatures | منفَّذ | `node/signer-ownership.js` |
+| ownerEpoch يبدأ من 1 ويزداد بـ1 | منفَّذ | `tests/signer-ownership.test.js` |
+| انتقال صحيح يزيد epoch ويبدل المفتاح النشط | منفَّذ | `tests/signer-ownership.test.js` |
+| المفتاح القديم يُرفض بعد الانتقال (`SIGNING_KEY_RETIRED`) | منفَّذ | `node/signer-ownership.js` |
+| epoch قديم يُرفض حتى مع مفتاح جديد (`OWNER_EPOCH_STALE`) | منفَّذ | `node/signer-ownership.js` |
+| موافقات ناقصة/مكررة/من سلطة خارج القائمة = رفض | منفَّذ | `node/signer-ownership.js` |
+| توقيع غير صالح من authority = رفض | منفَّذ | `node/signer-ownership.js` |
+| نفس newSigningPublicKey = رفض | منفَّذ | `node/signer-ownership.js` |
+| backup قديم + witness epoch أعلى = رفض (rollback) | منفَّذ | `assertSigningAllowed` |
+| witness غير متاح = fail closed بلا توقيع | منفَّذ | `assertSigningAllowed` |
+| انتقالان متتاليان: المفتاحان القدام يُرفضان، الجديد يخدم | منفَّذ | `tests/signer-ownership.test.js` |
+| الرسالة الموقّعة تمر `verifyText` | منفَّذ | `tests/signer-ownership.test.js` |
+| CLI: `--ownership` و`--signing-key` يطبعان epoch والمفتاح النشط | منفَّذ | `node/signer-cli.js` |
+| وثائق: validator-ownership-fencing.md، README، قسم 31 | منفَّذ | `docs/security/validator-ownership-fencing.md` |
+
+### 31.1 ما لم يُنجز، وسببه
+- **ربط witness authority high-water store:** seam موجود في `assertSigningAllowed` (epoch comparison)، والربط runtime مع witness-authority-highwater-store يبقى لمرحلة لاحقة.
+- **HSM/PKCS#11:** خارج النطاق (seam موجود عبر external provider).

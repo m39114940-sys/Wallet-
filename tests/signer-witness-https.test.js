@@ -101,7 +101,7 @@ test("witness HTTPS transport authenticates mTLS and serves read, enrollment, an
     cert: serverIdentity.cert,
     clientCa: clientIdentity.cert,
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     assert.equal(server.maxConnections, 64);
     assert.equal(server.maxHeaderSize, 8 * 1024);
@@ -236,7 +236,7 @@ test("witness HTTPS transport rejects anonymous clients, oversized requests, dup
     cert: serverIdentity.cert,
     clientCa: clientIdentity.cert,
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const port = server.address().port;
     await assert.rejects(new Promise((resolve, reject) => {
@@ -343,7 +343,7 @@ test("mTLS HTTPS authority-state route returns a challenge-bound Ed25519 stateme
     cert: serverIdentity.cert,
     clientCa: [clientIdentity.cert, unauthorizedIdentity.cert],
   });
-  await new Promise((resolve) => server.listen(0, "localhost", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const port = server.address().port;
     const remoteClient = createRemoteWitnessAuthorityStateClient({

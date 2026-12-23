@@ -113,6 +113,7 @@
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)
 - [security/validator-anti-rollback-trust-anchor-design.md](security/validator-anti-rollback-trust-anchor-design.md)
 - [security/validator-anti-rollback-witness-proposal.md](security/validator-anti-rollback-witness-proposal.md)
+- [security/validator-ownership-fencing.md](security/validator-ownership-fencing.md)
 - [security/validator-enrollment-pop-proposal.md](security/validator-enrollment-pop-proposal.md)
 - [security/validator-journal-checkpoint-retention-design.md](security/validator-journal-checkpoint-retention-design.md)
 - [security/validator-journal-v1-v2-migration.md](security/validator-journal-v1-v2-migration.md)

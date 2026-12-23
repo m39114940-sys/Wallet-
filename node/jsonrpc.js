@@ -4,8 +4,9 @@
 // Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
 // Wallets also need a block header and an answer for code, accounts and sync before they sign; those are
 // header-only views, never fabricated values.
-// Not yet here: contract calls and creation, logs, typed (EIP-2718) transactions.
+// Not yet here: contract calls and creation, logs.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
+import { decodeTypedTx } from "../evm/typed-tx.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
@@ -107,6 +108,15 @@ function entryFromRawTx(raw, chainId) {
     throw new RpcParamError("raw transaction must be a 0x-prefixed hex string");
   }
   const bytes = Uint8Array.from(Buffer.from(raw.slice(2), "hex"));
+  // Typed transactions: EIP-2930 (0x01) and EIP-1559 (0x02).
+  if (bytes[0] === 0x01 || bytes[0] === 0x02) {
+    try {
+      const { entry, hash } = decodeTypedTx(raw, chainId);
+      return { entry, hash };
+    } catch (err) {
+      throw new RpcParamError(err && err.message ? err.message : "transaction cannot be decoded");
+    }
+  }
   if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported");
   let tx;
   try {
@@ -275,7 +285,7 @@ function handleOne(node, request) {
     return rpcError(id, RPC_ERRORS.INVALID_REQUEST, "Invalid Request");
   }
   if (params !== undefined && !Array.isArray(params)) {
-    return rpcError(id, RPC_ERRORS.INVALID_REQUEST, "params must be an array when present");
+    return rpcError(id, RPC_ERRORS.INVALID_PARAMS, "params must be an array when present");
   }
   const entry = Object.prototype.hasOwnProperty.call(METHODS, method) ? METHODS[method] : null;
   if (entry === null) return rpcError(id, RPC_ERRORS.METHOD_NOT_FOUND, "Method not found");

@@ -19,6 +19,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalMessage, voteMessage, NIL } from "../chain/core.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { signText, verifyText, canonicalJson } from "../chain/crypto.js";
+import { signMessageWithKeyProvider } from "./key-provider.js";
 
 const MAX_SIGNER_JOURNAL_BYTES = 16 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
@@ -154,13 +155,25 @@ function witnessFault(code, cause) {
 }
 
 export class ValidatorSignerJournal {
-  constructor({ dataDir, chainId, publicKey, privateKeyDer, signMessage = null, lockIo = null, onMissingJournal = "create", witness = null }) {
+  constructor({ dataDir, chainId, publicKey, privateKeyDer, keyProvider = null, signMessage = null, lockIo = null, onMissingJournal = "create", witness = null }) {
     const hasSoftwareKey = typeof privateKeyDer === "string" && privateKeyDer.length > 0;
+    const hasKeyProvider = keyProvider !== null && keyProvider !== undefined;
+    if (hasKeyProvider) {
+      if (typeof keyProvider !== "object" || Array.isArray(keyProvider) ||
+          typeof keyProvider.publicKey !== "string" || !HASH.test(keyProvider.publicKey) ||
+          typeof keyProvider.sign !== "function") {
+        throw new TypeError("validator signer journal configuration is invalid");
+      }
+      if (keyProvider.publicKey.toLowerCase() !== publicKey.toLowerCase()) {
+        throw new TypeError("validator signer journal configuration is invalid");
+      }
+    }
     if (typeof dataDir !== "string" || !dataDir || typeof chainId !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(chainId) ||
         typeof publicKey !== "string" || !HASH.test(publicKey) ||
         (signMessage !== null && typeof signMessage !== "function") ||
-        (typeof signMessage !== "function" && !hasSoftwareKey) ||
-        (typeof signMessage === "function" && privateKeyDer !== undefined) ||
+        (hasKeyProvider && (hasSoftwareKey || typeof signMessage === "function")) ||
+        (!hasKeyProvider && typeof signMessage !== "function" && !hasSoftwareKey) ||
+        (!hasKeyProvider && typeof signMessage === "function" && privateKeyDer !== undefined) ||
         !["create", "halt"].includes(onMissingJournal) ||
         (witness !== null && (typeof witness !== "object" ||
           typeof witness.read !== "function" || typeof witness.advance !== "function" ||
@@ -182,7 +195,12 @@ export class ValidatorSignerJournal {
     this.publicKey = publicKey;
     // External providers keep private-key material outside this journal process.
     // The callback must return a lowercase Ed25519 signature for the exact message.
-    this.signMessage = signMessage ?? ((message) => signText(privateKeyDer, message));
+    this.keyProvider = hasKeyProvider ? keyProvider : null;
+    if (hasKeyProvider) {
+      this.signMessage = signMessageWithKeyProvider(keyProvider);
+    } else {
+      this.signMessage = signMessage ?? ((message) => signText(privateKeyDer, message));
+    }
     this.fault = null;
     this.signingQueue = Promise.resolve();
     this.pendingSignings = 0;

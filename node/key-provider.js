@@ -1,12 +1,15 @@
 // Key provider boundary. A signer asks a provider for a public key and a signature;
 // the private key never leaves the provider.
 //
-// Scope today: Ed25519 keys held in the node process (memory) or read from a hex seed
+// Scope: Ed25519 keys held in the node process (memory) or read from a hex seed
 // file, plus an external process provider (the seam a PKCS#11 / HSM agent plugs into).
-// No provider is wired into validator signing yet. See docs/AUDIT-2026-12-17-gap-matrix.md §26.
+// Providers are wired into validator signing via signMessageWithKeyProvider().
+// A provider signs the raw message bytes (Ed25519 signs the message, no prehash),
+// so its signatures verify with verifyText() like every other validator signature.
+// See docs/AUDIT-2026-12-17-gap-matrix.md §26, §29.
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 
 const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420";
 const SPKI_ED25519_PREFIX = "302a300506032b6570032100";
@@ -31,12 +34,16 @@ function rawPublicKey(privateKey) {
   return der.subarray(SPKI_ED25519_PREFIX.length / 2).toString("hex");
 }
 
-function toDigestBytes(digest) {
-  if (digest instanceof Uint8Array) return Buffer.from(digest);
-  if (typeof digest === "string" && /^[0-9a-fA-F]+$/.test(digest) && digest.length % 2 === 0) {
-    return Buffer.from(digest, "hex");
+function toSignBytes(data) {
+  let bytes;
+  if (data instanceof Uint8Array) bytes = Buffer.from(data);
+  else if (typeof data === "string" && /^[0-9a-fA-F]+$/.test(data) && data.length % 2 === 0) {
+    bytes = Buffer.from(data, "hex");
+  } else {
+    throw new KeyProviderError("BAD_DIGEST", "sign input must be bytes or an even-length hex string");
   }
-  throw new KeyProviderError("BAD_DIGEST", "digest must be bytes or an even-length hex string");
+  if (bytes.length === 0) throw new KeyProviderError("BAD_DIGEST", "sign input must not be empty");
+  return bytes;
 }
 
 class Ed25519KeyProvider {
@@ -54,9 +61,8 @@ class Ed25519KeyProvider {
     return this.#publicKeyHex;
   }
 
-  async sign(digest) {
-    const bytes = toDigestBytes(digest);
-    if (bytes.length !== 32) throw new KeyProviderError("BAD_DIGEST", "Ed25519 signs a 32-byte digest");
+  async sign(data) {
+    const bytes = toSignBytes(data);
     return new Uint8Array(cryptoSign(null, bytes, this.#privateKey));
   }
 
@@ -109,8 +115,8 @@ export class ExternalKeyProvider {
     return this.#publicKey;
   }
 
-  async sign(digest) {
-    const hex = toDigestBytes(digest).toString("hex");
+  async sign(data) {
+    const hex = toSignBytes(data).toString("hex");
     let out;
     try {
       out = execFileSync(this.command, [...this.args, "sign", hex], { encoding: "utf8", timeout: 10000 }).trim();
@@ -140,8 +146,52 @@ export function createKeyProvider(type, config = {}) {
 
 // Test helper: verify a signature with a provider public key, the way an external
 // verifier would. Kept here so the provider test does not need its own key plumbing.
-export function verifyWithPublicKey(publicKeyHex, digest, signature) {
+export function verifyWithPublicKey(publicKeyHex, data, signature) {
   const spki = Buffer.from(SPKI_ED25519_PREFIX + publicKeyHex, "hex");
   const key = createPublicKey({ key: spki, format: "der", type: "spki" });
-  return cryptoVerify(null, toDigestBytes(digest), key, Buffer.from(signature));
+  return cryptoVerify(null, toSignBytes(data), key, Buffer.from(signature));
+}
+
+// Bridge a key provider into the validator signer journal's signMessage contract.
+// Returns an async (message) => signatureHex function. The provider signs the UTF-8
+// message bytes (Ed25519, no prehash), exactly like signText(), and the result is
+// verified with verifyWithPublicKey before it is returned. Any verification
+// failure throws a KeyProviderError and no signature is returned.
+export function signMessageWithKeyProvider(provider) {
+  if (!provider || typeof provider !== "object" ||
+      typeof provider.sign !== "function" ||
+      typeof provider.publicKey !== "string" ||
+      !/^[0-9a-fA-F]{64}$/.test(provider.publicKey)) {
+    throw new KeyProviderError("BAD_PROVIDER", "key provider is invalid");
+  }
+  const publicKey = provider.publicKey.toLowerCase();
+  return async (message) => {
+    if (typeof message !== "string" || message.length === 0) {
+      throw new KeyProviderError("BAD_MESSAGE", "message must be a non-empty string");
+    }
+    const messageBytes = new Uint8Array(Buffer.from(message, "utf8"));
+    let rawSignature;
+    try {
+      rawSignature = await provider.sign(messageBytes);
+    } catch (err) {
+      if (err instanceof KeyProviderError) throw err;
+      throw new KeyProviderError("SIGN_FAILED", "key provider sign failed: " + (err?.message || err));
+    }
+    const sigBytes = rawSignature instanceof Uint8Array
+      ? rawSignature : new Uint8Array(rawSignature);
+    const sigHex = Buffer.from(sigBytes).toString("hex");
+    if (!/^[0-9a-f]{128}$/.test(sigHex)) {
+      throw new KeyProviderError("BAD_SIGNATURE", "key provider returned a malformed signature");
+    }
+    let ok;
+    try {
+      ok = verifyWithPublicKey(publicKey, messageBytes, sigBytes);
+    } catch (err) {
+      throw new KeyProviderError("VERIFY_FAILED", "signature verification failed: " + (err?.message || err));
+    }
+    if (!ok) {
+      throw new KeyProviderError("SIGNATURE_INVALID", "key provider signature did not verify");
+    }
+    return sigHex;
+  };
 }

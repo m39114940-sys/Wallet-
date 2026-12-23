@@ -14,6 +14,8 @@ import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { fingerprintOfPem } from "./tls.js";
 import { ValidatorSignerJournal } from "./validator-signer-journal.js";
+import { createKeyProvider } from "./key-provider.js";
+import { signMessageWithKeyProvider } from "./key-provider.js";
 import { RemoteValidatorSignerService } from "./remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signer-https.js";
 import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
@@ -50,7 +52,7 @@ function parseArgs(argv) {
   const args = { clientFingerprints: [] };
   const values = new Set([
     "--host", "--port", "--data", "--genesis", "--validator-key", "--provider-module",
-    "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
+    "--key-provider", "--validator-public-key", "--identity", "--client-ca", "--client-fingerprint",
     "--startup-reconciliation-module", "--witness-trust-anchor",
     "--signer-instance-id", "--anti-rollback-witness-endpoint",
     "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
@@ -95,14 +97,26 @@ function validateArgs(args) {
   }
   const hasKeyfile = Boolean(args["validator-key"]);
   const hasProvider = Boolean(args["provider-module"]);
-  if (hasKeyfile === hasProvider) {
-    throw new Error("exactly one of --validator-key or --provider-module is required");
+  const hasKeyProvider = Boolean(args["key-provider"]);
+  const modeCount = [hasKeyfile, hasProvider, hasKeyProvider].filter(Boolean).length;
+  if (modeCount !== 1) {
+    if (!hasKeyProvider) {
+      throw new Error("exactly one of --validator-key or --provider-module is required");
+    }
+    throw new Error("exactly one of --validator-key, --provider-module, or --key-provider is required");
   }
-  if (hasProvider && (!args["validator-public-key"] || !HASH.test(args["validator-public-key"]))) {
-    throw new Error("--provider-module requires a valid --validator-public-key");
+  if ((hasProvider || hasKeyProvider) && (!args["validator-public-key"] || !HASH.test(args["validator-public-key"]))) {
+    throw new Error("--provider-module/--key-provider requires a valid --validator-public-key");
   }
   if (hasKeyfile && args["validator-public-key"]) {
-    throw new Error("--validator-public-key is only valid with --provider-module");
+    throw new Error("--validator-public-key is only valid with --provider-module or --key-provider");
+  }
+  if (hasKeyProvider) {
+    let parsed;
+    try { parsed = JSON.parse(args["key-provider"]); } catch { throw new Error("--key-provider must be valid JSON"); }
+    if (!parsed || typeof parsed !== "object" || typeof parsed.type !== "string") {
+      throw new Error("--key-provider must be an object with a type field");
+    }
   }
   if (args["witness-v2-module"] && args["allow-legacy-witness-v1"]) {
     throw new Error("SIGNER_WITNESS_V2_AND_LEGACY_EXCLUSIVE: --witness-v2-module cannot be combined with --allow-legacy-witness-v1");
@@ -147,7 +161,7 @@ async function main() {
   let validator = null;
   let publicKey;
   let genesisEntry;
-  if (args["provider-module"]) {
+  if (args["provider-module"] || args["key-provider"]) {
     publicKey = args["validator-public-key"];
     genesisEntry = genesis.validators?.find((entry) => entry.publicKey === publicKey);
     if (!genesisEntry) throw new Error("provider public key is not present in the supplied Genesis");
@@ -265,6 +279,23 @@ async function main() {
         throw new Error("signer provider failed its startup key-identity challenge");
       }
       journalConfig.signMessage = (message) => provider.signMessage(message);
+    } else if (args["key-provider"]) {
+      const config = JSON.parse(args["key-provider"]);
+      const kp = createKeyProvider(config.type, config);
+      if (kp.publicKey.toLowerCase() !== publicKey.toLowerCase()) {
+        throw new Error("key provider public key does not match --validator-public-key");
+      }
+      if (typeof kp.health === "function") {
+        const h = kp.health();
+        if (!h || h.ok !== true) throw new Error("key provider is unhealthy");
+      }
+      const challenge = `SNN-REMOTE-SIGNER-STARTUP-v1|${genesis.chainId}|${publicKey}`;
+      const signMessage = signMessageWithKeyProvider(kp);
+      const challengeSignature = await signMessage(challenge);
+      if (!(await verifyText(publicKey, challenge, challengeSignature))) {
+        throw new Error("key provider failed its startup key-identity challenge");
+      }
+      journalConfig.keyProvider = kp;
     } else {
       journalConfig.privateKeyDer = validator.privateKeyDer;
     }

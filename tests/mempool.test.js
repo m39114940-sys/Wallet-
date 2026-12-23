@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
-import { applyBlock, createGenesisConfig } from "../chain/core.js";
+import { applyBlock, createGenesisConfig, txId } from "../chain/core.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
@@ -220,7 +220,7 @@ test("transaction status distinguishes local pending, committed, and unknown wit
   try {
     await node.init();
     const tx = await signedTransfer(alice, bob.address, "1", 0);
-    const id = (await import("../chain/core.js")).txId(tx);
+    const id = txId(tx);
     const unknownId = "f".repeat(64);
 
     assert.deepEqual(node.transactionStatus(unknownId), {

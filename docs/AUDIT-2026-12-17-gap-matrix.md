@@ -237,3 +237,19 @@
 
 ### 27.2 الثمن الحقيقي
 - `maxFeePerGas` عالي كيتقبل، ولكن اللي كيتخصم هو `gasPriceBase`، بحال legacy بالضبط.
+
+## 28. دفعة 2026-12-23 — المرحلة 12: endpoint للقیاسات + reorg typed + drill نسخ/استعادة
+
+**النطاق:** endpoint Prometheus بمصادقة scrape على loopback فقط، reorg لمعاملات typed، وتوثيق drill النسخ/الاستعادة.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| endpoint قياسات: `GET /metrics`، Bearer token، 401 بدون/غلط، 404 لغيره | منفَّذ | `node/metrics-endpoint.js` |
+| رفض bind خارج loopback (throw) | منفَّذ | نفس الملف |
+| reorg typed: receipt يختفي، nonce/رصيد يرجع، إرسال مرة واحدة | منفَّذ، اختبار يدوي | `chain/core.js`, `chain/receipts.js` |
+| drill نسخ/استعادة: tip و hash و رصيد | منفَّذ فـالاختبار | `tests/backup-restore-network.test.js` |
+| وثائق: metrics-scrape، reorg line، README | منفَّذ | `docs/operations/metrics-scrape.md` |
+
+### 28.1 ما لم يُنجز، وسببه
+- **سوق الرسوم الديناميكي** لا يزال مؤجلاً (قرار اقتصادي).
+- **CI** غير مُتحقق من هذا المحيط (انظر تقرير PR).

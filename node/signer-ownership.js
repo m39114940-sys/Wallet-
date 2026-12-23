@@ -264,6 +264,25 @@ export function assertSigningAllowed(input) {
   }
 
   const witnessedEpoch = witnessEpochFrom(record, { ...rest, epoch });
+
+  // Durable witness high-water fencing: a validator may never sign or vote at an
+  // epoch below the highest epoch already recorded for it, even after restart.
+  const recordedHighWater = rest?.highWaterEpoch ?? rest?.witnessHighWater ??
+    rest?.highestWitnessedEpoch ?? rest?.witnessHighWaterEpoch ?? rest?.highWater;
+  if (recordedHighWater !== undefined && recordedHighWater !== null) {
+    try {
+      if (BigInt(recordedHighWater) > BigInt(record.ownerEpoch)) {
+        fail("WITNESS_ROLLBACK");
+      }
+      if (epoch !== undefined && epoch !== null && BigInt(recordedHighWater) > BigInt(epoch)) {
+        fail("WITNESS_ROLLBACK");
+      }
+    } catch (error) {
+      if (error?.code === "WITNESS_ROLLBACK") throw error;
+      fail("OWNER_EPOCH_STALE");
+    }
+  }
+
   // epoch is both the claimed signing epoch and, when supplied by the witness
   // path, the highest epoch observed by an independent authority.
   if (witnessedEpoch !== undefined) {

@@ -17,6 +17,7 @@
 - [Testnet drill Stage 9](security/testnet-drill-stage9.md)
 - [Audit readiness Stage 9](security/audit-readiness-stage9.md)
 - [Testnet Runbook](testnet-runbook.md)
+- [استجابة للحوادث (Stage 10)](operations/incident-response.md)
 - [Open Mining Protocol v1](protocols/mining-v1.md)
 - [تنفيذ ML-DSA-65 والتحقق من متجهات NIST](security/pqc-ml-dsa-65-runtime.md)
 - [مصفوفة فجوات الموقّع البعيد والشاهد](security/remote-signer-integration-gap-matrix.md)

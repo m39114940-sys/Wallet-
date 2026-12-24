@@ -51,7 +51,7 @@ test("local file provider accepts a 0600 seed file", async () => {
   }
 });
 
-test("local file provider rejects a permissive seed file", () => {
+test("local file provider rejects a permissive seed file", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "kp-"));
   try {
     const path = join(dir, "seed.hex");

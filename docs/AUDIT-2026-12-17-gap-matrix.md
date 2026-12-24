@@ -565,3 +565,24 @@
 - #383 (CI متعدد المنصات + تحديث آمن TUF) يتطلب infra.
 - #384 (قفل جلسة المحفظة) يتطلب قرار مالك.
 - #281 (هوية المعدّن/قبول عالمي) يتطلب قرار مالك.
+
+## 47. دفعة B9 — Dry-run فعلي + طبقة HSM قابلة للتبديل + تحديثات TUF + CI متعدد المنصات
+
+**النطاق:** dry-run فعلي مع دليل، طبقة HSM قابلة للتبديل، تحديثات موقّعة بنمط TUF، CI على Node 20/22 وUbuntu/Windows. بدون Mainnet، بدون Genesis.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| سكربت dry-run فعلي: 4 عقد in-process، منافذ عشوائية، tmp dirs، authorities من roster، معاملات، كتل، إعادة تشغيل عقدة، partition heal | منفَّذ | `node/dryrun-testnet.js`, `scripts/dryrun/testnet-dryrun.mjs`, `tests/testnet-dryrun.test.js` |
+| تقرير `dryrun-report.json` + `docs/operations/dryrun-evidence.md` مع hash، exit code غير صفر عند فشل | منفَّذ | `npm run dryrun:testnet` (PASS، hash `d922396651205124624ec943ed0d2bcc13017da8beb412a9f39862b99af287b2`) |
+| طبقة HSM: `getPublicKey`, `sign`, `rotate`, `health` للمزوّدات `file`, `pkcs11`, `memory` | منفَّذ | `node/keystore-provider.js` |
+| pkcs11 fails closed بـ`HSM_UNAVAILABLE` | منفَّذ | `node/keystore-provider.js`, `docs/operations/hsm-setup.md` |
+| تدوير مفاتيح مع بقاء القديم للتحقق حتى نهاية النافذة | منفَّذ | `node/keystore-provider.js` |
+| ChainNode يقبل `keystoreProvider`/`keystore`/`keyProvider` | منفَّذ | `node/chain-node.js` |
+| تحديثات TUF: roles root/targets/snapshot/timestamp، عتبات، انتهاء صلاحية، rollback/replay prevention | منفَّذ | `node/update-trust.js`, `node/update-service.js`, `tests/update-service.test.js` |
+| required roles enforced with `UPDATE_TRUST_MISSING_ROLE` | منفَّذ | `node/update-trust.js` |
+| job CI على Node 20 و22 وUbuntu/Windows (مع بقاء jobs الأخرى) | منفَّذ | `.github/workflows/test.yml` (`test-matrix`) |
+| وثائق: testnet-readiness، four-authorities، HSM setup | منفَّذ | `docs/operations/testnet-readiness.md`, `docs/operations/four-authorities.md`, `docs/operations/hsm-setup.md` |
+
+### 47.1 ما لم يُنجز، وسببه
+- HSM/PKCS#11 integration with live signing (seam موجود عبر external provider).
+- PR/push (يتطلب deploy key/decision مالك).

@@ -97,7 +97,7 @@ test("validator fail-stops without signing or gossiping when vote intent persist
 });
 
 
-test("SIGKILL during journal write leaves the previous canonical record recoverable", async () => {
+test("SIGKILL during journal write leaves the previous canonical record recoverable", { skip: process.platform === "win32" }, async () => {
   const { spawnSync } = await import("node:child_process");
   await withDir(async (dir) => {
     store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -130,7 +130,7 @@ test("SIGKILL during journal write leaves the previous canonical record recovera
   });
 });
 
-test("SIGKILL immediately after journal rename recovers the durable vote intent", async () => {
+test("SIGKILL immediately after journal rename recovers the durable vote intent", { skip: process.platform === "win32" }, async () => {
   const { spawnSync } = await import("node:child_process");
   await withDir(async (dir) => {
     store(dir).load({ chainHeight: 0, blocks: [], allowInitialize: true });

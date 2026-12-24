@@ -50,7 +50,8 @@ async function withNode({ stateRoot = true, stateRootVersion = 1, initialBalance
     await node.init();
     await fn(node, genesis);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try { await node.close(); } catch {}
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 

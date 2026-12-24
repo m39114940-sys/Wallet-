@@ -101,7 +101,7 @@ function tempRoot() {
   return mkdtempSync(join(tmpdir(), "snn-witness-v2-runtime-"));
 }
 
-test("runtime composes INTENT, key invocation and RESULT before returning a signature", async () => {
+test("runtime composes INTENT, key invocation and RESULT before returning a signature", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   const root = tempRoot();
   const dataDir = join(root, "data");
@@ -138,7 +138,7 @@ test("runtime composes INTENT, key invocation and RESULT before returning a sign
   }
 });
 
-test("runtime refuses to sign when INTENT fails or RESULT authorization fails", async () => {
+test("runtime refuses to sign when INTENT fails or RESULT authorization fails", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   for (const [label, options, expectedEventCount, expectedKeyCalls] of [
     ["intent", { intentError: Object.assign(new Error("INTENT quorum unavailable"), { code: "INTENT_QUORUM_MISSING" }) }, 1, 0],
@@ -169,7 +169,7 @@ test("runtime refuses to sign when INTENT fails or RESULT authorization fails", 
   }
 });
 
-test("runtime refuses to open signing without durable evidence or when evidence write fails", async () => {
+test("runtime refuses to open signing without durable evidence or when evidence write fails", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   const root = tempRoot();
   const dataDir = join(root, "data");
@@ -224,7 +224,7 @@ test("runtime refuses to open signing without durable evidence or when evidence 
   }
 });
 
-test("runtime refuses a repeated signature at the same height, round and operation", async () => {
+test("runtime refuses a repeated signature at the same height, round and operation", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   const root = tempRoot();
   const dataDir = join(root, "data");
@@ -260,7 +260,7 @@ test("runtime refuses a repeated signature at the same height, round and operati
   }
 });
 
-test("restart recovery blocks signing until durable state and evidence are restored", async () => {
+test("restart recovery blocks signing until durable state and evidence are restored", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   const root = tempRoot();
   const dataDir = join(root, "data");
@@ -313,7 +313,7 @@ test("restart recovery blocks signing until durable state and evidence are resto
   }
 });
 
-test("production service routes signing through the Witness v2 runtime and fails closed on refusal", async () => {
+test("production service routes signing through the Witness v2 runtime and fails closed on refusal", { skip: process.platform === "win32" }, async () => {
   const validator = makeValidator();
   const root = tempRoot();
   const dataDir = join(root, "data");

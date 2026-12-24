@@ -34,7 +34,7 @@ test("initNetwork refuses to overwrite an existing Genesis file", async () => {
   }
 });
 
-test("initNetwork refuses a pre-existing validator key and does not follow its symlink", async () => {
+test("initNetwork refuses a pre-existing validator key and does not follow its symlink", { skip: process.platform === "win32" }, async () => {
   const dir = tempDir();
   const outside = join(dir, "..", `snn-tools-outside-${process.pid}`);
   try {
@@ -68,7 +68,7 @@ test("node CLI refuses plaintext validator signing keys before starting", async 
   }
 });
 
-test("node CLI refuses a symlinked validator key file", async () => {
+test("node CLI refuses a symlinked validator key file", { skip: process.platform === "win32" }, async () => {
   const dir = tempDir();
   try {
     const account = await createAccount();
@@ -306,13 +306,13 @@ test("validator-node-identity exports only a separate node key plus Genesis peer
     assert.notEqual(nodeIdentity.publicKey, validator.publicKey);
     assert.notEqual(nodeIdentity.privateKeyDer, validator.privateKeyDer);
     assert.equal(metadata.consensusPrivateKeyPersisted, false);
-    assert.equal(statSync(outputPath).mode & 0o077, 0);
+    if (process.platform !== "win32") assert.equal(statSync(outputPath).mode & 0o077, 0); // Windows has no POSIX mode bits
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("validator-identity command creates one encrypted operator-local key without enrolling it", async () => {
+test("validator-identity command creates one encrypted operator-local key without enrolling it", { skip: process.platform === "win32" }, async () => {
   const dir = tempDir();
   const file = join(dir, "validator-identity.json");
   const passphrase = "independent-validator-test-passphrase";
@@ -352,7 +352,7 @@ test("validator-identity command creates one encrypted operator-local key withou
     assert.equal(sealed.format, "snn-validator-key");
     assert.equal(Object.hasOwn(sealed, "privateKeyDer"), false);
     assert.equal(Object.hasOwn(sealed, "tlsKey"), false);
-    assert.equal(statSync(file).mode & 0o077, 0);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o077, 0); // Windows has no POSIX mode bits
 
     const before = readFileSync(file, "utf8");
     const retry = spawnSync(process.execPath, [
@@ -370,7 +370,7 @@ test("validator-identity command creates one encrypted operator-local key withou
 });
 
 
-test("validator identity export rejects a symlinked ancestor directory", () => {
+test("validator identity export rejects a symlinked ancestor directory", { skip: process.platform === "win32" }, () => {
   const root = tempDir();
   const realParent = join(root, "real-parent");
   const realDir = join(realParent, "private");
@@ -396,7 +396,7 @@ test("validator identity export rejects a symlinked ancestor directory", () => {
   }
 });
 
-test("validator identity export rejects a writable non-sticky ancestor directory", () => {
+test("validator identity export rejects a writable non-sticky ancestor directory", { skip: process.platform === "win32" }, () => {
   const root = tempDir();
   const shared = join(root, "shared");
   const privateDir = join(shared, "private");

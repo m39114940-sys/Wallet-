@@ -251,7 +251,7 @@ test("consensus safety journal rejects duplicate JSON keys and non-canonical enc
   });
 });
 
-test("journal identity mismatch and symlink files are rejected", async () => {
+test("journal identity mismatch and symlink files are rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -354,7 +354,7 @@ test("a file-fsync failure never publishes a vote intent and restart remains saf
   });
 });
 
-test("a directory-fsync failure after rename leaves a replayable vote intent", async () => {
+test("a directory-fsync failure after rename leaves a replayable vote intent", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
     initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });

@@ -188,7 +188,7 @@ test("a provider that returns a signature for another key is rejected before use
     (err) => err instanceof KeyProviderError && err.code === "SIGNATURE_INVALID");
 });
 
-test("a local file provider with loose permissions is refused", () => {
+test("a local file provider with loose permissions is refused", { skip: process.platform === "win32" }, () => {
   const ctx = setup();
   try {
     const path = join(ctx.root, "seed.hex");

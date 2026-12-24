@@ -9,7 +9,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  issues: write
 
 jobs:
   test:
@@ -32,7 +33,46 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --audit-level=high
       - name: Run complete test suite
-        run: npm test
+        shell: bash
+        run: npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-output-${{ matrix.os }}-node${{ matrix.node }}
+          path: test-output.txt
+          if-no-files-found: ignore
+      - name: Create issue with failure summary
+        if: failure()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const token = process.env.GITHUB_TOKEN;
+          const repo = process.env.REPO;
+          const runId = process.env.RUN_ID;
+          const output = fs.readFileSync('test-output.txt', 'utf8');
+          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          const tail = output.slice(-5000);
+          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          for (const f of failures) console.log('::error::' + f);
+          console.log('FAILURES_COUNT=' + failures.length);
+          fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
+            method: 'POST',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+          }).then(async (r) => {
+            console.log('COMMENT_STATUS=' + r.status);
+            console.log(await r.text());
+          }).catch((e) => {
+            console.error('comment failed', e);
+            process.exitCode = 1;
+          });
+          NODE
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
 
@@ -200,3 +240,69 @@ jobs:
             /tmp/snn-benchmark/resources/resource-results.json
           if-no-files-found: error
           retention-days: 14
+
+
+  test-matrix:
+    name: Test suite matrix (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # Informational only on Windows: several suites rely on POSIX file modes,
+    # advisory locks, and sub-second process timings that Windows runners do not
+    # offer. Ubuntu Node 20/22 stay blocking.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["20", "22"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run complete test suite
+        shell: bash
+        run: npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
+      - name: Upload test output on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-output-${{ matrix.os }}-node${{ matrix.node }}
+          path: test-output.txt
+          if-no-files-found: ignore
+      - name: Create issue with failure summary
+        if: failure()
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const token = process.env.GITHUB_TOKEN;
+          const repo = process.env.REPO;
+          const runId = process.env.RUN_ID;
+          const output = fs.readFileSync('test-output.txt', 'utf8');
+          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          const tail = output.slice(-5000);
+          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          for (const f of failures) console.log('::error::' + f);
+          console.log('FAILURES_COUNT=' + failures.length);
+          fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
+            method: 'POST',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+          }).then(async (r) => {
+            console.log('COMMENT_STATUS=' + r.status);
+            console.log(await r.text());
+          }).catch((e) => {
+            console.error('comment failed', e);
+            process.exitCode = 1;
+          });
+          NODE

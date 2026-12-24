@@ -87,7 +87,8 @@ async function benchMempool(txs) {
     };
   } finally {
     node.stop();
-    rmSync(dir, { recursive: true, force: true });
+    try { await node.close(); } catch {}
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -124,7 +125,8 @@ async function benchMempoolLimit(txs) {
     return { accepted, error, respects, bytes: node.mempoolBytes, limit: node.maxMempoolBytes };
   } finally {
     node.stop();
-    rmSync(dir, { recursive: true, force: true });
+    try { await node.close(); } catch {}
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -225,7 +227,7 @@ async function benchBlockImport(count) {
     }
     return { timings, finalHeight: state.height ?? count };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 

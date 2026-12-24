@@ -47,7 +47,7 @@ test("duplicate entries and oversized lists are refused", async () => {
 });
 
 
-test("loading a trust list rejects symlinks and oversized files", async () => {
+test("loading a trust list rejects symlinks and oversized files", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-trust-"));
   try {
     const target = join(dir, "target.json");

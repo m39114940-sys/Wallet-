@@ -8,6 +8,7 @@ const CHAIN = "test-chain";
 const GEN = "a" + "0".repeat(63);
 
 test("createWorkMessage builds valid announce", () => {
+  const issuedAt = Date.now();
   const msg = M.createWorkMessage("WORK_ANNOUNCE", {
     jobId: "b".repeat(64),
     height: 2,
@@ -15,8 +16,8 @@ test("createWorkMessage builds valid announce", () => {
     merkleRoot: "d".repeat(64),
     timestamp: 1_700_000_000_000,
     target: "f".repeat(8),
-    issuedAtJob: Date.now(),
-    expiresAtJob: Date.now() + 60000,
+    issuedAtJob: issuedAt,
+    expiresAtJob: issuedAt + 60000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", sequence: 1, now: 1000 });
   assert.equal(msg.type, "WORK_ANNOUNCE");
   assert.equal(M.isExpired(msg, 1000), false);

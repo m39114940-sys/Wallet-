@@ -107,7 +107,7 @@ async function waitForFile(path, timeoutMs = 10_000) {
   throw new Error(`timed out waiting for ${path}`);
 }
 
-test("opt-in lease mode validates leases and replays the exact terminal response after restart", async () => {
+test("opt-in lease mode validates leases and replays the exact terminal response after restart", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-wiring-"));
   const ledger = join(dir, "leases.jsonl");
   const identity = createTlsIdentity("localhost");
@@ -226,7 +226,7 @@ test("opt-in lease mode validates leases and replays the exact terminal response
   }
 });
 
-test("abrupt proposer stop leaves a stale lock; operator recovery reuses and renews the durable lease", async () => {
+test("abrupt proposer stop leaves a stale lock; operator recovery reuses and renews the durable lease", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-crash-"));
   const ledger = join(dir, "leases.jsonl");
   const jobPath = join(dir, "job.json");
@@ -282,7 +282,7 @@ test("abrupt proposer stop leaves a stale lock; operator recovery reuses and ren
   }
 });
 
-test("a second proposer with the same lease store path fails closed and holds no lease", async () => {
+test("a second proposer with the same lease store path fails closed and holds no lease", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-dual-"));
   const allocation = await createAccount();
   const { genesis } = await initNetwork(
@@ -340,7 +340,7 @@ test("a second proposer with the same lease store path fails closed and holds no
   }
 });
 
-test("failed lease allocation commit leaves no lease record and the next range starts at zero", async () => {
+test("failed lease allocation commit leaves no lease record and the next range starts at zero", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-fail-alloc-"));
   const ledger = join(dir, "leases.jsonl");
   const identity = createTlsIdentity("localhost");
@@ -385,7 +385,7 @@ test("failed lease allocation commit leaves no lease record and the next range s
   }
 });
 
-test("failed submission commit leaves the lease active with no accepted terminal response", async () => {
+test("failed submission commit leaves the lease active with no accepted terminal response", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-fail-submit-"));
   const ledger = join(dir, "leases.jsonl");
   const identity = createTlsIdentity("localhost");

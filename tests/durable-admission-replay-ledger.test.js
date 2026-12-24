@@ -81,13 +81,13 @@ test("fails closed on duplicate persisted nonce with a valid hash chain", () => 
   } finally { f.cleanup(); }
 });
 
-test("sets owner-only permissions and refuses a symlink path", () => {
+test("sets owner-only permissions and refuses a symlink path", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   try {
     const ledger = f.open();
     ledger.consume(item(1));
     ledger.close();
-    assert.equal(statSync(f.path).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(f.path).mode & 0o777, 0o600); // Windows has no POSIX mode bits
     const link = join(f.dir, "replay-link.jsonl");
     symlinkSync(f.path, link);
     assert.throws(() => new DurableAdmissionReplayLedger(link, { storageLock: f.storageLock }), (error) => {

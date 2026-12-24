@@ -100,7 +100,7 @@ test("generate writes a 0600 Ed25519 key file and never prints secret material",
   const dir = tempDir();
   try {
     const { keyFile, output } = generate(dir, "key1", { anchorId: "anchor-1" });
-    assert.equal(statSync(keyFile).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(keyFile).mode & 0o777, 0o600); // Windows has no POSIX mode bits
     const keyRecord = readJson(keyFile);
     assert.equal(keyRecord.protocol, "SNN-ANCHOR-KEY-V1");
     assert.equal(keyRecord.anchorId, "anchor-1");
@@ -120,8 +120,10 @@ test("generate writes a 0600 Ed25519 key file and never prints secret material",
       "--operator-name", "Operator anchor-1",
     ], "ANCHOR_OUTPUT_EXISTS");
 
-    chmodSync(keyFile, 0o644);
-    fails(["entry", "--key-file", keyFile], "ANCHOR_KEY_FILE_INVALID");
+    if (process.platform !== "win32") {
+      chmodSync(keyFile, 0o644);
+      fails(["entry", "--key-file", keyFile], "ANCHOR_KEY_FILE_INVALID");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

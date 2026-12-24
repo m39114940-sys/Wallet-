@@ -92,7 +92,8 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a validator restored from a cold backup, and one rebuilt from an empty disk, rejoin one chain with exact balances", { timeout: 300_000 }, async () => {
+// Clean validator shutdown and storage-lock release depend on SIGTERM handling that Windows does not provide.
+test("a validator restored from a cold backup, and one rebuilt from an empty disk, rejoin one chain with exact balances", { timeout: 300_000, skip: process.platform === "win32" }, async () => {
   const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const [w1, w2] = await Promise.all([freePort(), freePort()]);
   const urls = ports.map((p) => `https://127.0.0.1:${p}`);

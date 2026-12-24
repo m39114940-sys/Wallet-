@@ -73,7 +73,8 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 360_000 }, async () => {
+// SIGSTOP/SIGCONT are not available on Windows, so this test cannot run there.
+test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 360_000, skip: process.platform === "win32" }, async () => {
   const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const wallets = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const urls = ports.map((p) => `https://127.0.0.1:${p}`);

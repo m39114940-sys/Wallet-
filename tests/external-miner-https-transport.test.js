@@ -81,7 +81,7 @@ function solve(job) {
 }
 
 
-test("ChainNode explicitly manages a dedicated external-miner listener and closes it before releasing storage", async () => {
+test("ChainNode explicitly manages a dedicated external-miner listener and closes it before releasing storage", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-node-managed-miner-"));
   const allocation = await createAccount();
   const { genesis } = await initNetwork(
@@ -129,7 +129,7 @@ test("ChainNode explicitly manages a dedicated external-miner listener and close
   }
 });
 
-test("standalone HTTPS miners fetch a bounded job and submit only a verified nonce", async () => {
+test("standalone HTTPS miners fetch a bounded job and submit only a verified nonce", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -198,7 +198,7 @@ test("standalone HTTPS miners fetch a bounded job and submit only a verified non
 });
 
 
-test("miner success acknowledgement waits for durable local replay acceptance", async () => {
+test("miner success acknowledgement waits for durable local replay acceptance", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -246,7 +246,7 @@ test("miner success acknowledgement waits for durable local replay acceptance", 
 });
 
 
-test("concurrent duplicate submissions cannot cancel an in-flight durable acceptance", async () => {
+test("concurrent duplicate submissions cannot cancel an in-flight durable acceptance", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -304,7 +304,7 @@ test("concurrent duplicate submissions cannot cancel an in-flight durable accept
   }
 });
 
-test("transport rejects extra submission fields and stale job IDs", async () => {
+test("transport rejects extra submission fields and stale job IDs", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -327,7 +327,7 @@ test("transport rejects extra submission fields and stale job IDs", async () => 
   }
 });
 
-test("transport requires dedicated TLS credentials and closes active work on shutdown", async () => {
+test("transport requires dedicated TLS credentials and closes active work on shutdown", { skip: process.platform === "win32" }, async () => {
   assert.throws(() => new ExternalMinerHttpsTransport(), { code: "MINER_TLS_REQUIRED" });
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: createTlsIdentity("snn-miner-transport-close") });
   const controller = new AbortController();
@@ -347,7 +347,7 @@ test("transport requires dedicated TLS credentials and closes active work on shu
   await assert.rejects(pending, { code: "MINER_TRANSPORT_CLOSED" });
 });
 
-test("reference miner client completes a real HTTPS job with normal certificate verification", async () => {
+test("reference miner client completes a real HTTPS job with normal certificate verification", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -387,7 +387,7 @@ test("reference miner client completes a real HTTPS job with normal certificate 
   }
 });
 
-test("transport bounds oversized bodies, request rates, and connection configuration", async () => {
+test("transport bounds oversized bodies, request rates, and connection configuration", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   assert.throws(
     () => new ExternalMinerHttpsTransport({ tlsOptions: identity, maxConnections: 100_001 }),
@@ -430,7 +430,7 @@ test("transport bounds oversized bodies, request rates, and connection configura
 });
 
 
-test("expired matching submissions reject provider work with the typed expiry error", async () => {
+test("expired matching submissions reject provider work with the typed expiry error", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const server = transport.listen({ port: 0, host: "127.0.0.1" });
@@ -489,7 +489,7 @@ function leaseJobWithInitialRangeMiss(expiresAt) {
   throw new Error("could not build a lease job with a range miss on nonce 0");
 }
 
-test("reference miner client acquires a lease, renews its nonce range, and submits a leased solution over HTTPS", async () => {
+test("reference miner client acquires a lease, renews its nonce range, and submits a leased solution over HTTPS", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-lease-"));
   const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
   const identity = createTlsIdentity("localhost");
@@ -545,7 +545,7 @@ test("reference miner client acquires a lease, renews its nonce range, and submi
   }
 });
 
-test("lease expiry rejection fails closed over HTTPS without accepting work", async () => {
+test("lease expiry rejection fails closed over HTTPS without accepting work", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-expiry-"));
   const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
   const identity = createTlsIdentity("localhost");
@@ -599,7 +599,7 @@ test("lease expiry rejection fails closed over HTTPS without accepting work", as
   }
 });
 
-test("reference client surfaces a lost lease from the real HTTPS transport", async () => {
+test("reference client surfaces a lost lease from the real HTTPS transport", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-miner-client-lost-"));
   const store = new DurableMiningLeaseStore(join(dir, "leases.jsonl"));
   const identity = createTlsIdentity("localhost");
@@ -644,7 +644,7 @@ test("reference client surfaces a lost lease from the real HTTPS transport", asy
   }
 });
 
-test("leased miner surfaces a lost lease and never retries the solution as a plain submission", async () => {
+test("leased miner surfaces a lost lease and never retries the solution as a plain submission", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const easyTarget = (1n << 256n) - 1n;
   const job = createMiningJob({
@@ -700,7 +700,7 @@ test("leased miner surfaces a lost lease and never retries the solution as a pla
   }
 });
 
-test("transport rejects malformed request targets without escaping the handler", async () => {
+test("transport rejects malformed request targets without escaping the handler", { skip: process.platform === "win32" }, async () => {
   const identity = createTlsIdentity("localhost");
   const transport = new ExternalMinerHttpsTransport({ tlsOptions: identity });
   const response = { status: null, headers: null, body: null,

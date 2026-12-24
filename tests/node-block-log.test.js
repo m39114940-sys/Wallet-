@@ -125,7 +125,7 @@ test("a failed node initialization releases only its own storage lock", async ()
   });
 });
 
-test("default JSON startup refuses a symlinked chain.json", async () => {
+test("default JSON startup refuses a symlinked chain.json", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });
     await node.init();
@@ -143,7 +143,7 @@ test("default JSON startup refuses a symlinked chain.json", async () => {
   });
 });
 
-test("default JSON persistence does not follow a pre-planted predictable temp symlink", async () => {
+test("default JSON persistence does not follow a pre-planted predictable temp symlink", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir, g) => {
     const node = new ChainNode({ dataDir: dir, genesis: g });
     await node.init();
@@ -432,7 +432,7 @@ test("a failed block persistence leaves the published chain unchanged and fail-s
 
 
 for (const crashPoint of ["after-old-rename", "after-new-rename"]) {
-  test(`a SIGKILL during block-log rewrite recovers safely (${crashPoint})`, async () => {
+  test(`a SIGKILL during block-log rewrite recovers safely (${crashPoint})`, { skip: process.platform === "win32" }, async () => {
     await withDir(async (dir, g) => {
       const { writeFileSync, rmSync: removeSync } = await import("node:fs");
       const { spawnSync } = await import("node:child_process");

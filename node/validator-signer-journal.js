@@ -37,7 +37,7 @@ function assertPrivateDataDir(dataDir) {
   }
   const stat = lstatSync(resolved);
   const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
     const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir must be an owned, non-symlink directory with mode 0700 or stricter");
     error.code = "SIGNER_DATA_DIR_UNSAFE";
     throw error;
@@ -224,7 +224,7 @@ export class ValidatorSignerJournal {
       this.lockIo.writeFileSync(this.lockFd, this.lockContents);
       this.lockIo.fsyncSync(this.lockFd);
       lockDirFd = this.lockIo.openSync(dataDir, "r");
-      try { this.lockIo.fsyncSync(lockDirFd); } finally {
+      try { if (process.platform !== "win32") this.lockIo.fsyncSync(lockDirFd); } finally {
         this.lockIo.closeSync(lockDirFd);
         lockDirFd = undefined;
       }
@@ -254,7 +254,7 @@ export class ValidatorSignerJournal {
         } catch {}
         try {
           const cleanupDirFd = this.lockIo.openSync(dataDir, "r");
-          try { this.lockIo.fsyncSync(cleanupDirFd); } finally { this.lockIo.closeSync(cleanupDirFd); }
+          try { if (process.platform !== "win32") this.lockIo.fsyncSync(cleanupDirFd); } finally { this.lockIo.closeSync(cleanupDirFd); }
         } catch {}
       }
       throw error;
@@ -408,8 +408,10 @@ export class ValidatorSignerJournal {
       closeSync(fd);
       fd = undefined;
       renameSync(temporary, this.path);
-      const dirFd = openSync(directory, "r");
-      try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+      if (process.platform !== "win32") {
+        const dirFd = openSync(directory, "r");
+        try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+      }
     } catch (error) {
       this.fault = error;
       if (fd !== undefined) closeSync(fd);

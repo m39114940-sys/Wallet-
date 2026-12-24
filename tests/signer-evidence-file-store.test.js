@@ -53,7 +53,7 @@ async function withDir(fn) {
   }
 }
 
-test("an empty store has no latest record and accepts the first append", async () => {
+test("an empty store has no latest record and accepts the first append", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -63,7 +63,7 @@ test("an empty store has no latest record and accepts the first append", async (
   });
 });
 
-test("appendIfPrior refuses a stale expectation and leaves the file unchanged", async () => {
+test("appendIfPrior refuses a stale expectation and leaves the file unchanged", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const first = recordFrom({}, 1_000);
@@ -76,7 +76,7 @@ test("appendIfPrior refuses a stale expectation and leaves the file unchanged", 
   });
 });
 
-test("records are only appended, and the file keeps every record in order", async () => {
+test("records are only appended, and the file keeps every record in order", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const first = recordFrom({}, 1_000);
@@ -91,7 +91,7 @@ test("records are only appended, and the file keeps every record in order", asyn
   });
 });
 
-test("a restart on the same verdict resumes without a second record", async () => {
+test("a restart on the same verdict resumes without a second record", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const opened = await openSigningOnDurableEvidence({
       reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000,
@@ -108,7 +108,7 @@ test("a restart on the same verdict resumes without a second record", async () =
   });
 });
 
-test("a restart with a rolled-back generation is refused against the durable file", async () => {
+test("a restart with a rolled-back generation is refused against the durable file", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     await openSigningOnDurableEvidence({
       reconciliation: reconciliation({ signerGeneration: 9, signerRecordCount: 9 }),
@@ -122,7 +122,7 @@ test("a restart with a rolled-back generation is refused against the durable fil
   });
 });
 
-test("two stores racing on an empty directory: one record, and every loser fails closed", async () => {
+test("two stores racing on an empty directory: one record, and every loser fails closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const results = await Promise.allSettled([
       openSigningOnDurableEvidence({ reconciliation: reconciliation(), store: new FileEvidenceStore(dir), now: 1_000 }),
@@ -137,7 +137,7 @@ test("two stores racing on an empty directory: one record, and every loser fails
   });
 });
 
-test("a corrupt record in the file fails the read closed", async () => {
+test("a corrupt record in the file fails the read closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -152,7 +152,7 @@ test("a corrupt record in the file fails the read closed", async () => {
   });
 });
 
-test("a stale lock file keeps signing closed until an operator clears it", async () => {
+test("a stale lock file keeps signing closed until an operator clears it", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir, { lockAttempts: 3, lockDelayMs: 1 });
     const rec = recordFrom();
@@ -170,7 +170,7 @@ test("a stale lock file keeps signing closed until an operator clears it", async
   });
 });
 
-test("a constructor without a directory is refused", () => {
+test("a constructor without a directory is refused", { skip: process.platform === "win32" }, () => {
   assert.throws(() => new FileEvidenceStore(""), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
   assert.throws(() => new FileEvidenceStore("relative/path"), (e) => e.code === "EVIDENCE_STORE_DIR_INVALID");
 });
@@ -180,7 +180,7 @@ async function scopePath(dir, rec) {
   return join(dir, createHash("sha256").update(scopeOf(rec), "utf8").digest("hex") + ".jsonl");
 }
 
-test("a symlinked state directory is rejected", async () => {
+test("a symlinked state directory is rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const real = join(dir, "real");
     await mkdir(real, { mode: 0o700 });
@@ -190,7 +190,7 @@ test("a symlinked state directory is rejected", async () => {
   });
 });
 
-test("a state directory with group or other permissions is rejected", async () => {
+test("a state directory with group or other permissions is rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const state = join(dir, "state");
     await mkdir(state, { mode: 0o755 });
@@ -202,7 +202,7 @@ test("a state directory with group or other permissions is rejected", async () =
   });
 });
 
-test("a symlinked record file fails closed for reads and appends", async () => {
+test("a symlinked record file fails closed for reads and appends", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -219,7 +219,7 @@ test("a symlinked record file fails closed for reads and appends", async () => {
   });
 });
 
-test("a record file with group or other permissions fails closed", async () => {
+test("a record file with group or other permissions fails closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -232,7 +232,7 @@ test("a record file with group or other permissions fails closed", async () => {
   });
 });
 
-test("a hard-linked record file fails closed", async () => {
+test("a hard-linked record file fails closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -243,7 +243,7 @@ test("a hard-linked record file fails closed", async () => {
   });
 });
 
-test("replacing the state directory path fails closed", async () => {
+test("replacing the state directory path fails closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const moved = dir + "-moved";

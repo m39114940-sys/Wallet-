@@ -64,3 +64,13 @@
 - `docs/economics-proposal.md` (أسئلة وإجابات سبقها المرجع).
 
 `econ/model-d.js` و`tests/model-d.test.js` باقيين ككود وتجربة، وما تأثروش. تغييرهم كيجي فدفعة الكود اللي كتطابق الاقتصاد.
+
+## 6. ما أُغلق في دفعة B6 (ربط v1.1 بدورة الكتل والرسوم)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مكافأة المعدّن (miningRewardAt) فـ settleEconomics | منفَّذ | `chain/core.js`, `econ/mining-emission.js` |
+| رسوم Send/Execution + split 90/5/5 | منفَّذ | `chain/core.js`, `econ/fees-v11.js` |
+| نقاط عمل المدققين لتوزيع 90% | منفَّذ | `chain/core.js`, `econ/validator-work-points.js` |
+| إخراج issuanceFor من مسار v1.1 | منفَّذ | `chain/core.js` |
+| توافق legacy/v1.1 عبر feeModel | منفَّذ | `chain/core.js` |

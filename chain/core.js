@@ -7,7 +7,7 @@
 
 import { validateWork, mine, mineAsync, nextTarget, PowError } from "./pow.js";
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, parseAmount, formatAmount } from "../js/ledger.js";
-import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf } from "./weights.js";
+import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf, proposerFor } from "./weights.js";
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
@@ -18,6 +18,9 @@ import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { EvmError } from "../evm/errors.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINATOR, EconError } from "../econ/rules.js";
+import { miningRewardAt, DEFAULT_MINING_PARAMS } from "../econ/mining-emission.js";
+import { sendFeeFor, executionFeeFor, splitBaseFee, DEFAULT_FEES_V11 } from "../econ/fees-v11.js";
+import { workPointsFromCertificate, splitByWorkPoints } from "../econ/validator-work-points.js";
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
 import { isValidAddress } from "../js/ledger.js";
@@ -374,6 +377,11 @@ function validateEconomics(e, bad, config) {
       throw err;
     }
   }
+  // v1.1 fee model validation.
+  if (params.feeModel === "v1.1") {
+    if (params.sendFeeMicro > params.maxSendFeeMicro) throw bad("رسوم الإرسال يجب ألا تتجاوز الحد الأقصى.");
+    if (params.validatorsBps + params.treasuryBps + params.burnBps !== BPS_DENOMINATOR) throw bad("توزيع الرسوم يجب أن يساوي 10000 نقطة أساس بالضبط.");
+  }
   if (BigInt(digits(e.blockCapacity, "سعة الكتلة")) === 0n) throw bad("سعة الكتلة يجب أن تكون أكبر من صفر.");
   if (BigInt(digits(e.blocksPerPeriod, "عدد الكتل لكل فترة")) === 0n) throw bad("عدد الكتل لكل فترة يجب أن يكون أكبر من صفر.");
   if (e.securityTargetPerPeriod !== undefined) digits(e.securityTargetPerPeriod, "هدف الإصدار لكل فترة");
@@ -458,20 +466,25 @@ export function lockedTotal(config, height, exclude = []) {
 }
 
 // Converts the genesis strings into the integer parameters used by econ/rules.js.
+// Supports both the legacy fee model (feeTiers) and the v1.1 fee model (sendFeeMicro/...).
 export function economicsParamsOf(e, bad = (msg) => new ChainError("BAD_GENESIS", msg)) {
   const num = (value) => {
     if (typeof value !== "string" || !DECIMAL.test(value)) throw bad("قيمة اقتصادية غير صالحة.");
     return BigInt(value);
   };
-  const quiet = e.feeTiers?.quiet ?? e.sendFee ?? e.sendFeeMicro ?? "1000";
-  const normal = e.feeTiers?.normal ?? quiet;
-  const congested = e.feeTiers?.congested ?? quiet;
   const feeSplit = e.feeSplitBps ?? e.feeSplit ?? {};
   const validators = feeSplit.validators ?? feeSplit.validatorsBps ?? "9000";
   const treasury = feeSplit.securityTreasury ?? feeSplit.treasury ?? feeSplit.treasuryBps ?? "500";
   const burn = feeSplit.burn ?? feeSplit.burnBps ?? "500";
   const pool = e.miningPool ?? e.issuancePool ?? e.miningBudget ?? "0";
-  return {
+  const feeModel = (e.feeModel === "legacy" || e.feeModel === "v1.0") ? "legacy"
+    : (e.feeModel === "v1.1" || e.sendFeeMicro !== undefined || e.feesV11 === true) ? "v1.1"
+    : (e.feeTiers !== undefined ? "legacy" : "v1.1");
+  const quiet = e.feeTiers?.quiet ?? e.sendFee ?? e.sendFeeMicro ?? "1000";
+  const normal = e.feeTiers?.normal ?? quiet;
+  const congested = e.feeTiers?.congested ?? quiet;
+  const params = {
+    feeModel,
     feeTiers: { quiet: num(quiet), normal: num(normal), congested: num(congested) },
     tierThresholdsBps: { normal: num(e.tierThresholdsBps?.normal ?? "2500"), congested: num(e.tierThresholdsBps?.congested ?? "6000") },
     feeSplitBps: {
@@ -480,7 +493,15 @@ export function economicsParamsOf(e, bad = (msg) => new ChainError("BAD_GENESIS"
       burn: num(burn),
     },
     issuancePool: num(pool),
+    sendFeeMicro: num(e.sendFeeMicro ?? e.sendFee ?? "1000"),
+    maxSendFeeMicro: num(e.maxSendFeeMicro ?? e.maxSendFee ?? "10000"),
+    executionPricePer100UnitsMicro: num(e.executionPricePer100UnitsMicro ?? e.executionPrice ?? "1"),
+    validatorsBps: num(validators),
+    treasuryBps: num(treasury),
+    burnBps: num(burn),
+    miningParams: e.miningParams ?? DEFAULT_MINING_PARAMS,
   };
+  return params;
 }
 
 // Fee per transaction for the block that follows `parent`. Zero on chains without economics.
@@ -488,7 +509,11 @@ export function feeOf(parent, config) {
   const e = config.economics;
   if (e === undefined) return 0n;
   const util = (BigInt(parent.txs.length) * BPS_DENOMINATOR) / BigInt(e.blockCapacity);
-  return feeForUtilisation(util, economicsParamsOf(e));
+  const params = economicsParamsOf(e);
+  if (params.feeModel === "v1.1") {
+    return sendFeeFor(util, params);
+  }
+  return feeForUtilisation(util, params);
 }
 
 // Applies one user transfer and, on economics chains, moves its fee to feeAddress. Callers discard the state on error.
@@ -533,56 +558,106 @@ async function recipientsFor(parent, state, config, amount) {
 async function settleEconomics(next, block, parent, state, config, fee) {
   const e = config.economics;
   const params = economicsParamsOf(e);
+  const v11 = params.feeModel === "v1.1";
   try {
     // Withdrawals pay no user fee, so only transfers count toward the fee pool.
     const feePayers = block.txs.filter((t) => !isWithdrawal(t)).length;
-    const feesTotal = fee * BigInt(feePayers);
-    const split = splitFee(feesTotal, params.feeSplitBps);
-    // Validator share, then issuance. Both go to the parent's certificate signers. Without signers, the treasury gets them.
-    const post = e.emissionBlocks !== undefined && BigInt(block.height) > BigInt(e.emissionBlocks);
-    const perPeriod = BigInt(post ? (e.postTargetPerPeriod ?? "0") : (e.securityTargetPerPeriod ?? "0"));
-    const i = BigInt(block.height) % BigInt(e.blocksPerPeriod);
-    const target = (((i + 1n) * perPeriod) / BigInt(e.blocksPerPeriod)) -
-      ((i * perPeriod) / BigInt(e.blocksPerPeriod));
-    let issuance;
-    if (!post) {
-      // Emission period: paid from the pool, topping validator income up to the target.
-      issuance = issuanceFor({
-        validatorFeeShare: split.validators,
-        target,
-        pool: next.ledger.balanceOf(e.poolAddress),
-      }).issuance;
-    } else {
-      // After emission: new units, the shortfall after fees, capped at postCapBps of circulating supply per year.
-      // Circulating = balances except pool, treasury and fee account, minus what is still locked. Taken before this block.
-      const excluded = [e.poolAddress, e.treasuryAddress, e.feeAddress];
-      const circulating = state.ledger.totalBalance(excluded) - lockedTotal(config, block.height, excluded);
-      const blocksPerYear = e.periodsPerYear !== undefined ? (BigInt(e.periodsPerYear) * BigInt(e.blocksPerPeriod)) : 1n;
-      const cap = e.postCapBps !== undefined ? ((circulating * BigInt(e.postCapBps)) / (BPS_DENOMINATOR * blocksPerYear)) : 0n;
-      const shortfall = target > split.validators ? target - split.validators : 0n;
-      if (e.postCapBps === undefined) {
-        // v1.1: no post-emission issuance.
+    let feesTotal = fee * BigInt(feePayers);
+    // v1.1: execution fees from EVM resource units, if any.
+    if (v11 && Array.isArray(block.evmTxs)) {
+      for (const entry of block.evmTxs) {
+        try { feesTotal += executionFeeFor(BigInt(entry.gasLimit ?? 0), params); } catch { /* ignore */ }
       }
-      // The hard ceiling: total supply can never exceed ECON_MAX_SUPPLY. Genesis mints exactly the cap, so
-      // new units only fit in the headroom that burns left under it; the yearly cap can only narrow that.
-      // Split.burn is subtracted because this block's burn is applied below and lowers supply by that much.
-      const supply = next.ledger.totalBalance([]) - split.burn;
-      const headroom = ECON_MAX_SUPPLY > supply ? ECON_MAX_SUPPLY - supply : 0n;
-      issuance = shortfall < cap ? shortfall : cap;
-      if (issuance > headroom) issuance = headroom;
     }
-    // recipientsFor always sums to the amount it was given, so the validator share is paid exactly.
-    for (const r of await recipientsFor(parent, state, config, split.validators)) {
-      next.ledger.protocolMove({ from: e.feeAddress, to: r.address, amount: r.units });
+    // fee split
+    let splitValidators, splitTreasury, splitBurn;
+    if (v11) {
+      const s = splitBaseFee(feesTotal, { validatorsBps: params.validatorsBps, treasuryBps: params.treasuryBps, burnBps: params.burnBps });
+      splitValidators = s.validators; splitTreasury = s.treasury; splitBurn = s.burn;
+    } else {
+      const s = splitFee(feesTotal, params.feeSplitBps);
+      splitValidators = s.validators; splitTreasury = s.securityTreasury; splitBurn = s.burn;
     }
-    if (split.securityTreasury > 0n) {
-      next.ledger.protocolMove({ from: e.feeAddress, to: e.treasuryAddress, amount: split.securityTreasury });
+
+    // v1.1: mining reward paid from the pool to the block producer (miner). Never exceeds pool or budget.
+    if (v11) {
+      const raw = miningRewardAt(BigInt(block.height), params.miningParams);
+      const poolBal = next.ledger.balanceOf(e.poolAddress);
+      let reward = raw > poolBal ? poolBal : raw;
+      if (reward > 0n) {
+        const { weights } = validatorWeights(state, config.maxShareBps);
+        let recipient = null;
+        try {
+          const proposerKey = proposerFor(weights, block.height, 0);
+          recipient = await addressFromPublicKey(fromHex(proposerKey));
+        } catch { recipient = null; }
+        if (recipient !== null) {
+          next.ledger.protocolMove({ from: e.poolAddress, to: recipient, amount: reward });
+        }
+      }
     }
-    if (split.burn > 0n) next.ledger.protocolMove({ from: e.feeAddress, to: null, amount: split.burn });
-    for (const r of await recipientsFor(parent, state, config, issuance)) {
-      if (post) next.ledger.issue(r.address, r.units);
-      else next.ledger.protocolMove({ from: e.poolAddress, to: r.address, amount: r.units });
+
+    // validator share distribution
+    if (splitValidators > 0n) {
+      const wp = workPointsFromCertificate(parent?.certificate);
+      const hasPoints = [...wp.values()].some((p) => p > 0);
+      if (v11 && hasPoints) {
+        const shares = splitByWorkPoints(splitValidators, wp);
+        let distributed = 0n;
+        for (const [pubkey, units] of shares) {
+          if (units <= 0n) continue;
+          const addr = await addressFromPublicKey(fromHex(pubkey));
+          next.ledger.protocolMove({ from: e.feeAddress, to: addr, amount: units });
+          distributed += units;
+        }
+        if (distributed < splitValidators) {
+          next.ledger.protocolMove({ from: e.feeAddress, to: e.treasuryAddress, amount: splitValidators - distributed });
+        }
+      } else {
+        for (const r of await recipientsFor(parent, state, config, splitValidators)) {
+          next.ledger.protocolMove({ from: e.feeAddress, to: r.address, amount: r.units });
+        }
+      }
     }
+    if (splitTreasury > 0n) {
+      next.ledger.protocolMove({ from: e.feeAddress, to: e.treasuryAddress, amount: splitTreasury });
+    }
+    if (splitBurn > 0n) next.ledger.protocolMove({ from: e.feeAddress, to: null, amount: splitBurn });
+
+    // legacy issuance (only non-v1.1 chains)
+    if (!v11) {
+      const post = e.emissionBlocks !== undefined && BigInt(block.height) > BigInt(e.emissionBlocks);
+      const perPeriod = BigInt(post ? (e.postTargetPerPeriod ?? "0") : (e.securityTargetPerPeriod ?? "0"));
+      const i = BigInt(block.height) % BigInt(e.blocksPerPeriod);
+      const target = (((i + 1n) * perPeriod) / BigInt(e.blocksPerPeriod)) -
+        ((i * perPeriod) / BigInt(e.blocksPerPeriod));
+      let issuance = 0n;
+      if (!post) {
+        issuance = issuanceFor({
+          validatorFeeShare: splitValidators,
+          target,
+          pool: next.ledger.balanceOf(e.poolAddress),
+        }).issuance;
+      } else {
+        const excluded = [e.poolAddress, e.treasuryAddress, e.feeAddress];
+        const circulating = state.ledger.totalBalance(excluded) - lockedTotal(config, block.height, excluded);
+        const blocksPerYear = e.periodsPerYear !== undefined ? (BigInt(e.periodsPerYear) * BigInt(e.blocksPerPeriod)) : 1n;
+        const cap = e.postCapBps !== undefined ? ((circulating * BigInt(e.postCapBps)) / (BPS_DENOMINATOR * blocksPerYear)) : 0n;
+        const shortfall = target > splitValidators ? target - splitValidators : 0n;
+        const supply = next.ledger.totalBalance([]) - splitBurn;
+        const headroom = ECON_MAX_SUPPLY > supply ? ECON_MAX_SUPPLY - supply : 0n;
+        let iss = shortfall < cap ? shortfall : cap;
+        if (iss > headroom) iss = headroom;
+        issuance = iss;
+        // v1.1 guard: if postCapBps undefined, no issuance
+        if (e.postCapBps === undefined) issuance = 0n;
+      }
+      for (const r of await recipientsFor(parent, state, config, issuance)) {
+        if (post) next.ledger.issue(r.address, r.units);
+        else next.ledger.protocolMove({ from: e.poolAddress, to: r.address, amount: r.units });
+      }
+    }
+
     if (next.ledger.balanceOf(e.feeAddress) !== 0n) throw new Error("حساب الرسوم لم يُفرَّغ بالكامل.");
   } catch (err) {
     if (err instanceof ChainError) throw err;

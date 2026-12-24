@@ -17,6 +17,7 @@ import { encryptKeyfile, isEncryptedKeyfile, openValidatorKey } from "./keyfile.
 import { createNodeIdentity, saveNodeIdentity } from "./identity.js";
 import { assembleGenesisFromPublicRoster } from "./genesis-roster.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { isMainModule } from "./main-module.js";
 
 export const DEFAULT_VALIDATORS = 4;
 export const DEFAULT_MAX_SHARE_BPS = 4000; // 40%, for a 4-validator test network
@@ -200,7 +201,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
   return { genesis, validators };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   if (process.argv[2] === "validator-node-identity") {
     const validatorKeyPath = process.argv[3];
     const outputFile = process.argv[4];

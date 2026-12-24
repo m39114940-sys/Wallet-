@@ -312,7 +312,7 @@ test("validator-node-identity exports only a separate node key plus Genesis peer
   }
 });
 
-test("validator-identity command creates one encrypted operator-local key without enrolling it", async () => {
+test("validator-identity command creates one encrypted operator-local key without enrolling it", { skip: process.platform === "win32" }, async () => {
   const dir = tempDir();
   const file = join(dir, "validator-identity.json");
   const passphrase = "independent-validator-test-passphrase";

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 const REGEN = process.argv.includes("--regenerate");
-const HEAD = execSync("git rev-parse HEAD").toString().trim();
+const HEAD = execFileSync("git", ["rev-parse", "HEAD"]).toString().trim();
 const checks = [];
 function record(name, pass, detail = "") { checks.push({ name, pass, detail }); }
 const evidenceFiles = [

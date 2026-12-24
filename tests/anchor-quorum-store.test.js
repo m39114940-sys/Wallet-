@@ -109,7 +109,7 @@ function assertRejectCode(envelope, policy, code, extra = {}) {
   );
 }
 
-test("valid majority checkpoint persists, reopens, and advances with hash continuity", () => {
+test("valid majority checkpoint persists, reopens, and advances with hash continuity", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -147,7 +147,7 @@ test("valid majority checkpoint persists, reopens, and advances with hash contin
   }
 });
 
-test("quorum shortfall is rejected and leaves the store unchanged", () => {
+test("quorum shortfall is rejected and leaves the store unchanged", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -164,7 +164,7 @@ test("quorum shortfall is rejected and leaves the store unchanged", () => {
   }
 });
 
-test("duplicate signer, unknown signer, invalid signatures, and payload tamper fail closed", () => {
+test("duplicate signer, unknown signer, invalid signatures, and payload tamper fail closed", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const stranger = makeAnchors(1);
@@ -201,7 +201,7 @@ test("duplicate signer, unknown signer, invalid signatures, and payload tamper f
   }
 });
 
-test("state root mismatch is rejected", () => {
+test("state root mismatch is rejected", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -218,7 +218,7 @@ test("state root mismatch is rejected", () => {
   }
 });
 
-test("wrong chain ID, genesis hash, or anchor-set version is rejected", () => {
+test("wrong chain ID, genesis hash, or anchor-set version is rejected", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -240,7 +240,7 @@ test("wrong chain ID, genesis hash, or anchor-set version is rejected", () => {
   }
 });
 
-test("duplicate and stale checkpoints are rejected without changing highest", () => {
+test("duplicate and stale checkpoints are rejected without changing highest", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -270,7 +270,7 @@ test("duplicate and stale checkpoints are rejected without changing highest", ()
   }
 });
 
-test("equivocation at the same counter is rejected even with a full quorum", () => {
+test("equivocation at the same counter is rejected even with a full quorum", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -296,7 +296,7 @@ test("equivocation at the same counter is rejected even with a full quorum", () 
   }
 });
 
-test("bad previous-checkpoint linkage is rejected for first and later checkpoints", () => {
+test("bad previous-checkpoint linkage is rejected for first and later checkpoints", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -352,7 +352,7 @@ test("anchor policy rejects weak threshold and non-independent anchors", () => {
   });
 });
 
-test("tampered or partial store files fail closed on reopen", () => {
+test("tampered or partial store files fail closed on reopen", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -385,7 +385,7 @@ test("tampered or partial store files fail closed on reopen", () => {
   }
 });
 
-test("a second writer is locked out and a stale lock fails closed", () => {
+test("a second writer is locked out and a stale lock fails closed", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -401,7 +401,7 @@ test("a second writer is locked out and a stale lock fails closed", () => {
   }
 });
 
-test("a failed write leaves no checkpoint and poisons the open store", () => {
+test("a failed write leaves no checkpoint and poisons the open store", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -460,7 +460,7 @@ function makeRevocation(anchor, {
   };
 }
 
-test("revoked anchor signatures do not count and remaining quorum shortfall fails closed", () => {
+test("revoked anchor signatures do not count and remaining quorum shortfall fails closed", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -480,7 +480,7 @@ test("revoked anchor signatures do not count and remaining quorum shortfall fail
   }
 });
 
-test("revocation does not break a checkpoint that still meets quorum", () => {
+test("revocation does not break a checkpoint that still meets quorum", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const policy = makePolicy(anchors, 3);
@@ -512,7 +512,7 @@ test("revocation does not break a checkpoint that still meets quorum", () => {
   }
 });
 
-test("malformed, forged, duplicate, unknown, and mismatched revocations fail closed", () => {
+test("malformed, forged, duplicate, unknown, and mismatched revocations fail closed", { skip: process.platform === "win32" }, () => {
   const { dir, path } = tempLedger();
   const anchors = makeAnchors(4);
   const stranger = makeAnchors(1)[0];

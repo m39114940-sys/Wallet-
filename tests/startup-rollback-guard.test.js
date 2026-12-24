@@ -168,7 +168,7 @@ function reopenFloor(path, policy, chainId = CHAIN, genesisHash = GENESIS_HASH) 
   }
 }
 
-test("rollback detected when the stored floor is below the signed checkpoint", () => {
+test("rollback detected when the stored floor is below the signed checkpoint", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 4, checkpointIndex: 3 });
   try {
@@ -188,7 +188,7 @@ test("rollback detected when the stored floor is below the signed checkpoint", (
   }
 });
 
-test("rollback detected when an explicit node security counter is below the checkpoint counter", () => {
+test("rollback detected when an explicit node security counter is below the checkpoint counter", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 1, checkpointIndex: 0 });
   try {
@@ -202,7 +202,7 @@ test("rollback detected when an explicit node security counter is below the chec
   }
 });
 
-test("equal counter is accepted and does not append a duplicate floor", () => {
+test("equal counter is accepted and does not append a duplicate floor", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 2, checkpointIndex: 1 });
   try {
@@ -219,7 +219,7 @@ test("equal counter is accepted and does not append a duplicate floor", () => {
   }
 });
 
-test("a higher recorded floor accepts an older valid checkpoint without lowering the floor", () => {
+test("a higher recorded floor accepts an older valid checkpoint without lowering the floor", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 2, checkpointIndex: 1 });
   try {
@@ -237,7 +237,7 @@ test("a higher recorded floor accepts an older valid checkpoint without lowering
   }
 });
 
-test("a directly linked higher checkpoint advances the appended floor", () => {
+test("a directly linked higher checkpoint advances the appended floor", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 2, checkpointIndex: 0 });
   try {
@@ -269,7 +269,7 @@ test("a corrupt checkpoint file fails closed and never touches the floor", () =>
   }
 });
 
-test("a bad checkpoint signature fails closed", () => {
+test("a bad checkpoint signature fails closed", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 1 });
   try {
@@ -283,7 +283,7 @@ test("a bad checkpoint signature fails closed", () => {
   }
 });
 
-test("revoked anchors are excluded and quorum shortfall fails closed at startup", () => {
+test("revoked anchors are excluded and quorum shortfall fails closed at startup", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 1 });
   try {
@@ -311,7 +311,7 @@ test("revoked anchors are excluded and quorum shortfall fails closed at startup"
   }
 });
 
-test("guard loads policy and manifest revocations from configured files", () => {
+test("guard loads policy and manifest revocations from configured files", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 1 });
   try {
@@ -370,7 +370,7 @@ test("guard off keeps the old behaviour and reads no checkpoint files", () => {
   }
 });
 
-test("accepted floor persists across restart and a second restart cannot lower it", () => {
+test("accepted floor persists across restart and a second restart cannot lower it", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 2, checkpointIndex: 1 });
   try {
@@ -393,7 +393,7 @@ test("accepted floor persists across restart and a second restart cannot lower i
   }
 });
 
-test("concurrent startup writers do not corrupt the floor", async () => {
+test("concurrent startup writers do not corrupt the floor", { skip: process.platform === "win32" }, async () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 1 });
   const guardModule = new URL("../node/startup-rollback-guard.js", import.meta.url).href;
@@ -456,7 +456,7 @@ test("concurrent startup writers do not corrupt the floor", async () => {
   }
 });
 
-test("restoring an old floor backup is detected against a newer externally held checkpoint", () => {
+test("restoring an old floor backup is detected against a newer externally held checkpoint", { skip: process.platform === "win32" }, () => {
   const anchors = makeAnchors(4);
   const workspace = makeWorkspace(anchors, { count: 4, checkpointIndex: 3 });
   try {

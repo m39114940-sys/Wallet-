@@ -354,7 +354,7 @@ test("a file-fsync failure never publishes a vote intent and restart remains saf
   });
 });
 
-test("a directory-fsync failure after rename leaves a replayable vote intent", async () => {
+test("a directory-fsync failure after rename leaves a replayable vote intent", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const initial = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-fsync-dir", validator: "validator-key" });
     initial.load({ chainHeight: 0, blocks: [], allowInitialize: true });

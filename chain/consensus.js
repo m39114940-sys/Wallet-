@@ -239,6 +239,8 @@ export class Consensus {
       this.node.stop?.();
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية اقتراح الكتلة؛ توقفت العقدة لحماية أمان الشبكة.");
     }
+    // Durable witness fence: never sign a proposal for a slot at or below the high-water mark.
+    this.node.assertWitnessEpoch?.({ kind: "proposal", height, round });
     let signature;
     try {
       signature = await signValidatorMessage(
@@ -397,6 +399,8 @@ export class Consensus {
       this.node.stop?.();
       throw new ChainError("STORAGE_FAULT", "تعذر حفظ نية تصويت الإجماع؛ توقفت العقدة لحماية أمان الشبكة.");
     }
+    // Durable witness fence: never sign a vote for a slot at or below the high-water mark.
+    this.node.assertWitnessEpoch?.({ kind: "vote", height: this.height, round });
     const signature = await signValidatorMessage(
       this.keys,
       voteMessage(this.chainId, type, this.height, round, signedHash),

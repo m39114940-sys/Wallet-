@@ -188,3 +188,13 @@
 - [Key provider](operations/key-provider.md)
 - [State root and witness high-water](operations/state-root-and-witness-highwater.md)
 - [Tx lifecycle and recovery](operations/tx-lifecycle-and-recovery.md)
+
+- [السلطات الأربعة](operations/four-authorities.md)
+- [المراقبة](operations/monitoring.md)
+- [دليل Testnet Readiness](operations/testnet-readiness.md)
+- [Runbook: عقدة توقفت](operations/runbooks/node-stopped.md)
+- [Runbook: انقسام سلسلة](operations/runbooks/chain-split.md)
+- [Runbook: فقدان قرص](operations/runbooks/disk-loss.md)
+- [Runbook: ترقية](operations/runbooks/upgrade.md)
+- [Runbook: إيقاف طارئ للسلطة](operations/runbooks/emergency-stop-authority.md)
+- [Runbook: تسريب مفتاح](operations/runbooks/key-leak.md)

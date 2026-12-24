@@ -586,3 +586,20 @@
 ### 47.1 ما لم يُنجز، وسببه
 - HSM/PKCS#11 integration with live signing (seam موجود عبر external provider).
 - PR/push (يتطلب deploy key/decision مالك).
+
+## 48. دفعة B10 — حلقة المعدّن المستقل (M7) + ضغط متزامن بين عدة عقد
+
+**النطاق:** ربط طلب مجالات nonce (WORK_REQUEST/WORK_RESPONSE، 65,536 nonce لكل طلب، 1,048,576 كحد أقصى لكل مهمة) بحلقة المعدّن المستقل (`runExternalMiner` في `node/external-miner-client.js`)، مع إعادة اتصال و retry و rejection للعمل القديم بعد تغيّر parent/height و backoff. إضافة اختبار ضغط متزامن بين عدة عقد على `127.0.0.1`. بدون Mainnet، بدون Genesis ولا اقتصاد.
+
+### 48.1 ما تمّ ربطه
+- `node/external-miner-client.js`: `runExternalMiner` lease mode يستعمل `fetchExternalMiningJob`/`submitExternalMiningSolution` (lease mode) مع WORK_REQUEST/WORK_RESPONSE nonce-range leasing، reconnection، retry، stale-work rejection، backoff.
+- `node/mobile-miner.js`: مسار phone-friendly (`runMobileMiner`) فوق نفس عقد WORK_REQUEST (65,536/1,048,576)، battery/network hooks، idempotent submission.
+- إعادة استخدام `node/p2p-mining-messages.js`, `node/mining-lease-store.js`, `node/mining-job-contract.js`, `node/mining-distribution.js`, `node/p2p-mining-anti-cheat.js`.
+- اختبار ضغط: `tests/mining-concurrent-pressure.test.js` (3 اختبارات): مجالات disjoint، solution واحد مقبول، duplicate مرفوض/آمن، stale/expired مرفوض، rewards/points.
+- وثائق: `docs/mining/standalone-miner-loop.md`, `docs/mining/mobile-miner.md`, `docs/README.md`.
+
+### 48.2 ما يبقى
+- اختبار أجهزة حقيقية / Android (#373).
+- HSM/PKCS#11 live signing (فجوة P1).
+- ضغط شبكي حقيقي (CI على `127.0.0.1` فقط).
+- #281/#383/#384 (قرارات المالك/infra).

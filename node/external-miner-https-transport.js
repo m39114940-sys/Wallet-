@@ -7,6 +7,7 @@ import https from "node:https";
 import { createHash } from "node:crypto";
 import { validateWork, PowError } from "../chain/pow.js";
 import { P2PConnectionLimiter, P2POutstandingLimiter, BoundedQueue, normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
+import { MiningLeaseCoordinator, leaseSubmissionHash } from "./mining-lease-coordinator.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
@@ -15,7 +16,6 @@ const LEASE_ID = /^[0-9a-f]{64}$/;
 const NONCE_LIMIT = Number.MAX_SAFE_INTEGER;
 const MAX_LEASE_NONCE_COUNT = 1_000_000;
 const LEASE_REQUEST_DOMAIN = "SNN-MINING-LEASE-REQUEST-V1|";
-const SUBMISSION_HASH_DOMAIN = "SNN-MINING-LEASE-SUBMISSION-V1|";
 const TLS_OPTIONS = Object.freeze({ minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
 
 function send(res, status, body) {
@@ -37,10 +37,6 @@ function leaseRequestId(jobId, minerId, slot) {
   return sha256Hex(`${LEASE_REQUEST_DOMAIN}${jobId}|${minerId}|${slot}`);
 }
 
-function submissionHash(jobId, nonce) {
-  return sha256Hex(`${SUBMISSION_HASH_DOMAIN}${jobId}|${String(nonce)}`);
-}
-
 function leaseStoreCode(error) {
   return typeof error?.code === "string" && error.code.startsWith("MINING_")
     ? error.code
@@ -48,10 +44,11 @@ function leaseStoreCode(error) {
 }
 
 function leaseStoreStatus(code) {
-  if (code === "MINING_LEASE_EXPIRED") return 410;
+  if (code === "MINING_LEASE_EXPIRED" || code === "MINING_JOB_EXPIRED") return 410;
   if (code === "MINER_LEASE_STORE_ERROR" || code.includes("LEDGER") ||
       code === "MINING_LEASE_STORE_FULL" || code === "MINING_LEASE_STORE_CLOSED" ||
-      code === "MINING_LEASE_STORE_POISONED" || code === "MINING_LEASE_STORE_IO_ERROR") return 503;
+      code === "MINING_LEASE_STORE_POISONED" || code === "MINING_LEASE_STORE_IO_ERROR" ||
+      code === "MINING_JOB_TABLE_FULL") return 503;
   return 409;
 }
 
@@ -168,6 +165,9 @@ export class ExternalMinerHttpsTransport {
     leaseStore = null,
     proposerEpoch = 0,
     leaseNonceCount = MAX_LEASE_NONCE_COUNT,
+    leaseCoordinator = null,
+    leaseRewardUnits = 1n,
+    leaseMaxJobs = 256,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
         typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
@@ -208,6 +208,22 @@ export class ExternalMinerHttpsTransport {
     if (!Number.isSafeInteger(leaseNonceCount) || leaseNonceCount < 1 || leaseNonceCount > MAX_LEASE_NONCE_COUNT) {
       throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining lease nonce count is invalid.");
     }
+    if (typeof leaseRewardUnits !== "bigint" || leaseRewardUnits < 0n) {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining lease reward units are invalid.");
+    }
+    if (!Number.isSafeInteger(leaseMaxJobs) || leaseMaxJobs < 1 || leaseMaxJobs > 4096) {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining lease job table size is invalid.");
+    }
+    if (leaseCoordinator !== null &&
+        (typeof leaseCoordinator !== "object" ||
+          typeof leaseCoordinator.issueJob !== "function" ||
+          typeof leaseCoordinator.allocateLease !== "function" ||
+          typeof leaseCoordinator.acceptSolution !== "function")) {
+      throw new ExternalMinerTransportError("MINER_LEASE_COORDINATOR_INVALID", "Mining lease coordinator does not implement the required contract.");
+    }
+    if (leaseCoordinator !== null && leaseStore === null) {
+      throw new ExternalMinerTransportError("MINER_LEASE_STORE_INVALID", "A mining lease coordinator requires the durable lease store.");
+    }
     this.tlsOptions = {
       key: tlsOptions.key,
       cert: tlsOptions.cert,
@@ -241,6 +257,13 @@ export class ExternalMinerHttpsTransport {
     this.leaseStore = leaseStore;
     this.proposerEpoch = proposerEpoch;
     this.leaseNonceCount = leaseNonceCount;
+    this.leaseCoordinator = leaseCoordinator ?? (leaseStore === null ? null : new MiningLeaseCoordinator({
+      leaseStore,
+      proposerEpoch,
+      leaseNonceCount,
+      rewardUnits: leaseRewardUnits,
+      maxJobs: leaseMaxJobs,
+    }));
     this.active = null;
     this.server = null;
     this.closed = false;
@@ -256,6 +279,13 @@ export class ExternalMinerHttpsTransport {
     if (signal !== undefined && (signal === null || typeof signal.aborted !== "boolean" ||
         typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) {
       return Promise.reject(new ExternalMinerTransportError("MINER_SIGNAL_INVALID", "Mining cancellation signal is invalid."));
+    }
+    if (this.leaseCoordinator !== null) {
+      try {
+        this.leaseCoordinator.issueJob(job, { now: Date.now() });
+      } catch (error) {
+        return Promise.reject(error);
+      }
     }
     return new Promise((resolve, reject) => {
       const entry = { job, resolve, reject, signal, acceptSolution, accepting: false, onAbort: null };
@@ -350,13 +380,11 @@ export class ExternalMinerHttpsTransport {
       const slot = renewValues[0] === "1" ? "renew" : "initial";
       let lease;
       try {
-        lease = this.leaseStore.allocateLease({
+        lease = this.leaseCoordinator.allocateLease({
           jobId: active.job.jobId,
-          proposerEpoch: this.proposerEpoch,
           minerId,
           requestId: leaseRequestId(active.job.jobId, minerId, slot),
-          nonceCount: this.leaseNonceCount,
-          expiresAt: active.job.expiresAt,
+          leaseNonceCount: this.leaseNonceCount,
           now: Date.now(),
         });
       } catch (error) {
@@ -398,7 +426,7 @@ export class ExternalMinerHttpsTransport {
             lease.proposerEpoch !== this.proposerEpoch || lease.minerId !== submission.minerId) {
           return send(res, 409, { error: "solution is outside the assigned miner lease", code: "MINER_LEASE_INVALID" });
         }
-        const hash = submissionHash(submission.jobId, submission.nonce);
+        const hashValue = leaseSubmissionHash(submission.jobId, submission.nonce);
         const terminal = { accepted: true, finalized: false, jobId: submission.jobId };
         if (lease.status === "accepted") {
           try {
@@ -408,7 +436,7 @@ export class ExternalMinerHttpsTransport {
               leaseId: submission.leaseId,
               minerId: submission.minerId,
               nonce: submission.nonce,
-              hash,
+              hash: hashValue,
               response: terminal,
               now,
             });
@@ -467,16 +495,13 @@ export class ExternalMinerHttpsTransport {
           ));
           return send(res, status, { error: "solution could not be durably accepted", code });
         }
-        let stored;
+        let result;
         try {
-          stored = this.leaseStore.acceptSubmission({
+          result = this.leaseCoordinator.acceptSolution({
             jobId: submission.jobId,
-            proposerEpoch: this.proposerEpoch,
             leaseId: submission.leaseId,
             minerId: submission.minerId,
             nonce: submission.nonce,
-            hash,
-            response: terminal,
             now: Date.now(),
           });
         } catch (error) {
@@ -488,7 +513,7 @@ export class ExternalMinerHttpsTransport {
           return send(res, leaseStoreStatus(code), { error: "solution could not be durably accepted", code });
         }
         active.finish(null, { nonce: submission.nonce });
-        return send(res, 200, stored);
+        return send(res, 200, result.response);
       }
       const active = this.active;
       if (!active || active.job.jobId !== submission.jobId) {

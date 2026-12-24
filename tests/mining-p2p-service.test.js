@@ -299,6 +299,7 @@ test("a peer refuses stale work and work with a tampered target", async () => {
     merkleRoot: block.merkleRoot,
     timestamp: block.timestamp,
     target: target.toString(16),
+    issuedAtJob: Date.now(),
     expiresAtJob: Date.now() + 30_000,
   }, { chainId, genesisHash, senderNodeId: "proposer-node", ttlMs: 30_000 });
   const stale = await peer.answerWorkRequest({

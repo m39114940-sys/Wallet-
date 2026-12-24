@@ -20,6 +20,7 @@ import {
 import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
 import { sha256Hex } from "../chain/crypto.js";
+import { randomUUID } from "node:crypto";
 import {
   MiningProtocolError,
   createWorkMessage,
@@ -108,9 +109,29 @@ export class MiningP2PService {
     this.sequence = 0;
     this.pending = new Map(); // jobId -> { peerId, peerUrl, resolve, reject, timer, target }
     this.leases = new Map(); // jobId -> { next, allocated, byPeer: Map<peerId, count> }
+    this.leaseStore = null;
+    this.proposerEpoch = 0;
     this.counters = { announced: 0, accepted: 0, rejected: 0 };
     this.rotation = 0;
     this.closed = false;
+  }
+
+  attachLeaseStore(leaseStore, { proposerEpoch = 0 } = {}) {
+    if (leaseStore === null) {
+      this.leaseStore = null;
+      this.proposerEpoch = 0;
+      return;
+    }
+    if (typeof leaseStore !== "object" ||
+        typeof leaseStore.allocateLease !== "function" ||
+        typeof leaseStore.leaseUsage !== "function") {
+      fail("MINING_P2P_LEASE_STORE_INVALID", "Mining P2P service requires the durable lease store contract.");
+    }
+    if (!Number.isSafeInteger(proposerEpoch) || proposerEpoch < 0) {
+      fail("MINING_P2P_EPOCH_INVALID", "Mining P2P proposer epoch is invalid.");
+    }
+    this.leaseStore = leaseStore;
+    this.proposerEpoch = proposerEpoch;
   }
 
   #message(type, fields, now) {
@@ -193,6 +214,7 @@ export class MiningP2PService {
       merkleRoot: job.merkleRoot,
       timestamp: job.timestamp,
       target: job.target,
+      issuedAtJob: job.issuedAt,
       expiresAtJob: job.expiresAt,
     }, now);
     const body = JSON.stringify({ type: "WORK_REQUEST", message: announce });
@@ -423,6 +445,53 @@ export class MiningP2PService {
     }
     if (entry.job.expiresAt <= now) {
       return reject(message.jobId, new MiningJobError("MINING_JOB_EXPIRED", "Mining job has expired."));
+    }
+    if (this.leaseStore !== null) {
+      let usage;
+      try {
+        usage = this.leaseStore.leaseUsage(message.jobId, this.proposerEpoch);
+      } catch (error) {
+        return reject(message.jobId, new MiningJobError(
+          typeof error?.code === "string" && error.code.startsWith("MINING_") ? error.code : "MINING_P2P_LEASE_STORE_UNAVAILABLE",
+          "Mining lease store is unavailable.",
+        ));
+      }
+      if (usage.count >= MINING_NONCE_RANGE.maxLeasesPerJob) {
+        return reject(message.jobId, new MiningJobError("MINING_BROKER_BACKPRESSURE", "This job already handed out the maximum number of nonce ranges."));
+      }
+      const remaining = MINING_NONCE_RANGE.maxTotalPerJob - usage.allocated;
+      if (remaining <= 0) {
+        return reject(message.jobId, new MiningJobError("MINING_BROKER_BACKPRESSURE", "This job already handed out its whole nonce range budget."));
+      }
+      const nonceCount = Math.min(MINING_NONCE_RANGE.rangeSize, remaining);
+      const minerId = sha256Hex(`snn-p2p-miner-v1|${peerId}`);
+      const requestId = sha256Hex(`snn-p2p-range-v1|${message.jobId}|${peerId}|${randomUUID()}`);
+      let lease;
+      try {
+        lease = this.leaseStore.allocateLease({
+          jobId: message.jobId,
+          proposerEpoch: this.proposerEpoch,
+          minerId,
+          requestId,
+          nonceCount,
+          expiresAt: entry.job.expiresAt,
+          now,
+        });
+      } catch (error) {
+        return reject(message.jobId, new MiningJobError(
+          typeof error?.code === "string" && error.code.startsWith("MINING_") ? error.code : "MINING_P2P_LEASE_STORE_UNAVAILABLE",
+          "Nonce range lease could not be allocated.",
+        ));
+      }
+      return {
+        accepted: true,
+        response: this.#message("WORK_RESPONSE", {
+          jobId: message.jobId,
+          nonceStart: lease.nonceStart,
+          nonceCount: lease.nonceCount,
+          leaseId: lease.leaseId,
+        }, now),
+      };
     }
     const lease = this.leases.get(message.jobId) ?? { next: 0, allocated: 0, byPeer: new Map() };
     const perPeer = lease.byPeer.get(peerId) ?? 0;

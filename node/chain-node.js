@@ -32,7 +32,8 @@ import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
 import { Handshake } from "./handshake.js";
-import { RULES_HYBRID, withWorkAsync, expectedTarget } from "../chain/core.js";
+import { RULES_HYBRID, withWorkAsync, expectedTarget, stateRootOf } from "../chain/core.js";
+import { WitnessHighWaterStore } from "./witness-highwater-store.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
@@ -194,6 +195,8 @@ export class ChainNode {
     this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
     // Local view of where each accepted transaction stands: PENDING, INCLUDED, FINALIZED, DROPPED.
     this.txLifecycle = new TxLifecycle();
+    // Durable witness high-water journal; created in init() once the data directory is locked.
+    this.witnessHighWater = null;
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
@@ -403,6 +406,13 @@ export class ChainNode {
     try {
       this.lifecycle.init(this.testnetConfig ? validateTestnetConfig : undefined);
       this.lifecycle.recover();
+      // An independent witness journal: every signing intent is fsynced here before the
+      // signer runs, and a restart refuses to sign below the highest recorded slot.
+      this.witnessHighWater = new WitnessHighWaterStore(join(this.dataDir, "witness-highwater.log"), {
+        storageLock: this.storageLock,
+        chainId: this.genesis.chainId,
+      });
+      this.witnessHighWater.load();
       // Storage recovery before any read: restore a corrupt chain.json from its verified backup,
       // or cut a torn last line off the block log. Fail closed when nothing valid can be restored.
       recoverChainStorage(this.dataDir, { storageLock: this.storageLock, log: this.log });
@@ -424,7 +434,7 @@ export class ChainNode {
         this.miningP2PService = new MiningP2PService({
           registry: this.miningJobRegistry,
           chainId: this.genesis.chainId,
-          genesisHash: this.blocks[0].hash,
+          genesisHash: this.blocks[0]?.hash ?? genesisBlock(this.genesis).hash,
           selfNodeId: this.nodeIdentity?.nodeId ?? "self-node",
           send: (url, path, body) => this.post(url, path, body),
           log: this.log,
@@ -436,6 +446,7 @@ export class ChainNode {
         this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
         const blocks = this.blockLog.readAll();
         this.state = await replayChain(blocks, this.genesis);
+        this.assertReplayedStateRoot(blocks, this.state);
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
@@ -454,6 +465,7 @@ export class ChainNode {
       const stored = JSON.parse(readRegularFile(chainPath));
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
+      this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
       await this.initializeConsensusSafety();
       this.initialized = true;
@@ -474,6 +486,26 @@ export class ChainNode {
       }
       throw error;
     }
+  }
+
+  // The state root stored in the last block must match the state the chain replays to.
+  // Without this a node could keep serving a chain whose state silently diverged from disk.
+  assertReplayedStateRoot(blocks, state) {
+    if (!hasStateRoot(this.genesis) || blocks.length < 2) return;
+    const last = blocks[blocks.length - 1];
+    if (last.stateRoot === undefined) {
+      throw new ChainError("BAD_STATE_ROOT", "الكتلة الأخيرة بلا جذر حالة على سلسلة مفعّلة لجذر الحالة.");
+    }
+    if (last.stateRoot !== stateRootOf(state, this.genesis)) {
+      throw new ChainError("BAD_STATE_ROOT", "جذر الحالة المخزن لا يطابق إعادة تشغيل السلسلة.");
+    }
+  }
+
+  // Refuse to sign a proposal or vote for a slot at or below the durable witness mark.
+  // Called by the consensus engine right before it hands the message to the signer.
+  assertWitnessEpoch({ kind = "vote", height, round }) {
+    if (this.witnessHighWater === null) return;
+    this.witnessHighWater.record({ height, round, kind });
   }
 
   async initializeConsensusSafety({ allowInitialize = false } = {}) {
@@ -1134,6 +1166,14 @@ export class ChainNode {
       if (block.height !== this.tip.height + 1 || block.prevHash !== this.tip.hash) {
         throw new ChainError("STALE_BLOCK", "تغيرت ذروة السلسلة قبل اعتماد الكتلة؛ يجب إعادة التحقق منها.");
       }
+      if (hasStateRoot(this.genesis)) {
+        if (block.stateRoot === undefined) {
+          throw new ChainError("BAD_STATE_ROOT", "الكتلة بلا جذر حالة على سلسلة مفعّلة لجذر الحالة.");
+        }
+        if (block.stateRoot !== stateRootOf(state, this.genesis)) {
+          throw new ChainError("BAD_STATE_ROOT", "جذر الحالة لا يطابق الحالة الناتجة عن الكتلة.");
+        }
+      }
       const candidateBlocks = [...this.blocks, block];
       this.assertConsensusChainCompatible(candidateBlocks);
       try {
@@ -1416,6 +1456,8 @@ export class ChainNode {
       if (!decideAdoption(this.blocks, candidateBlocks, this.genesis).adopt) {
         return { adopted: false, height: this.tip.height };
       }
+      // A synced chain is only adopted when its last state root matches the replayed state.
+      this.assertReplayedStateRoot(candidateBlocks, state);
       this.assertConsensusChainCompatible(candidateBlocks);
       try {
         this.persist(candidateBlocks);

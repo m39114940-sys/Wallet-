@@ -14,7 +14,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const TARGET = /^(?:[1-9a-f][0-9a-f]{0,63})$/;
 const JOB_KEYS = Object.freeze([
   "version", "chainId", "height", "parentHash", "merkleRoot",
-  "timestamp", "target", "expiresAt", "jobId",
+  "timestamp", "target", "issuedAt", "expiresAt", "jobId",
 ]);
 const LEASE_JOB_KEYS = Object.freeze([...JOB_KEYS, "leaseId", "nonceStart", "nonceCount"]);
 
@@ -128,13 +128,14 @@ function validateJob(job, now = Date.now(), { lease = false } = {}) {
       typeof job.merkleRoot !== "string" || !HASH.test(job.merkleRoot) ||
       !Number.isSafeInteger(job.timestamp) || job.timestamp < 1 ||
       typeof job.target !== "string" || !TARGET.test(job.target) ||
+      !Number.isSafeInteger(job.issuedAt) || job.issuedAt < 1 ||
       !Number.isSafeInteger(job.expiresAt) || job.expiresAt < 1 ||
-      job.expiresAt - now > MAX_JOB_TTL_MS ||
+      job.expiresAt <= job.issuedAt || job.expiresAt - job.issuedAt > MAX_JOB_TTL_MS ||
       typeof job.jobId !== "string" || !HASH.test(job.jobId)) {
     throw new ExternalMinerClientError(lease ? "MINER_LEASE_INVALID" : "MINER_JOB_INVALID",
       "Mining server returned an invalid or expired job.");
   }
-  if (job.expiresAt <= now) {
+  if (job.expiresAt <= now || job.issuedAt > now) {
     throw new ExternalMinerClientError(lease ? "MINER_LEASE_EXPIRED" : "MINER_JOB_INVALID",
       lease ? "Mining lease has expired." : "Mining server returned an invalid or expired job.");
   }
@@ -146,6 +147,7 @@ function validateJob(job, now = Date.now(), { lease = false } = {}) {
     merkleRoot: job.merkleRoot,
     timestamp: job.timestamp,
     target: job.target,
+    issuedAt: job.issuedAt,
     expiresAt: job.expiresAt,
   };
   const expectedId = sha256Hex(JOB_DOMAIN + ":" + canonicalJson(fields));

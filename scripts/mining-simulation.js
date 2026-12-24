@@ -152,6 +152,7 @@ async function abuseChecks() {
     merkleRoot: block.merkleRoot,
     timestamp: block.timestamp,
     target: target.toString(16),
+    issuedAtJob: 1_700_000_000_000,
     expiresAtJob: 1_700_000_030_000,
   };
   const staleAnswer = await peers[0].service.answerWorkRequest({

@@ -61,7 +61,7 @@ function validateBase(m, now) {
 }
 
 const EXTRA_KEYS = Object.freeze({
-  WORK_ANNOUNCE: ["jobId", "height", "parentHash", "merkleRoot", "timestamp", "target", "expiresAtJob"],
+  WORK_ANNOUNCE: ["jobId", "height", "parentHash", "merkleRoot", "timestamp", "target", "issuedAtJob", "expiresAtJob"],
   WORK_REQUEST: ["jobId", "preferredHeight"],
   WORK_RESPONSE: ["jobId", "nonceStart", "nonceCount", "leaseId"],
   WORK_SOLUTION: ["jobId", "nonce", "submissionId"],
@@ -92,7 +92,11 @@ export function validateWorkMessage(raw, { now = Date.now(), chainId, genesisHas
     if (typeof m.merkleRoot !== "string" || !HASH2.test(m.merkleRoot)) fail("MINING_MSG_MERKLE_INVALID", "Invalid merkle root.");
     if (!Number.isSafeInteger(m.timestamp) || m.timestamp < 1) fail("MINING_MSG_TIMESTAMP_INVALID", "Invalid job timestamp.");
     if (typeof m.target !== "string" || !/^[1-9a-f][0-9a-f]{0,63}$/.test(m.target)) fail("MINING_MSG_TARGET_INVALID", "Invalid target.");
-    if (!Number.isSafeInteger(m.expiresAtJob) || m.expiresAtJob < 1) fail("MINING_MSG_EXPIRY_INVALID", "Invalid job expiry.");
+    if (!Number.isSafeInteger(m.issuedAtJob) || m.issuedAtJob < 1) fail("MINING_MSG_EXPIRY_INVALID", "Invalid job issue time.");
+    if (!Number.isSafeInteger(m.expiresAtJob) || m.expiresAtJob < 1 ||
+        m.expiresAtJob <= m.issuedAtJob || m.expiresAtJob - m.issuedAtJob > 60_000) {
+      fail("MINING_MSG_EXPIRY_INVALID", "Invalid job expiry.");
+    }
     if (now !== undefined && m.expiresAtJob <= now) fail("MINING_MSG_EXPIRED", "Work job has expired.");
   } else if (type === "WORK_REQUEST") {
     if (typeof m.jobId !== "string" || !HASH2.test(m.jobId)) fail("MINING_MSG_JOB_INVALID", "Invalid job ID.");

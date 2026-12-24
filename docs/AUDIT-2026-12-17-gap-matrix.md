@@ -481,3 +481,24 @@
 ### 41.1 ما لم يُنجز، وسببه
 - لا Mainnet/Genesis/اقتصاد/إجماع تغيير.
 - #373 (جهاز Android 9) و#383/#384/#281 (قرارات المالك) ما زالت مؤجلة.
+## 42. دفعة B4 — ربط ثقة التحديث وسدّ فجوات P1
+
+**النطاق:** ربط التحقق من التحديثات الموقّعة بمسار حقيقي في العقدة (تحديث + تسجيل + رمز خطأ، بلا تطبيق تلقائي)، وسدّ فجوات P1 القابلة للإنجاز بلا قرار مالك. بدون Mainnet، بدون تغيير Genesis ولا الاقتصاد ولا قواعد الإجماع.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `node/update-service.js`: قراءة ميتاداتا (ملف محلي أو دالة، بلا شبكة)، تحقق بـ`verifyUpdateTrust`، حالة دائمة على القرص (آخر version مقبول، آخر hash، وقت آخر فحص) | منفَّذ | `node/update-service.js` |
+| حماية rollback بعد إعادة التشغيل (knownVersion من الحالة) | منفَّذ | `UpdateService.check`، `tests/update-service.test.js` |
+| كتابة ذرّية (tmp + rename + fsync) ورفض ملف حالة فاسد برمز واضح | منفَّذ | `atomicWrite`، `UPDATE_SERVICE_STATE_CORRUPT` |
+| لا تطبيق تلقائي: تحقق + تسجيل + رمي خطأ برمز معروف | منفَّذ | `UpdateServiceError`، `tests/update-service.test.js` |
+| مسار HTTP للقراءة فقط `GET /update/status` (JSON صغير، بلا أسرار، حد حجم) | منفَّذ | `createHttpServer` في `node/chain-node.js` |
+| ربط `UpdateService` في `ChainNode` (`updateService`, `updateStatus()`, `checkUpdate()`) | منفَّذ | `node/chain-node.js` |
+| اختبارات | منفَّذ | `tests/update-service.test.js` (6): نجاح، rollback بعد إعادة تشغيل، منتهية، توقيع خايب، ملف حالة فاسد، HTTP |
+| #373 (جهاز Android 9) | مؤجَّل — يتطلب جهازاً حقيقياً | `docs/issues-status-2026-12-22-ar.md` |
+| #383 (CI متعدد المنصات + قياس ML-KEM/ML-DSA) | مؤجَّل جزئياً — تحديث آمن TUF progressed via `update-service`; بقية البند يحتاج infra/owner | `docs/issues-status-2026-12-22-ar.md` |
+| #384 (قفل جلسة المحفظة/موصّلات خارجية) | مؤجَّل — قرار مالك | `docs/issues-status-2026-12-22-ar.md` |
+| #281 (هوية المعدّن/قبول عالمي) | مؤجَّل — قرار مالك | `docs/issues-status-2026-12-22-ar.md` |
+
+### 42.1 ما لم يُنجز، وسببه
+- #373، #383 (جزئياً)، #384، #281 ما زالت مؤجلة (جهاز/infra/قرار مالك).
+- لا Mainnet/Genesis/اقتصاد/إجماع تغيير.

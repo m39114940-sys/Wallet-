@@ -34,6 +34,7 @@ import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
 import { Handshake } from "./handshake.js";
 import { RULES_HYBRID, withWorkAsync, expectedTarget, stateRootOf } from "../chain/core.js";
 import { WitnessHighWaterStore } from "./witness-highwater-store.js";
+import { UpdateService } from "./update-service.js";
 import { decideAdoption, keepsCommittedPrefix } from "../chain/forkchoice.js";
 import { PeerGuard } from "./guard.js";
 import { PeerBook, PeerBookError } from "./peerbook.js";
@@ -197,6 +198,8 @@ export class ChainNode {
     this.txLifecycle = new TxLifecycle();
     // Durable witness high-water journal; created in init() once the data directory is locked.
     this.witnessHighWater = null;
+    // Durable signed-update trust state; created in init() once the data directory is locked.
+    this.updateService = null;
     this.receiptIndex = { height: -1, hash: null }; // last block indexed
     this.evidence = new Map(); // evidenceKey -> verified evidence, waiting for a block
     this.evidenceValidators = new Set(); // one pending proof per validator is sufficient to jail it
@@ -413,6 +416,8 @@ export class ChainNode {
         chainId: this.genesis.chainId,
       });
       this.witnessHighWater.load();
+      this.updateService = new UpdateService({ dataDir: this.dataDir, storageLock: this.storageLock });
+      this.updateService.load();
       // Storage recovery before any read: restore a corrupt chain.json from its verified backup,
       // or cut a torn last line off the block log. Fail closed when nothing valid can be restored.
       recoverChainStorage(this.dataDir, { storageLock: this.storageLock, log: this.log });
@@ -476,6 +481,7 @@ export class ChainNode {
       this.consensusSafety = null;
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
+      this.updateService = null;
       this.admissionSecret = null;
       if (this.admissionReplayLedger) {
         try { this.admissionReplayLedger.close(); } catch { /* Preserve the startup failure; the lock is still held. */ }
@@ -506,6 +512,16 @@ export class ChainNode {
   assertWitnessEpoch({ kind = "vote", height, round }) {
     if (this.witnessHighWater === null) return;
     this.witnessHighWater.record({ height, round, kind });
+  }
+
+  updateStatus() {
+    if (!this.updateService) return { version: null, expiresAt: null, lastCheckAt: null, status: "unavailable", lastMetadataHash: null, lastError: null };
+    return this.updateService.status();
+  }
+
+  async checkUpdate(...args) {
+    if (!this.updateService) throw new Error("update service unavailable");
+    return this.updateService.check(...args);
   }
 
   async initializeConsensusSafety({ allowInitialize = false } = {}) {
@@ -1625,6 +1641,20 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       const fromUrl = req.headers["x-peer-url"] || null;
 
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
+      if (req.method === "GET" && pathname === "/update/status") {
+        let status;
+        if (typeof node?.updateStatus === "function") status = node.updateStatus();
+        else if (node?.updateService && typeof node.updateService.status === "function") status = node.updateService.status();
+        else status = { version: null, expiresAt: null, lastCheckAt: null, status: "unavailable", lastMetadataHash: null, lastError: null };
+        // Keep the response small.
+        const body = {
+          version: status?.version ?? null,
+          expiresAt: status?.expiresAt ?? null,
+          lastCheckAt: status?.lastCheckAt ?? null,
+          status: status?.status ?? "unknown",
+        };
+        return sendJson(res, 200, body);
+      }
       if (req.method === "GET" && pathname === "/identity") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         return sendJson(res, 200, { chainId: node.genesis.chainId, nodeId: node.nodeIdentity.nodeId, publicKey: node.nodeIdentity.publicKey, admission: { version: 1, required: true, purpose: P2P_HELLO_ADMISSION_PURPOSE } });

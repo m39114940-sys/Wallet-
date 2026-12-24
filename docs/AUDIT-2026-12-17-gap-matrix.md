@@ -603,3 +603,25 @@
 - HSM/PKCS#11 live signing (فجوة P1).
 - ضغط شبكي حقيقي (CI على `127.0.0.1` فقط).
 - #281/#383/#384 (قرارات المالك/infra).
+
+## 49. دفعة B11 — قفل جلسة المحفظة (Wallet Session Lock)
+
+**النطاق:** قفل جلسة محفظة الويب تلقائياً عند عدم النشاط، وعند إخفاء التبويب، وعند الطلب. حذف المفاتيح من الذاكرة عند القفل، ومنع التوقيع وفك التشفير وتصدير النسخة الاحتياطية أثناء القفل، وأحداث حالة قفل تستعملها الواجهة، وسلوك آمن عند إعادة التحميل أو الفتح. بدون Mainnet، وبدون Genesis أو تغيير اقتصاد أو إجماع.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مهلة عدم نشاط افتراضية 5 دقائق مع حدود آمنة ورفض الساعة الراجعة | منفَّذ | `js/session-policy.js` (`DEFAULT_IDLE_LOCK_MS`, `normalizeIdleTimeout`, `shouldAutoLock`, `IdleLock`), `tests/wallet-session-lock.test.js` |
+| قفل تلقائي عند انتهاء المهلة وتصفير المؤقت بأحداث النشاط | منفَّذ | `js/session-policy.js`, `js/wallet-session.js`, `tests/wallet-session-lock.test.js` |
+| قفل فوري عند إخفاء التبويب وفحص الوقت عند العودة إلى الظهور | منفَّذ | `js/wallet-session.js` (`handleVisibilityChange`), `js/app.js`, `tests/wallet-session-lock.test.js` |
+| قفل يدوي عبر زر «قفل المحفظة» وقفل عند الطلب | منفَّذ | `js/app.js` (`walletSession.lock("manual")`), `tests/wallet-session-lock.test.js` |
+| حذف مراجع المفتاح الخاص ومفتاح السجل من الجلسة وكائن بيانات الاعتماد عند القفل | منفَّذ | `js/wallet-session.js` (`#drop`, `lock`), `tests/wallet-session-lock.test.js` |
+| منع التوقيع وفك التشفير والتشفير وتصدير النسخة الاحتياطية أثناء القفل بالرمز `SESSION_LOCKED` | منفَّذ | `js/wallet-session.js`, `js/app.js`, `js/secure-messages.js`, `tests/wallet-session-lock.test.js`, `tests/secure-messages.test.js` |
+| أحداث تغيّر حالة القفل تستعملها الواجهة لإخفاء اللوحة والنسخة الاحتياطية وإلغاء الإرسال | منفَّذ | `js/wallet-session.js` (`onLockStateChange`), `js/app.js` |
+| سلوك آمن عند إعادة التحميل أو إعادة الفتح: جلسة مقفلة دائماً ولا مفاتيح في التخزين | منفَّذ | `js/session-policy.js` (`lockedView`), `js/app.js` (`start`), `js/wallet-session.js`, `tests/wallet-session-lock.test.js` |
+| إعادة استعمال وحدات المفاتيح الموجودة بدل تكرار منطق المفاتيح | منفَّذ | `js/signing.js`, `js/ledger-seal.js`, `js/keystore.js`, `js/secure-messages.js` |
+| توثيق الميزة وربطها بالفهرس | منفَّذ | `docs/wallet-session-lock.md`, `docs/README.md`, `tests/docs-index.test.js` |
+
+### 49.1 ما يبقى
+- التحقق اليدوي في متصفح حقيقي وعلى جهاز Android (#373).
+- حماية عتادية لمسح المفتاح من ذاكرة الجهاز (HSM/WebAuthn) ما زالت خارج نطاق هذه الدفعة.
+- لا تغيير على Genesis أو الاقتصاد أو الإجماع أو Mainnet.

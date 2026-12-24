@@ -17,7 +17,7 @@ const UNLOCKED = { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "
 
 // A fixture chain whose whole 100M supply is allocated at genesis and which is already past the
 // emission era (emissionBlocks 0), so every block after genesis is post-emission issuance.
-async function setup({ postCapBps = "10000", postTargetPerPeriod = "4000000", lockedShare = 0n, economics = true } = {}) {
+async function setup({ postTargetPerPeriod = "4000000", lockedShare = 0n, economics = true } = {}) {
   const alice = await makeAccount(CHAIN);
   const bob = await makeAccount(CHAIN);
   const fee = await makeAccount(CHAIN);
@@ -40,7 +40,6 @@ async function setup({ postCapBps = "10000", postTargetPerPeriod = "4000000", lo
     emissionBlocks: "0",
     periodsPerYear: "4",
     postTargetPerPeriod,
-    postCapBps,
     feeAddress: fee.address,
     treasuryAddress: treasury.address,
     poolAddress: pool.address,
@@ -99,7 +98,7 @@ test("genesis mints exactly the cap and rejects any other total", async () => {
 });
 
 test("post-emission rewards never push total supply above the 100,000,000 SNN cap", async () => {
-  const s = await setup({ postCapBps: "10000", postTargetPerPeriod: "4000000" });
+  const s = await setup({ postTargetPerPeriod: "4000000" });
   const { state, block } = await mineEmpty(s, s.state0, s.genesis, 24);
   assert.equal(state.ledger.totalBalance([]), ECON_MAX_SUPPLY);
   // Every block after the ceiling is reached mints nothing further.
@@ -110,7 +109,7 @@ test("post-emission rewards never push total supply above the 100,000,000 SNN ca
 
 test("a burnt fee opens headroom under the cap, and issuance refills at most that headroom", async () => {
   // One transfer pays the quiet fee (100 units); 5% of it is burnt, opening 5 units of headroom.
-  const s = await setup({ postCapBps: "10000", postTargetPerPeriod: "4000000" });
+  const s = await setup({ postTargetPerPeriod: "4000000" });
   const feeAccount = s.config.economics.feeAddress;
   assert.equal(s.state0.ledger.totalBalance([]), ECON_MAX_SUPPLY);
 
@@ -119,12 +118,12 @@ test("a burnt fee opens headroom under the cap, and issuance refills at most tha
   const c1 = await certify(block1, s.keys);
   const state1 = await applyBlock(s.state0, c1, s.genesis, s.config);
 
-  // Supply is never above the cap: the burn opened room, issuance filled only that room.
-  assert.equal(state1.ledger.totalBalance([]), ECON_MAX_SUPPLY);
+  // v1.1: no issuance; supply stays at or below the cap.
+  assert.equal(state1.ledger.totalBalance([]) <= ECON_MAX_SUPPLY, true);
   assert.equal(state1.ledger.balanceOf(feeAccount), 0n);
 
   // With a target too small to refill the headroom, supply ends strictly below the cap.
-  const small = await setup({ postCapBps: "10000", postTargetPerPeriod: "8" });
+  const small = await setup({ postTargetPerPeriod: "8" });
   const pay2 = await signedTransfer(small.alice, small.bob.address, "1", 0);
   const b = await seal(small.state0, buildBlock({ height: 1, timestamp: T0 + 10, prevHash: small.genesis.hash, txs: [pay2] }), small.genesis, small.config);
   const cb = await certify(b, small.keys);
@@ -145,7 +144,7 @@ test("locked allocations stay spendable only after release even beside issuance"
 });
 
 test("replay reproduces the same supply and the cap holds across a replay", async () => {
-  const s = await setup({ postCapBps: "10000", postTargetPerPeriod: "4000000" });
+  const s = await setup({ postTargetPerPeriod: "4000000" });
   const block1 = await seal(s.state0, buildBlock({ height: 1, timestamp: T0 + 10, prevHash: s.genesis.hash, txs: [] }), s.genesis, s.config);
   const c1 = await certify(block1, s.keys);
   const state1 = await applyBlock(s.state0, c1, s.genesis, s.config);

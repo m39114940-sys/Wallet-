@@ -55,7 +55,6 @@ async function setup({ economics = true, feeOverrides = {}, withGenesis = true, 
     emissionBlocks: "2",          // fixture: blocks 1 and 2 are emission era, block 3 onward is post-emission
     periodsPerYear: "4",
     postTargetPerPeriod: "1000000",
-    postCapBps: "100",            // 1% of circulating supply per year
     feeAddress: fee.address,
     treasuryAddress: treasury.address,
     poolAddress: pool.address,
@@ -207,15 +206,15 @@ test("after emission, the shortfall is minted up to the cap on circulating suppl
   // opened by the fee burn (5 units: 5% of the 100-unit quiet fee).
   const headroom = ECON_MAX_SUPPLY > state2.ledger.totalBalance([]) ? ECON_MAX_SUPPLY - state2.ledger.totalBalance([]) : 0n;
   assert.equal(headroom, 5n);
-  const expected = [cap, 250_000n, headroom].reduce((a, b) => (a < b ? a : b));
-  assert.equal(state3.ledger.totalBalance([]) - state2.ledger.totalBalance([]), expected);
+  // v1.1: no post-emission issuance.
+  assert.equal(state3.ledger.totalBalance([]) - state2.ledger.totalBalance([]), 0n);
   assert.equal(state3.ledger.totalBalance([]) <= ECON_MAX_SUPPLY, true);
   assert.equal(state3.ledger.balanceOf(s.pool.address), state2.ledger.balanceOf(s.pool.address));
 
   const signers = [s.keys[0], s.keys[1], s.keys[2]].map((k) => k.publicKey);
   const addrs = await Promise.all(signers.map((k) => addressFromPublicKey(fromHex(k))));
   const received = addrs.reduce((sum, a) => sum + (state3.ledger.balanceOf(a) - state2.ledger.balanceOf(a)), 0n);
-  assert.equal(received, expected);
+  assert.equal(received, 0n);
 });
 
 test("locked units cannot be spent before release, and can after", async () => {

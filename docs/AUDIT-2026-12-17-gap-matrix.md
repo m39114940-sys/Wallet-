@@ -481,6 +481,7 @@
 ### 41.1 ما لم يُنجز، وسببه
 - لا Mainnet/Genesis/اقتصاد/إجماع تغيير.
 - #373 (جهاز Android 9) و#383/#384/#281 (قرارات المالك) ما زالت مؤجلة.
+
 ## 42. دفعة B4 — ربط ثقة التحديث وسدّ فجوات P1
 
 **النطاق:** ربط التحقق من التحديثات الموقّعة بمسار حقيقي في العقدة (تحديث + تسجيل + رمز خطأ، بلا تطبيق تلقائي)، وسدّ فجوات P1 القابلة للإنجاز بلا قرار مالك. بدون Mainnet، بدون تغيير Genesis ولا الاقتصاد ولا قواعد الإجماع.
@@ -502,3 +503,15 @@
 ### 42.1 ما لم يُنجز، وسببه
 - #373، #383 (جزئياً)، #384، #281 ما زالت مؤجلة (جهاز/infra/قرار مالك).
 - لا Mainnet/Genesis/اقتصاد/إجماع تغيير.
+
+## 43. دفعة B5 — Tokenomics v1.1 (اقتصاد)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| miningRewardAt(height, params) — micro-SNN، halving = قسمة صحيحة، min(reward, remainingBudget)، 0 بعد الميزانية | منفَّذ | `econ/mining-emission.js`, `tests/mining-emission.test.js` |
+| sendFeeFor, executionFeeFor, splitBaseFee (90/5/5) | منفَّذ | `econ/fees-v11.js`, `tests/fees-v11.test.js` |
+| نقاط العمل للمدققين من توقيعات شهادة الكتلة السابقة | منفَّذ | `econ/validator-work-points.js`, `tests/validator-work-points.test.js` |
+| validateEconomics يرفض postCapBps/securityTreasury القديم (رمز خطأ واضح) | منفَّذ | `chain/core.js` |
+| model-d ثوابت v1.1: BLOCK_SECONDS=600، BLOCKS_PER_YEAR=52560، EMISSION_BLOCKS=525600، TREASURY_TIMELOCK_BLOCKS=1008 | منفَّذ | `econ/model-d.js`, `tests/model-d.test.js` |
+| توزيع مرجعي v1.1 (10/1/1/60/28) + استحقاق المؤسس | منفَّذ (مرجع، ماشي Genesis) | `econ/mainnet-tokenomics-v1.js` |
+| #373 (Android 9)، #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |

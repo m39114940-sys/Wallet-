@@ -7,6 +7,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, cpus, totalmem, release, arch, type } from "node:os";
 import { join, dirname } from "node:path";
+import { isMainModule } from "../node/main-module.js";
 import { execSync } from "node:child_process";
 import { performance } from "node:perf_hooks";
 import { ChainNode } from "../node/node.js";
@@ -296,7 +297,7 @@ export async function runBench({ txs = 200, nodes = 50, vrf = 50, writeEvidence 
   return { metrics, bounds };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   const txs = Number(process.argv[2] ?? 200);
   const nodes = Number(process.argv[3] ?? 50);
   const vrf = Number(process.argv[4] ?? 50);

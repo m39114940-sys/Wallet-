@@ -464,3 +464,20 @@
 - #383 (تحديث آمن TUF/CI متعدد المنصات): مؤجَّل — خارج نطاق B2.
 - #384 (قفل جلسة المحفظة/موصّلات خارجية): مؤجَّل — خارج نطاق B2.
 - #281 (هوية المعدّن/قبول عالمي): مؤجَّل — يحتاج قرار مالك.
+
+## 41. دفعة B3 — تعدين متعدد العقد + محاكاة إجماع + ثقة التحديث
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| M7: ربط طلب مجالات nonce بين عقد متعددة عبر `/mining/work` و`/mining/solution` | منفَّذ | `node/mining-p2p-service.js`, `tests/mining-p2p-https.test.js` |
+| M7: حل من عقدة لا يُقبل في عقدة أخرى (parent/chain) | منفَّذ | `verifyMiningSubmission` فـ`node/mining-job-contract.js` |
+| M7: مجال مسحوب لا يُقبل، وإعادة إرسال نفس الحصة لا تُحتسب مرتين | منفَّذ | `MiningJobRegistry`, `DurableMiningSubmissionStore` |
+| P1-A: 4 عمليات منفصلة عبر HTTP على `127.0.0.1` | منفَّذ | `tests/partition-heal-network.test.js`, `tests/byzantine-validator.test.js` |
+| P1-A: انقسام شبكة ثم إرجاع، سلسلة متسقة بلا سلوك مزدوج | منفَّذ | `tests/partition-heal-network.test.js` |
+| P1-A: مدقق Byzantine يوقّع دورين فنفس `(height, round)` يُرفض بـ`WITNESS_ROLLBACK` | منفَّذ | `node/witness-highwater-store.js`, `assertWitnessEpoch` |
+| P1-B: `node/update-trust.js` للتحقق من ميتاداتا تحديث موقّعة (root/roles، versions، expiry، threshold، مسارات آمنة، أدوار معروفة) | منفَّذ | `node/update-trust.js` |
+| اختبارات | منفَّذ | `tests/update-trust.test.js` (21): توقيعات Ed25519 حقيقية، انتهاء صلاحية، rollback، عتبة، أدوار، مسارات غير آمنة |
+
+### 41.1 ما لم يُنجز، وسببه
+- لا Mainnet/Genesis/اقتصاد/إجماع تغيير.
+- #373 (جهاز Android 9) و#383/#384/#281 (قرارات المالك) ما زالت مؤجلة.

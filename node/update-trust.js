@@ -246,6 +246,24 @@ export function verifyUpdateTrust(...args) {
     }
   }
 
+  // TUF-style required roles: a complete metadata set carries root/targets/snapshot/timestamp.
+  // Enforced when the metadata is TUF-style (has any of root/snapshot/timestamp) or when
+  // explicitly requested via options.tuf / options.requiredRoles. Legacy metadata that only
+  // declares "targets" keeps working unchanged.
+  const TUF_REQUIRED_ROLES = ["root", "targets", "snapshot", "timestamp"];
+  let requiredRoles = null;
+  if (Array.isArray(options.requiredRoles)) requiredRoles = options.requiredRoles;
+  else if (typeof options.requiredRole === "string") requiredRoles = [options.requiredRole];
+  else if (options.tuf === true) requiredRoles = TUF_REQUIRED_ROLES;
+  else if (roles.root || roles.snapshot || roles.timestamp) requiredRoles = TUF_REQUIRED_ROLES;
+  if (Array.isArray(requiredRoles)) {
+    for (const name of requiredRoles) {
+      if (!Object.prototype.hasOwnProperty.call(roles, name)) {
+        fail("UPDATE_TRUST_MISSING_ROLE", `Update metadata is missing required role: ${name}.`);
+      }
+    }
+  }
+
   // Thresholds from separate map if present.
   const thresholds = isObject(rawMetadata.thresholds) ? rawMetadata.thresholds : {};
 

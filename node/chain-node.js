@@ -135,7 +135,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
@@ -223,6 +223,7 @@ export class ChainNode {
     this.authorityRosterPath = authorityRosterPath;
     this.authorityRosterValidated = null;
     this.authorityKeys = null;
+    this.keystoreProvider = keystoreProvider ?? keystore ?? keyProvider ?? null;
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
     this.economicsEnabled = economicsEnabled || enabled || false;

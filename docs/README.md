@@ -186,6 +186,8 @@
 
 - [Metrics scrape](operations/metrics-scrape.md)
 - [Key provider](operations/key-provider.md)
+- [HSM setup](operations/hsm-setup.md)
+- [Dry-run evidence](operations/dryrun-evidence.md)
 - [State root and witness high-water](operations/state-root-and-witness-highwater.md)
 - [Tx lifecycle and recovery](operations/tx-lifecycle-and-recovery.md)
 

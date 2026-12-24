@@ -11,9 +11,14 @@
 - [ ] metrics scrape works.
 - [ ] backup/restore drill.
 - [ ] partition heal test.
-- [ ] signed update trust.
+- [x] signed update trust (UpdateService + UpdateTrust).
+- [ ] HSM/PKCS#11 (طبقة provider + fail-closed; integration seam) — docs/operations/hsm-setup.md.
 - [ ] security review independent.
 
 ## dry-run
+
+`npm run dryrun:testnet` يشغّل 4 عقد in-process (منافذ عشوائية، tmp dirs، authorities من roster when configured)،
+ويتحقق من: إنتاج أول كتلة، تضمين المعاملة، إعادة تشغيل عقدة، التئام انقسام، ويُنشئ
+`dryrun-report.json` + `docs/operations/dryrun-evidence.md` (مع hash).
 
 `bash scripts/deploy/local-cluster.sh` يشغّل 4 عقد ويتحقق من التوافق.

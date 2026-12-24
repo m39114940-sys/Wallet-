@@ -1,0 +1,111 @@
+{
+  "ok": true,
+  "chainId": "snn-dryrun",
+  "startedAt": 1798099959819,
+  "finishedAt": 1798099961013,
+  "steps": [
+    {
+      "name": "init-network",
+      "ok": true,
+      "startedAt": 1798099959820,
+      "finishedAt": 1798099959996,
+      "detail": {
+        "validators": 4
+      },
+      "error": null
+    },
+    {
+      "name": "start-four-nodes",
+      "ok": true,
+      "startedAt": 1798099959997,
+      "finishedAt": 1798099960092,
+      "detail": {
+        "urls": [
+          "https://127.0.0.1:17687",
+          "https://127.0.0.1:23300",
+          "https://127.0.0.1:48384",
+          "https://127.0.0.1:30883"
+        ]
+      },
+      "error": null
+    },
+    {
+      "name": "submit-transaction",
+      "ok": true,
+      "startedAt": 1798099960092,
+      "finishedAt": 1798099960103,
+      "detail": {
+        "txId": "04e44e34f4f6f50caa718fa54b2260fc1bf30de1949d1c4f2c03c976e6cfc9e0",
+        "status": "accepted"
+      },
+      "error": null
+    },
+    {
+      "name": "wait-for-first-block",
+      "ok": true,
+      "startedAt": 1798099960103,
+      "finishedAt": 1798099960939,
+      "detail": {
+        "heights": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "error": null
+    },
+    {
+      "name": "wait-for-tx-inclusion",
+      "ok": true,
+      "startedAt": 1798099960940,
+      "finishedAt": 1798099960940,
+      "detail": {
+        "heights": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "error": null
+    },
+    {
+      "name": "restart-node-4",
+      "ok": true,
+      "startedAt": 1798099960940,
+      "finishedAt": 1798099961002,
+      "detail": {
+        "syncRes": {
+          "adopted": false,
+          "height": 1
+        },
+        "height": 1
+      },
+      "error": null
+    },
+    {
+      "name": "partition-heal-sync",
+      "ok": true,
+      "startedAt": 1798099961002,
+      "finishedAt": 1798099961002,
+      "detail": {
+        "heights": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "error": null
+    }
+  ],
+  "nodes": [
+    "https://127.0.0.1:17687",
+    "https://127.0.0.1:23300",
+    "https://127.0.0.1:48384",
+    "https://127.0.0.1:30883"
+  ],
+  "reportHash": "d922396651205124624ec943ed0d2bcc13017da8beb412a9f39862b99af287b2",
+  "error": null
+}

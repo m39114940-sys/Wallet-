@@ -74,9 +74,17 @@ before(async () => {
   await new Promise((r) => setTimeout(r, 4000)); // let the nodes start listening
 });
 
-after(() => {
-  for (const p of procs) p.kill("SIGTERM");
-  rmSync(dir, { recursive: true, force: true });
+after(async () => {
+  for (const p of procs) {
+    if (p.exitCode === null && p.signalCode === null) {
+      p.kill("SIGTERM");
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        p.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+    }
+  }
+  try { rmSync(dir, { recursive: true, force: true }); } catch {}
 });
 
 async function status(url) {

@@ -103,9 +103,9 @@ test("a node learns a trusted peer's address from gossip and admits it only afte
     assert.equal(w1.node.peerBook.candidateUrls().includes(w1.url), false);
   } finally {
     for (const w of workers) {
-      w.node?.stop();
+      try { await w.node?.close(); } catch {}
       await new Promise((resolve) => (w.server ? w.server.close(resolve) : resolve()));
     }
-    rmSync(dir, { recursive: true, force: true });
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 });

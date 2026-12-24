@@ -54,7 +54,8 @@ async function withNode({ stateRoot = true }, fn) {
     await node.init();
     await fn(node);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try { await node.close(); } catch {}
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 

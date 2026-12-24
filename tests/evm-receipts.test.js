@@ -98,7 +98,7 @@ async function withDir(fn) {
   try {
     await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 

@@ -63,12 +63,12 @@ jobs:
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
           (async () => {
-            const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+            const r = await fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
               method: 'POST',
               headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ title: `CI failure ${runId}`, body: body.slice(0, 60000) })
+              body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
             });
-            console.log('ISSUE_STATUS=' + r.status);
+            console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());
           })();
           NODE
@@ -291,12 +291,12 @@ jobs:
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
           (async () => {
-            const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+            const r = await fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
               method: 'POST',
               headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ title: `CI failure ${runId}`, body: body.slice(0, 60000) })
+              body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
             });
-            console.log('ISSUE_STATUS=' + r.status);
+            console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());
           })();
           NODE

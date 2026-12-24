@@ -425,5 +425,20 @@
 | اختبارات | منفَّذ | `tests/p0b-state-root.test.js` (2)، `tests/p0b-witness-highwater.test.js` (3) |
 | وثائق | منفَّذ | `docs/operations/state-root-and-witness-highwater.md` |
 
-### 38.1 ما لم يُنجز، وسبته
+### 38.1 ما لم يُنجز، وسببه
 - سياج witness مرتبط حالياً بالمدقق المحلي فالاقتراح والتصويت. ربطه بمسار الموقّع الخارجي (remote signer / HSM) باقي فمرحلة أخرى، حيت كيحتاج عقد الموقّع المستقل.
+
+## 39. دفعة B1 — تشفير هجين مقاوم للكم (ML-KEM-768)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| ML-KEM-768 (FIPS 203) keygen/encaps/decaps | منفَّذ | `chain/pqc/mlkem768.js` |
+| KATs NIST ACVP (ML-KEM-768) | منفَّذ | `tests/fixtures/pqc/mlkem768-acvp.json` |
+| مغلف هجين X25519 + ML-KEM-768 → HKDF-SHA256 → AES-256-GCM | منفَّذ | `node/hybrid-encryption-envelope.js` |
+| رفض downgrade / AAD غالط / مفتاح غالط | منفَّذ | `tests/hybrid-encryption-envelope.test.js` |
+| شاشة رسائل مشفرة + احترام قفل الجلسة | منفَّذ | `js/secure-messages.js`, `index.html` |
+| وثائق | منفَّذ | `docs/security/hybrid-encryption-and-mlkem.md` |
+
+### 39.1 ما لم يُنجز، وسببه
+- مقارنة مستقلة مع `openssl` غير متاحة (OpenSSL 3.0.13 لا يدعم ML-KEM): التحقق ACVP فقط.
+- لا تقييم قنوات جانبية.

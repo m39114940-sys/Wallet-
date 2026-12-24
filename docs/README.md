@@ -21,6 +21,8 @@
 - [Open Mining Protocol v1](protocols/mining-v1.md)
 - [Typed Transactions v1 (EIP-2930/1559)](protocols/typed-transactions-v1.md)
 - [تنفيذ ML-DSA-65 والتحقق من متجهات NIST](security/pqc-ml-dsa-65-runtime.md)
+- [تشفير هجين و ML-KEM-768](security/hybrid-encryption-and-mlkem.md)
+- [مصفوفة فجوات 39 — تشفير هجين](AUDIT-2026-12-17-gap-matrix.md)
 - [مصفوفة فجوات الموقّع البعيد والشاهد](security/remote-signer-integration-gap-matrix.md)
 - [توافق المحفظة وEVM](wallet-compatibility.md)
 

@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { HybridPeerTransport, HYBRID_TRANSPORT_SUITE } from "../node/hybrid-mining-transport.js";
+
+async function makeKeys() {
+  const { x25519 } = await import("@noble/curves/ed25519.js");
+  const sk = x25519.utils.randomSecretKey();
+  const pk = x25519.getPublicKey(sk);
+  const mlkem = await import("../chain/pqc/mlkem768.js");
+  const kem = mlkem.keygen();
+  return { keys: { x25519PublicKey: pk, mlkemPublicKey: kem.publicKey }, secret: { x25519SecretKey: sk, mlkemSecretKey: kem.secretKey } };
+}
+
+test("handshake stores keys and rotation counted", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  tb.handshake("A", a.keys);
+  const r = tb.handshake("A", { ...a.keys, x25519PublicKey: b.keys.x25519PublicKey });
+  assert.equal(r.rotated, true);
+  assert.equal(tb.counters.keyRotations, 1);
+});
+
+test("two-peer round trip", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  ta.handshake("B", b.keys);
+  tb.handshake("A", a.keys);
+  const pkt = ta.seal("B", "hello", { chainId: "c" });
+  const opened = tb.open("A", pkt, { chainId: "c" });
+  assert.equal(new TextDecoder().decode(opened), "hello");
+});
+
+test("tampered envelope dropped", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  ta.handshake("B", b.keys);
+  tb.handshake("A", a.keys);
+  const pkt = ta.seal("B", "hello", { chainId: "c" });
+  const bad = { ...pkt, envelopeB64: pkt.envelopeB64.slice(0, -2) + "AA" };
+  assert.throws(() => tb.open("A", bad, { chainId: "c" }));
+});
+
+test("suite mismatch rejected", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  ta.handshake("B", b.keys);
+  tb.handshake("A", a.keys);
+  const pkt = ta.seal("B", "hello", { chainId: "c" });
+  const bad = { ...pkt, suite: "plain" };
+  assert.throws(() => tb.open("A", bad, { chainId: "c" }), { code: "HYBRID_TRANSPORT_SUITE_MISMATCH" });
+});
+
+test("oversized envelope rejected", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, maxEnvelopeBytes: 64 });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  ta.handshake("B", b.keys);
+  tb.handshake("A", a.keys);
+  assert.throws(() => ta.seal("B", "x".repeat(1000), { chainId: "c" }), { code: "HYBRID_TRANSPORT_TOO_LARGE" });
+  assert.ok(ta.counters.oversizedEnvelope >= 1);
+});
+
+test("rate limit", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const ta = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, ratePerSec: 1, rateBurst: 1 });
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  ta.handshake("B", b.keys);
+  tb.handshake("A", a.keys);
+  ta.seal("B", "one", { chainId: "c" });
+  assert.throws(() => ta.seal("B", "two", { chainId: "c" }), { code: "HYBRID_TRANSPORT_RATE_LIMITED" });
+  assert.ok(ta.counters.rateLimited >= 1);
+});
+
+test("mining job replay and expiry", async () => {
+  const a = await makeKeys();
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 1000 });
+  const job = t.issueJob("miner1", { expiresAt: 2000 });
+  assert.equal(t.submitShare("miner1", job.jobId, 5).accepted, true);
+  assert.throws(() => t.submitShare("miner1", job.jobId, 5), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+  assert.equal(t.counters.replayedShare, 1);
+  // expired lease
+  const t2 = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 5000 });
+  const job2 = t2.issueJob("miner2", { expiresAt: 2000 });
+  assert.throws(() => t2.submitShare("miner2", job2.jobId, 1), { code: "HYBRID_TRANSPORT_EXPIRED_LEASE" });
+  assert.equal(t2.counters.expiredLease, 1);
+});
+
+test("max concurrent jobs per miner", async () => {
+  const a = await makeKeys();
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, maxConcurrentJobsPerMiner: 1 });
+  t.issueJob("m", { expiresAt: 999999 });
+  assert.throws(() => t.issueJob("m", { expiresAt: 999999 }), { code: "HYBRID_TRANSPORT_TOO_MANY_JOBS" });
+});
+
+test("unknown suite handshake rejected", async () => {
+  const a = await makeKeys(); const b = await makeKeys();
+  const tb = new HybridPeerTransport({ localKeys: b.keys, localSecret: b.secret });
+  assert.throws(() => tb.handshake("A", { ...a.keys, suite: "plain" }), { code: "HYBRID_TRANSPORT_SUITE_MISMATCH" });
+  assert.ok(tb.counters.unknownSuite >= 1);
+});

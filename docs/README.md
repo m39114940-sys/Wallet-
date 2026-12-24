@@ -174,6 +174,7 @@
 - [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
 - [mining/mobile-miner.md](mining/mobile-miner.md)
 - [mining/standalone-miner-loop.md](mining/standalone-miner-loop.md)
+- [mining/b13-hybrid-mining-transport.md](mining/b13-hybrid-mining-transport.md)
 - [economics/b12-economy-mining-hybrid.md](economics/b12-economy-mining-hybrid.md)
 - [mining/mining-readiness-report.md](mining/mining-readiness-report.md)
 - [mining/mining-benchmark.md](mining/mining-benchmark.md)

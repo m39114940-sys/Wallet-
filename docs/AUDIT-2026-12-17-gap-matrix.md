@@ -640,3 +640,19 @@
 ### 50.2 ما يبقى
 - HSM/PKCS#11 live signing (فجوة P1).
 - تحقق أجهزة حقيقية.
+
+## 51. دفعة B13 — نقل التعدين هجين (Hybrid Mining Transport)
+
+**النطاق:** ربط `node/hybrid-message-channel.js` في نقل الأقران/التعدين، handshake (X25519 + ML-KEM-768، معرّف suite)، تدوير المفاتيح، رفض downgrade/unknown suite، حدود abuse، بروتوكول وظائف التعدين (طلب وظيفة، إرسال share، حماية replay، انتهاء lease).
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| قناة هجينة (seal/open، معرّف suite، رفض downgrade) | منفَّذ | `node/hybrid-message-channel.js`, `tests/hybrid-message-channel.test.js` |
+| نقل أقران (handshake، تدوير مفاتيح، حدود، عدادات) | منفَّذ | `node/hybrid-mining-transport.js`, `tests/hybrid-mining-transport.test.js` |
+| وظائف تعدين (request job، submit share، replay، expiry، تزامن) | منفَّذ | `node/hybrid-mining-transport.js`, `tests/hybrid-mining-transport.test.js` |
+| حدود abuse (حجم envelope، rate limit، تزامن jobs، عدادات) | منفَّذ | `node/hybrid-mining-transport.js`, `tests/hybrid-mining-transport.test.js` |
+| توثيق | منفَّذ | `docs/mining/b13-hybrid-mining-transport.md`, `docs/README.md` |
+
+### 51.1 ما يبقى
+- ربط HTTP/peer transport في ChainNode (مسار wiring) — خارج هذه الدفعة.
+- التحقق على أجهزة حقيقية.

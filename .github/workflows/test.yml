@@ -56,11 +56,16 @@ jobs:
           const runId = process.env.RUN_ID;
           const content = fs.readFileSync('test-output.txt').toString('base64');
           const body = JSON.stringify({ message: `ci: failure log ${runId}`, content, branch });
-          fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
-            method: 'PUT',
-            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-            body
-          }).then(async r => { console.log('status', r.status); console.log(await r.text()); if (!r.ok) process.exit(1); });
+          (async () => {
+            const r = await fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
+              method: 'PUT',
+              headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+              body
+            });
+            console.log('status', r.status);
+            console.log(await r.text());
+            if (!r.ok) process.exit(1);
+          })();
           NODE
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
@@ -275,9 +280,14 @@ jobs:
           const runId = process.env.RUN_ID;
           const content = fs.readFileSync('test-output.txt').toString('base64');
           const body = JSON.stringify({ message: `ci: failure log ${runId}`, content, branch });
-          fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
-            method: 'PUT',
-            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-            body
-          }).then(async r => { console.log('status', r.status); console.log(await r.text()); if (!r.ok) process.exit(1); });
+          (async () => {
+            const r = await fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
+              method: 'PUT',
+              headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+              body
+            });
+            console.log('status', r.status);
+            console.log(await r.text());
+            if (!r.ok) process.exit(1);
+          })();
           NODE

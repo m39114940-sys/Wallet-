@@ -1,6 +1,6 @@
-// Durable single-writer reference store for proposer nonce leases and terminal
-// mining submission responses. It is not wired into ChainNode, the job broker,
-// consensus, or reward accounting.
+// Durable single-writer store for proposer nonce leases and terminal mining
+// submission responses. It is node-local: it does not change consensus rules or
+// reward economics. ChainNode lease mode wires it into the work generator.
 //
 // The journal is append-only with a SHA-256 hash chain and fsyncs every accepted
 // record before returning success. A second writer for the same file is refused.
@@ -139,10 +139,6 @@ function requestKey(jobId, proposerEpoch, minerId, requestId) {
   return [jobId, String(proposerEpoch), minerId, requestId].join("|");
 }
 
-function jobEpochKey(jobId, proposerEpoch) {
-  return jobId + "|" + String(proposerEpoch);
-}
-
 function validateHash(value, code) {
   if (typeof value !== "string" || !HASH.test(value)) fail(code);
 }
@@ -204,6 +200,7 @@ export class DurableMiningLeaseStore {
   #leases = new Map();
   #requests = new Map();
   #submissions = new Map();
+  #jobNonces = new Map();
   #cursors = new Map();
 
   constructor(path, { maxRecords = MAX_RECORDS_DEFAULT } = {}) {
@@ -292,7 +289,9 @@ export class DurableMiningLeaseStore {
       if (this.#leases.has(snapshotRecord.leaseId) || this.#requests.has(key)) {
         fail("MINING_LEASE_LEDGER_CORRUPT");
       }
-      const cursorKey = jobEpochKey(snapshotRecord.jobId, snapshotRecord.proposerEpoch);
+      // Cursors are keyed by job only so a range can never be reissued for the
+      // same job even if the proposer epoch changes.
+      const cursorKey = snapshotRecord.jobId;
       const expectedStart = this.#cursors.get(cursorKey) ?? 0;
       const next = snapshotRecord.nonceStart + snapshotRecord.nonceCount;
       if (snapshotRecord.nonceStart !== expectedStart ||
@@ -326,13 +325,20 @@ export class DurableMiningLeaseStore {
           snapshotRecord.submittedAt >= lease.expiresAt) {
         fail("MINING_LEASE_LEDGER_CORRUPT");
       }
+      const jobNonceKey = snapshotRecord.jobId + "|" + String(snapshotRecord.nonce);
+      if (this.#jobNonces.has(jobNonceKey)) fail("MINING_LEASE_LEDGER_CORRUPT");
       const response = freezeDeep(cloneResponse(snapshotRecord.response));
       this.#submissions.set(lease.leaseId, Object.freeze({
+        jobId: snapshotRecord.jobId,
+        proposerEpoch: snapshotRecord.proposerEpoch,
+        leaseId: snapshotRecord.leaseId,
+        minerId: snapshotRecord.minerId,
         nonce: snapshotRecord.nonce,
         hash: snapshotRecord.hash,
         response,
         submittedAt: snapshotRecord.submittedAt,
       }));
+      this.#jobNonces.set(jobNonceKey, lease.leaseId);
       this.#leases.set(lease.leaseId, Object.freeze({ ...lease, status: "accepted" }));
     }
     this.#sequence = snapshotRecord.sequence;
@@ -389,7 +395,7 @@ export class DurableMiningLeaseStore {
       return existing;
     }
 
-    const cursorKey = jobEpochKey(input.jobId, input.proposerEpoch);
+    const cursorKey = input.jobId;
     const nonceStart = this.#cursors.get(cursorKey) ?? 0;
     const next = nonceStart + input.nonceCount;
     if (!Number.isSafeInteger(next) || next > Number.MAX_SAFE_INTEGER) {
@@ -452,6 +458,8 @@ export class DurableMiningLeaseStore {
     if (input.nonce < lease.nonceStart || input.nonce >= lease.nonceStart + lease.nonceCount) {
       fail("MINING_SUBMISSION_NONCE_OUT_OF_RANGE");
     }
+    const jobNonceKey = input.jobId + "|" + String(input.nonce);
+    if (this.#jobNonces.has(jobNonceKey)) fail("MINING_SUBMISSION_DUPLICATE");
 
     this.#append({
       schemaVersion: 1,
@@ -469,11 +477,16 @@ export class DurableMiningLeaseStore {
     });
     const frozenResponse = freezeDeep(cloneResponse(response));
     this.#submissions.set(lease.leaseId, Object.freeze({
+      jobId: input.jobId,
+      proposerEpoch: input.proposerEpoch,
+      leaseId: lease.leaseId,
+      minerId: input.minerId,
       nonce: input.nonce,
       hash: input.hash,
       response: frozenResponse,
       submittedAt: input.now,
     }));
+    this.#jobNonces.set(jobNonceKey, lease.leaseId);
     this.#leases.set(lease.leaseId, Object.freeze({ ...lease, status: "accepted" }));
     return freezeDeep(cloneResponse(frozenResponse));
   }
@@ -482,6 +495,32 @@ export class DurableMiningLeaseStore {
     this.#assertOpen();
     validateHash(leaseId, "MINING_LEASE_INPUT_INVALID");
     return this.#leases.get(leaseId) ?? null;
+  }
+
+  getSubmission(leaseId) {
+    this.#assertOpen();
+    validateHash(leaseId, "MINING_LEASE_INPUT_INVALID");
+    return this.#submissions.get(leaseId) ?? null;
+  }
+
+  listSubmissions() {
+    this.#assertOpen();
+    return Object.freeze([...this.#submissions.values()]);
+  }
+
+  leaseUsage(jobId, proposerEpoch) {
+    this.#assertOpen();
+    validateHash(jobId, "MINING_LEASE_INPUT_INVALID");
+    validateInteger(proposerEpoch, 0, Number.MAX_SAFE_INTEGER, "MINING_LEASE_INPUT_INVALID");
+    let count = 0;
+    let allocated = 0;
+    for (const lease of this.#leases.values()) {
+      if (lease.jobId === jobId && lease.proposerEpoch === proposerEpoch) {
+        count += 1;
+        allocated += lease.nonceCount;
+      }
+    }
+    return Object.freeze({ count, allocated });
   }
 
   get size() {

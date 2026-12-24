@@ -424,7 +424,7 @@ export class ChainNode {
         this.miningP2PService = new MiningP2PService({
           registry: this.miningJobRegistry,
           chainId: this.genesis.chainId,
-          genesisHash: this.blocks[0].hash,
+          genesisHash: this.blocks[0]?.hash ?? genesisBlock(this.genesis).hash,
           selfNodeId: this.nodeIdentity?.nodeId ?? "self-node",
           send: (url, path, body) => this.post(url, path, body),
           log: this.log,

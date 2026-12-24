@@ -51,7 +51,7 @@ function snapshotRecord(value, expectedKeys, code) {
 
 const JOB_KEYS = Object.freeze([
   "version", "chainId", "height", "parentHash", "merkleRoot",
-  "timestamp", "target", "expiresAt", "jobId",
+  "timestamp", "target", "issuedAt", "expiresAt", "jobId",
 ]);
 const SUBMISSION_KEYS = Object.freeze(["jobId", "nonce"]);
 const TIP_KEYS = Object.freeze(["height", "hash", "timestamp"]);
@@ -66,7 +66,9 @@ function validateJobFields(job) {
       typeof job.merkleRoot !== "string" || !HASH.test(job.merkleRoot) ||
       !Number.isSafeInteger(job.timestamp) || job.timestamp < 1 ||
       typeof job.target !== "string" || !TARGET.test(job.target) ||
+      !Number.isSafeInteger(job.issuedAt) || job.issuedAt < 1 ||
       !Number.isSafeInteger(job.expiresAt) || job.expiresAt < 1 ||
+      job.expiresAt <= job.issuedAt || job.expiresAt - job.issuedAt > MAX_MINING_JOB_TTL_MS ||
       typeof job.jobId !== "string" || !HASH.test(job.jobId)) {
     fail("MINING_JOB_INVALID", "Mining job fields are malformed.");
   }
@@ -93,8 +95,18 @@ function expectedJobFields(job) {
     merkleRoot: job.merkleRoot,
     timestamp: job.timestamp,
     target: job.target,
+    issuedAt: job.issuedAt,
     expiresAt: job.expiresAt,
   };
+}
+
+export function validateMiningJob(rawJob) {
+  const job = snapshotRecord(rawJob, JOB_KEYS, "MINING_JOB_INVALID");
+  validateJobFields(job);
+  if (job.jobId !== jobDigest(expectedJobFields(job))) {
+    fail("MINING_JOB_ID_INVALID", "Mining job commitment does not match its fields.");
+  }
+  return Object.freeze({ ...job });
 }
 
 export function createMiningJob({ config, parent, block, expectedTarget, expiresAt, now = Date.now() }) {
@@ -130,6 +142,7 @@ export function createMiningJob({ config, parent, block, expectedTarget, expires
     merkleRoot: block.merkleRoot,
     timestamp: block.timestamp,
     target: expectedTarget.toString(16),
+    issuedAt: now,
     expiresAt,
   };
   return Object.freeze({ ...fields, jobId: jobDigest(fields) });
@@ -151,8 +164,14 @@ export function verifyMiningSubmission({
   if (typeof config?.chainId !== "string" || config.chainId !== job.chainId) {
     fail("MINING_JOB_WRONG_CHAIN", "Mining job belongs to another chain.");
   }
-  if (!Number.isSafeInteger(now) || now < 0 || job.expiresAt <= now) {
+  if (!Number.isSafeInteger(now) || now < 0) {
+    fail("MINING_JOB_CLOCK_INVALID", "Mining clock is invalid.");
+  }
+  if (job.expiresAt <= now) {
     fail("MINING_JOB_EXPIRED", "Mining job has expired.");
+  }
+  if (now < job.issuedAt) {
+    fail("MINING_JOB_NOT_YET_VALID", "Mining job is not valid yet.");
   }
   if (!Number.isSafeInteger(tip.height) || tip.height < 0 ||
       typeof tip.hash !== "string" || !HASH.test(tip.hash) ||
@@ -252,14 +271,30 @@ export class MiningJobRegistry {
     for (const [jobId, expiresAt] of this.consumed) {
       if (expiresAt <= now) this.consumed.delete(jobId);
     }
+    // Keep the consumed table bounded and evict by expiry, not insertion order.
+    while (this.consumed.size > this.maxJobs) {
+      let oldestId = null;
+      let oldestExpiry = Infinity;
+      for (const [jobId, expiresAt] of this.consumed) {
+        if (expiresAt < oldestExpiry) { oldestExpiry = expiresAt; oldestId = jobId; }
+      }
+      if (oldestId === null) break;
+      this.consumed.delete(oldestId);
+    }
     return removed;
   }
 
   register(rawJob, { now = Date.now() } = {}) {
     const job = snapshotRecord(rawJob, JOB_KEYS, "MINING_JOB_INVALID");
     validateJobFields(job);
-    if (!Number.isSafeInteger(now) || now < 0 || job.expiresAt <= now) {
+    if (!Number.isSafeInteger(now) || now < 0) {
+      fail("MINING_JOB_CLOCK_INVALID", "Mining clock is invalid.");
+    }
+    if (job.expiresAt <= now) {
       fail("MINING_JOB_EXPIRED", "Cannot register an expired mining job.");
+    }
+    if (now < job.issuedAt) {
+      fail("MINING_JOB_NOT_YET_VALID", "Cannot register a mining job before its issue time.");
     }
     if (job.jobId !== jobDigest(expectedJobFields(job))) {
       fail("MINING_JOB_ID_INVALID", "Mining job commitment does not match its fields.");
@@ -302,7 +337,13 @@ export class MiningJobRegistry {
     this.jobs.delete(jobId);
     this.consumed.set(jobId, job.expiresAt);
     while (this.consumed.size > this.maxJobs) {
-      this.consumed.delete(this.consumed.keys().next().value);
+      let oldestId = null;
+      let oldestExpiry = Infinity;
+      for (const [consumedId, expiresAt] of this.consumed) {
+        if (expiresAt < oldestExpiry) { oldestExpiry = expiresAt; oldestId = consumedId; }
+      }
+      if (oldestId === null) break;
+      this.consumed.delete(oldestId);
     }
     return result;
   }

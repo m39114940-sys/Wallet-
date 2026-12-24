@@ -483,6 +483,15 @@ export function economicsParamsOf(e, bad = (msg) => new ChainError("BAD_GENESIS"
   const quiet = e.feeTiers?.quiet ?? e.sendFee ?? e.sendFeeMicro ?? "1000";
   const normal = e.feeTiers?.normal ?? quiet;
   const congested = e.feeTiers?.congested ?? quiet;
+  const rawMining = e.miningParams ?? undefined;
+  const miningParams = rawMining === undefined ? DEFAULT_MINING_PARAMS : {
+    initialRewardMicro: BigInt(rawMining.initialRewardMicro ?? rawMining.initialReward ?? DEFAULT_MINING_PARAMS.initialRewardMicro),
+    halvingBlocks: BigInt(rawMining.halvingBlocks ?? DEFAULT_MINING_PARAMS.halvingBlocks),
+    budgetMicro: BigInt(rawMining.budgetMicro ?? rawMining.budget ?? DEFAULT_MINING_PARAMS.budgetMicro),
+    tailRewardMicro: BigInt(rawMining.tailRewardMicro ?? DEFAULT_MINING_PARAMS.tailRewardMicro),
+    tailBlocks: BigInt(rawMining.tailBlocks ?? DEFAULT_MINING_PARAMS.tailBlocks),
+    maxPeriods: BigInt(rawMining.maxPeriods ?? DEFAULT_MINING_PARAMS.maxPeriods),
+  };
   const params = {
     feeModel,
     feeTiers: { quiet: num(quiet), normal: num(normal), congested: num(congested) },
@@ -499,7 +508,7 @@ export function economicsParamsOf(e, bad = (msg) => new ChainError("BAD_GENESIS"
     validatorsBps: num(validators),
     treasuryBps: num(treasury),
     burnBps: num(burn),
-    miningParams: e.miningParams ?? DEFAULT_MINING_PARAMS,
+    miningParams,
   };
   return params;
 }

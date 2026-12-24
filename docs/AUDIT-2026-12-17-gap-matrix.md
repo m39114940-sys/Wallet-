@@ -603,3 +603,18 @@
 - HSM/PKCS#11 live signing (فجوة P1).
 - ضغط شبكي حقيقي (CI على `127.0.0.1` فقط).
 - #281/#383/#384 (قرارات المالك/infra).
+
+## 50. دفعة B12 — اقتصاد v1.1 + تعدين + تشفير هجين
+
+**النطاق:** تطبيق سقف 100M SNN في مسار الإصدار/التسوية، توزيع 10/1/1/60/28، timelock 1008 للخزينة، رسوم 90/5/5 تسوية مرة واحدة، ربط مكافأة المعدّن ونقاط العمل بالدفتر وجدول الإصدار عبر halving، تشفير هجين X25519+ML-KEM-768 في `js/secure-messages.js`.
+
+### 50.1 ما تمّ ربطه
+- `chain/core.js`: تحويل `miningParams` (strings) إلى BigInt في `economicsParamsOf`.
+- `econ/treasury.js`: تصدير `TREASURY_TIMELOCK_BLOCKS = 1008`.
+- `js/secure-messages.js`: مسار فعلي للتشفير (seal/open) مع رفض downgrade.
+- اختبار: `tests/b12-mining-economy-halving.test.js`.
+- وثائق: `docs/economics/b12-economy-mining-hybrid.md`.
+
+### 50.2 ما يبقى
+- HSM/PKCS#11 live signing (فجوة P1).
+- تحقق أجهزة حقيقية.

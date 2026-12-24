@@ -9,6 +9,11 @@ import { createCipheriv, createDecipheriv } from "node:crypto";
 import { ML_KEM_768, encaps, decaps } from "../chain/pqc/mlkem768.js";
 
 export const HYBRID_ENVELOPE_VERSION = 1;
+export const HYBRID_KEX_ALGORITHM = "x25519";
+export const HYBRID_KEM_ALGORITHM = "ml-kem-768";
+export const HYBRID_KDF_ALGORITHM = "hkdf-sha256";
+export const HYBRID_AEAD_ALGORITHM = "aes-256-gcm";
+export const HYBRID_ALGORITHM_SUITE = `${HYBRID_KEX_ALGORITHM}+${HYBRID_KEM_ALGORITHM}/${HYBRID_KDF_ALGORITHM}/${HYBRID_AEAD_ALGORITHM}`;
 export const X25519_PUBLIC_KEY_BYTES = 32;
 export const X25519_SECRET_KEY_BYTES = 32;
 export const MLKEM768_CIPHERTEXT_BYTES = ML_KEM_768.cipherTextBytes;

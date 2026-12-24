@@ -17,6 +17,7 @@ import { canonicalJson } from "../chain/crypto.js";
 import { fromHex } from "../js/signing.js";
 
 export const TREASURY_SIGNERS = 5;
+export const TREASURY_TIMELOCK_BLOCKS = 1_008;
 export const TREASURY_THRESHOLD = 3;
 const DOMAIN = "snn-treasury-v1";
 const PUBLIC_KEY_BYTES = 32;

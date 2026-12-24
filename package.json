@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test": "node scripts/run-tests.mjs",
     "signer": "node node/signer-cli.js",
     "dryrun:testnet": "node scripts/dryrun/testnet-dryrun.mjs",
     "build:cometbft-light-client": "bash scripts/build-cometbft-light-client.sh"

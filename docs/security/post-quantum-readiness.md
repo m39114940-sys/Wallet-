@@ -13,7 +13,7 @@ The target is quantum-resistant authentication and key establishment using stand
 
 ## 2. Repository facts established
 
-- Root `package.json` is ESM, requires Node.js `>=20`, runs tests with `node --test --test-concurrency=1 tests/*.test.js`, and currently has no PQC dependency.
+- Root `package.json` is ESM, requires Node.js `>=20`, runs tests with `node scripts/run-tests.mjs`, and currently has no PQC dependency.
 - `chain/crypto.js` implements consensus and transaction Ed25519 signing/verification using WebCrypto; `signValidatorMessage` validates the returned Ed25519 signature against the validator public key.
 - `chain/core.js` embeds the chain ID and operation context in current proposal/vote messages and verifies legacy Ed25519 evidence.
 - `node/tls.js` pins validator TLS certificate SPKI fingerprints and restricts transport to TLS 1.3. Its setup helper invokes the system OpenSSL CLI to create Ed25519 TLS identities.

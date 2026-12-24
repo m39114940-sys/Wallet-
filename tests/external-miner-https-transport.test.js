@@ -264,6 +264,7 @@ test("concurrent duplicate submissions cannot cancel an in-flight durable accept
     merkleRoot: block.merkleRoot,
     timestamp: block.timestamp,
     target: target.toString(16),
+    issuedAt: Date.now(),
     expiresAt: Date.now() + 5_000,
     jobId: "ef".repeat(32),
   };
@@ -338,6 +339,7 @@ test("transport requires dedicated TLS credentials and closes active work on shu
     merkleRoot: "cd".repeat(32),
     timestamp: parent.timestamp + 1,
     target: target.toString(16),
+    issuedAt: Date.now(),
     expiresAt: Date.now() + 5_000,
     jobId: "ef".repeat(32),
   }, { signal: controller.signal });
@@ -441,6 +443,7 @@ test("expired matching submissions reject provider work with the typed expiry er
     merkleRoot: "cd".repeat(32),
     timestamp: parent.timestamp + 1,
     target: target.toString(16),
+    issuedAt: Date.now() - 5_000,
     expiresAt: Date.now() - 1,
     jobId: "ef".repeat(32),
   });

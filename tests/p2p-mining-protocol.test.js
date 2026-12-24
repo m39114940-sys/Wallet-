@@ -15,6 +15,7 @@ test("createWorkMessage builds valid announce", () => {
     merkleRoot: "d".repeat(64),
     timestamp: 1_700_000_000_000,
     target: "f".repeat(8),
+    issuedAtJob: Date.now(),
     expiresAtJob: Date.now() + 60000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", sequence: 1, now: 1000 });
   assert.equal(msg.type, "WORK_ANNOUNCE");
@@ -25,7 +26,7 @@ test("createWorkMessage builds valid announce", () => {
 test("validateWorkMessage rejects expired", () => {
   const msg = M.createWorkMessage("WORK_ANNOUNCE", {
     jobId: "b".repeat(64), height: 2, parentHash: "c".repeat(64),
-    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), expiresAtJob: 2000,
+    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), issuedAtJob: 1000, expiresAtJob: 2000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", now: 1000 });
   assert.throws(() => M.validateWorkMessage(msg, { now: 3000 }), (e) => e.code === "MINING_MSG_EXPIRED");
 });
@@ -33,7 +34,7 @@ test("validateWorkMessage rejects expired", () => {
 test("validateWorkMessage rejects wrong chain", () => {
   const msg = M.createWorkMessage("WORK_ANNOUNCE", {
     jobId: "b".repeat(64), height: 2, parentHash: "c".repeat(64),
-    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), expiresAtJob: 2000,
+    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), issuedAtJob: 1000, expiresAtJob: 2000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", now: 1000 });
   assert.throws(() => M.validateWorkMessage(msg, { now: 1000, chainId: "other" }), (e) => e.code === "MINING_MSG_WRONG_CHAIN");
 });
@@ -41,7 +42,7 @@ test("validateWorkMessage rejects wrong chain", () => {
 test("incrementHop bounds", () => {
   const msg = M.createWorkMessage("WORK_ANNOUNCE", {
     jobId: "b".repeat(64), height: 2, parentHash: "c".repeat(64),
-    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), expiresAtJob: 2000,
+    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), issuedAtJob: 1000, expiresAtJob: 2000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", now: 1000, hopCount: M.MAX_HOP_COUNT });
   assert.throws(() => M.incrementHop(msg), (e) => e.code === "MINING_MSG_HOP_EXCEEDED");
 });
@@ -71,7 +72,7 @@ test("distributor idempotent announce", () => {
   d.addPeer("p1"); d.addPeer("p2"); d.addPeer("p3");
   const msg = M.createWorkMessage("WORK_ANNOUNCE", {
     jobId: "b".repeat(64), height: 2, parentHash: "c".repeat(64),
-    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), expiresAtJob: 2000,
+    merkleRoot: "d".repeat(64), timestamp: 1_700_000_000_000, target: "f".repeat(8), issuedAtJob: 1000, expiresAtJob: 2000,
   }, { chainId: CHAIN, genesisHash: GEN, senderNodeId: "node1", now: 1000 });
   const r1 = d.announce(msg);
   assert.equal(r1.duplicate, false);

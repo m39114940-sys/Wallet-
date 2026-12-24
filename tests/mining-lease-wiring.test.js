@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { buildBlock, RULES_HYBRID } from "../chain/core.js";
 import { mine } from "../chain/pow.js";
 import { DurableMiningLeaseStore } from "../node/mining-lease-store.js";
-import { MiningJobRegistry } from "../node/mining-job-contract.js";
+import { MiningJobRegistry, createMiningJob } from "../node/mining-job-contract.js";
 import { mineCandidateWithProvider } from "../node/external-mining-provider.js";
 import { ExternalMinerHttpsTransport } from "../node/external-miner-https-transport.js";
 import { createTlsIdentity } from "../node/tls.js";
@@ -49,17 +49,14 @@ function candidate() {
 
 function fixedJob(expiresAt = Date.now() + 30_000) {
   const block = candidate();
-  return {
-    version: 1,
-    chainId: config.chainId,
-    height: block.height,
-    parentHash: block.prevHash,
-    merkleRoot: block.merkleRoot,
-    timestamp: block.timestamp,
-    target: target.toString(16),
+  return createMiningJob({
+    config,
+    parent,
+    block,
+    expectedTarget: target,
+    now: Math.min(Date.now(), expiresAt - 1),
     expiresAt,
-    jobId: "ef".repeat(32),
-  };
+  });
 }
 
 function request({ port, path, method = "GET", body, ca, servername = "localhost" }) {

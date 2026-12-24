@@ -19,7 +19,7 @@ import { EvmError } from "../evm/errors.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINATOR, EconError } from "../econ/rules.js";
 import { miningRewardAt, DEFAULT_MINING_PARAMS } from "../econ/mining-emission.js";
-import { sendFeeFor, executionFeeFor, splitBaseFee, DEFAULT_FEES_V11 } from "../econ/fees-v11.js";
+import { sendFeeFor, splitBaseFee, DEFAULT_FEES_V11 } from "../econ/fees-v11.js";
 import { workPointsFromCertificate, splitByWorkPoints } from "../econ/validator-work-points.js";
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
@@ -563,12 +563,9 @@ async function settleEconomics(next, block, parent, state, config, fee) {
     // Withdrawals pay no user fee, so only transfers count toward the fee pool.
     const feePayers = block.txs.filter((t) => !isWithdrawal(t)).length;
     let feesTotal = fee * BigInt(feePayers);
-    // v1.1: execution fees from EVM resource units, if any.
-    if (v11 && Array.isArray(block.evmTxs)) {
-      for (const entry of block.evmTxs) {
-        try { feesTotal += executionFeeFor(BigInt(entry.gasLimit ?? 0), params); } catch { /* ignore */ }
-      }
-    }
+    // EVM fees are debited from EVM accounts in base units by applyTransferEntry.
+    // Do not add them to the SNN micro-SNN fee pool: there is no EVM-to-SNN
+    // settlement bridge yet, and doing so would create an uncollected/phantom SNN debit.
     // fee split
     let splitValidators, splitTreasury, splitBurn;
     if (v11) {

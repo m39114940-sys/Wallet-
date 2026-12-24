@@ -1641,6 +1641,21 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       const fromUrl = req.headers["x-peer-url"] || null;
 
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
+      if (req.method === "GET" && pathname === "/healthz") {
+        const status = node.status();
+        const tip = node.tip ?? null;
+        const lastBlockAgeSeconds = tip && Number.isFinite(Number(tip.timestamp))
+          ? Math.max(0, (Date.now() - Number(tip.timestamp)) / 1000)
+          : null;
+        const ok = (status.healthOk !== false) && (lastBlockAgeSeconds === null || lastBlockAgeSeconds < 300);
+        return sendJson(res, ok ? 200 : 503, {
+          ok,
+          height: status.height,
+          lastBlockAgeSeconds,
+          peerCount: Array.isArray(status.peers) ? status.peers.length : 0,
+          mempoolSize: status.mempool,
+        });
+      }
       if (req.method === "GET" && pathname === "/update/status") {
         let status;
         if (typeof node?.updateStatus === "function") status = node.updateStatus();

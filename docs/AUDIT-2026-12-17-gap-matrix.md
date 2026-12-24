@@ -531,3 +531,15 @@
 | توافق: مسار قديم خلف `feeModel` (legacy/v1.1) مع اختبار للحالتين | منفَّذ | `chain/core.js` (`economicsParamsOf`) |
 | عدم تجاوز 100M (سقف ثابت) | منفَّذ | `ECON_MAX_SUPPLY`, `tests/*` |
 | #373, #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |
+
+## 45. دفعة B7 — جاهزية Mainnet (تشغيل، بلا إطلاق)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| authorities أربعة + validateRoster | منفَّذ | `node/authority-roster.js`, `docs/operations/four-authorities.md` |
+| سكربتات نشر (prepare-node, local-cluster) | منفَّذ | `scripts/deploy/` |
+| فحص صحة /healthz + metrics | منفَّذ | `node/chain-node.js`, `node/metrics.js` |
+| Runbooks (6) | منفَّذ | `docs/operations/runbooks/` |
+| دليل dry-run testnet | منفَّذ | `docs/operations/testnet-readiness.md` |
+| HSM/PKCS#11 | مؤجَّل (فجوة P1) | docs/operations/four-authorities.md |
+| #373, #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |

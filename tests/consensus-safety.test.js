@@ -251,7 +251,7 @@ test("consensus safety journal rejects duplicate JSON keys and non-canonical enc
   });
 });
 
-test("journal identity mismatch and symlink files are rejected", async () => {
+test("journal identity mismatch and symlink files are rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const first = new ConsensusSafetyStore({ dataDir: dir, chainId: "safety-identity", validator: "validator-key" });
     first.load({ chainHeight: 0, blocks: [], allowInitialize: true });

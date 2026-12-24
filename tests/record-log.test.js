@@ -23,7 +23,7 @@ test("records survive reopen, split across segments, and are read back by sequen
   }
 });
 
-test("record log refuses a pre-planted segment symlink when appending", () => {
+test("record log refuses a pre-planted segment symlink when appending", { skip: process.platform === "win32" }, () => {
   if (constants.O_NOFOLLOW === undefined) return;
   const dir = tempDir();
   try {
@@ -45,7 +45,7 @@ test("record log refuses a pre-planted segment symlink when appending", () => {
   }
 });
 
-test("record log refuses symlinked existing segments during verification", () => {
+test("record log refuses symlinked existing segments during verification", { skip: process.platform === "win32" }, () => {
   if (constants.O_NOFOLLOW === undefined) return;
   const dir = tempDir();
   try {

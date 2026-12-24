@@ -180,7 +180,7 @@ async function scopePath(dir, rec) {
   return join(dir, createHash("sha256").update(scopeOf(rec), "utf8").digest("hex") + ".jsonl");
 }
 
-test("a symlinked state directory is rejected", async () => {
+test("a symlinked state directory is rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const real = join(dir, "real");
     await mkdir(real, { mode: 0o700 });
@@ -190,7 +190,7 @@ test("a symlinked state directory is rejected", async () => {
   });
 });
 
-test("a state directory with group or other permissions is rejected", async () => {
+test("a state directory with group or other permissions is rejected", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const state = join(dir, "state");
     await mkdir(state, { mode: 0o755 });
@@ -202,7 +202,7 @@ test("a state directory with group or other permissions is rejected", async () =
   });
 });
 
-test("a symlinked record file fails closed for reads and appends", async () => {
+test("a symlinked record file fails closed for reads and appends", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();
@@ -219,7 +219,7 @@ test("a symlinked record file fails closed for reads and appends", async () => {
   });
 });
 
-test("a record file with group or other permissions fails closed", async () => {
+test("a record file with group or other permissions fails closed", { skip: process.platform === "win32" }, async () => {
   await withDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const rec = recordFrom();

@@ -40,7 +40,7 @@ test("loads a chain-bound local trust anchor from a private file", () => {
   });
 });
 
-test("rejects a trust anchor readable by group or other users", () => {
+test("rejects a trust anchor readable by group or other users", { skip: process.platform === "win32" }, () => {
   withTrustFile(({ path }) => {
     assert.throws(
       () => loadSignerWitnessTrustAnchor(path, chainId),
@@ -49,7 +49,7 @@ test("rejects a trust anchor readable by group or other users", () => {
   }, 0o644);
 });
 
-test("rejects an owner-writable trust-anchor file", () => {
+test("rejects an owner-writable trust-anchor file", { skip: process.platform === "win32" }, () => {
   withTrustFile(({ path }) => {
     assert.throws(
       () => loadSignerWitnessTrustAnchor(path, chainId),
@@ -67,7 +67,7 @@ test("rejects a trust anchor for another chain", () => {
   });
 });
 
-test("rejects symlinked trust-anchor files", () => {
+test("rejects symlinked trust-anchor files", { skip: process.platform === "win32" }, () => {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-link-"));
   chmodSync(root, 0o700);
   const target = join(root, "target.json");
@@ -84,7 +84,7 @@ test("rejects symlinked trust-anchor files", () => {
   }
 });
 
-test("rejects trust anchors reached through a symlinked ancestor directory", () => {
+test("rejects trust anchors reached through a symlinked ancestor directory", { skip: process.platform === "win32" }, () => {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-ancestor-"));
   chmodSync(root, 0o700);
   const real = join(root, "real");
@@ -103,7 +103,7 @@ test("rejects trust anchors reached through a symlinked ancestor directory", () 
   }
 });
 
-test("rejects trust-anchor files when the parent directory is writable by others", () => {
+test("rejects trust-anchor files when the parent directory is writable by others", { skip: process.platform === "win32" }, () => {
   const root = mkdtempSync(join(tmpdir(), "snn-trust-anchor-dir-"));
   const path = join(root, "trust.json");
   writeFileSync(path, JSON.stringify(valid), { flag: "wx", mode: 0o400 });

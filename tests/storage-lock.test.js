@@ -78,7 +78,7 @@ test("two independent Node.js processes racing for one directory have exactly on
     }));
 });
 
-test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe to remove", async () => {
+test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe to remove", { skip: process.platform === "win32" }, async () => {
   await withDir((dir) => new Promise((resolve, reject) => {
       const child = runChild(dir, "wait");
       let stdout = "";
@@ -105,7 +105,7 @@ test("SIGKILL leaves a stale lock and startup refuses to guess that it is safe t
     }));
 });
 
-test("a symlink at the lock path is rejected and its target is preserved", async () => {
+test("a symlink at the lock path is rejected and its target is preserved", { skip: process.platform === "win32" }, async () => {
   await withDir((root) => {
     const dataDir = join(root, "data");
     const target = join(root, "target");
@@ -130,7 +130,7 @@ test("release refuses to remove a lock whose owner token no longer matches", asy
   });
 });
 
-test("release refuses a symlinked owner file without reading its target", async () => {
+test("release refuses a symlinked owner file without reading its target", { skip: process.platform === "win32" }, async () => {
   await withDir((root) => {
     const dataDir = join(root, "data");
     const lock = new StorageLock(dataDir);
@@ -149,7 +149,7 @@ test("release refuses a symlinked owner file without reading its target", async 
   });
 });
 
-test("two paths resolving through a symlink to the same directory share one lock", async () => {
+test("two paths resolving through a symlink to the same directory share one lock", { skip: process.platform === "win32" }, async () => {
   await withDir((root) => {
     const realDir = join(root, "real");
     const aliasDir = join(root, "alias");

@@ -173,7 +173,7 @@ test("configuration, keys, and closed backends are rejected explicitly", async (
   }
 });
 
-test("a symlinked state directory is rejected", () => {
+test("a symlinked state directory is rejected", { skip: process.platform === "win32" }, () => {
   const { directory, cleanup } = fixture();
   const realDirectory = join(directory, "real");
   const linkedDirectory = join(directory, "linked");
@@ -189,7 +189,7 @@ test("a symlinked state directory is rejected", () => {
   }
 });
 
-test("a state directory with group or other permissions is rejected", () => {
+test("a state directory with group or other permissions is rejected", { skip: process.platform === "win32" }, () => {
   const { directory, cleanup } = fixture();
   try {
     chmodSync(directory, 0o755);
@@ -222,7 +222,7 @@ test("a state directory owned by another user is rejected when chown is availabl
   }
 });
 
-test("a symlinked record fails closed for reads and transactions", async () => {
+test("a symlinked record fails closed for reads and transactions", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {

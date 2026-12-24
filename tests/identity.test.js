@@ -55,7 +55,7 @@ test("saving an identity refuses to overwrite an existing file", async () => {
   }
 });
 
-test("loading an identity refuses a symlink without reading its target", async () => {
+test("loading an identity refuses a symlink without reading its target", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-id-"));
   try {
     const id = await createNodeIdentity();

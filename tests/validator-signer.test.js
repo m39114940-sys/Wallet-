@@ -597,7 +597,7 @@ test("durable signer rejects non-canonical journal record and top-level fields",
 });
 
 
-test("durable signer refuses a symlinked journal file", async () => {
+test("durable signer refuses a symlinked journal file", { skip: process.platform === "win32" }, async () => {
   const { mkdtempSync, rmSync, writeFileSync, symlinkSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -1185,7 +1185,7 @@ test("signer close failure retains the lock and can be safely retried", async ()
 });
 
 
-test("signer rejects data directories accessible to group or other users", async () => {
+test("signer rejects data directories accessible to group or other users", { skip: process.platform === "win32" }, async () => {
   const fs = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

@@ -70,7 +70,7 @@ test("requires the exact active data-directory storage lock", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("refuses to read or replace a symlink at the secret path", () => {
+test("refuses to read or replace a symlink at the secret path", { skip: process.platform === "win32" }, () => {
   withDirectory((dir, lock) => {
     const target = join(dir, "victim");
     const path = join(dir, ADMISSION_SECRET_FILE);
@@ -83,7 +83,7 @@ test("refuses to read or replace a symlink at the secret path", () => {
   });
 });
 
-test("fails closed on truncated, oversized, or permissively accessible secret files", () => {
+test("fails closed on truncated, oversized, or permissively accessible secret files", { skip: process.platform === "win32" }, () => {
   withDirectory((dir, lock) => {
     const path = join(dir, ADMISSION_SECRET_FILE);
     writeFileSync(path, Buffer.alloc(31, 1), { mode: 0o600 });

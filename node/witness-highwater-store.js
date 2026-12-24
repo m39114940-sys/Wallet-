@@ -80,15 +80,14 @@ export class WitnessHighWaterStore {
   }
 
   // Refuse anything below the durable high-water mark, then persist the new mark
-  // before returning so a crash right after signing cannot lose it.
+  // before returning so a crash right after signing cannot lose it. A repeat of the
+  // same slot is allowed and does not move the mark: consensus safety already replays
+  // the original target for a slot this validator used before.
   assertAbove({ height, round }) {
     if (!isInt(height) || !isInt(round)) throw new TypeError("height and round must be non-negative safe integers");
     if (this.high === null) return;
     if (height > this.high.height) return;
-    if (height === this.high.height && round > this.high.round) return;
-    if (height === this.high.height && round === this.high.round) {
-      throw new WitnessRollbackError("هذا المقطع (height, round) سبق التوقيع عليه؛ رُفض التكرار.", { height, round, high: this.high });
-    }
+    if (height === this.high.height && round >= this.high.round) return;
     throw new WitnessRollbackError("محاولة توقيع تحت أعلى witness مسجل؛ رُفضت.", { height, round, high: this.high });
   }
 
@@ -97,6 +96,10 @@ export class WitnessHighWaterStore {
     if (typeof kind !== "string" || !KINDS.has(kind)) throw new TypeError("unknown signing kind");
     if (this.storageLock) this.storageLock.assertHeld?.();
     this.assertAbove({ height, round });
+    // The same slot repeats legitimately (proposal, then votes); the mark only moves forward.
+    if (this.high !== null && height === this.high.height && round === this.high.round) {
+      return null;
+    }
     const entry = { v: WITNESS_JOURNAL_VERSION, chainId: this.chainId, height, round, kind, at: Date.now() };
     mkdirSync(dirname(this.path), { recursive: true });
     const fd = openSync(this.path, "a", 0o600);

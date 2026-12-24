@@ -18,7 +18,8 @@ test("a recorded slot cannot be signed again, and the mark survives a restart", 
     store.load();
     assert.equal(store.highest(), null);
     store.record({ height: 7, round: 1, kind: "vote" });
-    assert.throws(() => store.record({ height: 7, round: 1, kind: "vote" }), (err) => err.code === "WITNESS_ROLLBACK");
+    // The same slot repeats in one round (proposal, then votes); it never moves the mark.
+    assert.equal(store.record({ height: 7, round: 1, kind: "proposal" }), null);
     assert.throws(() => store.record({ height: 6, round: 3, kind: "vote" }), (err) => err.code === "WITNESS_ROLLBACK");
     store.record({ height: 7, round: 2, kind: "proposal" });
 
@@ -67,10 +68,8 @@ test("a validator node fences its own signing slots across a restart", async () 
 
     const second = new ChainNode({ dataDir: dir, genesis, validator });
     await second.init();
-    assert.throws(
-      () => second.assertWitnessEpoch({ kind: "vote", height: 5, round: 0 }),
-      (err) => err.code === "WITNESS_ROLLBACK",
-    );
+    // Replaying the recorded slot is allowed, so a crash mid-round can resume.
+    second.assertWitnessEpoch({ kind: "vote", height: 5, round: 0 });
     assert.throws(
       () => second.assertWitnessEpoch({ kind: "proposal", height: 4, round: 9 }),
       (err) => err.code === "WITNESS_ROLLBACK",

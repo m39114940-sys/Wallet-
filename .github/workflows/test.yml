@@ -57,15 +57,17 @@ jobs:
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           const tail = output.slice(-5000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          for (const f of failures) console.log('::error::' + f);
+          console.log('FAILURES_COUNT=' + failures.length);
           (async () => {
             const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
               method: 'POST',
               headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ title: `CI failure ${runId}`, body: body.slice(0, 60000) })
             });
-            console.log('status', r.status);
+            console.log('ISSUE_STATUS=' + r.status);
             console.log(await r.text());
-            if (!r.ok) process.exit(1);
           })();
           NODE
       - name: Verify independent Python V2 reference vectors
@@ -281,14 +283,16 @@ jobs:
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           const tail = output.slice(-5000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          for (const f of failures) console.log('::error::' + f);
+          console.log('FAILURES_COUNT=' + failures.length);
           (async () => {
             const r = await fetch(`https://api.github.com/repos/${repo}/issues`, {
               method: 'POST',
               headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ title: `CI failure ${runId}`, body: body.slice(0, 60000) })
             });
-            console.log('status', r.status);
+            console.log('ISSUE_STATUS=' + r.status);
             console.log(await r.text());
-            if (!r.ok) process.exit(1);
           })();
           NODE

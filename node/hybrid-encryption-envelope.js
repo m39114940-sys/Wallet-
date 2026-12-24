@@ -205,7 +205,10 @@ export function open(recipientSecret, envelope, aad) {
   const info = canonicalInfo(chainId);
   const key = hkdf(sha256, ikm, salt, info, 32);
   const aadB = fullAad(chainId, aad);
-  const decipher = createDecipheriv("aes-256-gcm", Buffer.from(key), Buffer.from(env.nonce));
+  // Pin the GCM tag length: a shorter tag must never be accepted.
+  const decipher = createDecipheriv("aes-256-gcm", Buffer.from(key), Buffer.from(env.nonce), {
+    authTagLength: AES_TAG_BYTES,
+  });
   decipher.setAAD(Buffer.from(aadB));
   decipher.setAuthTag(Buffer.from(env.tag));
   let pt;

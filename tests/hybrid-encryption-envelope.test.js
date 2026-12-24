@@ -56,6 +56,16 @@ test("wrong key fails", async () => {
   assert.throws(() => open(other.recipientSecret, env, aad), { code: "ENVELOPE_DECRYPTION_FAILED" });
 });
 
+test("a truncated GCM tag or a truncated ciphertext is rejected", async () => {
+  const { recipientKeys, recipientSecret } = await makeKeys();
+  const aad = { chainId: "c" };
+  const env = seal(recipientKeys, "hi", aad);
+  const shortTag = { ...env, tag: env.tag.slice(0, 12) };
+  assert.throws(() => open(recipientSecret, shortTag, aad), { code: "ENVELOPE_TAG_LENGTH" });
+  const shortCt = { ...env, ciphertext: env.ciphertext.slice(0, 1) };
+  assert.throws(() => open(recipientSecret, shortCt, aad), { code: "ENVELOPE_DECRYPTION_FAILED" });
+});
+
 test("base64 round-trips", async () => {
   const { recipientKeys, recipientSecret } = await makeKeys();
   const aad = { chainId: "c" };

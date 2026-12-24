@@ -56,7 +56,7 @@ function assertPrivateDirectory(dir) {
     throw coded("WITNESS_V2_CHECKPOINT_DIR_INVALID", error);
   }
   const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
     throw coded("WITNESS_V2_CHECKPOINT_DIR_INVALID");
   }
 }

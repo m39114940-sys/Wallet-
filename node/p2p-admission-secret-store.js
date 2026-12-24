@@ -97,7 +97,7 @@ export function loadOrCreateAdmissionSecret(dataDirectory, { storageLock } = {})
     }
 
     try {
-      fchmodSync(fd, 0o600);
+      if (process.platform !== "win32") fchmodSync(fd, 0o600);
       const stat = fstatSync(fd);
       if (!stat.isFile() || stat.size !== 0 ||
           (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {

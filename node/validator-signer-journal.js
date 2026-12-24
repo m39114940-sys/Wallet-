@@ -37,7 +37,7 @@ function assertPrivateDataDir(dataDir) {
   }
   const stat = lstatSync(resolved);
   const ownerMatches = typeof process.getuid !== "function" || stat.uid === process.getuid();
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (stat.mode & 0o077) !== 0) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownerMatches || (process.platform !== "win32" && (stat.mode & 0o077) !== 0)) {
     const error = new Error("SIGNER_DATA_DIR_UNSAFE: dataDir must be an owned, non-symlink directory with mode 0700 or stricter");
     error.code = "SIGNER_DATA_DIR_UNSAFE";
     throw error;

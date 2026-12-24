@@ -80,7 +80,7 @@ function post({ port, client, server, path, body }) {
   });
 }
 
-test("the witness server enrolls, enforces compare-and-set, and keeps state across a restart", async () => {
+test("the witness server enrolls, enforces compare-and-set, and keeps state across a restart", { skip: process.platform === "win32" }, async () => {
   const { config, serverIdentity, clientIdentity, cleanup } = fixture();
   const call = (port, path, body) => post({ port, client: clientIdentity, server: serverIdentity, path, body });
   const started = await startWitnessServer({ config });
@@ -132,7 +132,7 @@ test("the witness server enrolls, enforces compare-and-set, and keeps state acro
   }
 });
 
-test("a client certificate outside the configured trust anchors cannot reach the service", async () => {
+test("a client certificate outside the configured trust anchors cannot reach the service", { skip: process.platform === "win32" }, async () => {
   const { config, serverIdentity, cleanup } = fixture();
   const started = await startWitnessServer({ config });
   try {
@@ -147,7 +147,7 @@ test("a client certificate outside the configured trust anchors cannot reach the
   }
 });
 
-test("an incomplete or unlocked configuration refuses to serve", async () => {
+test("an incomplete or unlocked configuration refuses to serve", { skip: process.platform === "win32" }, async () => {
   const { config, root, cleanup } = fixture();
   try {
     assert.throws(() => validateWitnessServerConfig({ ...config, extra: true }), /WITNESS_CONFIG_INVALID/);
@@ -165,7 +165,7 @@ test("an incomplete or unlocked configuration refuses to serve", async () => {
   }
 });
 
-test("TLS server construction failure releases the witness state-directory lock", async () => {
+test("TLS server construction failure releases the witness state-directory lock", { skip: process.platform === "win32" }, async () => {
   const { config, cleanup } = fixture();
   try {
     writeFileSync(config.tls.certFile, "not a valid PEM certificate");

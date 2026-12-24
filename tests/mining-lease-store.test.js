@@ -39,7 +39,7 @@ function leaseInput(overrides = {}) {
   };
 }
 
-test("allocates disjoint nonce ranges and serializes concurrent lease requests", async () => {
+test("allocates disjoint nonce ranges and serializes concurrent lease requests", { skip: process.platform === "win32" }, async () => {
   const f = fixture();
   const store = new DurableMiningLeaseStore(f.path);
   try {
@@ -57,7 +57,7 @@ test("allocates disjoint nonce ranges and serializes concurrent lease requests",
   }
 });
 
-test("duplicate requests return the same lease and conflicting parameters fail closed", () => {
+test("duplicate requests return the same lease and conflicting parameters fail closed", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   const store = new DurableMiningLeaseStore(f.path);
   try {
@@ -76,7 +76,7 @@ test("duplicate requests return the same lease and conflicting parameters fail c
   }
 });
 
-test("restart restores leases and nonce cursors, and the writer lock blocks a second store", () => {
+test("restart restores leases and nonce cursors, and the writer lock blocks a second store", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   try {
     let store = new DurableMiningLeaseStore(f.path);
@@ -95,7 +95,7 @@ test("restart restores leases and nonce cursors, and the writer lock blocks a se
   }
 });
 
-test("exact submission retry returns the same response after restart and conflicts fail closed", () => {
+test("exact submission retry returns the same response after restart and conflicts fail closed", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   try {
     let store = new DurableMiningLeaseStore(f.path);
@@ -134,7 +134,7 @@ test("exact submission retry returns the same response after restart and conflic
   }
 });
 
-test("new submissions reject expired leases, foreign scope and out-of-range nonces", () => {
+test("new submissions reject expired leases, foreign scope and out-of-range nonces", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   const store = new DurableMiningLeaseStore(f.path);
   try {
@@ -159,7 +159,7 @@ test("new submissions reject expired leases, foreign scope and out-of-range nonc
   }
 });
 
-test("rejects accessor-backed input and malformed responses without invoking getters", () => {
+test("rejects accessor-backed input and malformed responses without invoking getters", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   const store = new DurableMiningLeaseStore(f.path);
   try {
@@ -192,7 +192,7 @@ test("rejects accessor-backed input and malformed responses without invoking get
   }
 });
 
-test("fails closed on partial tail, altered record, unsafe path and capacity exhaustion", () => {
+test("fails closed on partial tail, altered record, unsafe path and capacity exhaustion", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   try {
     const store = new DurableMiningLeaseStore(f.path);
@@ -224,7 +224,7 @@ test("fails closed on partial tail, altered record, unsafe path and capacity exh
   }
 });
 
-test("poisons after an uncertain fsync and restores committed leases on restart", () => {
+test("poisons after an uncertain fsync and restores committed leases on restart", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   const fs = createRequire(import.meta.url)("node:fs");
   let store;

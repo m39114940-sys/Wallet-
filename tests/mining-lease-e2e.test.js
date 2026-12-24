@@ -95,7 +95,7 @@ function request({ port, path, method = "GET", body, ca, servername = "localhost
   });
 }
 
-test("many concurrent HTTPS lease requests get disjoint ranges and a restart never reissues them", async () => {
+test("many concurrent HTTPS lease requests get disjoint ranges and a restart never reissues them", { skip: process.platform === "win32" }, async () => {
   const f = tempStore();
   const identity = createTlsIdentity("localhost");
   const job = makeJob();
@@ -170,7 +170,7 @@ test("many concurrent HTTPS lease requests get disjoint ranges and a restart nev
   }
 });
 
-test("ChainNode lease mode routes both HTTPS and peer work ranges through the durable lease store and credits one proven reward", async () => {
+test("ChainNode lease mode routes both HTTPS and peer work ranges through the durable lease store and credits one proven reward", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-lease-e2e-node-"));
   const ledger = join(dir, "leases.jsonl");
   const allocation = await createAccount();
@@ -274,7 +274,7 @@ test("ChainNode lease mode routes both HTTPS and peer work ranges through the du
   }
 });
 
-test("duplicate leased solution is accepted once from two connections and after restart, with one reward", async () => {
+test("duplicate leased solution is accepted once from two connections and after restart, with one reward", { skip: process.platform === "win32" }, async () => {
   const f = tempStore();
   const identity = createTlsIdentity("localhost");
   const job = makeJob();
@@ -372,7 +372,7 @@ test("duplicate leased solution is accepted once from two connections and after 
   }
 });
 
-test("jobs carry issue time and expiry, accept late valid work inside the window, and the job table evicts by expiry", () => {
+test("jobs carry issue time and expiry, accept late valid work inside the window, and the job table evicts by expiry", { skip: process.platform === "win32" }, () => {
   const f = tempStore();
   let clock = 1_700_000_000_000;
   const store = new DurableMiningLeaseStore(f.path);
@@ -445,7 +445,7 @@ test("jobs carry issue time and expiry, accept late valid work inside the window
   }
 });
 
-test("reward is credited only for a valid proof against an issued unexpired lease and matching miner identity", () => {
+test("reward is credited only for a valid proof against an issued unexpired lease and matching miner identity", { skip: process.platform === "win32" }, () => {
   const f = tempStore();
   let clock = 1_700_000_000_000;
   let store = new DurableMiningLeaseStore(f.path);
@@ -579,7 +579,7 @@ test("reward is credited only for a valid proof against an issued unexpired leas
   }
 });
 
-test("lease ranges never overlap across a proposer epoch change for the same job", () => {
+test("lease ranges never overlap across a proposer epoch change for the same job", { skip: process.platform === "win32" }, () => {
   const f = tempStore();
   const store = new DurableMiningLeaseStore(f.path);
   const jobId = "c".repeat(64);

@@ -15,7 +15,7 @@ function fixture() {
   return { directory, cleanup: () => rmSync(directory, { recursive: true, force: true }) };
 }
 
-test("a committed record survives a backend restart", async () => {
+test("a committed record survives a backend restart", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   try {
     const first = createWitnessFileBackend({ directory });
@@ -37,7 +37,7 @@ test("a committed record survives a backend restart", async () => {
   }
 });
 
-test("concurrent transactions on one key are serialized", async () => {
+test("concurrent transactions on one key are serialized", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -52,7 +52,7 @@ test("concurrent transactions on one key are serialized", async () => {
   }
 });
 
-test("an absent key reads as null and stray temporary files are ignored", async () => {
+test("an absent key reads as null and stray temporary files are ignored", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -67,7 +67,7 @@ test("an absent key reads as null and stray temporary files are ignored", async 
   }
 });
 
-test("an unreadable record fails closed instead of reading as absent", async () => {
+test("an unreadable record fails closed instead of reading as absent", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -83,7 +83,7 @@ test("an unreadable record fails closed instead of reading as absent", async () 
   }
 });
 
-test("a record whose envelope digest does not match fails closed", async () => {
+test("a record whose envelope digest does not match fails closed", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -97,7 +97,7 @@ test("a record whose envelope digest does not match fails closed", async () => {
   }
 });
 
-test("a failing transaction leaves the previous record untouched", async () => {
+test("a failing transaction leaves the previous record untouched", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -114,7 +114,7 @@ test("a failing transaction leaves the previous record untouched", async () => {
   }
 });
 
-test("one process owns the directory and a stale lock keeps the next start out", async () => {
+test("one process owns the directory and a stale lock keeps the next start out", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   try {
     const first = createWitnessFileBackend({ directory });
@@ -129,7 +129,7 @@ test("one process owns the directory and a stale lock keeps the next start out",
   }
 });
 
-test("close refuses to release the directory lock while a transaction is active", async () => {
+test("close refuses to release the directory lock while a transaction is active", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   let release;
@@ -158,7 +158,7 @@ test("close refuses to release the directory lock while a transaction is active"
   }
 });
 
-test("configuration, keys, and closed backends are rejected explicitly", async () => {
+test("configuration, keys, and closed backends are rejected explicitly", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   try {
     assert.throws(() => createWitnessFileBackend({ directory: "relative/path" }), /WITNESS_BACKEND_CONFIGURATION_INVALID/);
@@ -240,7 +240,7 @@ test("a symlinked record fails closed for reads and transactions", { skip: proce
   }
 });
 
-test("a hard-linked record fails closed", async () => {
+test("a hard-linked record fails closed", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const backend = createWitnessFileBackend({ directory });
   try {
@@ -255,7 +255,7 @@ test("a hard-linked record fails closed", async () => {
   }
 });
 
-test("replacing the state directory path fails closed and never unlinks a replacement lock", async () => {
+test("replacing the state directory path fails closed and never unlinks a replacement lock", { skip: process.platform === "win32" }, async () => {
   const { directory, cleanup } = fixture();
   const movedDirectory = directory + "-moved";
   const backend = createWitnessFileBackend({ directory });

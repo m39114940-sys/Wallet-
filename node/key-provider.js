@@ -85,7 +85,7 @@ export class LocalFileKeyProvider extends Ed25519KeyProvider {
     if (typeof path !== "string" || path.length === 0) throw new KeyProviderError("BAD_CONFIG", "key file path required");
     if (!existsSync(path)) throw new KeyProviderError("NOT_FOUND", "key file not found");
     const mode = statSync(path).mode & 0o777;
-    if ((mode & 0o077) !== 0) throw new KeyProviderError("BAD_PERMISSIONS", "key file must not be group/world accessible");
+    if (process.platform !== "win32" && (mode & 0o077) !== 0) throw new KeyProviderError("BAD_PERMISSIONS", "key file must not be group/world accessible");
     const raw = readFileSync(path, "utf8").trim();
     if (!SEED_HEX.test(raw)) throw new KeyProviderError("BAD_KEY", "key file must contain a 32-byte hex seed");
     super(raw, "local file ed25519");

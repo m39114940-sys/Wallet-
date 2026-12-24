@@ -150,6 +150,26 @@
             </section>
           </div>
 
+          <section class="card" id="secure-messages">
+            <h2>رسائل مشفرة</h2>
+            <p class="muted">تشفير نص بمفتاح المستلم (X25519 + ML-KEM-768).</p>
+            <label>
+              مفتاح المستلم (base64/json)
+              <textarea id="sm-recipient" rows="3" dir="ltr" spellcheck="false"></textarea>
+            </label>
+            <label>
+              النص
+              <textarea id="sm-plaintext" rows="3"></textarea>
+            </label>
+            <div class="actions">
+              <button id="sm-encrypt" class="primary" type="button">تشفير</button>
+              <button id="sm-decrypt" class="ghost" type="button">فك التشفير</button>
+              <button id="sm-copy" class="ghost" type="button">نسخ المغلف</button>
+            </div>
+            <textarea id="sm-envelope" class="backup-text" readonly dir="ltr" rows="6" spellcheck="false"></textarea>
+            <p id="sm-status" class="form-msg" role="status"></p>
+          </section>
+
           <section class="card">
             <div class="row-between">
               <h2>سجل المعاملات</h2>

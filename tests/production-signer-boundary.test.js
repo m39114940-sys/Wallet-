@@ -35,6 +35,13 @@ const ALLOWED_WITNESS_MODULES = new Set([
   "node/witness-v2-signing-pipeline.js",
   "node/witness-v2-file-checkpoint-store.js",
   "node/witness-safe-record.js",
+  // P0-B: local durable journal of this validator's own signing intents
+  // ((height, round) per proposal/vote, appended and fsynced before signing).
+  // It talks to no network, loads no remote material and issues no authorization;
+  // it only refuses a slot at or below the recorded high-water mark, including
+  // after a restart. Wired into ChainNode and chain/consensus.js as a fail-closed
+  // safety fence; review required before any production signing.
+  "node/witness-highwater-store.js",
 ]);
 
 function staticImports(file) {

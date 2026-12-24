@@ -12,6 +12,11 @@
 // All external effects are injected so tests can use a fake clock, a fake
 // network transport and a local server. No real hardware is read.
 
+import { miningSubmissionId } from "./mining-job-contract.js";
+
+// The mining message contract carries the job id as a 64-char hex hash.
+const JOB_ID_HASH = /^[0-9a-f]{64}$/;
+
 export const MOBILE_MINER_DEFAULTS = Object.freeze({
   rangeSize: 65_536,
   maxTotalPerJob: 1_048_576,
@@ -103,7 +108,7 @@ export async function runMobileMiner(options = {}) {
 
   if (typeof request !== "function") throw new MobileMinerError("MOBILE_MINER_TRANSPORT_INVALID", "A request transport is required.");
   if (typeof url !== "string" || url.length === 0) throw new MobileMinerError("MOBILE_MINER_URL_INVALID", "Mining endpoint URL is invalid.");
-  if (typeof jobId !== "string" || jobId.length === 0) throw new MobileMinerError("MOBILE_MINER_JOB_INVALID", "Job id is required.");
+  if (typeof jobId !== "string" || !JOB_ID_HASH.test(jobId)) throw new MobileMinerError("MOBILE_MINER_JOB_INVALID", "Job id must be the 64-char hex hash the mining contract uses.");
   if (!header || typeof header !== "object") throw new MobileMinerError("MOBILE_MINER_JOB_INVALID", "Mining header is required.");
   if (typeof target !== "bigint") throw new MobileMinerError("MOBILE_MINER_JOB_INVALID", "Mining target is required.");
   if (!Number.isSafeInteger(expiresAt)) throw new MobileMinerError("MOBILE_MINER_JOB_INVALID", "Job expiry is required.");
@@ -154,7 +159,9 @@ export async function runMobileMiner(options = {}) {
 
   async function submitShare(nonce, leaseId) {
     if (submittedNonces.has(nonce)) return { accepted: false, duplicate: true };
-    const body = { type: "WORK_SOLUTION", message: { type: "WORK_SOLUTION", jobId, nonce, submissionId: jobId, leaseId } };
+    // One submission id per (job, nonce): the server consumes it once, so a
+    // retry of the same share is a duplicate instead of a second share.
+    const body = { type: "WORK_SOLUTION", message: { type: "WORK_SOLUTION", jobId, nonce, submissionId: miningSubmissionId(jobId, nonce), leaseId } };
     const response = await request(url, "/mining/solution", { method: "POST", body, timeoutMs: requestTimeoutMs, signal });
     const msg = response?.body?.message ?? response?.message ?? response?.body;
     if (response?.status === 409) {

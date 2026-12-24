@@ -411,23 +411,55 @@
 ### 37.1 ما لم يُنجز، وسبته
 - استرجاع المقاعد (fsck) للسلسلة الطويلة ما تبدلش فهاد الدفعة: النطاق كان `chain.json` والـblock log.
 
-## 38. دفعة B2 — تعدين الهواتف + تحصين الشبكة
+## 38. دفعة 2026-12-24 — المرحلة 22: جذر الحالة عند الإقلاع والاعتماد + سياج witness الدائم
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| الكتلة المعتمدة كترفض إذا جذر الحالة ديالها ما طابقش الحالة الناتجة (`BAD_STATE_ROOT`) | منفَّذ | `commitBlock` فـ`node/chain-node.js` |
+| الإقلاع كيتحقق بأن جذر آخر كتلة مخزنة كيطابق إعادة تشغيل السلسلة (json و block log) | منفَّذ | `assertReplayedStateRoot` فـ`init()` |
+| السلسلة المتزامنة من peer ما كتتقبلش إذا جذرها غالط | منفَّذ | `adoptSyncedChain` |
+| كتلة بلا جذر حالة على سلسلة مفعّلة لجذر الحالة كترفض | منفَّذ | `commitBlock` |
+| سجل witness دائم (append + fsync) لكل نية توقيع: اقتراح أو تصويت | منفَّذ | `node/witness-highwater-store.js` |
+| التوقيع تحت أعلى (height, round) مسجل كيرفض بـ`WITNESS_ROLLBACK`، حتى من بعد إعادة التشغيل | منفَّذ | `assertWitnessEpoch` + `chain/consensus.js` |
+| سطر ناقص فآخر السجل كيتجاهل، والسجل غير التصاعدي كيرفض الإقلاع | منفَّذ | `WitnessHighWaterStore.load` |
+| اختبارات | منفَّذ | `tests/p0b-state-root.test.js` (2)، `tests/p0b-witness-highwater.test.js` (3) |
+| وثائق | منفَّذ | `docs/operations/state-root-and-witness-highwater.md` |
+
+### 38.1 ما لم يُنجز، وسببه
+- سياج witness مرتبط حالياً بالمدقق المحلي فالاقتراح والتصويت. ربطه بمسار الموقّع الخارجي (remote signer / HSM) باقي فمرحلة أخرى، حيت كيحتاج عقد الموقّع المستقل.
+
+## 39. دفعة B1 — تشفير هجين مقاوم للكم (ML-KEM-768)
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| ML-KEM-768 (FIPS 203) keygen/encaps/decaps | منفَّذ | `chain/pqc/mlkem768.js` |
+| KATs NIST ACVP (ML-KEM-768) | منفَّذ | `tests/fixtures/pqc/mlkem768-acvp.json` |
+| مغلف هجين X25519 + ML-KEM-768 → HKDF-SHA256 → AES-256-GCM | منفَّذ | `node/hybrid-encryption-envelope.js` |
+| رفض downgrade / AAD غالط / مفتاح غالط | منفَّذ | `tests/hybrid-encryption-envelope.test.js` |
+| شاشة رسائل مشفرة + احترام قفل الجلسة | منفَّذ | `js/secure-messages.js`, `index.html` |
+| وثائق | منفَّذ | `docs/security/hybrid-encryption-and-mlkem.md` |
+
+### 39.1 ما لم يُنجز، وسببه
+- مقارنة مستقلة مع `openssl` غير متاحة (OpenSSL 3.0.13 لا يدعم ML-KEM): التحقق ACVP فقط.
+- لا تقييم قنوات جانبية.
+
+## 40. دفعة B2 — تعدين الهواتف + تحصين الشبكة
 
 **النطاق:** مسار عامل تعدين للهاتف فوق مسارات التعدين HTTP/HTTPS الموجودة، تحصين الشبكة (حدود صارمة مغلقة عند التجاوز)، وسدّ فجوات P1 الآمنة. بدون Mainnet، بدون تغيير Genesis ولا الاقتصاد.
 
-### 38.1 تعدين الهواتف
+### 40.1 تعدين الهواتف
 - طلب مجالات nonce: `node/mobile-miner.js` (`runMobileMiner`)، 65,536 لكل طلب، 1,048,576 كحد أقصى لكل مهمة، 16 مجال.
 - إعادة الاتصال: backoff أُسّي مع jitter، مهلة لكل طلب، اعتبار المهمة مسحوبة عند انتهاء صلاحيتها.
 - حلقة تحترم البطارية/الشبكة عبر hooks محقونة (بدون قراءة عتاد)، period نوم قابلة للضبط.
 - تسجيل حصة مع إعادة محاولة (idempotent).
-- اختبارات: `tests/mobile-miner.test.js` (6).
+- اختبارات: `tests/mobile-miner.test.js` (8).
 - وثائق: `docs/mining/mobile-miner.md`، سطر في `docs/README.md`.
 
-### 38.2 تحصين الشبكة
+### 40.2 تحصين الشبكة
 - الحدود (per IP، حجم body، طوابير محدودة، مهلة قراءة) منفَّذة في `node/p2p-abuse-limits.js` و`node/chain-node.js` (`createHttpServer`).
-- اختبار flood: `tests/network-flood-mining.test.js`.
+- اختبار flood: `tests/network-flood-mining.test.js` (2).
 
-### 38.3 فجوات P1
+### 40.3 فجوات P1
 - #373 (اختبار Android 9): مؤجَّل — يتطلب جهازاً حقيقياً.
 - #383 (تحديث آمن TUF/CI متعدد المنصات): مؤجَّل — خارج نطاق B2.
 - #384 (قفل جلسة المحفظة/موصّلات خارجية): مؤجَّل — خارج نطاق B2.

@@ -65,7 +65,6 @@ async function build({ treasuryVesting = unlocked, withTreasury = true, stateRoo
     emissionBlocks: "2",
     periodsPerYear: "4",
     postTargetPerPeriod: "1000000",
-    postCapBps: "100",
     feeAddress: fee.address,
     treasuryAddress: treasury.address,
     poolAddress: pool.address,

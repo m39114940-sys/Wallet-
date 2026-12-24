@@ -4,17 +4,21 @@
 // Nothing here changes the current Testnet or Mainnet. A new chain may copy these entries into
 // its own Genesis only after the owner approves that Genesis.
 //
-// Block timing: 10 s blocks, 720 blocks per epoch (2 h), 12 epochs per day, 365 days per year.
+// Block timing reference: 600 s blocks (Tokenomics v1.1 reference values, not Genesis).
 
-export const BLOCK_SECONDS = 10;
-export const BLOCKS_PER_EPOCH = 720;
-export const EPOCHS_PER_DAY = 12;
-export const BLOCKS_PER_YEAR = BLOCKS_PER_EPOCH * EPOCHS_PER_DAY * 365; // 3,153,600
-export const EMISSION_BLOCKS = BLOCKS_PER_YEAR * 10; // 31,536,000 (10 years)
-export const BLOCKS_PER_DAY = BLOCKS_PER_EPOCH * EPOCHS_PER_DAY; // 8,640
+export const BLOCK_SECONDS = 600;
+export const BLOCKS_PER_DAY = 144; // 86400 / 600
+export const BLOCKS_PER_YEAR = 52_560; // 144 * 365
+export const EMISSION_BLOCKS = 525_600; // 10 years at reference timing
+export const BLOCKS_PER_EPOCH = 144;
+export const EPOCHS_PER_DAY = 1;
 
 // Approved by the owner: the treasury timelock is one week.
-export const TREASURY_TIMELOCK_BLOCKS = 7 * BLOCKS_PER_DAY; // 60,480
+export const TREASURY_TIMELOCK_BLOCKS = 1_008; // 7 * 144
+
+// cliffs/durations on 52,560 and 157,680
+export const CLIFF_BLOCKS = 52_560;
+export const DURATION_BLOCKS = 157_680;
 
 // Each entry follows the vesting shape of chain/core.js: cliffBlocks, cliffReleaseBps, durationBlocks.
 // cliffReleaseBps is the share released at the cliff, in basis points (10000 = 100%).

@@ -18,7 +18,19 @@
 | معاقبة السلوك الضار | منفَّذ: حرق 5% من الرهن عند التوقيع المزدوج فـTestnet | `SLASH_PERCENT` في `chain/core.js` |
 | لا Mainnet قبل اجتياز بوابات الأمان | منفَّذ كقاعدة تشغيل | `docs/mainnet-launch-plan.md` |
 
-## 2. ما يتعارض مع المرجع ويحتاج دفعة كود
+## 2. ما يتعارض مع المرجع — مغلق في دفعة B5
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مكافأة المعدّن | مغلق: miningRewardAt (halving + budget) | `econ/mining-emission.js`, `tests/mining-emission.test.js` |
+| نموذج المكافأة | مغلق: جدول إصدار متناقص | `econ/mining-emission.js` |
+| التعويض التلقائي عن العجز | مغلق: حيّد issuanceFor فـ settle | `chain/core.js` |
+| Security Fund | مغلق: لا صندوق أمن مفتوح | `chain/core.js` |
+| الإصدار بعد emissionBlocks | مغلق: رفض postCapBps | `chain/core.js`, `tests/economics-*.test.js` |
+| الرسوم | مغلق: Send Fee + Execution Fee | `econ/fees-v11.js`, `tests/fees-v11.test.js` |
+| توزيع الرسوم 85/10/5 | مغلق للأساس: 90/5/5 | `econ/fees-v11.js` (EVM يبقى 85/10/5) |
+
+## 2. ما يتعارض مع المرجع ويحتاج دفعة كود (أرشيف)
 
 | البند | ما يقوله الكود دابا | ما تقوله Tokenomics v1.0 |
 |---|---|---|

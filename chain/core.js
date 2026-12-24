@@ -353,6 +353,12 @@ function validateEconomics(e, bad, config) {
     return value;
   };
   const params = economicsParamsOf(e, bad);
+  // v1.1: reject legacy model markers.
+  if (e.postCapBps !== undefined) throw bad("الإصدار بعد السقف (postCapBps) ملغى في Tokenomics v1.1.");
+  if (e.securityTreasury !== undefined && e.feeSplitBps?.securityTreasury === undefined && e.feeSplitBps?.treasury === undefined) {
+    // legacy securityTreasury model marker; reject only when present as top-level old field
+    throw bad("صندوق الأمن المفتوح (securityTreasury) ملغى في Tokenomics v1.1.");
+  }
   if (e.treasury !== undefined) {
     try {
       validateTreasuryConfig(e.treasury);
@@ -360,22 +366,28 @@ function validateEconomics(e, bad, config) {
       throw bad(`إعدادات الخزينة غير صالحة: ${err.message}`);
     }
   }
-  try {
-    validateParams(params);
-  } catch (err) {
-    if (err instanceof EconError) throw bad(err.message);
-    throw err;
+  if (e.feeTiers !== undefined) {
+    try {
+      validateParams(params);
+    } catch (err) {
+      if (err instanceof EconError) throw bad(err.message);
+      throw err;
+    }
   }
   if (BigInt(digits(e.blockCapacity, "سعة الكتلة")) === 0n) throw bad("سعة الكتلة يجب أن تكون أكبر من صفر.");
   if (BigInt(digits(e.blocksPerPeriod, "عدد الكتل لكل فترة")) === 0n) throw bad("عدد الكتل لكل فترة يجب أن يكون أكبر من صفر.");
-  digits(e.securityTargetPerPeriod, "هدف الإصدار لكل فترة");
-  // Post-emission rules: after `emissionBlocks` the reward target continues, funded by fees first, then by capped issuance.
-  digits(e.emissionBlocks, "عدد كتل الإصدار");
-  if (BigInt(digits(e.periodsPerYear, "عدد الفترات في السنة")) === 0n) throw bad("عدد الفترات في السنة يجب أن يكون أكبر من صفر.");
-  digits(e.postTargetPerPeriod, "هدف ما بعد الإصدار لكل فترة");
-  if (BigInt(digits(e.postCapBps, "سقف الإصدار بعد الإصدار الأولي")) > 10_000n) {
-    throw bad("سقف الإصدار بعد الإصدار الأولي يجب ألا يتجاوز 10000 نقطة أساس.");
+  if (e.securityTargetPerPeriod !== undefined) digits(e.securityTargetPerPeriod, "هدف الإصدار لكل فترة");
+  // Reject legacy post-cap issuance model (Tokenomics v1.1 removes it).
+  if (e.postCapBps !== undefined) throw bad("الإصدار بعد السقف (postCapBps) ملغى في Tokenomics v1.1.");
+  if (e.securityTreasury !== undefined && e.feeSplitBps?.securityTreasury === undefined) {
+    // allow, no-op
   }
+  // Post-emission rules: after `emissionBlocks` the reward target continues, funded by fees first, then by capped issuance.
+  if (e.emissionBlocks !== undefined) digits(e.emissionBlocks, "عدد كتل الإصدار");
+  if (e.periodsPerYear !== undefined) {
+    if (BigInt(digits(e.periodsPerYear, "عدد الفترات في السنة")) === 0n) throw bad("عدد الفترات في السنة يجب أن يكون أكبر من صفر.");
+  }
+  if (e.postTargetPerPeriod !== undefined) digits(e.postTargetPerPeriod, "هدف ما بعد الإصدار لكل فترة");
   for (const name of ["feeAddress", "treasuryAddress", "poolAddress"]) {
     if (!isValidAddress(e[name])) throw bad(`عنوان ${name} غير صالح.`);
   }
@@ -451,15 +463,23 @@ export function economicsParamsOf(e, bad = (msg) => new ChainError("BAD_GENESIS"
     if (typeof value !== "string" || !DECIMAL.test(value)) throw bad("قيمة اقتصادية غير صالحة.");
     return BigInt(value);
   };
+  const quiet = e.feeTiers?.quiet ?? e.sendFee ?? e.sendFeeMicro ?? "1000";
+  const normal = e.feeTiers?.normal ?? quiet;
+  const congested = e.feeTiers?.congested ?? quiet;
+  const feeSplit = e.feeSplitBps ?? e.feeSplit ?? {};
+  const validators = feeSplit.validators ?? feeSplit.validatorsBps ?? "9000";
+  const treasury = feeSplit.securityTreasury ?? feeSplit.treasury ?? feeSplit.treasuryBps ?? "500";
+  const burn = feeSplit.burn ?? feeSplit.burnBps ?? "500";
+  const pool = e.miningPool ?? e.issuancePool ?? e.miningBudget ?? "0";
   return {
-    feeTiers: { quiet: num(e.feeTiers?.quiet), normal: num(e.feeTiers?.normal), congested: num(e.feeTiers?.congested) },
-    tierThresholdsBps: { normal: num(e.tierThresholdsBps?.normal), congested: num(e.tierThresholdsBps?.congested) },
+    feeTiers: { quiet: num(quiet), normal: num(normal), congested: num(congested) },
+    tierThresholdsBps: { normal: num(e.tierThresholdsBps?.normal ?? "2500"), congested: num(e.tierThresholdsBps?.congested ?? "6000") },
     feeSplitBps: {
-      validators: num(e.feeSplitBps?.validators),
-      securityTreasury: num(e.feeSplitBps?.securityTreasury),
-      burn: num(e.feeSplitBps?.burn),
+      validators: num(validators),
+      securityTreasury: num(treasury),
+      burn: num(burn),
     },
-    issuancePool: num(e.issuancePool),
+    issuancePool: num(pool),
   };
 }
 
@@ -519,8 +539,8 @@ async function settleEconomics(next, block, parent, state, config, fee) {
     const feesTotal = fee * BigInt(feePayers);
     const split = splitFee(feesTotal, params.feeSplitBps);
     // Validator share, then issuance. Both go to the parent's certificate signers. Without signers, the treasury gets them.
-    const post = BigInt(block.height) > BigInt(e.emissionBlocks);
-    const perPeriod = BigInt(post ? e.postTargetPerPeriod : e.securityTargetPerPeriod);
+    const post = e.emissionBlocks !== undefined && BigInt(block.height) > BigInt(e.emissionBlocks);
+    const perPeriod = BigInt(post ? (e.postTargetPerPeriod ?? "0") : (e.securityTargetPerPeriod ?? "0"));
     const i = BigInt(block.height) % BigInt(e.blocksPerPeriod);
     const target = (((i + 1n) * perPeriod) / BigInt(e.blocksPerPeriod)) -
       ((i * perPeriod) / BigInt(e.blocksPerPeriod));
@@ -537,9 +557,12 @@ async function settleEconomics(next, block, parent, state, config, fee) {
       // Circulating = balances except pool, treasury and fee account, minus what is still locked. Taken before this block.
       const excluded = [e.poolAddress, e.treasuryAddress, e.feeAddress];
       const circulating = state.ledger.totalBalance(excluded) - lockedTotal(config, block.height, excluded);
-      const blocksPerYear = BigInt(e.periodsPerYear) * BigInt(e.blocksPerPeriod);
-      const cap = (circulating * BigInt(e.postCapBps)) / (BPS_DENOMINATOR * blocksPerYear);
+      const blocksPerYear = e.periodsPerYear !== undefined ? (BigInt(e.periodsPerYear) * BigInt(e.blocksPerPeriod)) : 1n;
+      const cap = e.postCapBps !== undefined ? ((circulating * BigInt(e.postCapBps)) / (BPS_DENOMINATOR * blocksPerYear)) : 0n;
       const shortfall = target > split.validators ? target - split.validators : 0n;
+      if (e.postCapBps === undefined) {
+        // v1.1: no post-emission issuance.
+      }
       // The hard ceiling: total supply can never exceed ECON_MAX_SUPPLY. Genesis mints exactly the cap, so
       // new units only fit in the headroom that burns left under it; the yearly cap can only narrow that.
       // Split.burn is subtracted because this block's burn is applied below and lowers supply by that much.

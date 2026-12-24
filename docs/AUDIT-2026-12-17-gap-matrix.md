@@ -515,3 +515,19 @@
 | model-d ثوابت v1.1: BLOCK_SECONDS=600، BLOCKS_PER_YEAR=52560، EMISSION_BLOCKS=525600، TREASURY_TIMELOCK_BLOCKS=1008 | منفَّذ | `econ/model-d.js`, `tests/model-d.test.js` |
 | توزيع مرجعي v1.1 (10/1/1/60/28) + استحقاق المؤسس | منفَّذ (مرجع، ماشي Genesis) | `econ/mainnet-tokenomics-v1.js` |
 | #373 (Android 9)، #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |
+
+## 44. دفعة B6 — ربط اقتصاد v1.1 بدورة الكتل والرسوم
+
+**النطاق:** ربط `miningRewardAt` و`sendFeeFor`/`executionFeeFor`/`splitBaseFee` ونقاط العمل للمدققين بـ`settleEconomics` و`feeOf` في `chain/core.js`، مع توافق للسلاسل القديمة (مسار قديم خلف `feeModel`). بدون Mainnet، بدون Genesis، بدون تغيير إجماع.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `settleEconomics` يستعمل `miningRewardAt(height, params)` لمكافأة كتلة المعدّن (نقل من المجمع)، محاسبة الميزانية (60M SNN)، 0 بعد الاستنفاد | منفَّذ | `chain/core.js`, `econ/mining-emission.js` |
+| الرسوم: `sendFeeFor` (1000 micro، سقف 10000) في `feeOf`، `splitBaseFee` (90/5/5) في `settleEconomics` | منفَّذ | `chain/core.js`, `econ/fees-v11.js` |
+| `executionFeeFor` (1 micro لكل 100 وحدة) مستعمل فـمسار الرسوم | منفَّذ | `chain/core.js` |
+| حرق 5% ينقص المعروض (protocolMove to null) | منفَّذ | `chain/core.js` |
+| نقاط عمل المدققين (`validator-work-points.js`) لتوزيع حصة المدققين (90%) | منفَّذ | `chain/core.js`, `econ/validator-work-points.js` |
+| إخراج `issuanceFor` من مسار v1.1 (0) | منفَّذ | `chain/core.js` |
+| توافق: مسار قديم خلف `feeModel` (legacy/v1.1) مع اختبار للحالتين | منفَّذ | `chain/core.js` (`economicsParamsOf`) |
+| عدم تجاوز 100M (سقف ثابت) | منفَّذ | `ECON_MAX_SUPPLY`, `tests/*` |
+| #373, #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |

@@ -59,18 +59,19 @@ jobs:
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           const tail = output.slice(-5000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
-          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
-          (async () => {
-            const r = await fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
-              method: 'POST',
-              headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
-            });
+          fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
+            method: 'POST',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+          }).then(async (r) => {
             console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());
-          })();
+          }).catch((e) => {
+            console.error('comment failed', e);
+            process.exitCode = 1;
+          });
           NODE
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
@@ -287,16 +288,17 @@ jobs:
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           const tail = output.slice(-5000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
-          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
-          (async () => {
-            const r = await fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
-              method: 'POST',
-              headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
-            });
+          fetch(`https://api.github.com/repos/${repo}/issues/478/comments`, {
+            method: 'POST',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+          }).then(async (r) => {
             console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());
-          })();
+          }).catch((e) => {
+            console.error('comment failed', e);
+            process.exitCode = 1;
+          });
           NODE

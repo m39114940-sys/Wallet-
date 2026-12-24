@@ -87,7 +87,7 @@ test("sets owner-only permissions and refuses a symlink path", () => {
     const ledger = f.open();
     ledger.consume(item(1));
     ledger.close();
-    assert.equal(statSync(f.path).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(f.path).mode & 0o777, 0o600); // Windows has no POSIX mode bits
     const link = join(f.dir, "replay-link.jsonl");
     symlinkSync(f.path, link);
     assert.throws(() => new DurableAdmissionReplayLedger(link, { storageLock: f.storageLock }), (error) => {

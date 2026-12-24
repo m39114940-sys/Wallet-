@@ -198,7 +198,7 @@ test("fails closed on partial tail, altered record, unsafe path and capacity exh
     const store = new DurableMiningLeaseStore(f.path);
     store.allocateLease(leaseInput({ requestId: hash(50) }));
     store.close();
-    assert.equal(statSync(f.path).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(f.path).mode & 0o777, 0o600); // Windows has no POSIX mode bits
     const original = readFileSync(f.path, "utf8");
 
     writeFileSync(f.path, original + "{partial");

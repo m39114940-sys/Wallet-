@@ -35,6 +35,8 @@ const MANIFEST_PROTOCOL = "SNN-ANCHOR-MANIFEST-V1";
 const ENTRY_DOMAIN = Buffer.from("SNN-INTERNAL-TRUST-ANCHOR-MANIFEST-ENTRY-V1\n", "utf8");
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const MAX_SMALL_FILE_BYTES = 256 * 1024;
+// POSIX permission bits do not exist on Windows; enforce them only where the platform reports them.
+const ENFORCE_POSIX_MODES = process.platform !== "win32";
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
 const SIGNATURE = /^[0-9a-f]{128}$/;
@@ -200,9 +202,9 @@ function writeNewFile(path, text, mode, code) {
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     fd = openSync(target,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
-      (constants.O_NOFOLLOW ?? 0), 0o600);
+      (constants.O_NOFOLLOW ?? 0), ENFORCE_POSIX_MODES ? 0o600 : 0o666);
     created = true;
-    fchmodSync(fd, mode);
+    if (ENFORCE_POSIX_MODES) fchmodSync(fd, mode);
     writeAll(fd, text);
     fsyncSync(fd);
     closeSync(fd);
@@ -229,7 +231,7 @@ function readKeyFile(path) {
   let stat;
   try { stat = lstatSync(path); } catch { fail("ANCHOR_KEY_FILE_INVALID"); }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 1 || stat.size > MAX_SMALL_FILE_BYTES ||
-      (stat.mode & 0o077) !== 0) {
+      (ENFORCE_POSIX_MODES && (stat.mode & 0o077) !== 0)) {
     fail("ANCHOR_KEY_FILE_INVALID");
   }
   const raw = exactObject(

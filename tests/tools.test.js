@@ -306,7 +306,7 @@ test("validator-node-identity exports only a separate node key plus Genesis peer
     assert.notEqual(nodeIdentity.publicKey, validator.publicKey);
     assert.notEqual(nodeIdentity.privateKeyDer, validator.privateKeyDer);
     assert.equal(metadata.consensusPrivateKeyPersisted, false);
-    assert.equal(statSync(outputPath).mode & 0o077, 0);
+    if (process.platform !== "win32") assert.equal(statSync(outputPath).mode & 0o077, 0); // Windows has no POSIX mode bits
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -352,7 +352,7 @@ test("validator-identity command creates one encrypted operator-local key withou
     assert.equal(sealed.format, "snn-validator-key");
     assert.equal(Object.hasOwn(sealed, "privateKeyDer"), false);
     assert.equal(Object.hasOwn(sealed, "tlsKey"), false);
-    assert.equal(statSync(file).mode & 0o077, 0);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o077, 0); // Windows has no POSIX mode bits
 
     const before = readFileSync(file, "utf8");
     const retry = spawnSync(process.execPath, [

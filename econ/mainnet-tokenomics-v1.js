@@ -39,6 +39,35 @@ export const MAINNET_TOKENOMICS_V1 = Object.freeze({
   }),
 });
 
+export function distributionPlan(dist) {
+  const d = dist ?? MAINNET_TOKENOMICS_V1.distribution;
+  validateDistribution(d);
+  return [
+    { label: "reserve", units: d.reserve },
+    { label: "founder", units: d.founder },
+    { label: "faucet", units: d.faucet },
+    { label: "miningBudget", units: d.miningBudget },
+    { label: "community", units: d.community },
+  ];
+}
+
+export function applyDistribution(ledger, addresses, dist) {
+  const plan = distributionPlan(dist);
+  const map = {
+    reserve: addresses.reserve,
+    founder: addresses.founder,
+    faucet: addresses.faucet,
+    miningBudget: addresses.miningBudget,
+    community: addresses.community,
+  };
+  for (const entry of plan) {
+    const address = map[entry.label];
+    if (typeof address !== "string") throw new Error(`missing address for ${entry.label}`);
+    ledger.genesisMint(address, entry.units);
+  }
+  return plan;
+}
+
 export function validateDistribution(dist) {
   const d = dist ?? MAINNET_TOKENOMICS_V1.distribution;
   const total = d.reserve + d.founder + d.faucet + d.miningBudget + d.community;

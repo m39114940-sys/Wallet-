@@ -2,13 +2,9 @@
 // Respects session lock: no read/decrypt while locked.
 
 import { seal as sealEnvelope, open as openEnvelope, envelopeToBase64, envelopeFromBase64 } from "../node/hybrid-encryption-envelope.js";
+import { isSessionLocked } from "./wallet-session.js";
 
-export function isSessionLocked(session) {
-  if (!session) return true;
-  if (session.locked === true) return true;
-  if (!session.signingKey) return true;
-  return false;
-}
+export { isSessionLocked };
 
 export function generateMessagingKeys() {
   // Delegated to caller; placeholder returns null. Use keystore-derived keys in app.

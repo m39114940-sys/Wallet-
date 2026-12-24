@@ -1,15 +1,12 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
 import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
-import { assertEd25519Support, signTransfer, toHex } from "./signing.js";
+import { assertEd25519Support, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
-import {
-  deriveLedgerKey,
-  sealLedgerSnapshot,
-  openLedgerEnvelope,
-  SEALED_LEDGER_FORMAT,
-} from "./ledger-seal.js";
+import { deriveLedgerKey, SEALED_LEDGER_FORMAT } from "./ledger-seal.js";
 import { fetchNodeStatus, fetchAccount, fetchHistory, submitTransfer, NodeApiError } from "./node-client.js";
 import { demoFaucetEnabled } from "./faucet-policy.js";
+import { WalletSession } from "./wallet-session.js";
+import { ACTIVITY_EVENTS, DEFAULT_IDLE_LOCK_MS, lockedView } from "./session-policy.js";
 
 const LEDGER_KEY = "snn.demo.ledger.v2";
 const LEDGER_SEALED_FLAG = "snn.demo.ledger.sealed.v1"; // once set, a plaintext ledger is never accepted again
@@ -27,7 +24,9 @@ const views = {
 
 // The ledger is the testnet state kept in localStorage. Private keys live only in memory for the session.
 let ledger = new Ledger(TESTNET_CHAIN_ID);
-let session = null; // { address, signingKey (non-extractable CryptoKey), publicKey (hex) }
+// Owns the unlocked session, its in-memory key material, lock-state events and idle timer.
+// performance.now() is monotonic, so a system clock change does not extend a session.
+const walletSession = new WalletSession({ now: () => performance.now() });
 let pendingSend = null; // { to, amount } waiting for user confirmation
 
 // Network mode: set when the page's origin serves the node wallet API (node/wallet-api.js).
@@ -72,7 +71,7 @@ function removeStorage(key) {
 // Loads and fully verifies the stored ledger. A tampered ledger throws and is never silently replaced.
 // The stored ledger is sealed with the session's ledger key. A plaintext ledger is accepted only before
 // the first seal (legacy data), and never after the sealed flag is set.
-async function loadLedger(ledgerKey, address) {
+async function loadLedger(address) {
   const raw = readStorage(LEDGER_KEY);
   if (!raw) return new Ledger(TESTNET_CHAIN_ID);
   let stored;
@@ -84,8 +83,9 @@ async function loadLedger(ledgerKey, address) {
   if (stored?.format === SEALED_LEDGER_FORMAT) {
     let json;
     try {
-      json = await openLedgerEnvelope(ledgerKey, stored, { chainId: TESTNET_CHAIN_ID, address });
-    } catch {
+      json = await walletSession.openLedgerEnvelope(stored, { chainId: TESTNET_CHAIN_ID, address });
+    } catch (err) {
+      if (err?.code === "SESSION_LOCKED") throw err;
       throw new LedgerError("LEDGER_CORRUPT", "سجل المحفظة تالف أو تم تعديله، أو كلمة المرور غير صحيحة.");
     }
     return Ledger.fromSnapshot(JSON.parse(json), TESTNET_CHAIN_ID);
@@ -97,8 +97,8 @@ async function loadLedger(ledgerKey, address) {
 }
 
 // Seals the ledger with a fresh IV and stores it. Returns false if the browser refuses storage.
-async function saveLedger(ledgerKey, address) {
-  const envelope = await sealLedgerSnapshot(ledgerKey, JSON.stringify(ledger), { chainId: TESTNET_CHAIN_ID, address });
+async function saveLedger(address) {
+  const envelope = await walletSession.sealLedgerSnapshot(JSON.stringify(ledger), { chainId: TESTNET_CHAIN_ID, address });
   if (!writeStorage(LEDGER_KEY, JSON.stringify(envelope))) return false;
   writeStorage(LEDGER_SEALED_FLAG, "1");
   return true;
@@ -182,8 +182,9 @@ function renderNetworkBadge() {
 }
 
 function renderDashboard() {
-  if (!session) return;
-  const { address } = session;
+  const state = walletSession.state;
+  if (state.locked) return;
+  const { address } = state;
   const txs = network ? nodeHistory : ledger.transactionsFor(address);
   const balance = network ? (nodeAccount?.units ?? null) : ledger.balanceOf(address);
   const height = network ? network.height : ledger.height;
@@ -203,7 +204,7 @@ function showDashboard() {
     refreshFromNode();
     clearInterval(refreshTimer);
     refreshTimer = setInterval(() => {
-      if (session && !document.hidden) refreshFromNode();
+      if (!walletSession.locked && !document.hidden) refreshFromNode();
     }, NODE_REFRESH_MS);
   }
 }
@@ -227,15 +228,15 @@ async function detectNode() {
 // Reloads status, balance and history from the node. Errors are shown once, the last good view stays.
 let lastRefreshFailed = false;
 async function refreshFromNode() {
-  if (!network || !session) return;
-  const address = session.address;
+  if (!network || walletSession.locked) return;
+  const address = walletSession.state.address;
   try {
     const [status, account, history] = await Promise.all([
       fetchNodeStatus(nodeFetch),
       fetchAccount(nodeFetch, address),
       fetchHistory(nodeFetch, address),
     ]);
-    if (!session || session.address !== address) return;
+    if (walletSession.locked || walletSession.state.address !== address) return;
     if (status.chainId !== network.chainId) {
       throw new NodeApiError("CHAIN_CHANGED", "تغيّر معرّف الشبكة على العقدة. أعد تحميل الصفحة.");
     }
@@ -256,13 +257,45 @@ function hideBackup() {
   $("#backup-text").value = "";
 }
 
+// Explicit lock, idle timeout, hidden tab and reset all pass here through a lock-state event.
+const LOCK_MESSAGES = {
+  manual: "تم قفل المحفظة",
+  idle: "تم قفل المحفظة تلقائياً لعدم النشاط.",
+  hidden: "تم قفل المحفظة لأن التبويب أصبح مخفياً.",
+};
+
+function onSessionLocked(state) {
+  stopRefresh();
+  nodeAccount = null;
+  nodeHistory = [];
+  cancelPendingSend();
+  hideBackup();
+  $("#unlock-form").reset();
+  setMessage($("#unlock-form"));
+  showView("unlock");
+  const message = LOCK_MESSAGES[state.reason];
+  if (message) toast(message, "ok");
+}
+
+function onSessionUnlocked() {
+  showDashboard();
+}
+
+walletSession.onLockStateChange((state) => {
+  if (state.locked) onSessionLocked(state);
+  else onSessionUnlocked(state);
+});
+
 function start() {
-  session = null;
+  // Reload and reopen start from an empty, locked session; only the encrypted keystore is stored.
+  walletSession.lock("reset");
   stopRefresh();
   cancelPendingSend();
   hideBackup();
+  nodeAccount = null;
+  nodeHistory = [];
   const hasWallet = Boolean(readStorage(KEYSTORE_KEY));
-  showView(hasWallet ? "unlock" : "onboarding");
+  showView(lockedView(hasWallet));
 }
 
 function resetWallet() {
@@ -285,11 +318,13 @@ function cancelPendingSend() {
 
 // Validates against the verified ledger before asking for confirmation, so an impossible transfer is never confirmed.
 async function reviewSend(form) {
+  const state = walletSession.state;
+  if (state.locked) return setMessage(form, "المحفظة مقفلة. افتح المحفظة للمتابعة.");
   const to = form.to.value.trim();
   const amountText = form.amount.value.trim();
 
   if (!isValidAddress(to)) return setMessage(form, "عنوان المستلم غير صالح.");
-  if (to === session.address) return setMessage(form, "لا يمكن الإرسال إلى المحفظة نفسها.");
+  if (to === state.address) return setMessage(form, "لا يمكن الإرسال إلى المحفظة نفسها.");
 
   let units;
   try {
@@ -303,7 +338,7 @@ async function reviewSend(form) {
   let networkName = `Testnet (${TESTNET_CHAIN_ID})`;
   if (network) {
     try {
-      nodeAccount = await fetchAccount(nodeFetch, session.address);
+      nodeAccount = await fetchAccount(nodeFetch, state.address);
       const status = await fetchNodeStatus(nodeFetch);
       if (status.chainId !== network.chainId) return setMessage(form, "تغيّر معرّف الشبكة على العقدة. أعد تحميل الصفحة.");
       network = { ...network, height: status.height, feeUnits: status.feeUnits };
@@ -315,19 +350,20 @@ async function reviewSend(form) {
     networkName = `${network.chainId} (عقدة الشبكة)`;
   } else {
     try {
-      ledger = await loadLedger(session.ledgerKey, session.address);
+      ledger = await loadLedger(state.address);
     } catch (err) {
       return setMessage(form, err.message);
     }
-    balance = ledger.balanceOf(session.address);
+    balance = ledger.balanceOf(state.address);
   }
   if (balance < units + fee) {
     return setMessage(form, fee > 0n ? "الرصيد غير كافٍ لتغطية المبلغ ورسوم الشبكة." : "الرصيد غير كافٍ لإتمام التحويل.");
   }
+  if (walletSession.locked) return setMessage(form, "المحفظة مقفلة. افتح المحفظة للمتابعة.");
 
   pendingSend = { to, amount: amountText };
   setMessage(form);
-  const summary = buildTransferSummary({ from: session.address, to, units, balance, networkName, fee });
+  const summary = buildTransferSummary({ from: state.address, to, units, balance, networkName, fee });
   $("#send-confirm-text").textContent = `${summary.text}\n\nلا يمكن التراجع عن التحويل بعد تأكيده.`;
   $("#send-confirm").hidden = false;
   $("#send-submit").hidden = true;
@@ -335,7 +371,9 @@ async function reviewSend(form) {
 
 // Signs in the browser with the session key, then the ledger verifies the signature, nonce and balance.
 async function executeSend(form) {
-  if (!session || !pendingSend) return;
+  if (walletSession.locked || !pendingSend) return;
+  const state = walletSession.state;
+  const address = state.address;
   const { to, amount } = pendingSend;
   const confirmButton = $("#send-yes");
   confirmButton.disabled = true;
@@ -344,22 +382,22 @@ async function executeSend(form) {
     try {
       const units = parseAmount(amount);
       // pendingNonce counts this wallet's transfers already waiting in the node's mempool.
-      const account = await fetchAccount(nodeFetch, session.address);
+      const account = await fetchAccount(nodeFetch, address);
       const nonce = account.pendingNonce;
-      const signature = await signTransfer(session.signingKey, {
+      const signature = await walletSession.signTransfer({
         chainId: network.chainId,
-        from: session.address,
+        from: address,
         to,
         units: units.toString(),
         nonce,
       });
       const result = await submitTransfer(nodeFetch, {
         chainId: network.chainId,
-        from: session.address,
+        from: address,
         to,
         amount: formatAmount(units),
         nonce,
-        publicKey: session.publicKey,
+        publicKey: state.publicKey,
         signature,
       });
       cancelPendingSend();
@@ -369,8 +407,9 @@ async function executeSend(form) {
       await refreshFromNode();
     } catch (err) {
       cancelPendingSend();
-      setMessage(form, err instanceof NodeApiError || err instanceof LedgerError ? err.message : "حدث خطأ غير متوقع أثناء الإرسال.");
-      if (!(err instanceof NodeApiError || err instanceof LedgerError)) console.error(err);
+      const expected = err instanceof NodeApiError || err instanceof LedgerError || err?.code === "SESSION_LOCKED";
+      setMessage(form, expected ? err.message : "حدث خطأ غير متوقع أثناء الإرسال.");
+      if (!expected) console.error(err);
     } finally {
       confirmButton.disabled = false;
     }
@@ -378,26 +417,26 @@ async function executeSend(form) {
   }
 
   try {
-    ledger = await loadLedger(session.ledgerKey, session.address);
+    ledger = await loadLedger(address);
     const units = parseAmount(amount);
-    const nonce = ledger.nextNonce(session.address);
-    const signature = await signTransfer(session.signingKey, {
+    const nonce = ledger.nextNonce(address);
+    const signature = await walletSession.signTransfer({
       chainId: TESTNET_CHAIN_ID,
-      from: session.address,
+      from: address,
       to,
       units: units.toString(),
       nonce,
     });
     const tx = await ledger.transfer({
       chainId: TESTNET_CHAIN_ID,
-      from: session.address,
+      from: address,
       to,
       amount: units,
       nonce,
-      publicKey: session.publicKey,
+      publicKey: state.publicKey,
       signature,
     });
-    const saved = await saveLedger(session.ledgerKey, session.address);
+    const saved = await saveLedger(address);
     cancelPendingSend();
     form.reset();
     setMessage(form);
@@ -410,7 +449,7 @@ async function executeSend(form) {
     );
   } catch (err) {
     cancelPendingSend();
-    if (err instanceof LedgerError) {
+    if (err instanceof LedgerError || err?.code === "SESSION_LOCKED") {
       setMessage(form, err.message);
     } else {
       console.error(err);
@@ -457,15 +496,14 @@ $("#create-form").addEventListener("submit", async (event) => {
     const demoFaucet = demoFaucetEnabled({ nodeConnected: Boolean(network), search: window.location.search });
     if (!network) {
       // An existing ledger that cannot be opened is reported, never overwritten.
-      ledger = await loadLedger(ledgerKey, keystore.address);
+      ledger = await loadLedger(keystore.address);
       if (demoFaucet) ledger.credit(keystore.address, TESTNET_FAUCET_UNITS);
-      await saveLedger(ledgerKey, keystore.address);
+      await saveLedger(keystore.address);
     }
 
-    session = { address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey };
+    walletSession.unlock({ address: keystore.address, signingKey, publicKey: keystore.publicKey, ledgerKey });
     form.reset();
     setMessage(form);
-    showDashboard();
     toast(
       network
         ? "تم إنشاء المحفظة. شارك عنوانك لاستلام SNN على الشبكة."
@@ -504,22 +542,21 @@ $("#restore-form").addEventListener("submit", async (event) => {
     const keystore = parseKeystoreFile(await file.text());
     const unlocked = await unlockKeystore(keystore, passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
-    if (!network) ledger = await loadLedger(ledgerKey, unlocked.address);
+    if (!network) ledger = await loadLedger(unlocked.address);
     if (!writeStorage(KEYSTORE_KEY, JSON.stringify(keystore))) {
       throw new Error("storage");
     }
-    session = {
+    walletSession.unlock({
       address: unlocked.address,
       signingKey: unlocked.signingKey,
       publicKey: toHex(unlocked.publicKey),
       ledgerKey,
-    };
+    });
     form.reset();
     setMessage(form);
-    showDashboard();
     toast("تمت استعادة المحفظة", "ok");
   } catch (err) {
-    session = null;
+    walletSession.lock("failed");
     setMessage(form, err.message || "تعذّر استعادة المحفظة.");
   } finally {
     setBusy(form, false);
@@ -538,18 +575,17 @@ $("#unlock-form").addEventListener("submit", async (event) => {
     const keystore = parseKeystoreFile(readStorage(KEYSTORE_KEY) ?? "");
     const unlocked = await unlockKeystore(keystore, passphrase);
     const ledgerKey = await deriveLedgerKey(passphrase, keystore.kdf.salt, keystore.kdf.iterations);
-    if (!network) ledger = await loadLedger(ledgerKey, unlocked.address);
-    session = {
+    if (!network) ledger = await loadLedger(unlocked.address);
+    walletSession.unlock({
       address: unlocked.address,
       signingKey: unlocked.signingKey,
       publicKey: toHex(unlocked.publicKey),
       ledgerKey,
-    };
+    });
     form.reset();
     setMessage(form);
-    showDashboard();
   } catch (err) {
-    session = null;
+    walletSession.lock("failed");
     setMessage(form, err.message || "تعذّر فتح المحفظة.");
   } finally {
     setBusy(form, false);
@@ -560,7 +596,7 @@ const sendForm = $("#send-form");
 
 sendForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!session) return;
+  if (walletSession.locked) return;
   await reviewSend(sendForm);
 });
 
@@ -576,33 +612,35 @@ $("#send-no").addEventListener("click", () => {
 });
 
 $("#copy-address").addEventListener("click", async () => {
-  if (!session) return;
+  if (walletSession.locked) return;
   try {
-    await navigator.clipboard.writeText(session.address);
+    await navigator.clipboard.writeText(walletSession.state.address);
     toast("تم نسخ العنوان", "ok");
   } catch {
     toast("تعذّر النسخ. انسخ العنوان يدوياً.", "error");
   }
 });
 
-$("#lock").addEventListener("click", () => {
-  session = null;
-  stopRefresh();
-  nodeAccount = null;
-  nodeHistory = [];
-  cancelPendingSend();
-  hideBackup();
-  $("#unlock-form").reset();
-  setMessage($("#unlock-form"));
-  showView("unlock");
-  toast("تم قفل المحفظة", "ok");
-});
+$("#lock").addEventListener("click", () => walletSession.lock("manual"));
+
+// Any of these user actions counts as activity while the wallet is unlocked.
+for (const eventName of ACTIVITY_EVENTS) {
+  window.addEventListener(eventName, () => walletSession.touch(), { passive: true });
+}
+// A hidden tab locks at once; a visible tab re-checks the idle time after throttled timers.
+document.addEventListener("visibilitychange", () => walletSession.handleVisibilityChange(document.hidden));
 
 // Shows the already-encrypted keystore as text. The private key is never exported.
 // Text is used instead of a file download, because published pages cannot trigger downloads.
 $("#export").addEventListener("click", () => {
+  try {
+    walletSession.requireUnlocked("export");
+  } catch {
+    toast("لا يوجد ملف محفظة لعرضه.", "error");
+    return;
+  }
   const raw = readStorage(KEYSTORE_KEY);
-  if (!session || !raw) {
+  if (!raw) {
     toast("لا يوجد ملف محفظة لعرضه.", "error");
     return;
   }
@@ -635,19 +673,21 @@ $("#reset-locked").addEventListener("click", resetWallet);
 
 // Keeps other open tabs in sync. Each change is re-verified before it is shown.
 window.addEventListener("storage", async (event) => {
-  if (event.key === LEDGER_KEY && session && !network) {
+  if (event.key === LEDGER_KEY && !walletSession.locked && !network) {
     try {
-      ledger = await loadLedger(session.ledgerKey, session.address);
+      ledger = await loadLedger(walletSession.state.address);
       renderDashboard();
     } catch (err) {
       toast(err.message, "error");
     }
-  } else if (event.key === KEYSTORE_KEY && !event.newValue && session) {
+  } else if (event.key === KEYSTORE_KEY && !event.newValue) {
+    const wasUnlocked = !walletSession.locked;
     start();
-    toast("تم حذف المحفظة من تبويب آخر", "error");
+    if (wasUnlocked) toast("تم حذف المحفظة من تبويب آخر", "error");
   }
 });
 
+$("#idle-lock-note").textContent = `تُقفل المحفظة تلقائياً بعد ${Math.round(DEFAULT_IDLE_LOCK_MS / 60_000)} دقائق من عدم النشاط، أو عند إخفاء التبويب.`;
 renderNetworkBadge();
 detection = detectNode();
 start();

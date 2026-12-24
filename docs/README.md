@@ -29,9 +29,9 @@
 ## وثائق الجذر
 
 - [AUDIT-2026-12-17-gap-matrix.md](AUDIT-2026-12-17-gap-matrix.md)
-- [ECONOMIC_SIMULATION_REPORT.md](ECONOMIC_SIMULATION_REPORT.md)
 - [consensus-design.md](consensus-design.md)
-- [economics-proposal.md](economics-proposal.md)
+- [economics/tokenomics-v1.md](economics/tokenomics-v1.md)
+- [economics/implementation-gaps.md](economics/implementation-gaps.md)
 - [faucet-referral-spec.md](faucet-referral-spec.md)
 - [hybrid-consensus.md](hybrid-consensus.md)
 - [hybrid-mainnet-report.md](hybrid-mainnet-report.md)

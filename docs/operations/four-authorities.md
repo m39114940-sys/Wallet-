@@ -15,6 +15,8 @@
 
 - لا سلطتان تشاركان مفتاحاً أو جهازاً أو مضيفاً.
 - التحقق البرمجي: `node/authority-roster.js` → `validateRoster()`.
+- ربط التشغيل (B8): `ChainNode.init()` يحمّل roster (من الإعدادات) ويشغّل `validateRoster()` قبل أي عمل؛ عند نقص سلطة/مفتاح مكرر/roster مفقود ترفض العقدة البدء برمز `BAD_ROSTER`. بلا roster → سلوك قديم + تحذير في log.
+- رفض توقيع من مفتاح ماشي ديال السلطة الصحيحة: `node.isAuthorityKey(role, key)` / `node.assertAuthority(role, key)`.
 - فجوة: HSM/PKCS#11 خارج النطاق حالياً؛ المفاتيح على القرص. هذا بند P1.
 
 ## 3. فشل

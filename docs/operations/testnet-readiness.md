@@ -4,7 +4,7 @@
 
 ## checklist
 
-- [ ] 4 authorities مستقلة (validateRoster).
+- [x] 4 authorities مستقلة (validateRoster) — B8: ربط ببدء العقدة (BAD_ROSTER).
 - [ ] Genesis template valid (genesis-roster).
 - [ ] local cluster: 4 nodes (scripts/deploy/local-cluster.sh).
 - [ ] healthz ok على كل عقدة.

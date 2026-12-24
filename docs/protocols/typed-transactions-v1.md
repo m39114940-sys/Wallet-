@@ -1,18 +1,23 @@
 # Typed Transactions v1 (EIP-2930 / EIP-1559)
 
-Stage 11 adds acceptance of EIP-2718 typed transactions on the real EVM path:
+Stage 11 adds EIP-2718 typed transaction decoding to the Testnet EVM plain-transfer path.
 
-- Type `0x01` (EIP-2930 access list) and type `0x02` (EIP-1559 fee market) are decoded by `evm/typed-tx.js` and applied through the same `applyTransferEntry` path as legacy transfers.
-- The sender is recovered from the signature; no base-fee market and no burn are introduced.
-- Fees for type 1 follow the legacy fixed gas price. Type 2 (EIP-1559) uses the dynamic base fee of the block: `effectiveGasPrice = min(maxFeePerGas, baseFeePerGas + maxPriorityFeePerGas)`, with `baseFeePerGas` derived from the parent block's gas usage. See `docs/protocols/dynamic-fee-market.md`.
-- Strict validation: unknown type, extra fields, `maxPriorityFeePerGas > maxFeePerGas`, `maxFeePerGas < gasPriceBase`, invalid or oversized access list, bad signature, wrong chain id, and nonce mismatch are rejected.
-- `checkEvmEntryShape` allows only the fields valid for each type: `{typed, chainId, nonce, gasLimit, to, value, v, r, s, accessList}` plus `gasPrice` for type 1, or `maxFeePerGas` and `maxPriorityFeePerGas` for type 2. A typed entry never carries extra keys, so the block hash commits to exactly what was signed.
-- `baseFeePerGas` in the block header is the dynamic base fee for the block, computed from the parent block via `nextBaseFee`. A 1559 wallet computes the same fee the node charges. The base fee is burned; the priority fee is the tip.
+- Type `0x01` (EIP-2930 access list) and type `0x02` (EIP-1559 fee market) are decoded by `evm/typed-tx.js` and applied through `applyTransferEntry`.
+- The sender is recovered from the signature; unsigned sender fields are not trusted.
+- Type 1 follows the fixed Testnet gas-price policy.
+- Type 2 uses the dynamic base fee carried by the block, derived deterministically from the parent block's gas usage:
+  `effectiveGasPrice = min(maxFeePerGas, baseFeePerGas + maxPriorityFeePerGas)`.
+- Legacy Type 0 also follows the fixed Testnet gas-price policy.
+- Unknown types, extra fields, invalid fee caps, invalid access lists, bad signatures, wrong chain IDs, and nonce mismatches are rejected.
 
-## Why the fee market is still deferred
+## Fee-market status (corrected)
 
-The dynamic base fee and priority-fee market are now implemented for type 2 transactions (see `docs/protocols/dynamic-fee-market.md`). Legacy and type 1 transactions keep the fixed gas price.
+The dynamic fee market is active only for Type 2 transactions. Legacy Type 0 and Type 1 are not dynamically repriced. The phrase "the dynamic base fee and priority-fee market are implemented" applies only to Type 2, not all EVM transaction types.
 
-## Reorg handling (Stage 12)
+The EVM path currently supports plain value transfers only. It does not yet provide general contract execution, opcode/storage metering, or a complete EVM-to-SNN validator/treasury settlement bridge. The `splitFee` helper is not proof that the fee split is wired into account settlement.
 
-Typed transactions follow the same reorg path as legacy transfers: receipts are derived from the committed blocks via `syncReceiptIndex`, so a replaced block removes its receipts; account nonce and balance are restored by replaying the surviving chain; after a reorg the transaction can be submitted again once.
+See [dynamic-fee-market.md](dynamic-fee-market.md) for exact current behavior and [unified-fee-protocol-v1.md](unified-fee-protocol-v1.md) for the future cross-runtime model.
+
+## Reorg handling
+
+Typed transactions follow the same reorg path as legacy transfers: receipts are derived from committed blocks via `syncReceiptIndex`; a replaced block removes its receipts; account nonce and balance are restored by replaying the surviving chain; after a reorg, a transaction may be submitted again.

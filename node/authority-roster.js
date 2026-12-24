@@ -89,7 +89,29 @@ export function validateRoster(input) {
       hosts.add(id.host);
     }
   }
-  return Object.freeze({ ok: true, authorities: Object.freeze([...roles.keys()]) });
+  const entries = {};
+  for (const [role, entry] of roles) entries[role] = entry;
+  return Object.freeze({
+    ok: true,
+    authorities: Object.freeze([...roles.keys()]),
+    entries: Object.freeze(entries),
+  });
+}
+
+export function rosterEntries(input) {
+  const roles = collectRoles(input);
+  const out = {};
+  for (const [role, entry] of roles) out[role] = entry;
+  return Object.freeze(out);
+}
+
+export function authorityKey(input, role) {
+  const r = String(role ?? "").trim().toUpperCase();
+  const entries = rosterEntries(input);
+  const entry = entries[r];
+  if (!entry || typeof entry !== "object") return null;
+  const key = entry.key ?? entry.keyId ?? entry.publicKey ?? entry.authorityKeyId ?? entry.identity ?? entry.keyIdentity;
+  return key == null ? null : String(key);
 }
 
 export const validateAuthorityRoster = validateRoster;

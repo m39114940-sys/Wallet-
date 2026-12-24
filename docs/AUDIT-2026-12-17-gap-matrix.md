@@ -543,3 +543,25 @@
 | دليل dry-run testnet | منفَّذ | `docs/operations/testnet-readiness.md` |
 | HSM/PKCS#11 | مؤجَّل (فجوة P1) | docs/operations/four-authorities.md |
 | #373, #383/#384/#281 | مؤجَّل | جهاز/infra/قرار مالك |
+
+## 46. دفعة B8 — تفعيل السلطات في التشغيل + اختبارات التعافي + عيوب P0/P1
+
+**النطاق:** ربط `validateRoster()` ببدء العقدة، اختبارات تكامل للتعافي (نسخ/استعادة، التئام انقسام، تحديث موقّع)، وتحديث جدول الفجوات. بدون Mainnet، بدون Genesis، بدون تغيير إجماع.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| ربط authorities ببدء العقدة: تحميل roster (من الإعدادات)، `validateRoster()`، رمز `BAD_ROSTER` عند نقص سلطة/مفتاح مكرر/roster مفقود | منفَّذ | `node/chain-node.js` (`loadAuthorityRoster`, `init`), `tests/authority-wiring.test.js` |
+| توافق: بلا roster في الإعدادات → سلوك قديم + تحذير واضح في log | منفَّذ | `node/chain-node.js`, `tests/authority-wiring.test.js` |
+| ربط كل سلطة بمفتاحها الفعلي + رفض توقيع من مفتاح خاطئ | منفَّذ (helpers `authorityKey`/`isAuthorityKey`/`assertAuthority`) | `node/chain-node.js`, `node/authority-roster.js` |
+| اختبارات تكامل: backup/restore | منفَّذ | `tests/backup-restore-network.test.js` |
+| اختبارات تكامل: partition heal | منفَّذ | `tests/partition-heal-network.test.js` |
+| اختبارات تكامل: signed update (صحيح/خاطئ/منتهي/rollback) | منفَّذ | `tests/update-service.test.js` |
+| عيوب P0/P1 قابلة للإغلاق بلا قرار مالك/HSM | مؤجَّل/مفتوح | #373 (جهاز)، #383 (infra)، #384 (قرار مالك)، #281 (قرار مالك)، HSM/PKCS#11 |
+| #373, #383, #384, #281 | مؤجَّل | جهاز/infra/قرار مالك |
+
+### 46.1 ما لم يُنجز، وسببه
+- HSM/PKCS#11 (فجوة P1) ما زالت مؤجَّلة (تحتاج بُنية تحتية/قرار مالك).
+- #373 (Android 9) يتطلب جهازاً حقيقياً.
+- #383 (CI متعدد المنصات + تحديث آمن TUF) يتطلب infra.
+- #384 (قفل جلسة المحفظة) يتطلب قرار مالك.
+- #281 (هوية المعدّن/قبول عالمي) يتطلب قرار مالك.

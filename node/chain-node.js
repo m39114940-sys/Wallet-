@@ -23,6 +23,7 @@ import { NodeLifecycle } from "./node-lifecycle.js";
 import { HealthStatus } from "./health-status.js";
 import { ActivationLadder } from "./activation-ladder.js";
 import { validateTestnetConfig } from "./testnet-config.js";
+import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./authority-roster.js";
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 const P2P_HELLO_ADMISSION_DIFFICULTY_BITS = 12;
@@ -134,7 +135,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
@@ -218,6 +219,10 @@ export class ChainNode {
     this.peerBook = new PeerBook({ trusted: new Map(trustedNodes), selfUrl });
     // Stage 6 wiring: lifecycle, health, activation ladder. Fail-closed defaults.
     this.testnetConfig = testnetConfig ?? config ?? null;
+    this.authorityRoster = authorityRoster;
+    this.authorityRosterPath = authorityRosterPath;
+    this.authorityRosterValidated = null;
+    this.authorityKeys = null;
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
     this.economicsEnabled = economicsEnabled || enabled || false;
@@ -384,9 +389,81 @@ export class ChainNode {
 
   // ---------- Startup and persistence ----------
 
+  loadAuthorityRoster() {
+    let candidate = this.authorityRoster;
+    if (candidate == null) candidate = this.authorityRosterPath;
+    if (candidate == null && this.testnetConfig && typeof this.testnetConfig === "object") {
+      candidate = this.testnetConfig.authorityRoster ?? this.testnetConfig.authorityRosterPath;
+    }
+    if (candidate == null && this.config && typeof this.config === "object") {
+      candidate = this.config.authorityRoster ?? this.config.authorityRosterPath;
+    }
+    // No roster configured: keep legacy behaviour with a clear warning.
+    if (candidate == null) {
+      this.authorityRosterValidated = null;
+      this.authorityKeys = null;
+      try { this.log("WARNING: no authority roster configured; running in legacy mode (authorities not enforced)"); } catch { /* ignore */ }
+      return;
+    }
+    // Resolve a path string into a parsed object.
+    if (typeof candidate === "string") {
+      let raw;
+      try {
+        raw = readFileSync(candidate, "utf8");
+      } catch (err) {
+        const e = new Error("BAD_ROSTER");
+        e.code = "BAD_ROSTER";
+        e.cause = err;
+        throw e;
+      }
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch (err) {
+        const e = new Error("BAD_ROSTER");
+        e.code = "BAD_ROSTER";
+        e.cause = err;
+        throw e;
+      }
+      candidate = parsed;
+    }
+    let validated;
+    try {
+      validated = validateRoster(candidate);
+    } catch (err) {
+      const e = new Error("BAD_ROSTER");
+      e.code = "BAD_ROSTER";
+      e.cause = err;
+      throw e;
+    }
+    this.authorityRosterValidated = validated;
+    const entries = (validated && validated.entries) ? validated.entries : rosterEntries(candidate);
+    const keys = {};
+    for (const role of AUTHORITIES) {
+      const entry = entries[role];
+      keys[role] = entry ? (entry.key ?? entry.keyId ?? entry.publicKey ?? entry.authorityKeyId ?? entry.identity ?? entry.keyIdentity ?? null) : null;
+      if (keys[role] != null) keys[role] = String(keys[role]);
+    }
+    this.authorityKeys = keys;
+    // Bind authorities to their actual keys when present: a mismatch refuses startup.
+    if (this.validator && keys.CONSENSUS && this.validator.publicKey && String(this.validator.publicKey) !== String(keys.CONSENSUS)) {
+      const e = new Error("BAD_ROSTER");
+      e.code = "BAD_ROSTER";
+      throw e;
+    }
+    if (this.nodeIdentity && keys.NETWORK) {
+      const netKey = this.nodeIdentity.publicKey ?? this.nodeIdentity.nodeId;
+      if (netKey && String(netKey) !== String(keys.NETWORK)) {
+        const e = new Error("BAD_ROSTER");
+        e.code = "BAD_ROSTER";
+        throw e;
+      }
+    }
+  }
+
   async init() {
     if (this.closing || this.closed) throw new Error("لا يمكن تهيئة عقدة قيد الإغلاق أو مغلقة.");
     if (this.storageLock.token !== null) throw new Error("تم تهيئة العقدة وقفل التخزين مملوك بالفعل.");
+    // Authority roster: fail closed before any work if a roster is configured but invalid or missing.
+    this.loadAuthorityRoster();
     // Stage 6: fail-closed testnet config validation before touching storage.
     if (this.testnetConfig !== null) {
       this.testnetConfig = validateTestnetConfig(this.testnetConfig);
@@ -797,6 +874,26 @@ export class ChainNode {
     };
   }
 
+  // Authority helpers (B8): expose the validated roster and key binding.
+  get authorities() { return this.authorityKeys; }
+  authorityRosterValid() { return this.authorityRosterValidated; }
+  authorityKey(role) {
+    const r = String(role ?? "").trim().toUpperCase();
+    return this.authorityKeys ? (this.authorityKeys[r] ?? null) : null;
+  }
+  isAuthorityKey(role, key) {
+    const expected = this.authorityKey(role);
+    if (expected === null) return true; // legacy mode: no enforcement
+    return String(key) === String(expected);
+  }
+  assertAuthority(role, key) {
+    if (!this.isAuthorityKey(role, key)) {
+      const e = new Error("BAD_AUTHORITY");
+      e.code = "BAD_AUTHORITY";
+      throw e;
+    }
+    return true;
+  }
   // Stage 6 helpers.
   healthSnapshot() { return this.health ? this.health.snapshot() : null; }
   healthStatusSnapshot() { return this.health ? this.health.snapshot() : null; }

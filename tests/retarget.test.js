@@ -24,6 +24,11 @@ const EASY = "0000" + "f".repeat(60);
 const EASY_N = BigInt("0x" + EASY);
 const W = 4;
 const BLOCK_MS = 1_000;
+// Search budget for test mining. The genesis target needs about 65k attempts and a
+// tightened boundary target about 175k, so 1M left a real (if rare) chance of a
+// POW_NOT_FOUND failure; 20M makes the tests stable while staying fast in the
+// common case.
+const TEST_ATTEMPTS = 20_000_000;
 
 async function setup(chainId, opts = {}) {
   const retargetWindow = "retargetWindow" in opts ? opts.retargetWindow : W;
@@ -59,7 +64,7 @@ async function build(s, n, spacingMs) {
   let state = s.state0;
   for (let h = 1; h <= n; h++) {
     const parent = chain[chain.length - 1];
-    const block = withWork(buildBlock({ height: h, timestamp: T0 + spacingMs * h, prevHash: parent.hash, txs: [] }), s.config, parent, chain);
+    const block = withWork(buildBlock({ height: h, timestamp: T0 + spacingMs * h, prevHash: parent.hash, txs: [] }), s.config, parent, chain, TEST_ATTEMPTS);
     const certified = await certify(block, s.keys, s.config.chainId);
     state = await applyCommitted(state, certified, parent, s.config, chain);
     chain.push(certified);
@@ -84,13 +89,13 @@ test("the block at the boundary is accepted with the computed target, and refuse
   const newTarget = expectedTarget(s.config, parent, chain, 4);
 
   // Correct: mined for the computed target.
-  const good = withWork(buildBlock({ height: 4, timestamp: T0 + 2_000, prevHash: parent.hash, txs: [] }), s.config, parent, chain);
+  const good = withWork(buildBlock({ height: 4, timestamp: T0 + 2_000, prevHash: parent.hash, txs: [] }), s.config, parent, chain, TEST_ATTEMPTS);
   assert.equal(good.work.target, newTarget.toString(16));
   await applyCommitted(state, await certify(good, s.keys, s.config.chainId), parent, s.config, chain);
 
   // Refused: mined for the old, easier target that the rules no longer allow at this height.
   const oldBlock = buildBlock({ height: 4, timestamp: T0 + 2_000, prevHash: parent.hash, txs: [] });
-  const mined = mine({ chainId: s.config.chainId, height: 4, parentHash: parent.hash, merkleRoot: oldBlock.merkleRoot, timestamp: oldBlock.timestamp, target: EASY_N, nonce: 0 });
+  const mined = mine({ chainId: s.config.chainId, height: 4, parentHash: parent.hash, merkleRoot: oldBlock.merkleRoot, timestamp: oldBlock.timestamp, target: EASY_N, nonce: 0 }, TEST_ATTEMPTS);
   const stale = { ...oldBlock, work: { nonce: mined.nonce, target: EASY } };
   stale.hash = blockHashOf(stale);
   await assert.rejects(applyCommitted(state, await certify(stale, s.keys, s.config.chainId), parent, s.config, chain), { code: "POW_BAD_TARGET" });

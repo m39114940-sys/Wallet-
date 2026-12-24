@@ -181,4 +181,5 @@
 
 - [Metrics scrape](operations/metrics-scrape.md)
 - [Key provider](operations/key-provider.md)
+- [State root and witness high-water](operations/state-root-and-witness-highwater.md)
 - [Tx lifecycle and recovery](operations/tx-lifecycle-and-recovery.md)

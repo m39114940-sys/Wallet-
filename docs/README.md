@@ -168,6 +168,7 @@
 
 - [mining/external-provider.md](mining/external-provider.md)
 - [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
+- [mining/mobile-miner.md](mining/mobile-miner.md)
 - [mining/mining-readiness-report.md](mining/mining-readiness-report.md)
 - [mining/mining-benchmark.md](mining/mining-benchmark.md)
 

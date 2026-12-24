@@ -40,14 +40,17 @@ jobs:
           name: test-output-${{ matrix.os }}-node${{ matrix.node }}
           path: test-output.txt
           if-no-files-found: ignore
-      - name: Commit failure log
+      - name: Upload failure log via API
         if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name "ci"
-          git config user.email "ci@example.com"
-          git add test-output.txt || true
-          git commit -m "ci: test failure log ${{ github.run_id }}" || true
-          git push origin HEAD:${{ github.ref_name }} || true
+          content=$(base64 -w 0 test-output.txt)
+          curl -s -X PUT \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"message\":\"ci: failure log ${{ github.run_id }}\",\"content\":\"$content\",\"branch\":\"${{ github.ref_name }}\"}" \
+            "https://api.github.com/repos/${{ github.repository }}/contents/ci-failure-log-${{ github.run_id }}.txt"
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
 
@@ -245,11 +248,14 @@ jobs:
           name: test-output-${{ matrix.os }}-node${{ matrix.node }}
           path: test-output.txt
           if-no-files-found: ignore
-      - name: Commit failure log
+      - name: Upload failure log via API
         if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name "ci"
-          git config user.email "ci@example.com"
-          git add test-output.txt || true
-          git commit -m "ci: test failure log ${{ github.run_id }}" || true
-          git push origin HEAD:${{ github.ref_name }} || true
+          content=$(base64 -w 0 test-output.txt)
+          curl -s -X PUT \
+            -H "Authorization: token $GITHUB_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{\"message\":\"ci: failure log ${{ github.run_id }}\",\"content\":\"$content\",\"branch\":\"${{ github.ref_name }}\"}" \
+            "https://api.github.com/repos/${{ github.repository }}/contents/ci-failure-log-${{ github.run_id }}.txt"

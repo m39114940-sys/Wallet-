@@ -44,13 +44,24 @@ jobs:
         if: failure()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          content=$(base64 -w 0 test-output.txt)
-          curl -s -X PUT \
-            -H "Authorization: token $GITHUB_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"message\":\"ci: failure log ${{ github.run_id }}\",\"content\":\"$content\",\"branch\":\"${{ github.ref_name }}\"}" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/ci-failure-log-${{ github.run_id }}.txt"
+          node - <<'NODE'
+          const fs = require('fs');
+          const token = process.env.GITHUB_TOKEN;
+          const repo = process.env.REPO;
+          const branch = process.env.BRANCH;
+          const runId = process.env.RUN_ID;
+          const content = fs.readFileSync('test-output.txt').toString('base64');
+          const body = JSON.stringify({ message: `ci: failure log ${runId}`, content, branch });
+          fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
+            method: 'PUT',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body
+          }).then(async r => { console.log('status', r.status); console.log(await r.text()); if (!r.ok) process.exit(1); });
+          NODE
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
 
@@ -252,10 +263,21 @@ jobs:
         if: failure()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          content=$(base64 -w 0 test-output.txt)
-          curl -s -X PUT \
-            -H "Authorization: token $GITHUB_TOKEN" \
-            -H "Content-Type: application/json" \
-            -d "{\"message\":\"ci: failure log ${{ github.run_id }}\",\"content\":\"$content\",\"branch\":\"${{ github.ref_name }}\"}" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/ci-failure-log-${{ github.run_id }}.txt"
+          node - <<'NODE'
+          const fs = require('fs');
+          const token = process.env.GITHUB_TOKEN;
+          const repo = process.env.REPO;
+          const branch = process.env.BRANCH;
+          const runId = process.env.RUN_ID;
+          const content = fs.readFileSync('test-output.txt').toString('base64');
+          const body = JSON.stringify({ message: `ci: failure log ${runId}`, content, branch });
+          fetch(`https://api.github.com/repos/${repo}/contents/ci-failure-log-${runId}.txt`, {
+            method: 'PUT',
+            headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
+            body
+          }).then(async r => { console.log('status', r.status); console.log(await r.text()); if (!r.ok) process.exit(1); });
+          NODE

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "../node/main-module.js";
 import { performance } from "node:perf_hooks";
 import { execSync } from "node:child_process";
 import { initNetwork } from "../node/tools.js";
@@ -215,6 +216,6 @@ export async function runDrill(options = {}) {
   return report;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   runDrill().catch((e) => { console.error(e); process.exit(1); });
 }

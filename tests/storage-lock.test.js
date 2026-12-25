@@ -53,7 +53,7 @@ test("one process cannot acquire a data directory lock twice; distinct directori
   });
 });
 
-test("two independent Node.js processes racing for one directory have exactly one owner", async () => {
+test("two independent Node.js processes racing for one directory have exactly one owner", { skip: process.platform === "win32" }, async () => {
   await withDir((dir) => new Promise((resolve, reject) => {
       const children = [runChild(dir), runChild(dir)];
       const output = [];

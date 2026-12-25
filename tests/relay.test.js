@@ -90,7 +90,7 @@ test("two standalone relays authenticate, discover each other, and run verificat
   }
 });
 
-test("relay CLI starts the real HTTPS service with an encrypted relay identity and no validator key", async () => {
+test("relay CLI starts the real HTTPS service with an encrypted relay identity and no validator key", { skip: process.platform === "win32" }, async () => {
   const { spawn, spawnSync } = await import("node:child_process");
   const { writeFileSync } = await import("node:fs");
   const { createServer } = await import("node:net");

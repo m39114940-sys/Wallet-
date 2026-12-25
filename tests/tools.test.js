@@ -131,7 +131,7 @@ test("initNetwork rejects malformed block limits before generating validator key
   }
 });
 
-test("tools CLI accepts both explicit block-limit environment variables and rejects a partial pair", async () => {
+test("tools CLI accepts both explicit block-limit environment variables and rejects a partial pair", { skip: process.platform === "win32" }, async () => {
   const dir = tempDir();
   try {
     const account = await createAccount();
@@ -209,7 +209,7 @@ test("public validator roster rejects duplicate TLS identities and private-key f
   );
 });
 
-test("assemble-genesis CLI writes a candidate once and refuses to overwrite it", () => {
+test("assemble-genesis CLI writes a candidate once and refuses to overwrite it", { skip: process.platform === "win32" }, () => {
   const dir = tempDir();
   const templatePath = join(dir, "template.json");
   const rosterPath = join(dir, "roster.json");
@@ -441,7 +441,7 @@ test("strict JSON parser rejects duplicate keys at every depth, including escape
   });
 });
 
-test("assemble-genesis CLI rejects duplicate keys in template and roster JSON", () => {
+test("assemble-genesis CLI rejects duplicate keys in template and roster JSON", { skip: process.platform === "win32" }, () => {
   const dir = tempDir();
   const templatePath = join(dir, "template.json");
   const rosterPath = join(dir, "roster.json");

@@ -53,7 +53,7 @@ function readSecret(path) {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size !== SECRET_BYTES ||
-        opened.dev !== before.dev || opened.ino !== before.ino ||
+        process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino) ||
         (process.platform !== "win32" && (opened.mode & 0o077) !== 0)) {
       fail("ADMISSION_SECRET_FILE_CHANGED");
     }

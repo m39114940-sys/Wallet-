@@ -50,7 +50,7 @@ function readSecureText(path, label, { missingCode, readCode, maxBytes }) {
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino ||
+    if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== stat.dev || opened.ino !== stat.ino) ||
         opened.size > maxBytes) {
       fail(readCode, `${label} changed, is not regular, or exceeds the size limit: ${path}`);
     }

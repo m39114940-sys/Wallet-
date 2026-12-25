@@ -128,7 +128,7 @@ function readRegularFile(path) {
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("ملف السلسلة ليس الملف العادي الذي تم فحصه.");
+    if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== stat.dev || opened.ino !== stat.ino)) throw new Error("ملف السلسلة ليس الملف العادي الذي تم فحصه.");
     return readFileSync(fd, "utf8");
   } finally {
     if (fd !== undefined) closeSync(fd);

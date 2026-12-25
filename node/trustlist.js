@@ -44,7 +44,7 @@ export function loadTrustList(path) {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size > MAX_TRUST_FILE_BYTES ||
-        opened.dev !== before.dev || opened.ino !== before.ino) {
+        process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino)) {
       throw new Error("trust list is invalid, replaced, or too large");
     }
     return parseTrustList(JSON.parse(readFileSync(fd, "utf8")));

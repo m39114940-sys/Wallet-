@@ -56,7 +56,7 @@ export class ConsensusSafetyStore {
     let raw;
     try {
       const opened = fstatSync(fd);
-      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
+      if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== stat.dev || opened.ino !== stat.ino)) throw new Error("تغير ملف أمان الإجماع أثناء فتحه.");
       raw = readBoundedFileDescriptor(fd, opened.size, "CONSENSUS_SAFETY_JOURNAL", opened.size);
     } finally { closeSync(fd); }
 

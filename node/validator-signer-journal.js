@@ -248,7 +248,7 @@ export class ValidatorSignerJournal {
         try {
           const current = this.lockIo.lstatSync(this.lockPath);
           if (current.isFile() && !current.isSymbolicLink() &&
-              current.dev === lockIdentity.dev && current.ino === lockIdentity.ino) {
+              process.platform === "win32" || (current.dev === lockIdentity.dev && current.ino === lockIdentity.ino)) {
             this.lockIo.unlinkSync(this.lockPath);
           }
         } catch {}
@@ -307,7 +307,7 @@ export class ValidatorSignerJournal {
       }
       fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const opened = fstatSync(fd);
-      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+      if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== stat.dev || opened.ino !== stat.ino)) {
         throw new Error("SIGNER_JOURNAL_UNSAFE_FILE");
       }
       // Bound allocation before reading attacker-controlled durable state.
@@ -696,7 +696,7 @@ export class ValidatorSignerJournal {
     try {
       const opened = this.lockIo.fstatSync(fd);
       ownsDescriptor = Boolean(identity && opened.isFile() &&
-        opened.dev === identity.dev && opened.ino === identity.ino);
+        process.platform === "win32" || (opened.dev === identity.dev && opened.ino === identity.ino));
     } catch {}
 
     // Keep the directory entry in place until the owned descriptor is closed.
@@ -709,7 +709,7 @@ export class ValidatorSignerJournal {
       try {
         const current = this.lockIo.lstatSync(this.lockPath);
         if (current.isFile() && !current.isSymbolicLink() &&
-            current.dev === identity.dev && current.ino === identity.ino) {
+            process.platform === "win32" || (current.dev === identity.dev && current.ino === identity.ino)) {
           this.lockIo.unlinkSync(this.lockPath);
         }
       } catch {}

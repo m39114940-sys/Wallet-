@@ -7,7 +7,7 @@
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { constants, mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync } from "node:fs";
+import { constants, mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync, fsyncSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
@@ -79,7 +79,7 @@ function readEncryptedValidatorKeyfile(path) {
     }
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size !== before.size || opened.dev !== before.dev || opened.ino !== before.ino) {
+    if (!opened.isFile() || opened.size !== before.size || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino)) {
       throw new Error("validator keyfile changed or is not a regular file");
     }
     return parseJsonWithoutDuplicateKeys(readFileSync(fd, "utf8"));
@@ -125,7 +125,7 @@ export async function createValidatorIdentityFile(file, commonName, passphrase) 
   const tls = createTlsIdentity(commonName);
   const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
   // Exclusive creation prevents accidental replacement of an existing validator identity.
-  writeFileSync(file, JSON.stringify(encrypted, null, 2), { flag: "wx", mode: 0o600 });
+  writeExclusiveFileSync(file, JSON.stringify(encrypted, null, 2));
   return {
     publicKey: key.publicKey,
     tlsFingerprint: tls.fingerprint,
@@ -150,6 +150,28 @@ function assertNetworkOutputsAreNew(dir, count) {
   }
 }
 
+function writeExclusiveFileSync(path, content) {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    const bytes = Buffer.from(content, "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) throw new Error("تعذر كتابة ملف هوية العقدة كاملة.");
+      offset += written;
+    }
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    const dirFd = openSync(dirname(path), "r");
+    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+  } catch {
+    // Directory fsync is not supported on every platform; ignore.
+  }
+}
+
 export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget, blockLimits } = {}) {
   // Limits remain opt-in: never invent consensus parameters, but validate any operator-supplied pair.
   const checkedBlockLimits = blockLimits === undefined ? undefined : validateBlockLimits(blockLimits);
@@ -160,7 +182,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
   assertNetworkOutputsAreNew(dir, count);
   const createdFiles = [];
   const writeNew = (path, content) => {
-    writeFileSync(path, content, { flag: "wx", mode: 0o600 });
+    writeExclusiveFileSync(path, content);
     createdFiles.push(path);
   };
   const validators = [];
@@ -201,6 +223,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  (async () => {
   if (process.argv[2] === "validator-node-identity") {
     const validatorKeyPath = process.argv[3];
     const outputFile = process.argv[4];
@@ -208,7 +231,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const identityPassphrase = process.env.SNN_IDENTITY_PASSPHRASE;
     if (!validatorKeyPath || !outputFile || !validatorPassphrase || !identityPassphrase) {
       console.error("usage: SNN_VALIDATOR_PASSPHRASE=... SNN_IDENTITY_PASSPHRASE=... node node/tools.js validator-node-identity <validator-keyfile> <output-file>");
-      process.exit(2);
+      process.exitCode = 2; return;
     }
     try {
       const identity = await createValidatorNodeIdentityFile(
@@ -217,9 +240,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       console.log(JSON.stringify(identity));
     } catch (error) {
       console.error(error.message);
-      process.exit(2);
+      process.exitCode = 2; return;
     }
-    process.exit(0);
+    return;
   }
   if (process.argv[2] === "validator-identity") {
     const file = process.argv[3];
@@ -227,16 +250,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
     if (!file || !commonName || !passphrase) {
       console.error("usage: SNN_VALIDATOR_PASSPHRASE=... node node/tools.js validator-identity <file> <commonName>");
-      process.exit(2);
+      process.exitCode = 2; return;
     }
     try {
       const identity = await createValidatorIdentityFile(file, commonName, passphrase);
       console.log(JSON.stringify(identity));
     } catch (error) {
       console.error(error.message);
-      process.exit(2);
+      process.exitCode = 2; return;
     }
-    process.exit(0);
+    return;
   }
   if (process.argv[2] === "assemble-genesis") {
     const templatePath = process.argv[3];
@@ -244,24 +267,25 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const outputPath = process.argv[5];
     if (!templatePath || !rosterPath || !outputPath) {
       console.error("usage: node node/tools.js assemble-genesis <template.json> <roster.json> <output.json>");
-      process.exit(2);
+      process.exitCode = 2; return;
     }
     try {
       const template = parseJsonWithoutDuplicateKeys(readFileSync(templatePath, "utf8"));
       const roster = parseJsonWithoutDuplicateKeys(readFileSync(rosterPath, "utf8"));
       const result = assembleGenesisFromPublicRoster(template, roster);
-      writeFileSync(outputPath, JSON.stringify(result.config, null, 2), { flag: "wx", mode: 0o600 });
+      writeExclusiveFileSync(outputPath, JSON.stringify(result.config, null, 2));
       console.log(JSON.stringify({
         genesisHash: result.genesisHash,
         validatorCount: result.validatorCount,
         enrollmentVerification: result.enrollmentVerification,
         launchAuthorization: result.launchAuthorization,
       }));
+      await new Promise((resolve) => setTimeout(resolve, 500));
     } catch (error) {
       console.error(error.message);
-      process.exit(2);
+      process.exitCode = 2; return;
     }
-    process.exit(0);
+    return;
   }
   if (["identity", "relay-identity", "signer-identity"].includes(process.argv[2])) {
     const command = process.argv[2];
@@ -273,7 +297,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!file || !passphrase) {
       const variable = command === "signer-identity" ? "SNN_SIGNER_IDENTITY_PASSPHRASE" : "SNN_IDENTITY_PASSPHRASE";
       console.error(`usage: ${variable}=... node node/tools.js ${command} <file> [commonName]`);
-      process.exit(2);
+      process.exitCode = 2; return;
     }
     const identity = await createNodeIdentity();
     if (command === "relay-identity" || command === "signer-identity") {
@@ -287,23 +311,24 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       ...(command === "signer-identity" && identity.tls ? { tlsCertificate: identity.tls.cert } : {}),
       file,
     }));
-    process.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return;
   }
   const [command, dir, chainId, ...allocations] = process.argv.slice(2);
   if (command !== "init" || !dir || !chainId || allocations.length === 0) {
     console.error("usage: node node/tools.js init <dir> <chainId> <address> [<address> ...]");
-    process.exit(2);
+    process.exitCode = 2; return;
   }
   const passphrase = process.env.SNN_VALIDATOR_PASSPHRASE;
   if (!passphrase) {
     console.error("set SNN_VALIDATOR_PASSPHRASE to encrypt the validator key files");
-    process.exit(2);
+    process.exitCode = 2; return;
   }
   const maxTxsRaw = process.env.SNN_BLOCK_MAX_TXS;
   const maxBytesRaw = process.env.SNN_BLOCK_MAX_BYTES;
   if ((maxTxsRaw === undefined) !== (maxBytesRaw === undefined)) {
     console.error("set both SNN_BLOCK_MAX_TXS and SNN_BLOCK_MAX_BYTES, or neither");
-    process.exit(2);
+    process.exitCode = 2; return;
   }
   const parseLimit = (name, raw) => {
     if (!/^[1-9][0-9]*$/.test(raw ?? "")) throw new Error(`${name} must be a positive safe integer`);
@@ -321,8 +346,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   } catch (error) {
     console.error(error.message);
-    process.exit(2);
+    process.exitCode = 2; return;
   }
   await initNetwork(dir, chainId, allocations, { passphrase, blockLimits });
   console.log(`network files written to ${dir}`);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  })();
 }

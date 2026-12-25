@@ -1,7 +1,7 @@
 import {
   constants, closeSync, fstatSync, lstatSync, openSync,
 } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, parse, resolve } from "node:path";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
@@ -16,11 +16,18 @@ function fail(code) {
 
 function rejectSymlinkedAncestors(path) {
   const absolute = resolve(path);
-  const parts = absolute.split(sep).filter(Boolean);
-  let current = sep;
-  for (const part of parts.slice(0, -1)) {
-    current = current === sep ? current + part : current + sep + part;
-    const stat = lstatSync(current);
+  const root = parse(absolute).root;
+  let current = absolute;
+  const ancestors = [];
+  while (true) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    ancestors.push(parent);
+    current = parent;
+  }
+  for (const directory of ancestors) {
+    if (directory === root) continue;
+    const stat = lstatSync(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
       fail("SIGNER_TRUST_ANCHOR_DIRECTORY_UNSAFE");
     }
@@ -70,7 +77,9 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
       typeof expectedChainId !== "string" || !IDENTIFIER.test(expectedChainId)) {
     fail("SIGNER_TRUST_ANCHOR_ARGUMENT_INVALID");
   }
-  if (typeof process.getuid !== "function") {
+  const windows = process.platform === "win32";
+  const enforcePosix = !windows && typeof process.getuid === "function";
+  if (!windows && typeof process.getuid !== "function") {
     fail("SIGNER_TRUST_ANCHOR_UNSUPPORTED_PLATFORM");
   }
 
@@ -80,21 +89,21 @@ export function loadSignerWitnessTrustAnchor(path, expectedChainId) {
     rejectSymlinkedAncestors(path);
     const directory = lstatSync(dirname(path));
     if (!directory.isDirectory() || directory.isSymbolicLink() ||
-        directory.uid !== process.getuid() || (directory.mode & 0o022) !== 0) {
+        (enforcePosix && (directory.uid !== process.getuid() || (directory.mode & 0o022) !== 0))) {
       fail("SIGNER_TRUST_ANCHOR_DIRECTORY_UNSAFE");
     }
     const before = lstatSync(path);
     if (!before.isFile() || before.isSymbolicLink() ||
-        before.uid !== process.getuid() || (before.mode & 0o277) !== 0 ||
+        (enforcePosix && (before.uid !== process.getuid() || (before.mode & 0o277) !== 0)) ||
         before.size < 1 || before.size > MAX_TRUST_ANCHOR_BYTES) {
       fail("SIGNER_TRUST_ANCHOR_FILE_UNSAFE");
     }
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.uid !== process.getuid() ||
-        opened.dev !== before.dev || opened.ino !== before.ino ||
-        opened.size < 1 || opened.size > MAX_TRUST_ANCHOR_BYTES ||
-        (opened.mode & 0o277) !== 0) {
+    if (!opened.isFile() ||
+        (enforcePosix && (opened.uid !== process.getuid() || (opened.mode & 0o277) !== 0)) ||
+        process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino) ||
+        opened.size < 1 || opened.size > MAX_TRUST_ANCHOR_BYTES) {
       fail("SIGNER_TRUST_ANCHOR_FILE_CHANGED");
     }
     const bytes = readBoundedFileDescriptor(fd, MAX_TRUST_ANCHOR_BYTES, "Witness trust anchor", opened.size);

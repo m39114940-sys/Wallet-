@@ -78,7 +78,7 @@ function readBoundedRegularFile(path, corruptCode) {
   try {
     fd = fs.openSync(path, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const opened = fs.fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino ||
+    if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino) ||
         opened.size !== before.size || opened.size > MAX_FILE_BYTES) {
       throw coded(corruptCode);
     }

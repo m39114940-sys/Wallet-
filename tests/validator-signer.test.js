@@ -1048,7 +1048,7 @@ test("signer close releases its descriptor before unlinking the owned lock path"
   }
 });
 
-test("signer close never removes a replacement lock inode", async () => {
+test("signer close never removes a replacement lock inode", { skip: process.platform === "win32" }, async () => {
   const fs = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

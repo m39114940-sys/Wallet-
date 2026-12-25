@@ -40,7 +40,7 @@ function readRegularFile(path, maxBytes, label) {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size < 1 || opened.size > maxBytes ||
-        opened.dev !== before.dev || opened.ino !== before.ino) {
+        process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino)) {
       throw new Error(`${label} is invalid or exceeds its size limit`);
     }
     return readBoundedFileDescriptor(fd, maxBytes, label, opened.size);

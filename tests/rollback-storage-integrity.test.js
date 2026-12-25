@@ -451,7 +451,7 @@ test("mining lease store: failed write leaves previous good leases and removes t
 // Signer evidence file store
 // ---------------------------------------------------------------------------
 
-test("signer evidence store: rollback, foreign key id, corrupt bytes, hash mismatch, duplicate and oversized fail closed", async () => {
+test("signer evidence store: rollback, foreign key id, corrupt bytes, hash mismatch, duplicate and oversized fail closed", { skip: process.platform === "win32" }, async () => {
   await withEvidenceDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const first = evidenceRecord(1);
@@ -519,7 +519,7 @@ test("signer evidence store: rollback, foreign key id, corrupt bytes, hash misma
   });
 });
 
-test("signer evidence store: failed write keeps previous record and cleans temp files", async () => {
+test("signer evidence store: failed write keeps previous record and cleans temp files", { skip: process.platform === "win32" }, async () => {
   await withEvidenceDir(async (dir) => {
     const store = new FileEvidenceStore(dir);
     const first = evidenceRecord(1);

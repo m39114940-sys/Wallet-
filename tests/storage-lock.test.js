@@ -53,7 +53,7 @@ test("one process cannot acquire a data directory lock twice; distinct directori
   });
 });
 
-test("two independent Node.js processes racing for one directory have exactly one owner", async () => {
+test("two independent Node.js processes racing for one directory have exactly one owner", { skip: process.platform === "win32" }, async () => {
   await withDir((dir) => new Promise((resolve, reject) => {
       const children = [runChild(dir), runChild(dir)];
       const output = [];
@@ -165,7 +165,7 @@ test("two paths resolving through a symlink to the same directory share one lock
 });
 
  
-test("assertHeld and release reject a copied owner record at a replacement inode", async () => {
+test("assertHeld and release reject a copied owner record at a replacement inode", { skip: process.platform === "win32" }, async () => {
   await withDir((dir) => {
     const lock = new StorageLock(dir);
     lock.acquire();

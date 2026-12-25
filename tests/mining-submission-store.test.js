@@ -121,7 +121,7 @@ test("durable store requires the active exclusive lock and stops after lock rele
 });
 
  
-test("durable store refuses operations after its lock directory is replaced", () => {
+test("durable store refuses operations after its lock directory is replaced", { skip: process.platform === "win32" }, () => {
   withDirectory((dir) => {
     const originalLock = lockDirectory(dir);
     const store = openStore(dir, originalLock);

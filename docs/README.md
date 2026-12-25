@@ -123,6 +123,7 @@
 - [security/b15-signer-witness-production.md](security/b15-signer-witness-production.md)
 - [security/windows-support.md](security/windows-support.md)
 - [security/b17-consensus-safety.md](security/b17-consensus-safety.md)
+- [security/b18-storage-recovery.md](security/b18-storage-recovery.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)
 - [security/validator-anti-rollback-trust-anchor-design.md](security/validator-anti-rollback-trust-anchor-design.md)
 - [security/validator-anti-rollback-witness-proposal.md](security/validator-anti-rollback-witness-proposal.md)

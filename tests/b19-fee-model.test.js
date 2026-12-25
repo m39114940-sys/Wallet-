@@ -141,3 +141,43 @@ test("B19 fee model: no double reward across re-apply", () => {
   assert.equal(totals.treasury, 50n);
   assert.equal(totals.burn, 50n);
 });
+
+import { ChainNode } from "../node/node.js";
+import { createGenesisConfig, applyBlock } from "../chain/core.js";
+import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("B19: ChainNode restart reconciles an open fee hold", async () => {
+  const chainId = "snn-fee-hold-restart";
+  const dir = mkdtempSync(join(tmpdir(), "snn-fee-restart-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    const id = (await node.submitTx(tx)).txId;
+    assert.equal(node.feeHolds.get(id).status, "held");
+    node.stop();
+    node.storageLock.release();
+    const node2 = new ChainNode({ dataDir: dir, genesis, validator });
+    await node2.init();
+    // The transaction was never committed, so the open hold is released on restart.
+    assert.equal(node2.feeHolds.get(id).status, "released");
+    node2.stop();
+    node2.storageLock.release();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

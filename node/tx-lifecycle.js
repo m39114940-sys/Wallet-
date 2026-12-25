@@ -165,6 +165,7 @@ export class TransactionLifecycle {
         refunded: toMicro(record.refunded),
         sendFee: toMicro(record.sendFee),
         executionFee: toMicro(record.executionFee),
+        holdAmount: toMicro(record.holdAmount),
         history: Array.isArray(record.history) ? record.history : [],
         receipt: record.receipt ? {
           ...record.receipt,
@@ -191,6 +192,7 @@ export class TransactionLifecycle {
         refunded: record.refunded.toString(),
         sendFee: record.sendFee.toString(),
         executionFee: record.executionFee.toString(),
+        holdAmount: record.holdAmount.toString(),
         receipt: record.receipt ? {
           ...record.receipt,
           feesDeducted: record.receipt.feesDeducted !== undefined && record.receipt.feesDeducted !== null
@@ -235,6 +237,7 @@ export class TransactionLifecycle {
       executionFee: toMicro(meta.executionFee ?? 0),
       feesDeducted: 0n,
       refunded: 0n,
+      holdAmount: toMicro(meta.holdAmount ?? 0),
       block: meta.block ?? null,
       receipt: null,
       error: null,
@@ -494,6 +497,42 @@ export class TransactionLifecycle {
     return [...this.records.values()]
       .filter((record) => record.state === STATES.Executing)
       .map(clone);
+  }
+
+  holdFee(txId, amount) {
+    validateTxId(txId);
+    const record = this.records.get(txId);
+    if (!record) fail("TX_LIFECYCLE_TX_NOT_FOUND");
+    record.holdAmount = toMicro(amount);
+    record.updatedAt = now();
+    this.#persist();
+    return clone(record);
+  }
+
+  settleFee(txId, { charged = 0, released = 0 } = {}) {
+    validateTxId(txId);
+    const record = this.records.get(txId);
+    if (!record) fail("TX_LIFECYCLE_TX_NOT_FOUND");
+    record.feesDeducted = toMicro(charged);
+    record.refunded = toMicro(released);
+    record.holdAmount = 0n;
+    record.updatedAt = now();
+    this.#persist();
+    return clone(record);
+  }
+
+  reconcileHolds() {
+    for (const record of this.records.values()) {
+      if (record.holdAmount > 0n && (record.state === STATES.Executed || record.state === STATES.Failed || record.state === STATES.Rejected || record.state === STATES.Settled)) {
+        if (record.state === STATES.Failed || record.state === STATES.Rejected) {
+          record.refunded = record.holdAmount;
+        } else {
+          record.feesDeducted = record.holdAmount;
+        }
+        record.holdAmount = 0n;
+      }
+    }
+    this.#persist();
   }
 
   close() {

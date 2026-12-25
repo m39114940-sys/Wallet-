@@ -3,6 +3,12 @@
 One fee model is used by every path. The single source of truth is
 `econ/fee-model.js`, which re-exports and wraps `econ/fees-v11.js`.
 
+## Where the hold is taken and settled
+
+- Hold taken in `node/chain-node.js` `submitTx()` via `#feeHoldAmount()` and `applyUserTx()` (amount = send fee + worst-case execution cost). Recorded in `fee-holds.json` through `#persistFeeHolds()` and in `LegacyTxLifecycle.trackAccepted()`.
+- Settles in `node/chain-node.js` `commitBlock` path: included transactions become `spent`; dropped pending transactions become `released`.
+- Reconciled on restart in `node/chain-node.js` `#reconcileFeeHolds()` after `syncReceiptIndex()`, using committed `snnTransactions`.
+
 ## Holds and refunds
 
 - On submission the sender's balance is held for the maximum possible cost:

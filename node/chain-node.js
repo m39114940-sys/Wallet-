@@ -85,6 +85,8 @@ import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { LegacyTxLifecycle as TxLifecycle } from "./tx-lifecycle-legacy.js";
+import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+import { executionFeeFor, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -252,6 +254,8 @@ export class ChainNode {
     this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
     // Local view of where each accepted transaction stands: PENDING, INCLUDED, FINALIZED, DROPPED.
     this.txLifecycle = new TxLifecycle();
+    this.feeHolds = new Map();
+    this.feeHoldsPath = null;
     // Durable witness high-water journal; created in init() once the data directory is locked.
     this.witnessHighWater = null;
     // Durable signed-update trust state; created in init() once the data directory is locked.
@@ -550,6 +554,8 @@ export class ChainNode {
     }
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
+    this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
+    this.#loadFeeHolds();
     // Create lifecycle with the resolved (locked) data directory.
     this.lifecycle = new NodeLifecycle({
       dataDir: this.dataDir,
@@ -630,6 +636,8 @@ export class ChainNode {
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
         await this.initializeConsensusSafety();
+        this.syncReceiptIndex();
+        this.#reconcileFeeHolds();
         this.initialized = true;
         return;
       }
@@ -638,6 +646,8 @@ export class ChainNode {
         this.state = genesisState(this.genesis);
         this.persist();
         await this.initializeConsensusSafety({ allowInitialize: true });
+        this.syncReceiptIndex();
+        this.#reconcileFeeHolds();
         this.initialized = true;
         return;
       }
@@ -647,6 +657,8 @@ export class ChainNode {
       this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
       await this.initializeConsensusSafety();
+      this.syncReceiptIndex();
+      this.#reconcileFeeHolds();
       this.initialized = true;
     } catch (error) {
       this.initialized = false;
@@ -1152,6 +1164,65 @@ export class ChainNode {
     return feeOf(this.tip, this.genesis);
   }
 
+  #loadFeeHolds() {
+    if (!this.feeHoldsPath) return;
+    let parsed = null;
+    try {
+      parsed = readCrashSafeJson(this.feeHoldsPath);
+    } catch {
+      parsed = null;
+    }
+    if (parsed && Array.isArray(parsed.holds)) {
+      for (const hold of parsed.holds) {
+        if (hold && typeof hold.txId === "string") {
+          this.feeHolds.set(hold.txId, {
+            ...hold,
+            amount: typeof hold.amount === "string" ? BigInt(hold.amount) : hold.amount,
+            charged: typeof hold.charged === "string" ? BigInt(hold.charged) : (hold.charged ?? 0n),
+            released: typeof hold.released === "string" ? BigInt(hold.released) : (hold.released ?? 0n),
+          });
+        }
+      }
+    }
+  }
+
+  #persistFeeHolds() {
+    if (!this.feeHoldsPath) return;
+    writeCrashSafeJson(this.feeHoldsPath, {
+      version: 1,
+      holds: [...this.feeHolds.values()].map((hold) => ({
+        ...hold,
+        amount: String(hold.amount),
+        charged: String(hold.charged ?? 0n),
+        released: String(hold.released ?? 0n),
+      })),
+    });
+  }
+
+  #feeHoldAmount(tx) {
+    const sendFee = this.nextFee();
+    const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ?? 0;
+    let exec = 0n;
+    try { exec = executionFeeFor(typeof limit === "bigint" ? limit : Number(limit) || 0, DEFAULT_FEES_V11); } catch { exec = 0n; }
+    return sendFee + exec;
+  }
+
+  #reconcileFeeHolds() {
+    for (const [txId, hold] of this.feeHolds) {
+      if (hold.status !== "held") continue;
+      if (this.snnTransactions.has(txId)) {
+        hold.status = "spent";
+        hold.charged = hold.amount;
+        hold.released = 0n;
+      } else {
+        hold.status = "released";
+        hold.charged = 0n;
+        hold.released = hold.amount;
+      }
+    }
+    this.#persistFeeHolds();
+  }
+
   async submitTx(raw) {
     const tx = normalizeTx(raw);
     const id = txId(tx);
@@ -1164,12 +1235,15 @@ export class ChainNode {
 
     // Apply against a cached shadow state that already includes earlier pending transactions.
     // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
+    const holdAmount = this.#feeHoldAmount(tx);
     if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
-    await applyUserTx(this.mempoolState, tx, this.genesis, this.nextFee(), this.tip.height + 1); // throws with a specific code if invalid
+    await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
 
     this.mempool.set(id, tx);
     this.mempoolBytes += txBytes;
-    this.txLifecycle.trackAccepted(id);
+    this.txLifecycle.trackAccepted(id, { holdAmount });
+    this.feeHolds.set(id, { txId: id, amount: holdAmount, status: "held", charged: 0n, released: 0n, createdAt: Date.now() });
+    this.#persistFeeHolds();
     this.gossip("/tx", tx);
     return { txId: id, status: "accepted" };
   }
@@ -1462,6 +1536,16 @@ export class ChainNode {
       this.txLifecycle.onBlockFinalized(block.height);
       for (const tx of block.txs) {
         const id = txId(tx);
+        const hold = this.feeHolds.get(id);
+        if (hold && hold.status === "held") {
+          hold.status = "spent";
+          hold.charged = hold.amount;
+          hold.released = 0n;
+        }
+      }
+      this.#persistFeeHolds();
+      for (const tx of block.txs) {
+        const id = txId(tx);
         const pending = this.mempool.get(id);
         if (pending !== undefined) {
           this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
@@ -1501,6 +1585,13 @@ export class ChainNode {
         this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
         this.mempool.delete(id);
         this.txLifecycle.dropPending(id);
+        const hold = this.feeHolds.get(id);
+        if (hold && hold.status === "held") {
+          hold.status = "released";
+          hold.charged = 0n;
+          hold.released = hold.amount;
+          this.#persistFeeHolds();
+        }
       }
     }
     // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.

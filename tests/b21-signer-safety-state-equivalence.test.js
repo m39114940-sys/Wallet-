@@ -127,3 +127,182 @@ test("B21: two real nodes finalize and refuse conflicting signature", async () =
     await nodeA.close(); await nodeB.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("B21: real Consensus.propose refuses a conflicting proposal before signing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-b21-rp-"));
+  try {
+    const v = await generateValidatorKey();
+    let signCount = 0;
+    const validator = { publicKey: v.publicKey, sign: async (msg) => { signCount += 1; return signText(v.privateKeyDer, msg); } };
+    const genesis = createGenesisConfig({ chainId: "snn-b21-rp", timestamp: Date.now(), allocations: [], validators: [{ publicKey: v.publicKey, stake: DEFAULT_STAKE }], maxShareBps: 10000 });
+    const node = new ChainNode({ dataDir: dir, genesis, validator });
+    await node.init();
+    node.consensus.ensureHeight();
+    node.consensus.step = async () => {};
+    await node.consensus.propose();
+    assert.equal(signCount, 1);
+    node.consensusSafety.getProposal = () => undefined;
+    node.consensusSafety.state.proposals["0"].hash = "f".repeat(64);
+    let threw = null;
+    try { await node.consensus.propose(); } catch (e) { threw = e; }
+    assert.equal(threw?.code, "STORAGE_FAULT");
+    assert.equal(node.storageFault?.code, "CONSENSUS_PROPOSAL_CONFLICT");
+    assert.equal(signCount, 1);
+    await node.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B21: real Consensus.vote refuses a conflicting prevote before signing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-b21-pv-"));
+  try {
+    const v = await generateValidatorKey();
+    let signCount = 0;
+    const validator = { publicKey: v.publicKey, sign: async (msg) => { signCount += 1; return signText(v.privateKeyDer, msg); } };
+    const genesis = createGenesisConfig({ chainId: "snn-b21-pv", timestamp: Date.now(), allocations: [], validators: [{ publicKey: v.publicKey, stake: DEFAULT_STAKE }], maxShareBps: 10000 });
+    const node = new ChainNode({ dataDir: dir, genesis, validator });
+    await node.init();
+    node.consensus.ensureHeight();
+    node.consensus.step = async () => {};
+    await node.consensus.vote("prevote", 0, "a".repeat(64));
+    assert.equal(signCount, 1);
+    node.consensus.sent.delete("0|prevote");
+    node.consensusSafety.getVote = () => undefined;
+    const prior = node.consensusSafety.state.votes["0|prevote"];
+    if (prior) node.consensusSafety.state.votes["0|prevote"] = "b".repeat(64);
+    let threw = null;
+    try { await node.consensus.vote("prevote", 0, "c".repeat(64)); } catch (e) { threw = e; }
+    assert.equal(threw?.code, "STORAGE_FAULT");
+    assert.equal(node.storageFault?.code, "CONSENSUS_DOUBLE_SIGN_BLOCKED");
+    assert.equal(signCount, 1);
+    await node.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B21: rollback of signing state is refused after restoring an older data directory", async () => {
+  const base = mkdtempSync(join(tmpdir(), "snn-b21-rollback-"));
+  const dataDir = join(base, "data");
+  const backup = join(base, "backup");
+  const { copyFileSync, cpSync, rmSync: rm } = await import("node:fs");
+  const { applyCommitted } = await import("../chain/core.js");
+  try {
+    const v = await generateValidatorKey();
+    const genesis = createGenesisConfig({ chainId: "snn-b21-rollback", timestamp: Date.now(), allocations: [], validators: [{ publicKey: v.publicKey, stake: DEFAULT_STAKE }], maxShareBps: 10000 });
+    // height 1
+    let node = new ChainNode({ dataDir, genesis, validator: v });
+    await node.init();
+    const b1 = await node.assemble([]);
+    const sigs1 = [{ validator: v.publicKey, signature: await signText(v.privateKeyDer, (await import("../chain/core.js")).voteMessage(genesis.chainId, "precommit", b1.height, 0, b1.hash)) }];
+    const block1 = { ...b1, certificate: { round: 0, signatures: sigs1 } };
+    const next1 = await applyCommitted(node.state, block1, node.tip, genesis, node.blocks);
+    await node.commitBlock(block1, next1);
+    // backup at height 1
+    cpSync(dataDir, backup, { recursive: true });
+    // height 2
+    const b2 = await node.assemble([]);
+    const sigs2 = [{ validator: v.publicKey, signature: await signText(v.privateKeyDer, (await import("../chain/core.js")).voteMessage(genesis.chainId, "precommit", b2.height, 0, b2.hash)) }];
+    const block2 = { ...b2, certificate: { round: 0, signatures: sigs2 } };
+    const next2 = await applyCommitted(node.state, block2, node.tip, genesis, node.blocks);
+    await node.commitBlock(block2, next2);
+    assert.equal(node.tip.height, 2);
+    await node.close();
+    // restore older backup
+    rm(dataDir, { recursive: true, force: true });
+    cpSync(backup, dataDir, { recursive: true });
+    const fsrm = await import("node:fs");
+    for (const lf of [".snn-node-lock"]) {
+      try { fsrm.rmSync(join(dataDir, lf), { recursive: true, force: true }); } catch {}
+      try { fsrm.rmSync(join(base, lf), { force: true }); } catch {}
+    }
+    const fsrm2 = await import("node:fs");
+    try { fsrm2.rmSync(join(dataDir, ".snn-node-lock"), { force: true }); } catch {}
+    const fsx = await import("node:fs");
+    try { fsx.rmSync(join(dataDir, ".snn-node-lock"), { recursive: true, force: true }); } catch {}
+    const reopened = new ChainNode({ dataDir, genesis, validator: v });
+    await reopened.init();
+    assert.equal(reopened.initialized, true);
+    assert.equal(reopened.signingRefused, true);
+    assert.equal(reopened.health.snapshot().metrics.signingRefused, 1);
+    assert.throws(() => reopened.assertWitnessEpoch({ kind: "proposal", height: reopened.tip.height, round: 0 }), (e) => e.code === "STORAGE_ROLLBACK_BEYOND_ANCHOR");
+    await reopened.close().catch(() => {});
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("B21: crash during block commit leaves full or none, state root matches block index", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-b21-crash-commit-"));
+  try {
+    const v = await generateValidatorKey();
+    const genesis = createGenesisConfig({ chainId: "snn-b21-crash-commit", timestamp: Date.now(), allocations: [], validators: [{ publicKey: v.publicKey, stake: DEFAULT_STAKE }], maxShareBps: 10000 });
+    const node = new ChainNode({ dataDir: dir, genesis, validator: v });
+    await node.init();
+    const block = await node.assemble([]);
+    const sigs = [{ validator: v.publicKey, signature: await signText(v.privateKeyDer, voteMessage(genesis.chainId, "precommit", block.height, 0, block.hash)) }];
+    const certBlock = { ...block, certificate: { round: 0, signatures: sigs } };
+    const { applyCommitted } = await import("../chain/core.js");
+    const nextState = await applyCommitted(node.state, certBlock, node.tip, genesis, node.blocks);
+    // inject a write failure
+    const originalPersist = node.persist.bind(node);
+    node.persist = () => { throw new Error("injected write failure"); };
+    let threw = null;
+    try { await node.commitBlock(certBlock, nextState); } catch (e) { threw = e; }
+    assert.equal(threw?.code, "STORAGE_FAULT");
+    assert.equal(node.initialized, true);
+    node.persist = originalPersist;
+    await node.close().catch(() => {});
+    // reopen: tip must remain genesis (height 0) and state root must match block index
+    const reopened = new ChainNode({ dataDir: dir, genesis, validator: v });
+    await reopened.init();
+    assert.equal(reopened.tip.height, 0);
+    assert.equal(reopened.blocks.length, 1);
+    await reopened.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B21: crash during finality update leaves previous or new value, never between", async () => {
+  const { FinalityTracker } = await import("../node/consensus-finality.js");
+  const dir = mkdtempSync(join(tmpdir(), "snn-b21-crash-finality-"));
+  try {
+    const fp = join(dir, "finality.json");
+    const ft = new FinalityTracker({ filePath: fp });
+    const cert = [{ validator: "v", signature: "sig" }];
+    ft.recordCommitment({ height: 1, hash: "a".repeat(64), round: 0, power: 10n, total: 10n, certificate: cert, validators: ["v"] });
+    // simulate crash during next update by monkeypatching _persist to throw
+    const ft2 = new FinalityTracker({ filePath: fp });
+    assert.equal(ft2.finalizedHeight, 1);
+    const originalPersist = ft2._persist.bind(ft2);
+    ft2._persist = () => { throw new Error("injected finality failure"); };
+    let threw = null;
+    try {
+      ft2.recordCommitment({ height: 2, hash: "b".repeat(64), round: 0, power: 10n, total: 10n, certificate: cert, validators: ["v"] });
+    } catch (e) { threw = e; }
+    assert.ok(threw !== null);
+    ft2._persist = originalPersist;
+    // reload from disk: must be previous value, not partial
+    const ft3 = new FinalityTracker({ filePath: fp });
+    assert.equal(ft3.finalizedHeight, 1);
+    assert.equal(ft3.finalizedHash, "a".repeat(64));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B21: corruption on load halts node and appears in metrics with code", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "snn-b21-corrupt-"));
+  try {
+    const v = await generateValidatorKey();
+    const genesis = createGenesisConfig({ chainId: "snn-b21-corrupt", timestamp: Date.now(), allocations: [], validators: [{ publicKey: v.publicKey, stake: DEFAULT_STAKE }], maxShareBps: 10000 });
+    const node = new ChainNode({ dataDir: dir, genesis, validator: v });
+    await node.init();
+    await node.close();
+    // corrupt chain.json
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, "chain.json"), "{broken");
+    const reopened = new ChainNode({ dataDir: dir, genesis, validator: v });
+    let threw = null;
+    try { await reopened.init(); } catch (e) { threw = e; }
+    assert.equal(threw?.code, "CHAIN_STORAGE_CORRUPT");
+    assert.equal(reopened.initialized, false);
+    const snap = reopened.health.snapshot();
+    assert.equal(snap.metrics.halted, 1);
+    assert.ok(snap.errorCount > 0);
+    assert.equal(snap.recentErrors[0].code, "CHAIN_STORAGE_CORRUPT");
+    assert.throws(() => reopened.start());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

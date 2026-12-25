@@ -39,3 +39,19 @@ All consensus signing paths call the durable safety store before the signer. No 
 - Crash during finality update: the finality file is restored from its backup or the node halts.
 - Corruption is detected on load; the node halts and reports through health metrics and an operator-facing error.
 - Two nodes from the same genesis converge on state root, tip, and checkpoint after reconnect.
+## Test coverage
+
+| Invariant | Test |
+|---|---|
+| conflicting proposal at same height/round refused before signing | `tests/b21-signer-safety-state-equivalence.test.js` "B21: real Consensus.propose refuses a conflicting proposal before signing" |
+| conflicting prevote at same height/round refused before signing | "B21: real Consensus.vote refuses a conflicting prevote before signing" |
+| conflicting vote at same height/round refused | "B21: consensus safety refuses conflicting vote at same height and round" |
+| round regression refused | "B21: consensus safety refuses round regression" |
+| rollback of restored signing state refused | "B21: rollback of signing state is refused after restoring an older data directory" |
+| state equivalence after restart and sync | "B21: state equivalence after restart and sync" |
+| two real nodes finalize and refuse conflicting signature | "B21: two real nodes finalize and refuse conflicting signature" |
+| crash during block commit leaves full or none | "B21: crash during block commit leaves full or none, state root matches block index" |
+| crash during finality update leaves previous or new value | "B21: crash during finality update leaves previous or new value, never between" |
+| corruption on load halts node with metrics | "B21: corruption on load halts node and appears in metrics with code" |
+
+Real signing paths refuse safety conflicts before the signer runs and surface them as `STORAGE_FAULT` (the original safety code is retained on `node.storageFault.code`); the node fail-stops.

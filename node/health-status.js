@@ -24,7 +24,7 @@ export class HealthStatus {
   recordError(err) {
     const msg = (err && err.message) ? err.message : String(err);
     const safe = msg.replace(/token=[^\s]+/gi, "token=[redacted]").slice(0, 200);
-    this.errors.push({ message: safe, at: Date.now() });
+    this.errors.push({ message: safe, code: err?.code ?? null, at: Date.now() });
     if (this.errors.length > this.maxErrors) this.errors.splice(0, this.errors.length - this.maxErrors);
   }
 

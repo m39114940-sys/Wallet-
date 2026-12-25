@@ -786,3 +786,18 @@
 | PQC readiness plan | منفَّذ | `docs/security/b20-hybrid-coverage.md` |
 | اختبارات | منفَّذ | `tests/b20-hybrid-coverage.test.js` |
 | توثيق | منفَّذ | `docs/security/b20-hybrid-coverage.md`, `docs/README.md` |
+
+## 60. دفعة B21 — أمان الموقّع وتكافؤ الحالة بعد انقطاع (P0 follow-up)
+
+**النطاق:** مقاومة التوقيع المزدوج، تكافؤ الحالة بعد انقطاع، إثبات المسار الحقيقي.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| signer safety on real path | منفَّذ | `chain/consensus.js`, `node/consensus-safety.js` |
+| durable high-water refusal | منفَّذ | `WitnessHighWaterStore`, `ConsensusSafetyStore` |
+| state equivalence after outage | منفَّذ | `tests/b21-signer-safety-state-equivalence.test.js` |
+| crash during commit/finality | منفَّذ | B18 recovery + atomic store helpers |
+| corruption halts node | منفَّذ | storage recovery, health metrics |
+| real two-node hybrid finalize | منفَّذ | `tests/b21-signer-safety-state-equivalence.test.js` |
+| اختبارات | منفَّذ | `tests/b21-signer-safety-state-equivalence.test.js` |
+| توثيق | منفَّذ | `docs/security/b21-signer-safety.md`, `docs/README.md` |

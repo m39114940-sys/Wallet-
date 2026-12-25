@@ -28,7 +28,7 @@ import { validateTestnetConfig } from "./testnet-config.js";
 import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./authority-roster.js";
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
@@ -85,7 +85,7 @@ import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { LegacyTxLifecycle as TxLifecycle } from "./tx-lifecycle-legacy.js";
-import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+import { readCrashSafeJson, writeCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
 import { executionFeeFor, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
@@ -142,7 +142,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -227,6 +227,7 @@ export class ChainNode {
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
+    this.externalAnchor = externalAnchor instanceof ExternalAnchor ? externalAnchor : new ExternalAnchor(anchorPath || join(dirname(this.dataDir), `.snn-external-anchor-${basename(this.dataDir)}-${genesis.chainId}.json`));
     this.admissionSecret = null; // verifier-only local secret; mandatory admission currently protects POST /hello.
     this.admissionSessions = new Set(); // pinned TLS fingerprints admitted for gossip by one consumed proof
     this.admissionReplayLedger = null; // opened only while the node owns its exclusive data-directory lock.
@@ -641,6 +642,7 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
+        this.checkExternalAnchor();
         await this.initializeConsensusSafety();
         this.syncReceiptIndex();
         this.#reconcileFeeHolds();
@@ -651,24 +653,31 @@ export class ChainNode {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
+        this.checkExternalAnchor();
         await this.initializeConsensusSafety({ allowInitialize: true });
         this.syncReceiptIndex();
         this.#reconcileFeeHolds();
         this.initialized = true;
         return;
       }
-      const stored = JSON.parse(readRegularFile(chainPath));
+      let stored;
+      try {
+        stored = JSON.parse(readRegularFile(chainPath));
+      } catch (error) {
+        throw new ChainError("STORAGE_CORRUPT", "ملف السلسلة تالف ولا يمكن استعادته.");
+      }
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
+      this.checkExternalAnchor();
       await this.initializeConsensusSafety();
       this.syncReceiptIndex();
       this.#reconcileFeeHolds();
       this.initialized = true;
     } catch (error) {
       this.initialized = false;
-      if (this.health) this.health.recordError(error);
+      if (this.health) { this.health.setMetric("halted", 1); this.health.recordError(error); }
       if (this.lifecycle) try { this.lifecycle.shutdown(); } catch { /* ignore */ }
       this.consensusSafety = null;
       this.miningJobRegistry = null;
@@ -701,7 +710,34 @@ export class ChainNode {
 
   // Refuse to sign a proposal or vote for a slot at or below the durable witness mark.
   // Called by the consensus engine right before it hands the message to the signer.
+
+  checkExternalAnchor() {
+    if (!this.tip || !this.tip.hash) return;
+    const anchor = this.externalAnchor.read();
+    if (anchor && (this.tip.height < anchor.height ||
+        (this.tip.height === anchor.height && this.tip.hash !== anchor.hash))) {
+      this.signingRefused = true;
+      this.signingRefusalCode = "STORAGE_ROLLBACK_BEYOND_ANCHOR";
+      if (this.health) {
+        this.health.setMetric("signingRefused", 1);
+        this.health.recordError(new ChainError(this.signingRefusalCode, "الحالة المستعادة أقدم من المرساة الخارجية؛ رفضت العقدة التوقيع حتى تُوفَّق."));
+      }
+      return;
+    }
+    this.signingRefused = false;
+    this.signingRefusalCode = null;
+    if (this.health) this.health.setMetric("signingRefused", 0);
+    try {
+      this.externalAnchor.record(this.tip.height, this.tip.hash);
+    } catch (error) {
+      this.log("external anchor record failed: " + (error?.message ?? String(error)));
+    }
+  }
+
   assertWitnessEpoch({ kind = "vote", height, round }) {
+    if (this.signingRefused) {
+      throw new ChainError(this.signingRefusalCode || "STORAGE_ROLLBACK_BEYOND_ANCHOR", "رفضت العقدة التوقيع حتى تُوفَّق مع المرساة الخارجية.");
+    }
     if (this.witnessHighWater === null) return;
     this.witnessHighWater.record({ height, round, kind });
   }
@@ -1530,13 +1566,16 @@ export class ChainNode {
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);
+        try { this.externalAnchor.record(block.height, block.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
       } catch (err) {
         if (this.storageFault === null) this.storageFault = err;
+        if (this.health) { this.health.setMetric("halted", 1); this.health.recordError(err); }
         this.stop();
         throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
       }
       this.blocks = candidateBlocks;
       this.state = state;
+      this.checkExternalAnchor();
       // The block is committed with a quorum, and this chain finalizes at depth one.
       this.txLifecycle.onBlockCommitted(block);
       this.txLifecycle.onBlockFinalized(block.height);
@@ -1835,6 +1874,7 @@ export class ChainNode {
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);
+        try { this.externalAnchor.record(block.height, block.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
       } catch (err) {
         if (this.storageFault === null) this.storageFault = err;
         this.stop();
@@ -1850,6 +1890,7 @@ export class ChainNode {
       });
       this.blocks = candidateBlocks;
       this.state = state;
+      this.checkExternalAnchor();
       for (const [key, ev] of this.evidence) {
         if (state.jailed.has(ev.validator)) {
           this.evidence.delete(key);

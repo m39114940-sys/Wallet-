@@ -4,13 +4,9 @@
 // replace the reference Node adapter later.
 import os from "node:os";
 
-export class MiningSupervisorError extends Error {
-  constructor(code, message) {
-    super(message ?? code);
-    this.name = "MiningSupervisorError";
-    this.code = code;
-  }
-}
+export { MiningSupervisorError } from "./android-resource-adapter.js";
+import { MiningSupervisorError as _MiningSupervisorError } from "./android-resource-adapter.js";
+const MiningSupervisorError = _MiningSupervisorError;
 const fail = (code, message) => { throw new MiningSupervisorError(code, message); };
 
 export class DeviceResourceAdapter {
@@ -23,10 +19,17 @@ export class NodeDeviceResourceAdapter extends DeviceResourceAdapter {
     this.now = typeof now === "function" ? now : () => Date.now();
   }
   read() {
+    const cpuCount = Math.max(1, os.cpus().length);
+    const load = os.loadavg()[0] / cpuCount;
     return Object.freeze({
       totalMemoryBytes: os.totalmem(),
+      availableMemoryBytes: os.freemem(),
       freeMemoryBytes: os.freemem(),
-      cpuCount: os.cpus().length,
+      cpuCount,
+      cpuLoad: Math.max(0, Math.min(1, Number.isFinite(load) ? load : 0)),
+      batteryLevel: 1,
+      charging: true,
+      thermalState: "normal",
       loadAverage: os.loadavg(),
       timestamp: this.now(),
     });
@@ -91,3 +94,8 @@ export class MiningSupervisor {
 export { DeviceEligibilityPolicy as DeviceEligibility };
 export { DeviceEligibilityPolicy as MiningDevicePolicy };
 export { NodeDeviceResourceAdapter as NodeDeviceAdapterAlias };
+
+
+// B27 modules (real implementations live in their own files).
+export * from "./android-resource-adapter.js";
+export * from "./phone-resource-supervisor.js";

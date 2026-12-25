@@ -132,6 +132,8 @@
 - [security/b24-adversarial-audit.md](security/b24-adversarial-audit.md)
 - [security/b25-residual-risks.md](security/b25-residual-risks.md)
 - [security/b26-p2p-mining.md](security/b26-p2p-mining.md)
+- [security/b27-phone-resources.md](security/b27-phone-resources.md)
+- [security/real-device-test-plan.md](security/real-device-test-plan.md)
 - [security/audit-package.md](security/audit-package.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)
 - [security/validator-anti-rollback-trust-anchor-design.md](security/validator-anti-rollback-trust-anchor-design.md)

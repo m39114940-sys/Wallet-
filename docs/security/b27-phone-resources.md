@@ -62,6 +62,9 @@ On pause, the supervisor saves the checkpoint and stops the worker. On resume, i
 
 ### Measured on this machine (not CI)
 
+Machine: hostname `sngmk4yjpb`, Linux 4.19.0-gvisor x86_64, Node.js runtime used by `npm test`.
+
+
 - 2 nodes: jobsIssued 2, sharesSent 2, sharesAccepted 2, acceptanceRate 100.00%, meanTimeToAccept 0.166 ms, p95 0.321 ms, cpuMsPerNode 0.000, heapUsed 9008928 bytes, recovery 0.010 ms
 - 10 nodes: jobsIssued 10, sharesSent 10, sharesAccepted 10, acceptanceRate 100.00%, meanTimeToAccept 0.019 ms, p95 0.061 ms, cpuMsPerNode 0.000, heapUsed 9193096 bytes, recovery 0.006 ms
 - 50 nodes: jobsIssued 50, sharesSent 50, sharesAccepted 50, acceptanceRate 100.00%, meanTimeToAccept 0.003 ms, p95 0.007 ms, cpuMsPerNode 0.000, heapUsed 9666576 bytes, recovery 0.004 ms

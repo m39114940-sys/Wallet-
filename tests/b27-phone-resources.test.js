@@ -2,14 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   MiningWorkerSupervisor,
-  NodeDeviceResourceAdapter,
-  AndroidDeviceResourceAdapter,
   PhoneResourcePolicy,
   normalizeCheckpoint,
-} from "../node/mining-supervisor.js";
+} from "../node/phone-resource-supervisor.js";
+import { NodeDeviceResourceAdapter, AndroidDeviceResourceAdapter } from "../node/android-resource-adapter.js";
 
 test("B27 item 1: worker supervisor is the only place a worker starts and stops", () => {
-  const supervisor = new MiningWorkerSupervisor({ maxWorkers: 2 });
+  const supervisor = new MiningWorkerSupervisor({ maxWorkers: 2, resourceAdapter: { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 }) } });
   const first = supervisor.startWorker("w1", () => {});
   assert.equal(first.status, "running");
   assert.equal(supervisor.status().activeWorkers, 1);
@@ -98,4 +97,31 @@ test("B27 item 4: pause and resume keep job id, nonce range and last share", () 
 test("B27 item 4: normalizeCheckpoint rejects invalid progress", () => {
   assert.throws(() => normalizeCheckpoint(null), (e) => e.code === "PHONE_RESOURCE_CHECKPOINT_INVALID");
   assert.throws(() => normalizeCheckpoint({ nonceRange: { start: 0, count: 2, consumed: 3 } }), (e) => e.code === "PHONE_RESOURCE_CHECKPOINT_INVALID");
+});
+
+test("B27 item 3: a worker that starts breaking the policy is stopped by enforce", () => {
+  const adapter = { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0.1, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 }) };
+  const supervisor = new MiningWorkerSupervisor({ resourceAdapter: adapter, policy: new PhoneResourcePolicy({ maxCpuShare: 0.5, maxWorkers: 2 }) });
+  supervisor.startWorker("w1", () => {});
+  assert.equal(supervisor.status().activeWorkers, 1);
+  adapter.read = () => ({ availableMemoryBytes: 1000, cpuLoad: 0.9, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 });
+  const result = supervisor.enforce();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "PHONE_RESOURCE_STOP_CPU");
+  assert.equal(supervisor.status().activeWorkers, 0);
+});
+
+test("B27 item 4: checkpoint nextNonce prevents a gap or repeated share", () => {
+  const supervisor = new MiningWorkerSupervisor({ maxWorkers: 1, resourceAdapter: { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 }) } });
+  supervisor.startWorker("w1", () => {});
+  const checkpoint = supervisor.pauseWorker("w1", {
+    jobId: "b".repeat(64),
+    nonceRange: { start: 10, count: 5, consumed: 2 },
+    lastShare: { nonce: 11 },
+  });
+  assert.equal(checkpoint.nextNonce, 12);
+  assert.equal(checkpoint.nonceRange.consumed, 2);
+  assert.equal(checkpoint.lastShare.nonce, 11);
+  const resumed = supervisor.resumeWorker("w1", () => {});
+  assert.equal(resumed.checkpoint.nextNonce, 12);
 });

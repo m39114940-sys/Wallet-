@@ -738,3 +738,21 @@
 ### 56.1 ما يبقى
 - Production deployment and independent security review remain open.
 
+
+## 57. دفعة B18 — استرداد التخزين والاتساق (Storage crash recovery and consistency)
+
+**النطاق:** استرداد crash-safe لجميع stores، backup/restore، reconciliation، external anchor.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| writes crash-safe (temp + fsync + rename) | منفَّذ | `node/atomic-store-file.js`, `node/storage-recovery.js` |
+| torn/corrupt files fail closed | منفَّذ | `node/storage-recovery.js` (`readCrashSafeJson`) |
+| ENOSPC/EIO injected | منفَّذ | `node/storage-recovery.js` (`createInjectedFs`) |
+| backup + validated restore + pre-restore copy | منفَّذ | `node/storage-recovery.js` |
+| external anchor rollback detection | منفَّذ | `node/storage-recovery.js` (`ExternalAnchor`) |
+| reconciliation storage/ledger | منفَّذ | `node/storage-recovery.js` |
+| اختبارات | منفَّذ | `tests/b18-storage-recovery.test.js` |
+| توثيق | منفَّذ | `docs/security/b18-storage-recovery.md`, `docs/README.md` |
+
+### 57.1 ما يبقى
+- Multi-process directory replacement remains operator-driven.

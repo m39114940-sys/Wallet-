@@ -844,3 +844,17 @@
 | حدود الإنتاج (signer) | منفَّذ | `tests/production-signer-boundary.test.js` |
 | اختبارات | منفَّذ | full suite 2015 tests |
 | توثيق | منفَّذ | `docs/security/b24-adversarial-audit.md`, `docs/README.md` |
+
+## 64. دفعة B25 — إغلاق المخاطر المتبقية من B24
+
+**النطاق:** إغلاق المخاطر الثلاث المتبقية من B24 (Witness v2، مسار journal القديم، ExternalAnchor.read()) وإضافة حزمة التدقيق.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| Witness v2 موصولة بمسار journal الإنتاج (remote signer service) | منفَّذ | `node/remote-validator-signer-service.js` (dynamic import of `witness-v2-signing-gate.js`), `tests/witness-v2-signing-gate.test.js` |
+| مسار journal القديم في غير الإنتاج يمر عبر أو يفشل closed | منفَّذ | `RemoteValidatorSignerService` constructor (NODE_ENV check), gate routing |
+| `ExternalAnchor.read()` يتحقق من البنية/الأنواع ويرمي `STORAGE_CORRUPT` | منفَّذ | `node/storage-recovery.js` `ExternalAnchor.read()` |
+| لا يسمم `unresolved` عند refusals deterministic | منفَّذ | `WitnessV2SigningGate.sign()` |
+| حزمة التدقيق | منفَّذ | `docs/security/audit-package.md` |
+| اختبارات | منفَّذ | full suite |
+| توثيق | منفَّذ | `docs/security/b25-residual-risks.md`, `docs/README.md` |

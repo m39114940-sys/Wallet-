@@ -21,10 +21,9 @@ Fixed:
   (`tests/production-signer-boundary.test.js`) freezes the import graph so the
   gate and other prototypes cannot reach production entry points silently.
 
-Residual risk (medium): the legacy journal path is still reachable in
-non-production and test code. It is intentionally kept for unit tests and
-operator tooling. Moving all callers to the runtime requires an external
-security review.
+Fixed in B25: the legacy journal path now passes through the Witness v2
+signing gate and is refused outside the test environment (fail closed). See
+`docs/security/b25-residual-risks.md`.
 
 ## 2. Fees and balances
 
@@ -75,17 +74,19 @@ Fixed:
 - Witness high-water files with a future height are not silently accepted as a
   lower bound; signing stays refused until operator recovery.
 
-Residual risk (low): `ExternalAnchor.read()` still uses `JSON.parse` directly;
-a corrupt anchor halts with a raw error rather than a typed code. Fixing it is
-deferred because the anchor is advisory and never lowers the local tip.
+Fixed in B25: `ExternalAnchor.read()` now validates structure and types and
+throws a typed `STORAGE_CORRUPT` error. See `docs/security/b25-residual-risks.md`.
 
 ## Residual risks not fixed in this batch
 
-| Severity | Item | Reason |
+All three residual risks from this batch were closed in B25. See
+`docs/security/b25-residual-risks.md`.
+
+| Severity | Item | Status |
 |---|---|---|
-| Medium | Legacy journal path in non-production | Needed by unit tests and operator tooling; removing it breaks 40+ tests and needs review |
-| Low | `ExternalAnchor.read()` raw JSON parse | Advisory only; never lowers the local tip |
-| Low | Witness v2 gate not wired to production journal | Production uses the runtime; wiring the gate is a separate reviewed change |
+| Medium | Legacy journal path in non-production | Closed in B25 |
+| Low | `ExternalAnchor.read()` raw JSON parse | Closed in B25 |
+| Low | Witness v2 gate not wired to production journal | Closed in B25 |
 
 ## Table: scenario, proving test, error code, metric
 

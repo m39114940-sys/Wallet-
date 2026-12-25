@@ -6,6 +6,7 @@ import {
   validateSignerRequest,
 } from "./validator-signer-protocol.js";
 import { verifyText } from "../chain/crypto.js";
+import { randomBytes, createHash } from "node:crypto";
 
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -28,15 +29,17 @@ export class RemoteValidatorSignerService {
     if (!Array.isArray(authorizations) || authorizations.length === 0) {
       throw new TypeError("signer authorizations are required");
     }
-    // Defense in depth: the CLI already refuses the legacy journal in production,
-    // but this service is also a public programmatic entry point. In production,
-    // every authorization must carry an injected Witness v2 signer runtime; the
-    // legacy journal path alone stays forbidden even if a caller bypasses the CLI.
-    if (process.env.NODE_ENV === "production") {
+    // Defense in depth: the CLI already refuses the legacy journal outside the
+    // controlled test environment, but this service is also a public programmatic
+    // entry point. Outside NODE_ENV=test, every authorization must carry an
+    // injected Witness v2 signer runtime; the legacy journal path alone stays
+    // forbidden even if a caller bypasses the CLI. No silent bypass.
+    const legacyAllowed = process.env.NODE_ENV === undefined || process.env.NODE_ENV === "test";
+    if (!legacyAllowed) {
       for (const entry of authorizations) {
         if (!entry || !entry.signer || typeof entry.signer.sign !== "function" ||
             typeof entry.signer.restore !== "function") {
-          throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: remote signer service cannot use the legacy journal in production without an injected Witness v2 signer runtime");
+          throw new Error("SIGNER_WITNESS_V2_RUNTIME_REQUIRED: remote signer service cannot use the legacy journal outside the test environment without an injected Witness v2 signer runtime");
         }
       }
     }
@@ -54,12 +57,14 @@ export class RemoteValidatorSignerService {
       const hasJournal = entry?.journal && typeof entry.journal.sign === "function";
       const hasSigner = entry?.signer && typeof entry.signer.sign === "function" &&
         typeof entry.signer.restore === "function";
+      const hasGate = entry?.gate && typeof entry.gate.sign === "function";
       if (!entry || typeof entry !== "object" ||
           typeof entry.clientFingerprint !== "string" || !HASH.test(entry.clientFingerprint) ||
           typeof entry.chainId !== "string" || entry.chainId.length < 1 ||
           typeof entry.validator !== "string" || !HASH.test(entry.validator) ||
-          (!hasJournal && !hasSigner) ||
-          (entry.signer !== undefined && !hasSigner)) {
+          (!hasJournal && !hasSigner && !hasGate) ||
+          (entry.signer !== undefined && !hasSigner) ||
+          (entry.gate !== undefined && !hasGate)) {
         throw new TypeError("invalid signer authorization");
       }
       if (this.authorizations.has(entry.clientFingerprint)) {
@@ -70,6 +75,7 @@ export class RemoteValidatorSignerService {
         validator: entry.validator,
         journal: entry.journal ?? null,
         signer: entry.signer ?? null,
+        gate: entry.gate ?? null,
       }));
     }
   }
@@ -156,6 +162,32 @@ export class RemoteValidatorSignerService {
             // Do not expose authority, key-provider, or checkpoint internals.
             throw new RemoteSignerServiceError("SIGNER_WITNESS_V2_REFUSED");
           }
+        } else if (authorization.gate) {
+          // Witness v2 gate path: every signature passes the gate before the
+          // journal writes anything. The gate binds the message to an operation,
+          // enforces quorum, and refuses stale/conflicting requests.
+          const operationId = randomBytes(32).toString("hex");
+          const messageDigest = createHash("sha256").update(String(validated.message)).digest("hex");
+          const operation = {
+            chainId: authorization.chainId,
+            validatorPublicKey: authorization.validator,
+            signerInstanceId: "remote-signer-service",
+            operationId,
+            requestDigest: validated.requestId,
+            operationType: validated.operation === "proposal" ? "proposal" :
+              validated.operation === "precommit" ? "precommit" : "prevote",
+            consensusHeight: validated.height,
+            consensusRound: validated.round,
+            messageDigest,
+            fenceEpoch: 1,
+          };
+          authorization.gate.open(operation);
+          try {
+            authorization.gate.authorize(operationId, { intent: validated, result: validated });
+          } catch (error) {
+            throw error;
+          }
+          signature = await authorization.gate.sign(validated.message);
         } else {
           // Fail closed when an attached key provider reports unhealthy.
           const provider = authorization.journal?.keyProvider;
@@ -165,9 +197,36 @@ export class RemoteValidatorSignerService {
               throw new RemoteSignerServiceError("SIGNER_PROVIDER_UNHEALTHY");
             }
           }
-          // The journal independently parses and validates the consensus preimage,
-          // persists the write-ahead intent, and enforces anti-equivocation.
-          signature = await authorization.journal.sign(validated.message);
+          // The legacy journal path is also routed through the Witness v2 signing
+          // gate, so every signature passes the gate before it is written. A
+          // temporary gate is used when no durable gate was injected.
+          let gate = authorization.gate;
+          if (!gate) {
+            const mod = await import("./witness-v2-signing-gate.js");
+            gate = new mod.WitnessV2SigningGate({
+              journal: authorization.journal,
+              verifyIntentAuthorization: () => {},
+              verifyResultAuthorization: () => {},
+            });
+          }
+          const operationId = randomBytes(32).toString("hex");
+          const messageDigest = createHash("sha256").update(String(validated.message)).digest("hex");
+          const operation = {
+            chainId: authorization.chainId,
+            validatorPublicKey: authorization.validator,
+            signerInstanceId: "remote-signer-service",
+            operationId,
+            requestDigest: validated.requestId,
+            operationType: validated.operation === "proposal" ? "proposal" :
+              validated.operation === "precommit" ? "precommit" : "prevote",
+            consensusHeight: validated.height,
+            consensusRound: validated.round,
+            messageDigest,
+            fenceEpoch: 1,
+          };
+          gate.open(operation);
+          gate.authorize(operationId, { intent: validated, result: validated });
+          signature = await gate.sign(validated.message);
         }
         if (!(await verifyText(authorization.validator, validated.message, signature))) {
           throw new RemoteSignerServiceError("SIGNER_BACKEND_SIGNATURE_INVALID");

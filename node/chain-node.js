@@ -173,6 +173,9 @@ export class ChainNode {
         now: cfg.now,
         requireSignedShares: cfg.requireSignedShares === true,
         minerKeys: cfg.minerKeys,
+        dataDir: cfg.dataDir ?? dataDir,
+        rotationWindowMs: cfg.rotationWindowMs,
+        fs: cfg.fs,
       });
       this.hybridPeerTransport = this.hybridTransport;
       this.hybridTransportConfig = { ...cfg, enabled: true, localKeys, localSecret };
@@ -190,6 +193,9 @@ export class ChainNode {
         now: cfg.now,
         requireSignedShares: cfg.requireSignedShares === true,
         minerKeys: cfg.minerKeys,
+        dataDir: cfg.dataDir ?? dataDir,
+        rotationWindowMs: cfg.rotationWindowMs,
+        fs: cfg.fs,
       });
       this.hybridPeerTransport = this.hybridTransport;
     }
@@ -1098,37 +1104,33 @@ export class ChainNode {
     try {
       const res = await peerRequest({ url: peer, path: "/hybrid/keys", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS });
       const keys = res?.body?.keys ?? res?.body;
-      if (keys) {
+      if (keys && keys.x25519PublicKey && keys.mlkemPublicKey) {
         this.hybridTransport.handshake(peer, keys);
         this.peerHybridKeys.set(peer, peer);
         return peer;
       }
-    } catch (e) { /* ignore */ }
-    return null;
+      throw new HybridTransportError("HYBRID_TRANSPORT_REQUIRED", "peer did not advertise complete hybrid keys");
+    } catch (e) {
+      throw e instanceof HybridTransportError ? e : new HybridTransportError("HYBRID_TRANSPORT_REQUIRED", e?.message ?? "hybrid handshake failed");
+    }
   }
 
   async post(peer, path, body, headers = {}) {
     if (this.lossRate > 0 && Math.random() < this.lossRate) return false;
     if (this.hybridTransport) {
       const peerId = await this.ensureHybridPeer(peer);
-      if (peerId) {
-        try {
-          const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });
-          const res = await peerRequest({
-            url: peer,
-            method: "POST",
-            path: "/hybrid",
-            body: { peerId: this.selfUrl ?? peer, packet, aad: { chainId: this.genesis.chainId } },
-            headers: { "x-peer-url": this.selfUrl ?? "", ...headers },
-            pins: this.pins,
-            identity: this.tlsIdentity,
-            timeoutMs: PEER_TIMEOUT_MS,
-          });
-          return res.status === 200;
-        } catch (e) {
-          // Fall back to plaintext only if hybrid is not strictly required.
-        }
-      }
+      const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });
+      const res = await peerRequest({
+        url: peer,
+        method: "POST",
+        path: "/hybrid",
+        body: { peerId: this.selfUrl ?? peer, packet, aad: { chainId: this.genesis.chainId } },
+        headers: { "x-peer-url": this.selfUrl ?? "", ...headers },
+        pins: this.pins,
+        identity: this.tlsIdentity,
+        timeoutMs: PEER_TIMEOUT_MS,
+      });
+      return res.status === 200;
     }
     const res = await peerRequest({
       url: peer,

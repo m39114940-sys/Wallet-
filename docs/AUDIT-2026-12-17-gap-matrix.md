@@ -770,3 +770,19 @@
 | conservation invariant | منفَّذ | `tests/b19-fee-model.test.js` |
 | اختبارات | منفَّذ | `tests/b19-fee-model.test.js` |
 | توثيق | منفَّذ | `docs/security/b19-fee-model.md`, `docs/README.md` |
+
+## 59. دفعة B20 — تغطية التشفير الهجين (Hybrid crypto coverage)
+
+**النطاق:** مقاومة التخفيض (downgrade)، تدوير المفاتيح الهجينة، خطة جاهزية PQC.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| inventory of key exchange/signing/storage paths | منفَّذ | `docs/security/b20-hybrid-coverage.md` |
+| downgrade rejected at handshake | منفَّذ | `node/hybrid-mining-transport.js` |
+| truncated/mislabelled hybrid message rejected | منفَّذ | `node/hybrid-mining-transport.js` |
+| no plaintext fallback in ChainNode.post | منفَّذ | `node/chain-node.js` |
+| hybrid key rotation with overlap | منفَّذ | `HybridPeerTransport.rotateKeys()` |
+| durable rotation recovery | منفَّذ | `hybrid-keys.json`, B18 recovery |
+| PQC readiness plan | منفَّذ | `docs/security/b20-hybrid-coverage.md` |
+| اختبارات | منفَّذ | `tests/b20-hybrid-coverage.test.js` |
+| توثيق | منفَّذ | `docs/security/b20-hybrid-coverage.md`, `docs/README.md` |

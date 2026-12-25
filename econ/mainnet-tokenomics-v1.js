@@ -8,6 +8,7 @@
 // distributed monthly. Expressed via model-d vesting (cliff 1 year, 2500 bps, 3 years).
 
 import { MODEL_D_VESTING } from "./model-d.js";
+import { DEFAULT_FEES_V11 } from "./fee-model.js";
 
 const SNN = 1_000_000n; // micro-SNN per SNN
 
@@ -29,14 +30,7 @@ export const MAINNET_TOKENOMICS_V1 = Object.freeze({
     tailRewardMicro: 390625n,
     tailBlocks: 600_000n,
   }),
-  fees: Object.freeze({
-    sendFeeMicro: 1_000n,
-    maxSendFeeMicro: 10_000n,
-    executionPricePer100UnitsMicro: 1n,
-    validatorsBps: 9_000n,
-    treasuryBps: 500n,
-    burnBps: 500n,
-  }),
+  fees: Object.freeze({ ...DEFAULT_FEES_V11 }),
 });
 
 export function distributionPlan(dist) {

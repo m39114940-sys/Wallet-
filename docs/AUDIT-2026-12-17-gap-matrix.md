@@ -756,3 +756,17 @@
 
 ### 57.1 ما يبقى
 - Multi-process directory replacement remains operator-driven.
+
+## 58. دفعة B19 — نموذج الرسوم الموحد (Unified fee model)
+
+**النطاق:** نموذج رسوم واحد (hold/charge/refund) لجميع المسارات.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| quote/hold/charge/refund | منفَّذ | `econ/fee-model.js` |
+| single source of truth | منفَّذ | `econ/fee-model.js` (re-exports `econ/fees-v11.js`) |
+| no double reward | منفَّذ | `SettlementDedup` in `econ/fee-model.js` |
+| deterministic validator selection | منفَّذ | `selectValidator` in `econ/fee-model.js` |
+| conservation invariant | منفَّذ | `tests/b19-fee-model.test.js` |
+| اختبارات | منفَّذ | `tests/b19-fee-model.test.js` |
+| توثيق | منفَّذ | `docs/security/b19-fee-model.md`, `docs/README.md` |

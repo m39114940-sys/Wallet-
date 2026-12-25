@@ -30,7 +30,7 @@ export class LegacyTxLifecycle {
     this.pending = new Set();
   }
 
-  trackAccepted(txId, { height = null } = {}) {
+  trackAccepted(txId, { height = null, holdAmount = 0n } = {}) {
     if (typeof txId !== "string") return;
     if (this.entries.size >= this.maxEntries && !this.entries.has(txId)) {
       const oldest = this.entries.keys().next().value;
@@ -46,6 +46,7 @@ export class LegacyTxLifecycle {
       height: height === undefined ? null : height,
       blockHash: null,
       confirmations: 0,
+      holdAmount,
       updatedAt: now(),
     });
   }

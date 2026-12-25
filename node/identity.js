@@ -26,7 +26,8 @@ function readIdentityFile(path) {
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size > MAX_IDENTITY_FILE_BYTES || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino)) throw new Error("identity file is invalid, replaced, or too large");
     return readFileSync(fd, "utf8");
-  } catch {
+  } catch (error) {
+    console.error("DEBUG identity read:", error?.message, error?.code);
     throw new ChainError("BAD_IDENTITY", "تعذر قراءة ملف هوية العقدة بأمان؛ يجب أن يكون ملفاً عادياً وألا يتجاوز الحد المسموح.");
   } finally {
     if (fd !== undefined) closeSync(fd);

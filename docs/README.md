@@ -126,6 +126,7 @@
 - [security/b18-storage-recovery.md](security/b18-storage-recovery.md)
 - [security/b19-fee-model.md](security/b19-fee-model.md)
 - [security/b20-hybrid-coverage.md](security/b20-hybrid-coverage.md)
+- [security/b21-signer-safety.md](security/b21-signer-safety.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)
 - [security/validator-anti-rollback-trust-anchor-design.md](security/validator-anti-rollback-trust-anchor-design.md)
 - [security/validator-anti-rollback-witness-proposal.md](security/validator-anti-rollback-witness-proposal.md)

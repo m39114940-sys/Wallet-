@@ -11,8 +11,9 @@ import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
-import { authorizeP2PAdmission } from "./p2p-admission-gate.js";
-import { matchesAdmissionPayloadDigest } from "./p2p-admission-payload.js";
+import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
+import { requireInboundAdmission } from "./p2p-request-admission.js";
+import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -26,7 +27,6 @@ import { validateTestnetConfig } from "./testnet-config.js";
 import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./authority-roster.js";
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
-const P2P_HELLO_ADMISSION_DIFFICULTY_BITS = 12;
 import { join, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -53,6 +53,7 @@ import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
+const MAX_ADMISSION_SESSIONS = 4096;
 import { LedgerError } from "../js/ledger.js";
 import {
   ChainError,
@@ -87,6 +88,8 @@ import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;
 const P2P_REQUEST_BODY_LIMIT = Symbol("p2pRequestBodyLimit");
+const P2P_PRE_READ_RAW_BODY = Symbol("p2pPreReadRawBody");
+const P2P_ADMISSION_SESSION = Symbol("p2pAdmissionSession");
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
 const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
@@ -136,9 +139,10 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, hybridTransport = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
+    this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
     // Hybrid transport wiring (B14).
     this.hybridTransportConfig = hybridTransport;
     this.hybridTransport = null;
@@ -210,10 +214,12 @@ export class ChainNode {
     this.handshake = new Handshake({ chainId: genesis.chainId, verifierId: nodeIdentity?.nodeId ?? "none" });
     this.authenticatedPeers = new Map(); // nodeId -> { publicKey, at }: peers that proved their key
     this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
+    this.authenticatedPeerSources = new Map(); // source bucket -> authenticated peer count
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
     this.admissionSecret = null; // verifier-only local secret; mandatory admission currently protects POST /hello.
+    this.admissionSessions = new Set(); // pinned TLS fingerprints admitted for gossip by one consumed proof
     this.admissionReplayLedger = null; // opened only while the node owns its exclusive data-directory lock.
     this.miningSubmissionStore = null;
     this.miningJobRegistry = null;
@@ -264,7 +270,13 @@ export class ChainNode {
     this.pins = new Set(genesis.validators.map((v) => v.tlsFingerprint).filter((f) => f !== null));
     this.trustedNodes = trustedNodes;
     for (const entry of trustedNodes.values()) this.pins.add(entry.tlsFingerprint);
-    this.peerBook = new PeerBook({ trusted: new Map(trustedNodes), selfUrl });
+    this.peerBook = new PeerBook({
+      trusted: new Map(trustedNodes),
+      selfUrl,
+      maxActivePerSource: this.peerSourceLimits.maxActivePeersPerSource,
+      maxCandidatesPerSource: this.peerSourceLimits.maxCandidatesPerSource,
+      maxCandidatesPerSubnet: this.peerSourceLimits.maxCandidatesPerSubnet,
+    });
     // Stage 6 wiring: lifecycle, health, activation ladder. Fail-closed defaults.
     this.testnetConfig = testnetConfig ?? config ?? null;
     this.authorityRoster = authorityRoster;
@@ -321,10 +333,13 @@ export class ChainNode {
       // Rotate across trusted and learned addresses together. A fixed-order list would
       // permanently starve later peers (and all learned candidates) when early peers stay offline.
       const candidates = new Set(this.peerBook.candidateUrls());
-      const targets = [...new Set([
+      const availableTargets = [...new Set([
         ...[...this.trustedNodes.values()].map((entry) => entry.url).filter(Boolean),
         ...candidates,
       ])].filter((url) => !this.peerBook.isActive(url));
+      const targets = selectDiverseTargets(availableTargets, {
+        maxPerSource: this.peerSourceLimits?.maxOutboundTargetsPerSource ?? PEER_SOURCE_LIMIT_DEFAULTS.maxOutboundTargetsPerSource,
+      });
       if (targets.length > 0) {
         const start = (this.dialCursor ?? 0) % targets.length;
         const attempts = Math.min(DIALS_PER_ROUND, targets.length);
@@ -1748,6 +1763,8 @@ function sendJson(res, status, body, { close = false } = {}) {
 }
 
 export async function readRawBody(req) {
+  const preRead = req?.[P2P_PRE_READ_RAW_BODY];
+  if (preRead !== undefined) return preRead;
   const context = req?.[P2P_REQUEST_BODY_LIMIT];
   const maxBytes = context?.maxMessageBytes ?? MAX_BODY_BYTES;
   const code = context ? "P2P_MESSAGE_TOO_LARGE" : "TOO_LARGE";
@@ -1844,6 +1861,21 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
   const outstanding = new P2POutstandingLimiter({ maxPerPeer: limits.maxOutstandingRequestsPerPeer, maxTotal: limits.maxOutstandingRequestsTotal });
   const dispatch = new BoundedQueue({ maxConcurrent: limits.maxConcurrentRequests, maxLength: limits.maxQueueLength });
   const guard = node.guard ?? (node.guard = new PeerGuard());
+  const sendError = (res, err, peer, fingerprint) => {
+    const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
+    const known = err instanceof LedgerError || err instanceof ChainError || abuse;
+    const storageFault = err?.code === "STORAGE_FAULT";
+    if (abuse) logReject(err.code, peer);
+    // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
+    if (known && !abuse && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
+    const status = abuse
+      ? (err.code === "P2P_MESSAGE_TOO_LARGE" ? 413 : (err.code === "P2P_QUEUE_FULL" ? 503 : 429))
+      : storageFault ? 503 : known ? 400 : 500;
+    return sendJson(res, status, {
+      error: known ? err.message : "internal error",
+      code: known ? err.code : "INTERNAL",
+    }, { close: err?.code === "P2P_MESSAGE_TOO_LARGE" });
+  };
   const processRequest = async (req, res, peer) => {
     const fingerprint = peerFingerprintOf(req.socket);
     // A banned pinned peer gets no answer at all.
@@ -1900,15 +1932,15 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
             Object.getPrototypeOf(request) !== Object.prototype ||
             Reflect.ownKeys(request).length !== 2 ||
             !Object.hasOwn(request, "purpose") || !Object.hasOwn(request, "payloadDigest") ||
-            request.purpose !== P2P_HELLO_ADMISSION_PURPOSE) {
+            !P2P_ADMISSION_PURPOSES.includes(request.purpose)) {
           throw new ChainError("ADMISSION_CHALLENGE_REQUEST_INVALID", "طلب تحدي Admission غير صالح.");
         }
         return sendJson(res, 200, createAdmissionChallenge({
           secret: node.admissionSecret,
           chainId: node.genesis.chainId,
-          purpose: P2P_HELLO_ADMISSION_PURPOSE,
+          purpose: request.purpose,
           payloadDigest: request.payloadDigest,
-          difficultyBits: P2P_HELLO_ADMISSION_DIFFICULTY_BITS,
+          difficultyBits: admissionDifficultyBitsForPurpose(request.purpose),
           ttlMs: 60_000,
         }));
       }
@@ -1918,69 +1950,43 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       }
       if (req.method === "POST" && pathname === "/hello") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
-        if (!node.admissionSecret || !node.admissionReplayLedger) {
-          return sendJson(res, 503, { error: "admission verifier unavailable", code: "ADMISSION_UNAVAILABLE" });
-        }
-        // Read bounded raw bytes first. Do not parse attacker-controlled JSON until
-        // the scoped Hashcash proof has been verified and durably consumed.
+        // The Hashcash proof was verified and durably consumed before this handler was queued.
         const rawBody = await readRawBody(req);
-        const encodedChallenge = req.headers["x-snn-admission-challenge"];
-        const solutionNonce = req.headers["x-snn-admission-solution"];
-        if (typeof encodedChallenge !== "string" || encodedChallenge.length > 2048 ||
-            typeof solutionNonce !== "string" || !/^[0-9a-f]{32}$/.test(solutionNonce)) {
-          throw new ChainError("ADMISSION_PROOF_REQUIRED", "إثبات Admission مطلوب.");
-        }
-        let admissionChallenge;
-        try {
-          const decoded = Buffer.from(encodedChallenge, "base64url");
-          if (decoded.toString("base64url") !== encodedChallenge) throw new Error("non-canonical");
-          admissionChallenge = JSON.parse(decoded.toString("utf8"));
-        } catch {
-          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "تحدي Admission غير صالح.");
-        }
-        if (typeof admissionChallenge?.payloadDigest !== "string" ||
-            !/^[0-9a-f]{64}$/.test(admissionChallenge.payloadDigest)) {
-          throw new ChainError("ADMISSION_CHALLENGE_INVALID", "بصمة تحدي Admission غير صالحة.");
-        }
-        const payloadDigest = matchesAdmissionPayloadDigest(rawBody, admissionChallenge.payloadDigest)
-          ? admissionChallenge.payloadDigest : null;
-        if (payloadDigest === null) throw new ChainError("ADMISSION_PAYLOAD_MISMATCH", "بايتات الطلب لا تطابق التحدي.");
-        try {
-          authorizeP2PAdmission({
-            secret: node.admissionSecret,
-            challenge: admissionChallenge,
-            solutionNonce,
-            expectedChainId: node.genesis.chainId,
-            expectedPurpose: P2P_HELLO_ADMISSION_PURPOSE,
-            expectedPayloadDigest: payloadDigest,
-            ledger: node.admissionReplayLedger,
-          });
-        } catch (error) {
-          // A duplicate proof is an expected client rejection, not an internal
-          // server error. Keep storage/capacity failures distinct and fail closed.
-          if (error?.code === "ADMISSION_REPLAY_DETECTED") {
-            throw new ChainError("ADMISSION_REPLAY_DETECTED", "إثبات Admission سبق استخدامه.");
-          }
-          throw error;
-        }
         const body = parseJsonBody(rawBody);
-        const peer = await node.handshake.verify(body);
+        const peerIdentity = await node.handshake.verify(body);
+        const isNewPeer = !node.authenticatedPeers.has(peerIdentity.nodeId);
         if (fingerprint !== null) {
           node.authenticatedPeerCertificates ??= new Map();
           const boundNodeId = node.authenticatedPeerCertificates.get(fingerprint);
-          if (boundNodeId !== undefined && boundNodeId !== peer.nodeId) {
+          if (boundNodeId !== undefined && boundNodeId !== peerIdentity.nodeId) {
             throw new ChainError("PEER_IDENTITY_CONFLICT", "شهادة TLS موثقة مرتبطة مسبقاً بهوية عقدة أخرى.");
           }
           if (boundNodeId === undefined && node.authenticatedPeerCertificates.size >= MAX_AUTHENTICATED_PEERS) {
             throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد شهادات النظراء الموثقة الحد المسموح.");
           }
-          node.authenticatedPeerCertificates.set(fingerprint, peer.nodeId);
         }
-        if (!node.authenticatedPeers.has(peer.nodeId) && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
+        if (isNewPeer && node.authenticatedPeers.size >= MAX_AUTHENTICATED_PEERS) {
           throw new ChainError("AUTHENTICATED_PEER_LIMIT", "بلغ عدد النظراء الموثقين الحد المسموح.");
         }
-        node.authenticatedPeers.set(peer.nodeId, { publicKey: peer.publicKey, at: Date.now() });
-        return sendJson(res, 200, { authenticated: peer.nodeId });
+        let sourceKey = null;
+        if (isNewPeer) {
+          sourceKey = peerSourceKeyForAddress(req.socket?.remoteAddress ?? "");
+          node.authenticatedPeerSources ??= new Map();
+          const maxInbound = node.peerSourceLimits?.maxInboundPeersPerSource ?? PEER_SOURCE_LIMIT_DEFAULTS.maxInboundPeersPerSource;
+          if ((node.authenticatedPeerSources.get(sourceKey) ?? 0) >= maxInbound) {
+            throw new ChainError("P2P_SOURCE_INBOUND_LIMIT", "بلغ حد المصدر الواحد للنظراء الموثقين.");
+          }
+        }
+        if (fingerprint !== null) {
+          node.authenticatedPeerCertificates ??= new Map();
+          node.authenticatedPeerCertificates.set(fingerprint, peerIdentity.nodeId);
+        }
+        node.authenticatedPeers.set(peerIdentity.nodeId, { publicKey: peerIdentity.publicKey, at: Date.now() });
+        if (isNewPeer) {
+          node.authenticatedPeerSources ??= new Map();
+          node.authenticatedPeerSources.set(sourceKey, (node.authenticatedPeerSources.get(sourceKey) ?? 0) + 1);
+        }
+        return sendJson(res, 200, { authenticated: peerIdentity.nodeId });
       }
       // Hybrid transport endpoints (B14).
       if (req.method === "GET" && pathname === "/hybrid/keys") {
@@ -2111,22 +2117,10 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       }
       return sendJson(res, 404, { error: "not found" });
     } catch (err) {
-      const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
-      const known = err instanceof LedgerError || err instanceof ChainError || abuse;
-      const storageFault = err?.code === "STORAGE_FAULT";
-      if (abuse) logReject(err.code, peer);
-      // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.
-      if (known && !abuse && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
-      const status = abuse
-        ? (err.code === "P2P_MESSAGE_TOO_LARGE" ? 413 : (err.code === "P2P_QUEUE_FULL" ? 503 : 429))
-        : storageFault ? 503 : known ? 400 : 500;
-      return sendJson(res, status, {
-        error: known ? err.message : "internal error",
-        code: known ? err.code : "INTERNAL",
-      }, { close: err?.code === "P2P_MESSAGE_TOO_LARGE" });
+      return sendError(res, err, peer, fingerprint);
     }
   };
-  const handler = (req, res) => {
+  const handler = async (req, res) => {
     const remote = req.socket.remoteAddress ?? "unknown";
     const fingerprint = peerFingerprintOf(req.socket);
     const peer = fingerprint ?? remote;
@@ -2156,6 +2150,8 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         return sendJson(res, 413, { error: "message too large", code: "P2P_MESSAGE_TOO_LARGE" }, { close: true });
       }
     }
+    let pathname = null;
+    try { pathname = new URL(req.url, "http://localhost").pathname; } catch { pathname = null; }
     const admitted = outstanding.admit(peer);
     if (!admitted.ok) {
       logReject(admitted.code, peer);
@@ -2170,15 +2166,49 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     res.once?.("finish", release);
     res.once?.("close", release);
     req[P2P_REQUEST_BODY_LIMIT] = { maxMessageBytes: limits.maxMessageBytes };
-    try {
-      dispatch.submit(() => processRequest(req, res, peer)).catch(() => {
-        if (!res.headersSent) {
-          logReject("P2P_INTERNAL", peer);
-          sendJson(res, 500, { error: "internal error", code: "INTERNAL" });
-        } else {
-          res.destroy();
+    const admissionPurpose = pathname === null ? null : admissionPurposeForPath(pathname, req.method);
+    const sessionRoute = pathname !== null && isSessionAdmissionPath(pathname, req.method);
+    const sessionAdmitted = sessionRoute && (fingerprint !== null
+      ? node.admissionSessions?.has(fingerprint) === true
+      : req.socket?.[P2P_ADMISSION_SESSION] === true);
+    if (admissionPurpose !== null && !sessionAdmitted) {
+      try {
+        if (pathname === "/hello" && !node.nodeIdentity) {
+          release();
+          return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });
         }
-      }).finally(release);
+        let rawBody;
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          // Read bounded bytes only. No JSON parsing, queueing or storage happens
+          // until the proof is verified and its nonce is durably consumed.
+          rawBody = await readRawBody(req);
+          req[P2P_PRE_READ_RAW_BODY] = rawBody;
+        }
+        requireInboundAdmission({
+          node, method: req.method, url: req.url, pathname, rawBody, headers: req.headers,
+        });
+        if (sessionRoute) {
+          req.socket[P2P_ADMISSION_SESSION] = true;
+          if (fingerprint !== null) {
+            node.admissionSessions ??= new Set();
+            if (node.admissionSessions.size < MAX_ADMISSION_SESSIONS) node.admissionSessions.add(fingerprint);
+          }
+        }
+      } catch (error) {
+        release();
+        return sendError(res, error, peer, fingerprint);
+      }
+    }
+    const handleInternalError = () => {
+      if (!res.headersSent) {
+        logReject("P2P_INTERNAL", peer);
+        sendJson(res, 500, { error: "internal error", code: "INTERNAL" });
+      } else {
+        res.destroy();
+      }
+    };
+    try {
+      dispatch.submit(() => processRequest(req, res, peer)).catch(handleInternalError).finally(release);
     } catch (error) {
       release();
       const code = error instanceof P2PAbuseError ? error.code : "P2P_QUEUE_FULL";

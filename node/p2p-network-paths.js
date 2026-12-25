@@ -22,6 +22,41 @@ export const P2P_NETWORK_PATHS = Object.freeze([
   { path: "/sync", method: "POST", family: "sync", admission: true, sizeLimit: true, timeout: true, rateLimit: true, replay: true, notes: "chain sync; per-peer cooldown; admission+replay enforced" },
 ]);
 
+// Every route that requires a scoped, single-use Hashcash proof. The purpose
+// string is bound into the challenge MAC and must match the route on verify.
+export const P2P_ADMISSION_ROUTES = Object.freeze([
+  Object.freeze({ path: "/hello", method: "POST", purpose: "p2p-hello-v1" }),
+  Object.freeze({ path: "/blocks", method: "GET", purpose: "chain-blocks-v1" }),
+  Object.freeze({ path: "/sync", method: "POST", purpose: "chain-sync-v1" }),
+  Object.freeze({ path: "/tx", method: "POST", purpose: "gossip-tx-v1" }),
+  Object.freeze({ path: "/evm-tx", method: "POST", purpose: "gossip-evm-tx-v1" }),
+  Object.freeze({ path: "/block", method: "POST", purpose: "gossip-block-v1" }),
+  Object.freeze({ path: "/consensus", method: "POST", purpose: "gossip-consensus-v1" }),
+  Object.freeze({ path: "/evidence", method: "POST", purpose: "gossip-evidence-v1" }),
+  Object.freeze({ path: "/rpc", method: "POST", purpose: "rpc-request-v1" }),
+]);
+
+export const P2P_ADMISSION_PURPOSES = Object.freeze(P2P_ADMISSION_ROUTES.map((entry) => entry.purpose));
+// Use the existing 12-bit Hashcash difficulty on every covered route.
+export const P2P_HELLO_ADMISSION_DIFFICULTY_BITS = 12;
+export const P2P_PATH_ADMISSION_DIFFICULTY_BITS = 12;
+export function admissionDifficultyBitsForPurpose(_purpose) {
+  return P2P_PATH_ADMISSION_DIFFICULTY_BITS;
+}
+
+export function admissionPurposeForPath(path, method = "GET") {
+  const route = P2P_ADMISSION_ROUTES.find((entry) => entry.path === path && entry.method === method);
+  return route ? route.purpose : null;
+}
+
+// High-frequency gossip routes require one proof when a TLS connection is admitted,
+// then reuse that admitted connection for later gossip. Expensive routes always
+// require a fresh proof for each request.
+const P2P_SESSION_ADMISSION_PATHS = new Set(["/tx", "/evm-tx", "/block", "/consensus", "/evidence"]);
+export function isSessionAdmissionPath(path, method = "GET") {
+  return method === "POST" && P2P_SESSION_ADMISSION_PATHS.has(path);
+}
+
 export function getNetworkPathInventory() {
   return P2P_NETWORK_PATHS.map((entry) => ({ ...entry }));
 }

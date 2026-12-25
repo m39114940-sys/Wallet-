@@ -2,8 +2,9 @@
 
 ## Status
 
-Candidate implementation on a review branch. Admission is still mandatory only on
-`POST /hello`. This document adds the inventory of all other network entry
+Candidate implementation on a review branch. Admission was first mandatory on
+`POST /hello`; it now also covers gossip, chain sync and RPC as mapped in
+[hashcash-coverage-source-diversity-v1.md](./hashcash-coverage-source-diversity-v1.md). This document adds the inventory of all other network entry
 points and the reusable primitives (size limits, rate limits, replay ledger,
 protocol version policy, peer identity gate, Sybil guard, stale-tx guard) that
 those paths can adopt. No production activation, no Genesis/consensus/economics

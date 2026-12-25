@@ -2,7 +2,7 @@
 
 ## Status
 
-Candidate implementation integrated in this PR: the HTTP peer-introduction path advertises Admission protocol version 1, issues a chain/purpose/payload-bound challenge, and requires a valid proof on `POST /hello`. The client refuses to dial peers that do not advertise the required version and purpose. This is an intentional no-downgrade policy; mixed-version peer introduction requires both sides to upgrade. Other route families remain ungated.
+Implemented on the candidate stack: the HTTP peer-introduction path advertises Admission protocol version 1, issues a chain/purpose/payload-bound challenge, and requires a valid proof on `POST /hello`. The same proof gate now also covers gossip tx/block/consensus/evidence, chain sync request and response, and RPC; see [hashcash-coverage-source-diversity-v1.md](./hashcash-coverage-source-diversity-v1.md). The client refuses to dial peers that do not advertise the required version and purpose. This is an intentional no-downgrade policy; mixed-version peer introduction requires both sides to upgrade.
 
 This candidate is not a production-readiness declaration. It still lacks an independent monotonic anti-rollback anchor, broad multi-node/mixed-version testing, and an operator-reviewed secret rotation/recovery procedure. Do not activate it on a live network until the remaining gates below are satisfied.
 

@@ -6,6 +6,12 @@ import { PeerGuard } from "../node/guard.js";
 import { createHttpServer } from "../node/node.js";
 import { createTlsIdentity, peerRequest } from "../node/tls.js";
 import { ChainError } from "../chain/core.js";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { StorageLock } from "../node/storage-lock.js";
+import { DurableAdmissionReplayLedger } from "../node/durable-admission-replay-ledger.js";
 
 test("a peer is banned after the threshold within the window, and unbanned after the ban expires", () => {
   let t = 0;
@@ -56,6 +62,13 @@ test("a banned pinned peer is cut off at the socket, and other peers are still a
   const url = `https://127.0.0.1:${server.address().port}`;
   const pins = new Set([serverId.fingerprint]);
   const bad = { key: badClient.key, cert: badClient.cert };
+  const admissionDir = mkdtempSync(join(tmpdir(), "snn-guard-admission-"));
+  const storageLock = new StorageLock(admissionDir);
+  storageLock.acquire();
+  const ledger = new DurableAdmissionReplayLedger(join(admissionDir, "replay.log"), { storageLock });
+  node.admissionSecret = randomBytes(32);
+  node.admissionReplayLedger = ledger;
+  node.initialized = true;
   try {
     for (let i = 0; i < 3; i++) {
       const r = await peerRequest({ url, method: "POST", path: "/block", body: {}, pins, identity: bad });
@@ -71,5 +84,8 @@ test("a banned pinned peer is cut off at the socket, and other peers are still a
     assert.equal(ok.status, 200);
   } finally {
     server.close();
+    ledger.close();
+    storageLock.release();
+    rmSync(admissionDir, { recursive: true, force: true });
   }
 });

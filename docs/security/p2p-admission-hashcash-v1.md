@@ -1,6 +1,6 @@
 # P2P admission Hashcash proof-of-work v1
 
-Status: verifier/issuer primitive wired into `POST /hello` peer-introduction admission through `node/p2p-admission-gate.js` and `node/p2p-admission-payload.js`. Other peer discovery, gossip, RPC, sync and consensus routes are not admission-gated. Not production-ready without an independent anti-rollback anchor and independent review.
+Status: verifier/issuer primitive wired into `POST /hello`, gossip (`/tx`, `/evm-tx`, `/block`, `/consensus`, `/evidence`), chain sync (`/sync`, `GET /blocks`) and `/rpc` through `node/p2p-admission-gate.js`, `node/p2p-admission-payload.js` and `node/p2p-request-admission.js`. See [hashcash-coverage-source-diversity-v1.md](./hashcash-coverage-source-diversity-v1.md) for the full coverage map. Not production-ready without an independent anti-rollback anchor and independent review.
 
 ## What it protects
 

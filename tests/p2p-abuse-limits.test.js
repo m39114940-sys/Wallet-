@@ -299,6 +299,7 @@ test("outstanding-request flood is rejected per peer and globally and recovers",
       });
     },
     submitTx: () => ({ txId: "x", status: "accepted" }),
+    transactionStatus: () => ({ status: "PENDING_LOCAL" }),
   };
   const server = createHttpServer(node, null, {
     maxOutstandingRequestsPerPeer: 2,
@@ -308,19 +309,19 @@ test("outstanding-request flood is rejected per peer and globally and recovers",
   });
   const port = await listen(server);
   try {
-    const first = request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.1" });
+    const first = request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.1" });
     await waitFor(() => pending.length === 1, "first request did not reach node.run");
-    const second = request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.1" });
+    const second = request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.1" });
     await waitFor(() => pending.length === 2, "second request did not reach node.run");
 
-    const peerOverflow = await request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.1" });
+    const peerOverflow = await request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.1" });
     assert.equal(peerOverflow.status, 429);
     assert.equal(peerOverflow.body.code, "P2P_PEER_OUTSTANDING_LIMIT");
     assert.ok(logs.some((line) => line.includes("code=P2P_PEER_OUTSTANDING_LIMIT")));
 
-    const third = request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.2" });
+    const third = request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.2" });
     await waitFor(() => pending.length === 3, "third request did not reach node.run");
-    const globalOverflow = await request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.2" });
+    const globalOverflow = await request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.2" });
     assert.equal(globalOverflow.status, 429);
     assert.equal(globalOverflow.body.code, "P2P_GLOBAL_OUTSTANDING_LIMIT");
     assert.ok(logs.some((line) => line.includes("code=P2P_GLOBAL_OUTSTANDING_LIMIT")));
@@ -329,11 +330,11 @@ test("outstanding-request flood is rejected per peer and globally and recovers",
     const results = await Promise.all([first, second, third]);
     for (const result of results) {
       assert.equal(result.status, 200);
-      assert.deepEqual(result.body, { txId: "x", status: "accepted" });
+      assert.deepEqual(result.body, { status: "PENDING_LOCAL" });
     }
     await waitFor(() => server.p2pAbuseStats().outstanding.total === 0, "outstanding count did not return to zero");
 
-    const recovered = request({ port, method: "POST", path: "/tx", body: {}, localAddress: "127.0.0.1" });
+    const recovered = request({ port, path: "/tx-status?txId=abc", localAddress: "127.0.0.1" });
     await waitFor(() => pending.length === 1, "recovered request did not reach node.run");
     pending.shift().release();
     assert.equal((await recovered).status, 200);
@@ -355,6 +356,7 @@ test("a full dispatch queue rejects with P2P_QUEUE_FULL and its length stays cap
       });
     },
     submitTx: () => ({ txId: "y", status: "accepted" }),
+    transactionStatus: () => ({ status: "PENDING_LOCAL" }),
   };
   const server = createHttpServer(node, null, {
     maxConcurrentRequests: 1,
@@ -364,14 +366,14 @@ test("a full dispatch queue rejects with P2P_QUEUE_FULL and its length stays cap
   });
   const port = await listen(server);
   try {
-    const active = request({ port, method: "POST", path: "/tx", body: {} });
+    const active = request({ port, path: "/tx-status?txId=abc" });
     await waitFor(() => pending.length === 1, "active request did not reach node.run");
-    const queuedOne = request({ port, method: "POST", path: "/tx", body: {} });
-    const queuedTwo = request({ port, method: "POST", path: "/tx", body: {} });
+    const queuedOne = request({ port, path: "/tx-status?txId=abc" });
+    const queuedTwo = request({ port, path: "/tx-status?txId=abc" });
     await waitFor(() => server.p2pAbuseStats().queue.queued === 2, "queue did not fill");
     assert.ok(server.p2pAbuseStats().queue.queued <= 2);
 
-    const overflow = await request({ port, method: "POST", path: "/tx", body: {} });
+    const overflow = await request({ port, path: "/tx-status?txId=abc" });
     assert.equal(overflow.status, 503);
     assert.equal(overflow.body.code, "P2P_QUEUE_FULL");
     assert.ok(logs.some((line) => line.includes("code=P2P_QUEUE_FULL")));

@@ -9,6 +9,8 @@
 //   so an attacker cannot flush honest entries by flooding.
 // - Addresses must be https URLs of reasonable length. Anything else is rejected.
 
+import { PEER_SOURCE_LIMIT_DEFAULTS, peerSourceKeyForUrl } from "./p2p-source-diversity.js";
+
 const MAX_URL_LENGTH = 200;
 const REJECT_MS = 10 * 60 * 1000; // a rejected address is ignored for this long, even if gossip repeats it
 const MAX_REJECTED = 1024;
@@ -59,12 +61,17 @@ export function normalizeUrl(url) {
 export class PeerBook {
   // trusted: Map nodeId -> operator trust record (or a legacy public-key string for isolated callers).
   constructor({
-    trusted = new Map(), maxCandidates = 64, maxCandidatesPerSource = 8, maxActive = 16,
+    trusted = new Map(), maxCandidates = 64, maxCandidatesPerSource = PEER_SOURCE_LIMIT_DEFAULTS.maxCandidatesPerSource,
+    maxCandidatesPerSubnet = PEER_SOURCE_LIMIT_DEFAULTS.maxCandidatesPerSubnet,
+    maxActive = 16, maxActivePerSource = PEER_SOURCE_LIMIT_DEFAULTS.maxActivePeersPerSource,
     selfUrl = null, now = () => Date.now(),
   } = {}) {
     if (!Number.isSafeInteger(maxCandidates) || maxCandidates < 0 ||
         !Number.isSafeInteger(maxCandidatesPerSource) || maxCandidatesPerSource < 0 ||
-        !Number.isSafeInteger(maxActive) || maxActive < 0 || typeof now !== "function") {
+        !Number.isSafeInteger(maxCandidatesPerSubnet) || maxCandidatesPerSubnet < 0 ||
+        !Number.isSafeInteger(maxActive) || maxActive < 0 ||
+        !Number.isSafeInteger(maxActivePerSource) || maxActivePerSource < 0 ||
+        typeof now !== "function") {
       throw new TypeError("peer limits must be non-negative safe integers and now must be a function");
     }
     this.now = now;
@@ -72,22 +79,46 @@ export class PeerBook {
     this.trusted = new Map(trusted);
     this.maxCandidates = maxCandidates;
     this.maxCandidatesPerSource = maxCandidatesPerSource;
+    this.maxCandidatesPerSubnet = maxCandidatesPerSubnet;
     this.maxActive = maxActive;
+    this.maxActivePerSource = maxActivePerSource;
     this.selfUrl = selfUrl ? normalizeUrl(selfUrl) : null;
     this.candidates = new Set();
     this.candidateSources = new Map(); // candidate url -> gossip source url (or null)
     this.sourceCandidateCounts = new Map(); // source url (or null) -> candidate count
+    this.candidateSubnets = new Map(); // candidate url -> network/subnet source key
+    this.subnetCandidateCounts = new Map(); // network/subnet source key -> candidate count
     this.active = new Map(); // url -> nodeId
+    this.activePeerSources = new Map(); // active url -> source keys that count this peer
+    this.activeSourceCounts = new Map(); // source key -> active peer count
   }
 
   removeCandidate(url) {
     if (!this.candidateSources.has(url)) return;
     const source = this.candidateSources.get(url);
+    const subnet = this.candidateSubnets.get(url);
     this.candidates.delete(url);
     this.candidateSources.delete(url);
+    this.candidateSubnets.delete(url);
     const count = this.sourceCandidateCounts.get(source) ?? 0;
     if (count <= 1) this.sourceCandidateCounts.delete(source);
     else this.sourceCandidateCounts.set(source, count - 1);
+    if (subnet !== undefined) {
+      const subnetCount = this.subnetCandidateCounts.get(subnet) ?? 0;
+      if (subnetCount <= 1) this.subnetCandidateCounts.delete(subnet);
+      else this.subnetCandidateCounts.set(subnet, subnetCount - 1);
+    }
+  }
+
+  #removeActiveSourceKeys(url) {
+    const keys = this.activePeerSources.get(url);
+    if (!keys) return;
+    this.activePeerSources.delete(url);
+    for (const key of keys) {
+      const count = this.activeSourceCounts.get(key) ?? 0;
+      if (count <= 1) this.activeSourceCounts.delete(key);
+      else this.activeSourceCounts.set(key, count - 1);
+    }
   }
 
   // The node's own address, set whenever it is known, so gossip never adds us to our own candidates.
@@ -125,9 +156,14 @@ export class PeerBook {
       if (this.candidates.size >= this.maxCandidates) break;
       const sourceCount = this.sourceCandidateCounts.get(sourceKey) ?? 0;
       if (sourceCount >= this.maxCandidatesPerSource) continue;
+      const subnetKey = peerSourceKeyForUrl(url);
+      const subnetCount = this.subnetCandidateCounts.get(subnetKey) ?? 0;
+      if (subnetCount >= this.maxCandidatesPerSubnet) continue;
       this.candidates.add(url);
       this.candidateSources.set(url, sourceKey);
+      this.candidateSubnets.set(url, subnetKey);
       this.sourceCandidateCounts.set(sourceKey, sourceCount + 1);
+      this.subnetCandidateCounts.set(subnetKey, subnetCount + 1);
       added += 1;
     }
     return added;
@@ -145,10 +181,27 @@ export class PeerBook {
     if (activeNodeAtUrl !== undefined && activeNodeAtUrl !== nodeId) {
       throw new PeerBookError("DUPLICATE_URL", "address is already bound to another active node identity");
     }
-    if (!this.active.has(key) && this.active.size >= this.maxActive) {
+    const alreadyActive = this.active.get(key) === nodeId;
+    if (!alreadyActive && this.active.size >= this.maxActive) {
       throw new PeerBookError("FULL", "active peer set is full");
     }
+    const learnedSource = this.candidateSources.get(key) ?? null;
+    const sourceKeys = new Set([peerSourceKeyForUrl(key)]);
+    if (learnedSource !== null) sourceKeys.add(`gossip:${learnedSource}`);
+    if (!alreadyActive) {
+      for (const sourceKey of sourceKeys) {
+        if ((this.activeSourceCounts.get(sourceKey) ?? 0) >= this.maxActivePerSource) {
+          throw new PeerBookError("P2P_SOURCE_ACTIVE_LIMIT", "active peer limit for this source is full");
+        }
+      }
+    }
     this.removeCandidate(key);
+    if (!alreadyActive) {
+      this.activePeerSources.set(key, sourceKeys);
+      for (const sourceKey of sourceKeys) {
+        this.activeSourceCounts.set(sourceKey, (this.activeSourceCounts.get(sourceKey) ?? 0) + 1);
+      }
+    }
     this.active.set(key, nodeId);
     return key;
   }
@@ -158,7 +211,9 @@ export class PeerBook {
   }
 
   drop(url) {
-    this.active.delete(normalizeUrl(url));
+    const key = normalizeUrl(url);
+    this.#removeActiveSourceKeys(key);
+    this.active.delete(key);
   }
 
   isActive(url) {

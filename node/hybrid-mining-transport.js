@@ -552,8 +552,10 @@ export class HybridPeerTransport {
     this.jobs.set(jobId, job);
     active.add(jobId);
     this.minerJobs.set(minerId, active);
-    const totalUnits = Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : (Number.isSafeInteger(job.unitsLimit) && job.unitsLimit > 0 ? job.unitsLimit : 1);
-    try { this.fairWork.registerJob(jobId, totalUnits, { [minerId]: totalUnits }); } catch {}
+    const totalUnits = Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : 0;
+    if (totalUnits > 0) {
+      try { this.fairWork.registerJob(jobId, totalUnits, { [minerId]: totalUnits }); } catch {}
+    }
     this.counters.jobsIssued += 1;
     return job;
   }
@@ -676,12 +678,15 @@ export class HybridPeerTransport {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_EXPIRED_LEASE", "expired lease");
     }
-    // B28: fair work validation before marking used.
-    try { this.fairWork.validateShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); }
-    catch (e) { this.counters.sharesRejected += 1; throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
+    // B28: fair work validation before marking used (only for jobs with a registered nonce range).
+    try {
+      if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) {
+        this.fairWork.validateShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits);
+      }
+    } catch (e) { this.counters.sharesRejected += 1; throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
     job.used = true;
     if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
-    try { this.fairWork.recordShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); } catch {}
+    try { if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) this.fairWork.recordShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); } catch {}
     // B28: at-most-once payout ledger + audit trail.
     const creditKey = this.rewardLedger.keyFor({ minerId, nonceStart: nonce, nonceCount: 1 });
     const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits });

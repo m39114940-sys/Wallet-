@@ -672,3 +672,18 @@
 
 ### 52.1 ما يبقى
 - التحقق على أجهزة حقيقية.
+
+## 53. دفعة B15 — حد الإنتاج للموقّع والشاهد (Signer Witness Production)
+
+**النطاق:** إغلاق حاجزي #209 (أول enrollment) و#206 (CAS في كل انتقال) لمسار الموقّع الإنتاجي.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| enrollment خارج مجال rollback | منفَّذ | `node/validator-signer-journal.js`, `node/signer-anti-rollback-witness.js` |
+| CAS في intent وsignature | منفَّذ | `node/validator-signer-journal.js` |
+| fail-closed عند غياب/تعذّر Witness | منفَّذ | `node/signer-cli.js`, `node/validator-signer-journal.js` |
+| توثيق | منفَّذ | `docs/security/b15-signer-witness-production.md`, `docs/README.md` |
+
+### 53.1 ما يبقى
+- اختيار backend مستقل ومراجعة أمنية.
+- #211 و#216 remain open.

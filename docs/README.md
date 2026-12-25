@@ -117,6 +117,7 @@
 - [security/signer-witness-http-api.md](security/signer-witness-http-api.md)
 - [security/signer-witness-https-transport.md](security/signer-witness-https-transport.md)
 - [security/signer-witness-service-contract.md](security/signer-witness-service-contract.md)
+- [security/b15-signer-witness-production.md](security/b15-signer-witness-production.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)
 - [security/validator-anti-rollback-trust-anchor-design.md](security/validator-anti-rollback-trust-anchor-design.md)
 - [security/validator-anti-rollback-witness-proposal.md](security/validator-anti-rollback-witness-proposal.md)

@@ -828,3 +828,19 @@
 | موارد محدودة | منفَّذ | `MINER_BODY_TOO_LARGE`, `MINING_LEASE_STORE_FULL` |
 | اختبارات | منفَّذ | `tests/b23-mobile-mining.test.js` (6) |
 | توثيق | منفَّذ | `docs/security/b23-mobile-mining.md`, `docs/README.md` |
+
+## 63. دفعة B24 — تدقيق هجومي وإصلاحات
+
+**النطاق:** تدقيق مسارات التوقيع، الرسوم والأرصدة، التعدين، التخزين والتعافي؛ إصلاح ما يُعثر عليه.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| سجل الرسوم يستخدم المبلغ المُخصم الفعلي | منفَّذ | `node/chain-node.js` `commitBlock` |
+| ملف `fee-holds.json` تالف يوقف التشغيل | منفَّذ | `#loadFeeHolds`, `STORAGE_CORRUPT` |
+| shares بعد انتهاء lease مرفوضة | منفَّذ | `MINING_LEASE_EXPIRED` |
+| share بمفتاح صالح لكن job خاطئ مرفوض | منفَّذ | `MINER_LEASE_INVALID` / `JOB_NOT_ACTIVE` |
+| share يدّعي وحدات غير مُنجزة مرفوض | منفَّذ | `MINER_LEASE_INVALID` |
+| يوميات witness من ارتفاع مستقبلي لا تُقبَل بصمت | منفَّذ | `WITNESS_HIGHWATER_ROLLBACK` |
+| حدود الإنتاج (signer) | منفَّذ | `tests/production-signer-boundary.test.js` |
+| اختبارات | منفَّذ | full suite 2015 tests |
+| توثيق | منفَّذ | `docs/security/b24-adversarial-audit.md`, `docs/README.md` |

@@ -72,6 +72,7 @@ import {
   genesisState,
   hasStateRoot,
   normalizeEvidence,
+  isWithdrawal,
   normalizeTx,
   replayChain,
   txId,
@@ -1204,24 +1205,26 @@ export class ChainNode {
 
   #loadFeeHolds() {
     if (!this.feeHoldsPath) return;
-    let parsed = null;
-    try {
-      parsed = readCrashSafeJson(this.feeHoldsPath);
-    } catch {
-      parsed = null;
+    const parsed = readCrashSafeJson(this.feeHoldsPath);
+    if (parsed === null) return;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        !Array.isArray(parsed.holds)) {
+      throw new ChainError("STORAGE_CORRUPT", "ملف احتجاز الرسوم تالف.");
     }
-    if (parsed && Array.isArray(parsed.holds)) {
-      for (const hold of parsed.holds) {
-        if (hold && typeof hold.txId === "string") {
-          this.feeHolds.set(hold.txId, {
-            ...hold,
-            amount: typeof hold.amount === "string" ? BigInt(hold.amount) : hold.amount,
-            sendFee: typeof hold.sendFee === "string" ? BigInt(hold.sendFee) : (hold.sendFee ?? 0n),
-            charged: typeof hold.charged === "string" ? BigInt(hold.charged) : (hold.charged ?? 0n),
-            released: typeof hold.released === "string" ? BigInt(hold.released) : (hold.released ?? 0n),
-          });
-        }
+    for (const hold of parsed.holds) {
+      if (!hold || typeof hold !== "object" || Array.isArray(hold) ||
+          typeof hold.txId !== "string" ||
+          (typeof hold.amount !== "string" && typeof hold.amount !== "bigint" && typeof hold.amount !== "number") ||
+          (hold.status !== undefined && typeof hold.status !== "string")) {
+        throw new ChainError("STORAGE_CORRUPT", "ملف احتجاز الرسوم يحتوي على حقول ذات أنواع خاطئة.");
       }
+      this.feeHolds.set(hold.txId, {
+        ...hold,
+        amount: typeof hold.amount === "string" ? BigInt(hold.amount) : hold.amount,
+        sendFee: typeof hold.sendFee === "string" ? BigInt(hold.sendFee) : (hold.sendFee ?? 0n),
+        charged: typeof hold.charged === "string" ? BigInt(hold.charged) : (hold.charged ?? 0n),
+        released: typeof hold.released === "string" ? BigInt(hold.released) : (hold.released ?? 0n),
+      });
     }
   }
 
@@ -1252,9 +1255,20 @@ export class ChainNode {
       if (hold.status !== "held") continue;
       if (this.snnTransactions.has(txId)) {
         hold.status = "spent";
-        const charged = (hold.sendFee ?? 0n);
-        hold.charged = charged > hold.amount ? hold.amount : charged;
-        hold.released = hold.amount - hold.charged;
+        // Derive the fee actually charged from the committed block, not from a
+        // value that may have been stripped during normalisation.
+        let charged = 0n;
+        for (const block of this.blocks) {
+          const tx = (block.txs ?? []).find((candidate) => txId(candidate) === txId);
+          if (!tx) continue;
+          if (isWithdrawal(tx)) { charged = 0n; break; }
+          const parent = block.height > 0 ? this.blocks[block.height - 1] : null;
+          charged = feeOf(parent ?? this.genesis, this.genesis);
+          break;
+        }
+        if (charged > hold.amount) charged = hold.amount;
+        hold.charged = charged;
+        hold.released = hold.amount - charged;
       } else {
         hold.status = "released";
         hold.charged = 0n;
@@ -1579,18 +1593,19 @@ export class ChainNode {
       // The block is committed with a quorum, and this chain finalizes at depth one.
       this.txLifecycle.onBlockCommitted(block);
       this.txLifecycle.onBlockFinalized(block.height);
+      // The fee actually debited for an SNN transaction is the block fee of the
+      // parent (feeOf), not a value read from tx fields that normalise away.
+      // Withdrawals pay no user fee. Charge only what the ledger moved.
+      const blockFee = feeOf(this.tip, this.genesis);
       for (const tx of block.txs) {
         const id = txId(tx);
         const hold = this.feeHolds.get(id);
         if (hold && hold.status === "held") {
-          const actualUnits = tx.actualUnits ?? tx.usedUnits ?? tx.consumedUnits ?? tx.gasUsed ?? 0;
-          const chargedExec = executionFeeFor(typeof actualUnits === "bigint" ? actualUnits : Number(actualUnits) || 0, DEFAULT_FEES_V11);
-          const charged = (hold.sendFee ?? 0n) + chargedExec;
-          const safeCharged = charged > hold.amount ? hold.amount : charged;
+          const chargedBase = isWithdrawal(tx) ? 0n : blockFee;
+          const charged = chargedBase > hold.amount ? hold.amount : chargedBase;
           hold.status = "spent";
-          hold.charged = safeCharged;
-          hold.released = hold.amount - safeCharged;
-          hold.actualUnits = actualUnits;
+          hold.charged = charged;
+          hold.released = hold.amount - charged;
         }
       }
       this.#persistFeeHolds();

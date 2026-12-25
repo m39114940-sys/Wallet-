@@ -32,5 +32,5 @@ Persisted state includes finalized height, finalized hash, finalized validator s
 - This does not add a new consensus algorithm or change genesis or economy rules.
 - Validator-set changes are recorded but not independently verified beyond quorum certificates.
 - Network partitions and Byzantine behavior are covered by simulation tests, not by production deployment.
-- B16 transaction lifecycle is not merged into this base; conflicting-transaction tests use an in-memory detector. Rebase after B16 merge if needed.
+- B16 transaction lifecycle is now merged into this branch; TxConflictTracker is integrated into TxLifecycle.onBlockCommitted, conflictOf, and admitTx.
 EOF

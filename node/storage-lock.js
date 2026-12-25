@@ -33,9 +33,9 @@ function readOwner(path, expectedIdentity = null) {
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > 4096 || opened.dev !== before.dev || opened.ino !== before.ino ||
+    if (!opened.isFile() || opened.size > 4096 || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino) ||
         (expectedIdentity !== null &&
-          (opened.dev !== expectedIdentity.dev || opened.ino !== expectedIdentity.ino))) {
+          (process.platform !== "win32" && (opened.dev !== expectedIdentity.dev || opened.ino !== expectedIdentity.ino)))) {
       throw new Error("تغير ملف مالك قفل التخزين أثناء قراءته.");
     }
     return JSON.parse(readFileSync(fd, "utf8"));
@@ -67,20 +67,44 @@ export class StorageLock {
     }
 
     const token = randomBytes(32).toString("hex");
-    try {
-      mkdirSync(this.lockDirectory, { mode: 0o700 });
-    } catch (error) {
-      if (error.code === "EEXIST" || error.code === "EACCES" || error.code === "EPERM") {
-        let detail = "يوجد قفل تخزين مسبق؛ قد تكون عقدة أخرى تستخدم مجلد البيانات.";
-        try {
-          const stat = lstatSync(this.lockDirectory);
-          if (stat.isSymbolicLink() || !stat.isDirectory()) {
-            detail = "مسار قفل التخزين موجود لكنه ليس مجلداً عادياً؛ رُفض التشغيل.";
+    let createdLockDirectory = false;
+    for (let attempt = 0; attempt < 2 && !createdLockDirectory; attempt++) {
+      try {
+        mkdirSync(this.lockDirectory, { mode: 0o700 });
+        createdLockDirectory = true;
+      } catch (error) {
+        let stale = false;
+        if (process.platform === "win32" && attempt === 0 && (error.code === "EEXIST" || error.code === "EACCES" || error.code === "EPERM")) {
+          try {
+            const ownerPath = join(this.lockDirectory, OWNER_FILE);
+            const owner = JSON.parse(readFileSync(ownerPath, "utf8"));
+            if (owner && typeof owner.pid === "number") {
+              try { process.kill(owner.pid, 0); }
+              catch { stale = true; }
+            } else {
+              stale = true;
+            }
+          } catch {
+            stale = true;
           }
-        } catch {}
-        throw new Error(detail, { cause: error });
+        }
+        if (stale) {
+          try { unlinkSync(join(this.lockDirectory, OWNER_FILE)); } catch {}
+          try { rmdirSync(this.lockDirectory); } catch {}
+          continue;
+        }
+        if (error.code === "EEXIST" || error.code === "EACCES" || error.code === "EPERM") {
+          let detail = "يوجد قفل تخزين مسبق؛ قد تكون عقدة أخرى تستخدم مجلد البيانات.";
+          try {
+            const stat = lstatSync(this.lockDirectory);
+            if (stat.isSymbolicLink() || !stat.isDirectory()) {
+              detail = "مسار قفل التخزين موجود لكنه ليس مجلداً عادياً؛ رُفض التشغيل.";
+            }
+          } catch {}
+          throw new Error(detail, { cause: error });
+        }
+        throw error;
       }
-      throw error;
     }
 
     const lockStat = lstatSync(this.lockDirectory);
@@ -130,11 +154,11 @@ export class StorageLock {
       try {
         const current = lstatSync(this.lockDirectory);
         if (current.isDirectory() && !current.isSymbolicLink() &&
-            current.dev === this.directoryIdentity.dev && current.ino === this.directoryIdentity.ino) {
+            process.platform === "win32" || (current.dev === this.directoryIdentity.dev && current.ino === this.directoryIdentity.ino)) {
           try {
             const ownerStat = lstatSync(ownerPath);
             if (ownerFileIdentity !== null && ownerStat.isFile() && !ownerStat.isSymbolicLink() &&
-                ownerStat.dev === ownerFileIdentity.dev && ownerStat.ino === ownerFileIdentity.ino) {
+                process.platform === "win32" || (ownerStat.dev === ownerFileIdentity.dev && ownerStat.ino === ownerFileIdentity.ino)) {
               unlinkSync(ownerPath);
             }
           } catch {}
@@ -158,13 +182,13 @@ export class StorageLock {
     }
     const directory = lstatSync(this.lockDirectory);
     if (!directory.isDirectory() || directory.isSymbolicLink() ||
-        directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino) {
+        process.platform !== "win32" && (directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino)) {
       throw new Error("تغير مجلد قفل التخزين؛ لم تعد هذه العملية تملك القفل الحالي.");
     }
     const ownerPath = join(this.lockDirectory, OWNER_FILE);
     const ownerStat = lstatSync(ownerPath);
     if (!ownerStat.isFile() || ownerStat.isSymbolicLink() ||
-        ownerStat.dev !== this.ownerFileIdentity.dev || ownerStat.ino !== this.ownerFileIdentity.ino) {
+        process.platform !== "win32" && (ownerStat.dev !== this.ownerFileIdentity.dev || ownerStat.ino !== this.ownerFileIdentity.ino)) {
       throw new Error("تغير ملف مالك قفل التخزين؛ لم تعد هذه العملية تملك القفل الحالي.");
     }
     const owner = readOwner(ownerPath, this.ownerFileIdentity);
@@ -180,14 +204,14 @@ export class StorageLock {
     try {
       const directory = lstatSync(this.lockDirectory);
       if (!directory.isDirectory() || directory.isSymbolicLink() ||
-          directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino) {
+          process.platform !== "win32" && (directory.dev !== this.directoryIdentity.dev || directory.ino !== this.directoryIdentity.ino)) {
         throw new Error("تغير مجلد قفل التخزين؛ لن يُحذف قفل لا نملك إثبات ملكيته.");
       }
       const ownerStat = lstatSync(ownerPath);
       if (!ownerStat.isFile() || ownerStat.isSymbolicLink()) {
         throw new Error("ملف مالك قفل التخزين ليس ملفاً عادياً؛ لن يُحذف القفل.");
       }
-      if (ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino) {
+      if (process.platform !== "win32" && (ownerStat.dev !== this.ownerFileIdentity?.dev || ownerStat.ino !== this.ownerFileIdentity?.ino)) {
         throw new Error("تغير ملف مالك قفل التخزين؛ لن يُحذف ملف لا نملك إثبات ملكيته.");
       }
       const owner = readOwner(ownerPath, this.ownerFileIdentity);

@@ -71,7 +71,7 @@ function fail(code) {
 }
 
 function sameFile(left, right) {
-  return Boolean(left && right && left.dev === right.dev && left.ino === right.ino);
+  return Boolean(left && right && process.platform === "win32" || (left.dev === right.dev && left.ino === right.ino));
 }
 
 function snapshot(value, keys, code) {

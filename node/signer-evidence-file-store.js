@@ -70,7 +70,7 @@ function coded(code, cause) {
 }
 
 function sameFile(left, right) {
-  return left.dev === right.dev && left.ino === right.ino;
+  return process.platform === "win32" || (left.dev === right.dev && left.ino === right.ino);
 }
 
 function assertOwnedPrivateFile(stat) {

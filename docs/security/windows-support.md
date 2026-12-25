@@ -17,8 +17,11 @@ Linux behaviour is unchanged.
 - `O_NOFOLLOW` is not available; symlink rejection relies on `lstat`.
 - `fchmod` is not called.
 - Directory fsync is skipped.
+- File identity (`dev`/`ino`) checks are not enforced. Windows does not provide stable inode numbers.
 - Signer evidence store tests are skipped on `win32` because the store needs POSIX ownership, mode bits, `O_DIRECTORY`, and descriptor filesystems.
 - Trust-anchor mode and ownership checks are skipped on `win32`; basic loading still works.
+- Signer lock-inode replacement test is skipped on `win32` (no stable inode).
+- Storage lock stale cleanup on `win32` removes a lock whose owner pid is no longer alive.
 
 ## Not supported on Windows
 

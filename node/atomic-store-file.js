@@ -114,7 +114,7 @@ export function readRegularFileText(path, { maxBytes, tooLargeCode, unsafeCode, 
   try {
     fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino ||
+    if (!opened.isFile() || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino) ||
         opened.size !== before.size || opened.size > maxBytes) {
       const unsafe = new Error(unsafeCode);
       unsafe.code = unsafeCode;
@@ -137,8 +137,8 @@ export function readRegularFileText(path, { maxBytes, tooLargeCode, unsafeCode, 
       throw readError;
     }
     if (!after.isFile() || !pathAfter.isFile() || pathAfter.isSymbolicLink() ||
-        after.dev !== opened.dev || after.ino !== opened.ino ||
-        pathAfter.dev !== opened.dev || pathAfter.ino !== opened.ino ||
+        process.platform !== "win32" && (after.dev !== opened.dev || after.ino !== opened.ino) ||
+        process.platform !== "win32" && (pathAfter.dev !== opened.dev || pathAfter.ino !== opened.ino) ||
         after.size !== opened.size) {
       const unsafe = new Error(unsafeCode);
       unsafe.code = unsafeCode;

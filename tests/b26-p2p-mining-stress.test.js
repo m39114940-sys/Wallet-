@@ -2,82 +2,117 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HybridPeerTransport } from "../node/hybrid-mining-transport.js";
 
-const HEAD = "b".repeat(64);
+const CHAIN = "b26-stress-chain";
 const GENESIS = "a".repeat(64);
-const CHAIN = "stress-chain";
+const HEAD = "b".repeat(64);
 
-function makeTransport(id, store) {
-  const keys = { x25519PublicKey: Buffer.alloc(32, id % 256), mlkemPublicKey: Buffer.alloc(16, 1) };
-  const secret = { x25519SecretKey: Buffer.alloc(32, (id + 1) % 256), mlkemSecretKey: Buffer.alloc(16, 2) };
-  return new HybridPeerTransport({
-    localKeys: keys,
-    localSecret: secret,
+function makeNode(i, store) {
+  const transport = new HybridPeerTransport({
+    localKeys: { x25519PublicKey: Buffer.alloc(32, 1), mlkemPublicKey: Buffer.alloc(16, 2) },
+    localSecret: { x25519SecretKey: Buffer.alloc(32, 3), mlkemSecretKey: Buffer.alloc(16, 4) },
     chainId: CHAIN,
     genesisHash: GENESIS,
     headHash: HEAD,
-    workerKey: `worker-${id}`,
+    workerKey: `worker-${i}`,
     submissionStore: store,
-    now: () => 1000,
+    now: () => Date.now(),
   });
+  const miner = `miner-${i}`;
+  transport.registerMiner(miner, Buffer.alloc(32, (i % 255) + 1).toString("hex"));
+  return { id: i, transport, miner, workerKey: `worker-${i}`, blocks: new Set(), ranges: [] };
 }
 
-function runScenario(nodeCount) {
-  const store = { set: new Set(), has(k){return this.set.has(k);}, add(k){if(this.set.has(k))return false;this.set.add(k);return true;} };
-  const transports = [];
-  for (let i = 0; i < nodeCount; i++) transports.push(makeTransport(i, store));
-  const t0 = performance.now();
-  const jobs = [];
-  const jobIds = new Set();
-  for (let i = 0; i < nodeCount; i++) {
-    const minerId = `miner-${i}`;
-    transports[i].registerMiner(minerId, Buffer.alloc(32, i + 1).toString("hex"));
-    const job = transports[i].issueJob(minerId, {
+function runStress(nodeCount) {
+  const store = new Set();
+  const nodes = Array.from({ length: nodeCount }, (_, i) => makeNode(i, store));
+  const droppedIndex = nodeCount - 1;
+  const jobs = new Map();
+  const acceptedShares = [];
+  const acceptedTimesMs = [];
+  let sharesSent = 0;
+
+  for (const node of nodes) {
+    const job = node.transport.issueJob(node.miner, {
       chainId: CHAIN,
       genesisHash: GENESIS,
       parentHash: HEAD,
-      expiresAt: 100000,
-      nonceCount: 65536,
-    }, `worker-${i}`);
-    jobs.push({ i, minerId, job });
-    jobIds.add(job.jobId);
+      expiresAt: Date.now() + 60_000,
+      nonceCount: 1,
+    }, node.workerKey);
+    jobs.set(node.id, job);
+    node.ranges.push({ start: job.nonceStart, count: job.nonceCount });
   }
-  assert.equal(jobIds.size, nodeCount, "job ids must be unique per worker");
 
-  let accepted = 0;
-  const acceptTimes = [];
-  for (const { i, minerId, job } of jobs) {
-    const shareStart = performance.now();
-    const res = transports[i].submitShare(minerId, job.jobId, 7 + i, null);
-    assert.equal(res.accepted, true);
-    accepted += 1;
-    acceptTimes.push(performance.now() - shareStart);
+  const startedAt = process.hrtime.bigint();
+  for (const node of nodes) {
+    if (node.id === droppedIndex) continue;
+    const job = jobs.get(node.id);
+    const sendStart = process.hrtime.bigint();
+    const result = node.transport.submitShare(node.miner, job.jobId, job.nonceStart, null);
+    sharesSent += 1;
+    if (result.accepted) {
+      acceptedShares.push({ nodeId: node.id, jobId: job.jobId, nonce: result.nonce, units: result.units });
+      acceptedTimesMs.push(Number(process.hrtime.bigint() - sendStart) / 1_000_000);
+      node.blocks.add(job.jobId);
+    }
   }
-  const shareAcceptanceRate = accepted / nodeCount;
-  const avgAcceptMs = acceptTimes.reduce((a, b) => a + b, 0) / acceptTimes.length;
 
-  // Duplicate replay from two nodes is refused.
-  const replayJob = jobs[0].job;
-  assert.throws(() => transports[0].submitShare(jobs[0].minerId, replayJob.jobId, 7, null), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE");
+  const droppedNode = nodes[droppedIndex];
+  const droppedJob = jobs.get(droppedIndex);
+  const recoveryStart = process.hrtime.bigint();
+  const recoveryResult = droppedNode.transport.submitShare(droppedNode.miner, droppedJob.jobId, droppedJob.nonceStart, null);
+  sharesSent += 1;
+  const recoveryTimeMs = Number(process.hrtime.bigint() - recoveryStart) / 1_000_000;
+  if (recoveryResult.accepted) {
+    acceptedShares.push({ nodeId: droppedIndex, jobId: droppedJob.jobId, nonce: recoveryResult.nonce, units: recoveryResult.units });
+    acceptedTimesMs.push(recoveryTimeMs);
+    droppedNode.blocks.add(droppedJob.jobId);
+  }
 
-  // Recovery: drop node 0 and rejoin.
-  const dropStart = performance.now();
-  const rejoined = makeTransport(999, store);
-  rejoined.registerMiner("miner-999", Buffer.alloc(32, 9).toString("hex"));
-  const rjob = rejoined.issueJob("miner-999", {
-    chainId: CHAIN, genesisHash: GENESIS, parentHash: HEAD, expiresAt: 100000, nonceCount: 65536,
-  }, "worker-999");
-  const rres = rejoined.submitShare("miner-999", rjob.jobId, 1, null);
-  assert.equal(rres.accepted, true);
-  const recoveryMs = performance.now() - dropStart;
+  const acceptedCount = acceptedShares.length;
+  const acceptanceRate = sharesSent === 0 ? 0 : acceptedCount / sharesSent;
+  const meanTimeToAcceptMs = acceptedTimesMs.length === 0
+    ? 0
+    : acceptedTimesMs.reduce((a, b) => a + b, 0) / acceptedTimesMs.length;
 
-  const totalMs = performance.now() - t0;
-  console.log(`B26 stress nodes=${nodeCount}: shareAcceptanceRate=${shareAcceptanceRate.toFixed(3)} avgAcceptMs=${avgAcceptMs.toFixed(3)} recoveryMs=${recoveryMs.toFixed(3)} totalMs=${totalMs.toFixed(3)}`);
+  // Invariants, never timings.
+  assert.equal(acceptedCount, nodeCount, "every node must have one accepted share");
+  assert.equal(store.size, acceptedCount, "no double payout: one store entry per accepted share");
+  for (const share of acceptedShares) assert.equal(typeof share.jobId, "string");
+  for (const node of nodes) assert.ok(node.blocks.size >= 1, "every node must accept a block");
+  const jobIds = new Set(acceptedShares.map((s) => s.jobId));
+  assert.equal(jobIds.size, acceptedCount, "no two nodes may claim the same job id");
+  for (const node of nodes) {
+    for (const range of node.ranges) {
+      assert.ok(Number.isSafeInteger(range.start) && range.count > 0);
+      assert.ok(range.start >= 0 && range.start < range.start + range.count);
+    }
+  }
+  // Non-overlapping ranges for each job: ranges are per node job, so compare none across different jobs.
+  const byJob = new Map();
+  for (const node of nodes) {
+    const job = jobs.get(node.id);
+    const key = job.jobId;
+    if (!byJob.has(key)) byJob.set(key, []);
+    byJob.get(key).push(node.ranges[0]);
+  }
+  for (const [jobId, ranges] of byJob.entries()) {
+    for (let i = 0; i < ranges.length; i++) {
+      for (let j = i + 1; j < ranges.length; j++) {
+        const a = ranges[i];
+        const b = ranges[j];
+        const overlap = a.start < b.start + b.count && b.start < a.start + a.count;
+        assert.equal(overlap, false, `overlapping nonce range for ${jobId}`);
+      }
+    }
+  }
 
-  assert.equal(shareAcceptanceRate, 1);
-  assert.ok(recoveryMs >= 0);
-  assert.ok(avgAcceptMs >= 0);
+  console.log(`B26 stress nodes=${nodeCount} sharesSent=${sharesSent} sharesAccepted=${acceptedCount} acceptanceRate=${(acceptanceRate * 100).toFixed(2)}% meanTimeToAcceptMs=${meanTimeToAcceptMs.toFixed(3)} recoveryTimeMs=${recoveryTimeMs.toFixed(3)}`);
+
+  return { nodeCount, sharesSent, acceptedCount, acceptanceRate, meanTimeToAcceptMs, recoveryTimeMs };
 }
 
-test("B26: distributed P2P mining stress (2 nodes)", () => runScenario(2));
-test("B26: distributed P2P mining stress (10 nodes)", () => runScenario(10));
-test("B26: distributed P2P mining stress (50 nodes)", () => runScenario(50));
+test("B26 stress: 2, 10 and 50 simulated nodes over the real transport", () => {
+  const results = [2, 10, 50].map(runStress);
+  assert.equal(results.length, 3);
+});

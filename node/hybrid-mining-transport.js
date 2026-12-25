@@ -7,7 +7,7 @@ import { createPublicKey, verify as verifyEd25519, createHash } from "node:crypt
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 import { join, resolve, dirname } from "node:path";
-import { mkdirSync, existsSync as fsExistsSync } from "node:fs";
+import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const HYBRID_TRANSPORT_SUITE = HYBRID_CHANNEL_SUITE;
 export const HYBRID_TRANSPORT_VERSION = HYBRID_CHANNEL_VERSION;
@@ -216,7 +216,7 @@ class DurableShareStore {
     this.set = new Set();
     try {
       
-      if (existsSync(path)) {
+      if (fsExistsSync(path)) {
         const data = JSON.parse(readFileSync(path, "utf8"));
         if (Array.isArray(data)) for (const k of data) if (typeof k === "string") this.set.add(k);
       }
@@ -564,6 +564,12 @@ export class HybridPeerTransport {
     }
     if (options && Number.isFinite(options.units)) claimedUnits = options.units;
     if (options && Number.isFinite(options.claimedUnits)) claimedUnits = options.claimedUnits;
+    const dedupKey = `${minerId}:${jobId}:${nonce}`;
+    if (this.submissionStore && typeof this.submissionStore.has === "function" && this.submissionStore.has(dedupKey)) {
+      this.counters.replayedShare += 1;
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
+    }
     const job = this.jobs.get(jobId);
     if (!job || job.minerId !== minerId) {
       this.counters.sharesRejected += 1;
@@ -629,12 +635,6 @@ export class HybridPeerTransport {
         this.counters.sharesRejected += 1;
         throw new HybridTransportError("HYBRID_TRANSPORT_WRONG_KEY", "wrong miner key");
       }
-    }
-    const dedupKey = `${minerId}:${jobId}:${nonce}`;
-    if (this.submissionStore && typeof this.submissionStore.has === "function" && this.submissionStore.has(dedupKey)) {
-      this.counters.replayedShare += 1;
-      this.counters.sharesRejected += 1;
-      throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
     }
     if (job.used) {
       this.counters.replayedShare += 1;

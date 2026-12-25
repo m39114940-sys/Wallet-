@@ -67,7 +67,7 @@ export class MiningSupervisor {
     }
     this.transport = transport;
     this.policy = policy instanceof DeviceEligibilityPolicy ? policy : new DeviceEligibilityPolicy(policy ?? {});
-    this.deviceAdapter = deviceAdapter instanceof DeviceResourceAdapter ? deviceAdapter : new NodeDeviceResourceAdapter();
+    this.deviceAdapter = (deviceAdapter && typeof deviceAdapter.read === "function") ? deviceAdapter : new NodeDeviceResourceAdapter();
     this.minerIdentity = minerIdentity;
   }
   ensureEligible() {

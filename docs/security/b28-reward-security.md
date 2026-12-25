@@ -1,9 +1,19 @@
 # B28 — Reward Security and DDoS Hardening for P2P Mining
 
 ## What this batch adds
-- `node/b28-reward-security.js`: reward ledger, audit trail, fair work accounting, per-peer quota, cheap message checks, backpressure queue.
-- `node/reward-security.js`: compatibility re-export of the module above.
+- `node/reward-security.js`: reward ledger, audit trail, fair work accounting, per-peer quota, cheap message checks, backpressure queue.
 - Tests: `tests/b28-reward-security.test.js` (9 behavior tests, one per numbered item).
+
+## Where each rule runs
+- Miner identity binding: `node/hybrid-mining-transport.js`, `submitShare()` checks `job.minerId !== minerId`.
+- At-most-once payout: `node/hybrid-mining-transport.js`, `submitShare()` calls `RewardLedger.creditOnce()` from `node/reward-security.js`.
+- Public audit trail: `node/hybrid-mining-transport.js`, `submitShare()` calls `RewardAuditTrail.append()` from `node/reward-security.js`.
+- Replaced job rule: `node/hybrid-mining-transport.js`, `submitShare()` rejects stale head with `HYBRID_TRANSPORT_STALE_HEAD` before credit.
+- Fair work accounting: `node/hybrid-mining-transport.js`, `submitShare()` calls `FairWorkAccountant.validateShare()` and `recordShare()` from `node/reward-security.js`.
+- Per-peer quota: `node/hybrid-mining-transport.js`, `issueJob()` and `submitShare()` call `MiningPeerQuota` from `node/reward-security.js`.
+- Cheap message checks: `node/hybrid-mining-transport.js`, `issueJob()` and `submitShare()` call `MiningMessageValidator.cheapCheck()` from `node/reward-security.js`.
+- Backpressure: `node/hybrid-mining-transport.js`, `submitShare()` calls `MiningShareQueue.submit()` from `node/reward-security.js`.
+- Library-only helpers (not wired to transport): none; all classes above are used by `HybridPeerTransport`.
 
 ## Payout rule (item 4)
 When honest work is proven for a job that was replaced (stale chain head), the share is refused with `HYBRID_TRANSPORT_STALE_HEAD` and is not credited. The miner bears the loss for that stale job. The same work, when submitted again under the replacement job and accepted, is credited to the replacement job only. No double payout occurs.

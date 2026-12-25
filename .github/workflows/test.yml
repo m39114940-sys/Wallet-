@@ -56,9 +56,18 @@ jobs:
           const repo = process.env.REPO;
           const runId = process.env.RUN_ID;
           const output = fs.readFileSync('test-output.txt', 'utf8');
-          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
-          const tail = output.slice(0, 60000);
-          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          const lines = output.split('\n');
+          const failures = lines.filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          const blocks = [];
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].trim().startsWith('not ok')) {
+              const start = Math.max(0, i - 2);
+              const chunk = lines.slice(start, start + 45).join('\n');
+              blocks.push(chunk);
+            }
+          }
+          const details = blocks.join('\n\n').slice(0, 55000);
+          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nDetails:\n\n\`\`\`\n${details}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
           fetch(`https://api.github.com/repos/${repo}/issues`, {
@@ -285,9 +294,18 @@ jobs:
           const repo = process.env.REPO;
           const runId = process.env.RUN_ID;
           const output = fs.readFileSync('test-output.txt', 'utf8');
-          const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
-          const tail = output.slice(0, 60000);
-          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
+          const lines = output.split('\n');
+          const failures = lines.filter(l => l.trim().startsWith('not ok')).slice(0, 80);
+          const blocks = [];
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].trim().startsWith('not ok')) {
+              const start = Math.max(0, i - 2);
+              const chunk = lines.slice(start, start + 45).join('\n');
+              blocks.push(chunk);
+            }
+          }
+          const details = blocks.join('\n\n').slice(0, 55000);
+          const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nDetails:\n\n\`\`\`\n${details}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
           fetch(`https://api.github.com/repos/${repo}/issues`, {

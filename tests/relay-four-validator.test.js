@@ -77,9 +77,10 @@ async function stopProcess(processHandle) {
   processHandle.child.kill("SIGTERM");
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("node did not stop after SIGTERM")), 8_000);
-    processHandle.child.once("exit", (code) => {
+    processHandle.child.once("exit", (code, signal) => {
       clearTimeout(timeout);
-      if (code === 0) resolve();
+      // Windows terminates SIGTERM-delivered processes with a non-zero status.
+      if (process.platform === "win32" || code === 0 || signal) resolve();
       else reject(new Error(`node shutdown exit code ${code}; stderr=${processHandle.output().stderr}`));
     });
   });

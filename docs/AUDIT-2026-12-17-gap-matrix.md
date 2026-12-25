@@ -801,3 +801,16 @@
 | real two-node hybrid finalize | منفَّذ | `tests/b21-signer-safety-state-equivalence.test.js` |
 | اختبارات | منفَّذ | `tests/b21-signer-safety-state-equivalence.test.js` |
 | توثيق | منفَّذ | `docs/security/b21-signer-safety.md`, `docs/README.md` |
+
+## 61. دفعة B22 — إجهاد ومقاومة DDoS (P1-03)
+
+**النطاق:** ضغط المعاملات، رسائل مكررة/خبيثة، فقدان/تأخير الحزم، حدود الإدخال.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| ضغط المعاملات | منفَّذ | `node/chain-node.js` mempool caps |
+| رسائل مكررة/خبيثة | منفَّذ | `node/p2p-abuse-limits.js`, `node/p2p-message-limits.js` |
+| فقدان/تأخير الحزم | منفَّذ | two-node sync test |
+| حدود الإدخال | منفَّذ | `readRawBody`, `makeLimiter` |
+| اختبارات | منفَّذ | `tests/b22-stress-ddos.test.js` |
+| توثيق | منفَّذ | `docs/security/b22-stress-ddos.md`, `docs/README.md` |

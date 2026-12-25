@@ -9,6 +9,15 @@ One fee model is used by every path. The single source of truth is
 - Settles in `node/chain-node.js` `commitBlock` path: included transactions become `spent`; dropped pending transactions become `released`.
 - Reconciled on restart in `node/chain-node.js` `#reconcileFeeHolds()` after `syncReceiptIndex()`, using committed `snnTransactions`.
 
+## Settlement formula
+
+- `charged = send fee at admission + executionFeeFor(actual units consumed)`
+- `released = hold amount - charged`
+- Success: charged as above, excess released.
+- Failed execution: charged = send fee + actual units burned, excess released.
+- Dropped or expired pending tx: charged = 0, everything released.
+- A hold never uses `charged = amount` as a shortcut.
+
 ## Holds and refunds
 
 - On submission the sender's balance is held for the maximum possible cost:

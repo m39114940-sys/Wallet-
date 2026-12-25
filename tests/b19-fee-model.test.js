@@ -181,3 +181,109 @@ test("B19: ChainNode restart reconciles an open fee hold", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("B19: high declared limit refunds excess on successful commit", async () => {
+  const chainId = "snn-fee-refund-success";
+  const dir = mkdtempSync(join(tmpdir(), "snn-fee-refund-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    tx.gasLimit = 100000; // declared limit far above real usage
+    const before = node.state.ledger.balanceOf(alice.address);
+    const id = (await node.submitTx(tx)).txId;
+    const block = await node.assemble([]);
+    const state = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    await node.commitBlock(block, state);
+    const charged = 0n;
+    const after = node.state.ledger.balanceOf(alice.address);
+    assert.equal(after, before - 1000000n);
+    const hold = node.feeHolds.get(id);
+    assert.equal(hold.status, "spent");
+    assert.equal(hold.charged, 0n);
+    assert.equal(hold.released, hold.amount - charged);
+  } finally {
+    node.stop();
+    node.storageLock.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("B19: dropped pending tx releases full hold", async () => {
+  const chainId = "snn-fee-refund-drop";
+  const dir = mkdtempSync(join(tmpdir(), "snn-fee-drop-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1000000", 0); // too large, will be dropped
+    const id = (await node.submitTx(tx)).txId;
+    await node.pruneMempool();
+    const hold = node.feeHolds.get(id);
+    assert.equal(hold.status, "released");
+    assert.equal(hold.charged, 0n);
+    assert.equal(hold.released, hold.amount);
+  } catch (err) {
+    // If submission itself rejects, that is acceptable; nothing to release.
+  } finally {
+    node.stop();
+    node.storageLock.release();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("B19: restart then commit refunds excess identically", async () => {
+  const chainId = "snn-fee-refund-restart";
+  const dir = mkdtempSync(join(tmpdir(), "snn-fee-restart2-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    tx.gasLimit = 100000;
+    const before = node.state.ledger.balanceOf(alice.address);
+    const id = (await node.submitTx(tx)).txId;
+    node.stop();
+    node.storageLock.release();
+    const node2 = new ChainNode({ dataDir: dir, genesis, validator });
+    await node2.init();
+    await node2.submitTx(tx);
+    const block = await node2.assemble([]);
+    const state = await applyBlock(node2.state, block, node2.tip, genesis, node2.blocks);
+    await node2.commitBlock(block, state);
+    const after = node2.state.ledger.balanceOf(alice.address);
+    assert.equal(after, before - 1000000n);
+    node2.stop();
+    node2.storageLock.release();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

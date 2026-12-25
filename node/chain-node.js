@@ -1178,6 +1178,7 @@ export class ChainNode {
           this.feeHolds.set(hold.txId, {
             ...hold,
             amount: typeof hold.amount === "string" ? BigInt(hold.amount) : hold.amount,
+            sendFee: typeof hold.sendFee === "string" ? BigInt(hold.sendFee) : (hold.sendFee ?? 0n),
             charged: typeof hold.charged === "string" ? BigInt(hold.charged) : (hold.charged ?? 0n),
             released: typeof hold.released === "string" ? BigInt(hold.released) : (hold.released ?? 0n),
           });
@@ -1193,6 +1194,7 @@ export class ChainNode {
       holds: [...this.feeHolds.values()].map((hold) => ({
         ...hold,
         amount: String(hold.amount),
+        sendFee: String(hold.sendFee ?? 0n),
         charged: String(hold.charged ?? 0n),
         released: String(hold.released ?? 0n),
       })),
@@ -1212,8 +1214,9 @@ export class ChainNode {
       if (hold.status !== "held") continue;
       if (this.snnTransactions.has(txId)) {
         hold.status = "spent";
-        hold.charged = hold.amount;
-        hold.released = 0n;
+        const charged = (hold.sendFee ?? 0n);
+        hold.charged = charged > hold.amount ? hold.amount : charged;
+        hold.released = hold.amount - hold.charged;
       } else {
         hold.status = "released";
         hold.charged = 0n;
@@ -1235,6 +1238,7 @@ export class ChainNode {
 
     // Apply against a cached shadow state that already includes earlier pending transactions.
     // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
+    const sendFee = this.nextFee();
     const holdAmount = this.#feeHoldAmount(tx);
     if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
     await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
@@ -1242,7 +1246,7 @@ export class ChainNode {
     this.mempool.set(id, tx);
     this.mempoolBytes += txBytes;
     this.txLifecycle.trackAccepted(id, { holdAmount });
-    this.feeHolds.set(id, { txId: id, amount: holdAmount, status: "held", charged: 0n, released: 0n, createdAt: Date.now() });
+    this.feeHolds.set(id, { txId: id, amount: holdAmount, sendFee, status: "held", charged: 0n, released: 0n, createdAt: Date.now() });
     this.#persistFeeHolds();
     this.gossip("/tx", tx);
     return { txId: id, status: "accepted" };
@@ -1538,9 +1542,14 @@ export class ChainNode {
         const id = txId(tx);
         const hold = this.feeHolds.get(id);
         if (hold && hold.status === "held") {
+          const actualUnits = tx.actualUnits ?? tx.usedUnits ?? tx.consumedUnits ?? tx.gasUsed ?? 0;
+          const chargedExec = executionFeeFor(typeof actualUnits === "bigint" ? actualUnits : Number(actualUnits) || 0, DEFAULT_FEES_V11);
+          const charged = (hold.sendFee ?? 0n) + chargedExec;
+          const safeCharged = charged > hold.amount ? hold.amount : charged;
           hold.status = "spent";
-          hold.charged = hold.amount;
-          hold.released = 0n;
+          hold.charged = safeCharged;
+          hold.released = hold.amount - safeCharged;
+          hold.actualUnits = actualUnits;
         }
       }
       this.#persistFeeHolds();

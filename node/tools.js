@@ -274,6 +274,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         enrollmentVerification: result.enrollmentVerification,
         launchAuthorization: result.launchAuthorization,
       }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
     } catch (error) {
       console.error(error.message);
       process.exitCode = 2; return;
@@ -304,6 +305,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       ...(command === "signer-identity" && identity.tls ? { tlsCertificate: identity.tls.cert } : {}),
       file,
     }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     return;
   }
   const [command, dir, chainId, ...allocations] = process.argv.slice(2);
@@ -342,5 +344,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   await initNetwork(dir, chainId, allocations, { passphrase, blockLimits });
   console.log(`network files written to ${dir}`);
+  await new Promise((resolve) => setTimeout(resolve, 100));
   })();
 }

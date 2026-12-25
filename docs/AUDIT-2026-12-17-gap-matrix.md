@@ -718,3 +718,23 @@
 | signer evidence store ي remain fail-closed on Windows | موثّق | `docs/security/windows-support.md` |
 | tests skipped on win32 with explicit reason | منفَّذ | `tests/rollback-storage-integrity.test.js`, `tests/signer-witness-trust-anchor.test.js` |
 | توثيق | منفَّذ | `docs/security/windows-support.md`, `docs/README.md` |
+
+## 56. دفعة B17 — سلامة الإجماع والنقاط (Consensus and Checkpoints)
+
+**النطاق:** إثبات في الكود والاختبارات أن العقدة لا يمكن أن تستقر تاريخين متعارضين ولا أن تتراجع صامتاً عن نقطة نهائية.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| نقاط تفتيش: height + hash + validator set، رفض conflicting header/block/snapshot | منفَّذ | `node/consensus-finality.js`, `tests/b17-consensus-safety.test.js` |
+| anti-rollback: رفض سلسلة أقدم/بديلة at or below finalized height | منفَّذ | `node/consensus-finality.js` (`assertChainNotStale`, `offerChain`) |
+| ثابت: كتلتان مختلفتان لا تُنهّيان بنفس الارتفاع | منفَّذ | `node/consensus-finality.js` (`FINALITY_CONFLICT`) |
+| حد عمق إعادة التنظيم (MAX_REORG_DEPTH) + فشل صريح | منفَّذ | `node/consensus-finality.js` (`REORG_TOO_DEEP`) |
+| forks أقصر من الحد: finalized-work wins، ties fixed rule | منفَّذ | `node/consensus-finality.js` (`forkChoice`, `decideAdoption`) |
+| معاملات متعارضة (double spend): أول كتلة تفوز | منفَّذ | `node/tx-conflict.js`, `node/tx-lifecycle.js` |
+| simulation 4-7 nodes: partitions, leader change, late join, reorder | منفَّذ | `tests/b17-consensus-safety.test.js` |
+| checkpoint load after restart | منفَّذ | `node/consensus-finality.js`, tests |
+| توثيق | منفَّذ | `docs/security/b17-consensus-safety.md`, `docs/README.md` |
+
+### 56.1 ما يبقى
+- Production deployment and independent security review remain open.
+

@@ -28,6 +28,7 @@ export const DEFAULT_MAX_ROUND_AHEAD = 100;
 const isInt = (v) => Number.isSafeInteger(v) && v >= 0;
 const isHash = (v) => typeof v === "string" && /^[0-9a-f]{64}$/i.test(v);
 const isBigInt = (v) => typeof v === "bigint";
+const isValidators = (v) => Array.isArray(v) && v.every((x) => typeof x === "string" && x.length > 0);
 
 export class FinalityTracker {
   constructor({ finalityDepth = FINALITY_DEPTH, maxReorgDepth = MAX_REORG_DEPTH,
@@ -44,6 +45,7 @@ export class FinalityTracker {
     this.filePath = filePath;
     this.finalizedHeight = 0;
     this.finalizedHash = null;
+    this.finalizedValidators = [];
     this.commits = new Map();          // height -> { hash, round, power, total, certificate }
     this.rejected = new Map();         // height -> { hash, reason }
     this.missedSlots = new Map();      // height -> Set(proposer)
@@ -55,7 +57,7 @@ export class FinalityTracker {
   }
 
   // Record a committed block certificate. Fail-closed on any inconsistency.
-  recordCommitment({ height, hash, round, power, total, certificate }) {
+  recordCommitment({ height, hash, round, power, total, certificate, validators }) {
     if (!isInt(height) || height < 1) fail("FINALITY_HEIGHT_INVALID", "Invalid height.");
     if (!isHash(hash)) fail("FINALITY_HASH_INVALID", "Invalid block hash.");
     if (!isInt(round) || round < 0) fail("FINALITY_ROUND_INVALID", "Invalid round.");
@@ -63,17 +65,23 @@ export class FinalityTracker {
     if (!isBigInt(total) || total <= 0n) fail("FINALITY_TOTAL_INVALID", "Invalid total weight.");
     if (!hasQuorum(power, total)) fail("FINALITY_NO_QUORUM", "Commitment does not reach quorum.");
     if (!Array.isArray(certificate) || certificate.length === 0) fail("FINALITY_CERT_INVALID", "Certificate must be a non-empty array.");
+    const checkpointValidators = validators === undefined ? [] : validators;
+    if (!isValidators(checkpointValidators)) fail("FINALITY_VALIDATORS_INVALID", "Validators must be a non-empty array of strings.");
+    // Two different blocks can never both be finalized at the same height.
+    const priorCommit = this.commits.get(height);
+    if (priorCommit && priorCommit.hash !== hash) fail("FINALITY_CONFLICT", "Conflicting commitment at the same height.");
     // monotonic finality
     if (height < this.finalizedHeight) fail("FINALITY_REGRESSION", "Cannot record commitment below finalized height.");
     if (height === this.finalizedHeight && this.finalizedHash !== null && this.finalizedHash !== hash) {
       fail("FINALITY_CONFLICT", "Conflicting commitment at finalized height.");
     }
-    const entry = Object.freeze({ height, hash, round, power, total, certificate: Object.freeze([...certificate]), recordedAt: Date.now() });
+    const entry = Object.freeze({ height, hash, round, power, total, certificate: Object.freeze([...certificate]), validators: Object.freeze([...checkpointValidators]), recordedAt: Date.now() });
     this.commits.set(height, entry);
     // advance finalized height when contiguous from genesis
     if (height === this.finalizedHeight + 1 || this.finalizedHeight === 0 && height === 1) {
       this.finalizedHeight = height;
       this.finalizedHash = hash;
+      this.finalizedValidators = [...checkpointValidators];
     } else if (height > this.finalizedHeight + 1) {
       // gap: do not advance finality until contiguous
     }
@@ -83,10 +91,22 @@ export class FinalityTracker {
       h += 1;
       this.finalizedHeight = h;
       this.finalizedHash = this.commits.get(h).hash;
+      this.finalizedValidators = [...(this.commits.get(h).validators || [])];
+    }
+    // Keep the validator set for an identical re-commitment at the finalized height.
+    if (height === this.finalizedHeight && hash === this.finalizedHash && checkpointValidators.length > 0) {
+      this.finalizedValidators = [...checkpointValidators];
     }
     this.currentHeight = Math.max(this.currentHeight, height);
     this._persist();
     return entry;
+  }
+
+  // Alias used by checkpoint-oriented callers and tests.
+  recordCheckpoint(args) { return this.recordCommitment(args); }
+
+  checkpoint() {
+    return Object.freeze({ height: this.finalizedHeight, hash: this.finalizedHash, validators: Object.freeze([...this.finalizedValidators]) });
   }
 
   isFinalized(height, hash) {
@@ -196,6 +216,83 @@ export class FinalityTracker {
     return { adopt: false, reason: "not_longer" };
   }
 
+  // Reject any header, block or snapshot that conflicts with the finalized checkpoint.
+  _checkpointConflict(height, hash) {
+    if (!isInt(height) || height < 1) fail("FINALITY_HEIGHT_INVALID", "Invalid height.");
+    if (!isHash(hash)) fail("FINALITY_HASH_INVALID", "Invalid hash.");
+    if (height < this.finalizedHeight) fail("CHECKPOINT_STALE", "Checkpoint is below the finalized height.");
+    if (height === this.finalizedHeight && this.finalizedHash !== null && this.finalizedHash !== hash) {
+      fail("CHECKPOINT_CONFLICT", "Conflicting checkpoint at the finalized height.");
+    }
+    const prior = this.commits.get(height);
+    if (prior && prior.hash !== hash) fail("CHECKPOINT_CONFLICT", "Conflicting checkpoint at the same height.");
+    return false;
+  }
+
+  rejectConflictingHeader(header) {
+    if (!header || typeof header !== "object" || Array.isArray(header)) fail("FINALITY_BLOCK_INVALID", "Invalid header.");
+    this._checkpointConflict(header.height, header.hash);
+    return true;
+  }
+
+  rejectConflictingBlock(block) {
+    if (!block || typeof block !== "object" || Array.isArray(block)) fail("FINALITY_BLOCK_INVALID", "Invalid block.");
+    this._checkpointConflict(block.height, block.hash);
+    return true;
+  }
+
+  rejectConflictingSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) fail("FINALITY_BLOCK_INVALID", "Invalid snapshot.");
+    const height = snapshot?.checkpoint?.height ?? snapshot?.finalizedHeight ?? snapshot?.height;
+    const hash = snapshot?.checkpoint?.hash ?? snapshot?.finalizedHash ?? snapshot?.hash;
+    this._checkpointConflict(height, hash);
+    return true;
+  }
+
+  // A node offered an older or alternative chain whose height is at or below the last
+  // finalized height must reject it.
+  assertChainNotStale(chain) {
+    if (!Array.isArray(chain)) fail("FINALITY_CHAIN_INVALID", "Chain must be an array.");
+    const tipHeight = chain.length === 0 ? 0 : (isInt(chain[chain.length - 1]?.height) ? chain[chain.length - 1].height : chain.length - 1);
+    if (tipHeight < this.finalizedHeight) fail("CHECKPOINT_STALE_CHAIN", "Offered chain is below the finalized checkpoint.");
+    if (tipHeight === this.finalizedHeight) {
+      const tipHash = chain.length === 0 ? null : chain[chain.length - 1]?.hash;
+      if (this.finalizedHash !== null && tipHash !== this.finalizedHash) {
+        fail("CHECKPOINT_STALE_CHAIN", "Offered chain conflicts with the finalized checkpoint.");
+      }
+    }
+    if (this.finalizedHeight > 0 && chain[this.finalizedHeight]?.hash && chain[this.finalizedHeight].hash !== this.finalizedHash) {
+      fail("CHECKPOINT_CONFLICT", "Offered chain diverges from the finalized checkpoint.");
+    }
+    return true;
+  }
+
+  offerChain(chain) {
+    this.assertChainNotStale(chain);
+    return { accepted: true, reason: "ok" };
+  }
+
+  reorgDepth(localChain, candidateChain) {
+    if (!Array.isArray(localChain) || !Array.isArray(candidateChain)) fail("FINALITY_CHAIN_INVALID", "Chains must be arrays.");
+    const minLen = Math.min(localChain.length, candidateChain.length);
+    let firstDiff = minLen;
+    for (let i = 0; i < minLen; i++) {
+      if (localChain[i]?.hash !== candidateChain[i]?.hash) { firstDiff = i; break; }
+    }
+    return Math.max(0, localChain.length - firstDiff);
+  }
+
+  assertReorgAllowed(localChain, candidateChain) {
+    const depth = this.reorgDepth(localChain, candidateChain);
+    if (depth > this.maxReorgDepth) fail("REORG_TOO_DEEP", `Reorg depth ${depth} exceeds limit ${this.maxReorgDepth}.`);
+    return depth;
+  }
+
+  tryReorg(localChain, candidateChain, config = { rules: "testnet" }) {
+    this.assertReorgAllowed(localChain, candidateChain);
+    return this.forkChoice(localChain, candidateChain, config);
+  }
+
   handleMissedSlotRound(height, round, online, validators) {
     if (!isInt(height) || height < 1) fail("FINALITY_HEIGHT_INVALID", "Invalid height.");
     if (!isInt(round) || round < 0) fail("FINALITY_ROUND_INVALID", "Invalid round.");
@@ -212,6 +309,7 @@ export class FinalityTracker {
       version: 1,
       finalizedHeight: this.finalizedHeight,
       finalizedHash: this.finalizedHash,
+      finalizedValidators: this.finalizedValidators,
       commits: [...this.commits.values()].map((c) => ({
         height: c.height, hash: c.hash, round: c.round,
         power: c.power.toString(), total: c.total.toString(),
@@ -236,6 +334,7 @@ export class FinalityTracker {
     if (!parsed || typeof parsed !== "object") return;
     this.finalizedHeight = Number.isSafeInteger(parsed.finalizedHeight) ? parsed.finalizedHeight : 0;
     this.finalizedHash = typeof parsed.finalizedHash === "string" ? parsed.finalizedHash : null;
+    this.finalizedValidators = isValidators(parsed.finalizedValidators) ? parsed.finalizedValidators : [];
     this.commits.clear();
     if (Array.isArray(parsed.commits)) {
       for (const c of parsed.commits) {
@@ -314,3 +413,10 @@ export class FinalityTracker {
     return true;
   }
 }
+
+// Aliases for checkpoint-oriented naming used by B17 and tests.
+export const CheckpointStore = FinalityTracker;
+export const CheckpointTracker = FinalityTracker;
+export const ConsensusCheckpoint = FinalityTracker;
+export const ConsensusCheckpointStore = FinalityTracker;
+export const FINALITY_CHECKPOINT_CONFLICT = "CHECKPOINT_CONFLICT";

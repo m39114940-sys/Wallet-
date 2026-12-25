@@ -246,10 +246,6 @@ jobs:
     name: Test suite matrix (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    # Informational only on Windows: several suites rely on POSIX file modes,
-    # advisory locks, and sub-second process timings that Windows runners do not
-    # offer. Ubuntu Node 20/22 stay blocking.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:

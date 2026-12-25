@@ -257,7 +257,7 @@ export class DurableMiningLeaseStore {
         (identity !== null && (typeof identity !== "string" || identity.length === 0 ||
           identity.length > 256)) ||
         !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1 ||
-        process.platform === "win32" || !constants.O_NOFOLLOW) {
+        !constants.O_NOFOLLOW && process.platform !== "win32") {
       fail("MINING_LEASE_CONFIG_INVALID");
     }
     this.#maxRecords = maxRecords;
@@ -271,14 +271,16 @@ export class DurableMiningLeaseStore {
       mkdirSync(dirname(ledgerPath), { recursive: true, mode: 0o700 });
       try {
         this.#lockFd = openSync(this.#lockPath,
-          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+          constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
       } catch (error) {
         if (error?.code === "EEXIST") fail("MINING_LEASE_STORE_LOCKED");
         fail("MINING_LEASE_STORE_IO_ERROR");
       }
       const lockStat = fstatSync(this.#lockFd);
       if (!lockStat.isFile() || lockStat.isSymbolicLink()) fail("MINING_LEASE_STORE_IO_ERROR");
-      fchmodSync(this.#lockFd, 0o600);
+      if (process.platform !== "win32") {
+        try { fchmodSync(this.#lockFd, 0o600); } catch { /* Windows has no POSIX mode bits */ }
+      }
       this.#lockIdentity = { dev: lockStat.dev, ino: lockStat.ino };
       writeSync(this.#lockFd, `${process.pid}\n`);
       fsyncSync(this.#lockFd);

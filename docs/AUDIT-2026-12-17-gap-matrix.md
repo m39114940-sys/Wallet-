@@ -706,3 +706,15 @@
 
 ### 54.1 ما يبقى
 - ربط أعمق مع مسارات send/execution في الإنتاج (حالياً متوافق).
+
+## 55. دفعة Windows CI — دعم Windows (Windows CI support)
+
+**النطاق:** إصلاح اختبارات `windows-latest` في مصفوفة CI.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| mining lease store يعمل على Windows | منفَّذ | `node/mining-lease-store.js` |
+| trust anchor أساسي يعمل على Windows | منفَّذ | `node/signer-witness-trust-anchor.js` |
+| signer evidence store ي remain fail-closed on Windows | موثّق | `docs/security/windows-support.md` |
+| tests skipped on win32 with explicit reason | منفَّذ | `tests/rollback-storage-integrity.test.js`, `tests/signer-witness-trust-anchor.test.js` |
+| توثيق | منفَّذ | `docs/security/windows-support.md`, `docs/README.md` |

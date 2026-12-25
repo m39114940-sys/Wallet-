@@ -138,12 +138,21 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     assert.equal((await fetchAccount(api, alice.address)).units, expectAlice);
     assert.equal((await fetchAccount(api, bob.address)).units, expectBob);
   }
+  await waitFor(async () => {
+    const h = (await fetchNodeStatus(live[0])).height;
+    return h >= frozenFrom + BURST;
+  }, "live validators advance during the outage", 120_000);
   const liveHeight = (await fetchNodeStatus(live[0])).height;
   assert.ok(liveHeight >= frozenFrom + BURST, `live validators advanced from ${frozenFrom} to ${liveHeight} during the outage`);
 
   // 4. Resume v4: it must catch up to the exact balances and the shared tip.
   procs[3].kill("SIGCONT");
-  await waitFor(async () => (await fetchAccount(apis[3], bob.address)).nonce === BURST, "v4 catches up after the outage", 180_000);
+  await waitFor(async () => {
+    const st3 = await fetchNodeStatus(apis[3]);
+    const st0 = await fetchNodeStatus(live[0]);
+    const acctBob = await fetchAccount(apis[3], bob.address);
+    return acctBob.nonce === BURST && st3.height >= st0.height && st3.tipHash === st0.tipHash;
+  }, "v4 catches up after the outage", 180_000);
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
   assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
 

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChainNode } from "../node/node.js";
-import { applyBlock, createGenesisConfig } from "../chain/core.js";
+import { applyBlock, createGenesisConfig, txId } from "../chain/core.js";
 import { DEFAULT_STAKE, generateValidatorKey } from "../node/tools.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
@@ -196,6 +196,53 @@ test("SNN mempool byte accounting is released after the accepted transaction com
     await node.commitBlock(block, next);
     assert.equal(node.mempool.size, 0);
     assert.equal(node.mempoolBytes, 0);
+  } finally {
+    node.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("transaction status distinguishes local pending, committed, and unknown without claiming premature finality", async () => {
+  const chainId = "snn-transaction-status-lifecycle";
+  const dir = mkdtempSync(join(tmpdir(), "snn-tx-status-"));
+  const alice = await makeAccount(chainId);
+  const bob = await makeAccount(chainId);
+  const validator = await generateValidatorKey();
+  const genesis = createGenesisConfig({
+    chainId,
+    timestamp: Date.now(),
+    allocations: [alice.address, bob.address],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10_000,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  try {
+    await node.init();
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    const id = txId(tx);
+    const unknownId = "f".repeat(64);
+
+    assert.deepEqual(node.transactionStatus(unknownId), {
+      txId: unknownId, status: "NOT_FOUND", scope: "local-node", finality: false,
+    });
+
+    assert.equal((await node.submitTx(tx)).status, "accepted");
+    assert.deepEqual(node.transactionStatus(id), {
+      txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false,
+    });
+
+    const block = await node.assemble([]);
+    const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    await node.commitBlock(block, next);
+
+    const committed = node.transactionStatus(id);
+    assert.equal(committed.status, "COMMITTED");
+    assert.equal(committed.scope, "local-chain");
+    assert.equal(committed.txId, id);
+    assert.equal(committed.height, block.height);
+    assert.equal(committed.blockHash, block.hash);
+    assert.equal(node.transactionStatus(unknownId).status, "NOT_FOUND");
   } finally {
     node.stop();
     rmSync(dir, { recursive: true, force: true });

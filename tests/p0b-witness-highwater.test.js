@@ -33,7 +33,7 @@ test("a recorded slot cannot be signed again, and the mark survives a restart", 
   }
 });
 
-test("a torn last line in the journal is ignored, never trusted", async () => {
+test("a torn or corrupt journal file is refused, never trusted", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-p0b-witness-torn-"));
   try {
     const path = join(dir, "witness-highwater.log");
@@ -42,9 +42,8 @@ test("a torn last line in the journal is ignored, never trusted", async () => {
     store.record({ height: 3, round: 0, kind: "vote" });
     appendFileSync(path, "{\"v\":1,\"chainId\":\"x\",\"hei", "utf8");
     const reopened = new WitnessHighWaterStore(path, { chainId: "snn-p0b-witness-torn" });
-    reopened.load();
-    assert.deepEqual(reopened.highest(), { height: 3, round: 0, kind: "vote" });
-    reopened.record({ height: 4, round: 0, kind: "vote" });
+    assert.throws(() => reopened.load(), (err) => err.code === "WITNESS_HIGHWATER_CORRUPT_JSON");
+    assert.equal(reopened.highest(), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

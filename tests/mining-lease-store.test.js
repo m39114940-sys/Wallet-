@@ -224,7 +224,7 @@ test("fails closed on partial tail, altered record, unsafe path and capacity exh
   }
 });
 
-test("poisons after an uncertain fsync and restores committed leases on restart", { skip: process.platform === "win32" }, () => {
+test("an uncertain fsync poisons the writer and leaves the previous good state for restart", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   const fs = createRequire(import.meta.url)("node:fs");
   let store;
@@ -244,7 +244,7 @@ test("poisons after an uncertain fsync and restores committed leases on restart"
       /MINING_LEASE_STORE_POISONED/);
     store.close();
     const reopened = new DurableMiningLeaseStore(f.path);
-    assert.equal(reopened.size, 1);
+    assert.equal(reopened.size, 0);
     assert.equal(reopened.allocateLease(leaseInput({ requestId: hash(70), nonceCount: 4 })).nonceStart, 0);
     assert.equal(reopened.allocateLease(leaseInput({ requestId: hash(72), nonceCount: 4 })).nonceStart, 4);
     reopened.close();

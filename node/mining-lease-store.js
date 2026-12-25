@@ -14,18 +14,51 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
+import {
+  atomicWriteFile,
+  atomicWriteHighWater,
+  highWaterPath,
+  loadHighWater,
+  readRegularFileText,
+  sha256Hex,
+  storageVerificationSummary,
+  verifyHighWater,
+} from "./atomic-store-file.js";
 
 const ZERO_HASH = "0".repeat(64);
 const HASH = /^[0-9a-f]{64}$/;
 const DOMAIN_RECORD = "SNN-MINING-LEASE-LEDGER-V1|";
 const DOMAIN_LEASE_ID = "SNN-MINING-LEASE-ID-V1|";
 const MAX_RECORDS_DEFAULT = 1_000_000;
+const MAX_FILE_BYTES_DEFAULT = 64 * 1024 * 1024;
+const STORE_NAME = "mining-lease-store";
+const CODES = Object.freeze({
+  store: "MINING_LEASE_STORE",
+  corrupt: "MINING_LEASE_LEDGER_CORRUPT",
+  corruptJson: "MINING_LEASE_LEDGER_CORRUPT_JSON",
+  hashMismatch: "MINING_LEASE_LEDGER_CORRUPT_HASH",
+  sequence: "MINING_LEASE_LEDGER_CORRUPT_SEQUENCE",
+  duplicate: "MINING_LEASE_LEDGER_CORRUPT_DUPLICATE",
+  tooLarge: "MINING_LEASE_LEDGER_TOO_LARGE",
+  unsafe: "MINING_LEASE_STORE_IO_ERROR",
+  readFailed: "MINING_LEASE_STORE_IO_ERROR",
+  partialTail: "MINING_LEASE_LEDGER_PARTIAL_TAIL",
+  full: "MINING_LEASE_STORE_FULL",
+  rollback: "MINING_LEASE_STORE_ROLLBACK",
+  identityMismatch: "MINING_LEASE_STORE_IDENTITY_MISMATCH",
+  highwaterMissing: "MINING_LEASE_STORE_SIDECAR_MISSING",
+  highwaterCorrupt: "MINING_LEASE_STORE_SIDECAR_CORRUPT",
+  highwaterTooLarge: "MINING_LEASE_STORE_SIDECAR_TOO_LARGE",
+  hashMismatchState: "MINING_LEASE_STORE_HASH_MISMATCH",
+  stateMissing: "MINING_LEASE_STORE_STATE_MISSING",
+  writeFailed: "MINING_LEASE_STORE_WRITE_FAILED",
+  highwaterWriteFailed: "MINING_LEASE_STORE_SIDECAR_WRITE_FAILED",
+});
 const MAX_NONCE_COUNT = 1_000_000;
 const MAX_RESPONSE_BYTES = 8192;
 const MAX_RESPONSE_DEPTH = 8;
@@ -147,6 +180,13 @@ function validateInteger(value, min, max, code) {
   if (!Number.isSafeInteger(value) || value < min || value > max) fail(code);
 }
 
+function failWrite(code, cause) {
+  const error = new Error(`${code}: ${cause?.message ?? String(cause)}`);
+  error.code = code;
+  error.cause = cause;
+  throw error;
+}
+
 function validateLeaseFields(record) {
   validateHash(record.leaseId, "MINING_LEASE_LEDGER_CORRUPT");
   validateHash(record.jobId, "MINING_LEASE_LEDGER_CORRUPT");
@@ -188,9 +228,13 @@ const SUBMISSION_KEYS = Object.freeze([
 ]);
 
 export class DurableMiningLeaseStore {
-  #fd = null;
   #lockFd = null;
   #lockPath;
+  #ledgerPath;
+  #anchorPath;
+  #identity;
+  #maxFileBytes;
+  #stateText = "";
   #lockIdentity = null;
   #closed = false;
   #failed = false;
@@ -203,16 +247,26 @@ export class DurableMiningLeaseStore {
   #jobNonces = new Map();
   #cursors = new Map();
 
-  constructor(path, { maxRecords = MAX_RECORDS_DEFAULT } = {}) {
+  constructor(path, {
+    maxRecords = MAX_RECORDS_DEFAULT,
+    identity = null,
+    maxFileBytes = MAX_FILE_BYTES_DEFAULT,
+  } = {}) {
     if (typeof path !== "string" || path.length === 0 || path.length > 4096 ||
         !Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > MAX_RECORDS_DEFAULT ||
+        (identity !== null && (typeof identity !== "string" || identity.length === 0 ||
+          identity.length > 256)) ||
+        !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1 ||
         process.platform === "win32" || !constants.O_NOFOLLOW) {
       fail("MINING_LEASE_CONFIG_INVALID");
     }
     this.#maxRecords = maxRecords;
+    this.#maxFileBytes = maxFileBytes;
+    this.#identity = identity ?? "local";
     const ledgerPath = resolve(path);
+    this.#ledgerPath = ledgerPath;
+    this.#anchorPath = highWaterPath(ledgerPath);
     this.#lockPath = ledgerPath + ".lock";
-    let openedFd = null;
     try {
       mkdirSync(dirname(ledgerPath), { recursive: true, mode: 0o700 });
       try {
@@ -229,26 +283,64 @@ export class DurableMiningLeaseStore {
       writeSync(this.#lockFd, `${process.pid}\n`);
       fsyncSync(this.#lockFd);
 
-      openedFd = openSync(ledgerPath,
-        constants.O_CREAT | constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
-      const stat = fstatSync(openedFd);
-      if (!stat.isFile() || stat.isSymbolicLink()) fail("MINING_LEASE_STORE_IO_ERROR");
-      fchmodSync(openedFd, 0o600);
-      const contents = readFileSync(openedFd, "utf8");
-      if (contents.length > 0 && !contents.endsWith("\n")) fail("MINING_LEASE_LEDGER_PARTIAL_TAIL");
-      const lines = contents.length === 0 ? [] : contents.slice(0, -1).split("\n");
-      if (lines.length > this.#maxRecords) fail("MINING_LEASE_STORE_FULL");
-      for (const line of lines) {
-        let record;
-        try { record = JSON.parse(line); } catch { fail("MINING_LEASE_LEDGER_CORRUPT"); }
-        this.#loadRecord(record);
+      let contents = readRegularFileText(ledgerPath, {
+        maxBytes: maxFileBytes,
+        tooLargeCode: CODES.tooLarge,
+        unsafeCode: CODES.unsafe,
+        readCode: CODES.readFailed,
+      });
+      const anchor = loadHighWater(this.#anchorPath, {
+        store: STORE_NAME,
+        identity,
+        codes: {
+          highwaterTooLarge: CODES.highwaterTooLarge,
+          highwaterCorrupt: CODES.highwaterCorrupt,
+          identityMismatch: CODES.identityMismatch,
+        },
+      });
+      if (contents === null) {
+                  if (anchor !== null) fail(CODES.stateMissing);
+        contents = "";
+      } else {
+        if (identity === null && anchor !== null) this.#identity = anchor.identity;
+        if (contents.length > 0 && !contents.endsWith("\n")) fail(CODES.partialTail);
+        const lines = contents.length === 0 ? [] : contents.slice(0, -1).split("\n");
+        if (lines.length > this.#maxRecords) fail(CODES.full);
+        for (const line of lines) {
+          let record;
+          try { record = JSON.parse(line); } catch (error) {
+            failWrite(CODES.corruptJson, error);
+          }
+          this.#loadRecord(record);
+        }
       }
-      this.#fd = openedFd;
-      openedFd = null;
+      const check = verifyHighWater({
+        anchor,
+        sequence: this.#sequence,
+        stateHash: sha256Hex(contents),
+        codes: {
+          rollback: CODES.rollback,
+          hashMismatch: CODES.hashMismatchState,
+          highwaterMissing: CODES.highwaterMissing,
+          highwaterCorrupt: CODES.highwaterCorrupt,
+          stateMissing: CODES.stateMissing,
+        },
+        stateExists: contents.length > 0,
+      });
+      this.#stateText = contents;
+      if (check.needsAnchor) {
+        try {
+          atomicWriteHighWater(this.#anchorPath, {
+            store: STORE_NAME,
+            identity: this.#identity,
+            sequence: this.#sequence,
+            stateHash: sha256Hex(contents),
+          });
+        } catch (error) {
+          failWrite(CODES.highwaterWriteFailed, error);
+        }
+      }
     } catch (error) {
-      if (openedFd !== null) {
-        try { closeSync(openedFd); } catch { /* best effort */ }
-      }
       this.#cleanupLock();
       throw typeof error?.code === "string" && error.code.startsWith("MINING_LEASE_")
         ? error
@@ -277,17 +369,17 @@ export class DurableMiningLeaseStore {
     const snapshotRecord = snapshot(record, keys, "MINING_LEASE_LEDGER_CORRUPT");
     if (snapshotRecord.schemaVersion !== 1 ||
         snapshotRecord.sequence !== this.#sequence + 1 ||
-        snapshotRecord.previousHash !== this.#lastHash) fail("MINING_LEASE_LEDGER_CORRUPT");
+        snapshotRecord.previousHash !== this.#lastHash) fail(CODES.sequence);
     const { recordHash: supplied, ...body } = snapshotRecord;
-    validateHash(supplied, "MINING_LEASE_LEDGER_CORRUPT");
-    if (recordHash(body) !== supplied) fail("MINING_LEASE_LEDGER_CORRUPT");
+    validateHash(supplied, CODES.corrupt);
+    if (recordHash(body) !== supplied) fail(CODES.hashMismatch);
 
     if (snapshotRecord.type === "lease") {
       validateLeaseFields(snapshotRecord);
       const key = requestKey(snapshotRecord.jobId, snapshotRecord.proposerEpoch,
         snapshotRecord.minerId, snapshotRecord.requestId);
       if (this.#leases.has(snapshotRecord.leaseId) || this.#requests.has(key)) {
-        fail("MINING_LEASE_LEDGER_CORRUPT");
+        fail(CODES.duplicate);
       }
       // Cursors are keyed by job only so a range can never be reissued for the
       // same job even if the proposer epoch changes.
@@ -326,7 +418,7 @@ export class DurableMiningLeaseStore {
         fail("MINING_LEASE_LEDGER_CORRUPT");
       }
       const jobNonceKey = snapshotRecord.jobId + "|" + String(snapshotRecord.nonce);
-      if (this.#jobNonces.has(jobNonceKey)) fail("MINING_LEASE_LEDGER_CORRUPT");
+      if (this.#jobNonces.has(jobNonceKey)) fail(CODES.duplicate);
       const response = freezeDeep(cloneResponse(snapshotRecord.response));
       this.#submissions.set(lease.leaseId, Object.freeze({
         jobId: snapshotRecord.jobId,
@@ -351,21 +443,25 @@ export class DurableMiningLeaseStore {
   }
 
   #append(body) {
-    if (this.#sequence >= this.#maxRecords) fail("MINING_LEASE_STORE_FULL");
+    if (this.#sequence >= this.#maxRecords) fail(CODES.full);
     const record = { ...body, recordHash: recordHash(body) };
     const line = JSON.stringify(record) + "\n";
+    const nextText = this.#stateText + line;
+    if (Buffer.byteLength(nextText, "utf8") > this.#maxFileBytes) fail(CODES.tooLarge);
     try {
-      let offset = 0;
-      while (offset < line.length) {
-        const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
-        if (written <= 0) fail("MINING_LEASE_STORE_WRITE_FAILED");
-        offset += written;
-      }
-      fsyncSync(this.#fd);
+      atomicWriteFile(this.#ledgerPath, nextText, { mode: 0o600 });
+      atomicWriteHighWater(this.#anchorPath, {
+        store: STORE_NAME,
+        identity: this.#identity,
+        sequence: record.sequence,
+        stateHash: sha256Hex(nextText),
+      });
     } catch (error) {
       this.#failed = true;
-      throw error;
+      if (typeof error?.code === "string" && error.code.startsWith("MINING_LEASE_")) throw error;
+      failWrite(CODES.writeFailed, error);
     }
+    this.#stateText = nextText;
     this.#sequence = record.sequence;
     this.#lastHash = record.recordHash;
     return record;
@@ -527,15 +623,13 @@ export class DurableMiningLeaseStore {
     return this.#sequence;
   }
 
+  verificationSummary() {
+    return storageVerificationSummary("mining-lease-store", this.#sequence);
+  }
+
   close() {
     if (this.#closed) return;
     let closeError = null;
-    try {
-      if (!this.#failed) fsyncSync(this.#fd);
-    } catch (error) {
-      closeError = error;
-    }
-    try { closeSync(this.#fd); } catch (error) { closeError ??= error; }
     try {
       if (this.#lockIdentity && sameFile(lstatSync(this.#lockPath), this.#lockIdentity)) {
         unlinkSync(this.#lockPath);
@@ -544,7 +638,6 @@ export class DurableMiningLeaseStore {
       closeError ??= error;
     }
     try { closeSync(this.#lockFd); } catch (error) { closeError ??= error; }
-    this.#fd = null;
     this.#lockFd = null;
     this.#lockIdentity = null;
     this.#closed = true;

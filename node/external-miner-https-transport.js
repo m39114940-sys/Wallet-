@@ -38,6 +38,11 @@ function leaseRequestId(jobId, minerId, slot) {
 }
 
 function leaseStoreCode(error) {
+  if (error?.code === "MINING_LEASE_STORE_WRITE_FAILED" ||
+      error?.code === "MINING_LEASE_STORE_SIDECAR_WRITE_FAILED" ||
+      error?.code === "MINING_LEASE_STORE_IO_ERROR") {
+    return "MINER_LEASE_STORE_ERROR";
+  }
   return typeof error?.code === "string" && error.code.startsWith("MINING_")
     ? error.code
     : "MINER_LEASE_STORE_ERROR";

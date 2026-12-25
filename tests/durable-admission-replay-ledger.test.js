@@ -97,7 +97,7 @@ test("sets owner-only permissions and refuses a symlink path", { skip: process.p
   } finally { f.cleanup(); }
 });
 
-test("poisons the ledger after an uncertain fsync and reconciles consumed nonces on restart", () => {
+test("an uncertain fsync poisons the writer and leaves the previous good state for restart", () => {
   const f = fixture();
   const fs = createRequire(import.meta.url)("node:fs");
   let ledger;
@@ -116,8 +116,8 @@ test("poisons the ledger after an uncertain fsync and reconciles consumed nonces
     ledger.close();
     const reopened = f.open();
     try {
-      assert.equal(reopened.size, 1);
-      assert.throws(() => reopened.consume(item(1)), /ADMISSION_REPLAY_DETECTED/);
+      assert.equal(reopened.size, 0);
+      assert.equal(reopened.consume(item(1)).sequence, 1);
     } finally { reopened.close(); }
   } finally {
     if (ledger) ledger.close();
@@ -125,7 +125,7 @@ test("poisons the ledger after an uncertain fsync and reconciles consumed nonces
   }
 });
 
-test("poisons the ledger and fails closed after a partial append write", () => {
+test("a partial temp write poisons the writer without exposing half-written state", () => {
   const f = fixture();
   const fs = createRequire(import.meta.url)("node:fs");
   let ledger;
@@ -133,13 +133,14 @@ test("poisons the ledger and fails closed after a partial append write", () => {
     ledger = f.open();
     const originalWrite = fs.writeSync;
     let partialWritten = false;
-    fs.writeSync = (fd, data, position, encoding) => {
+    fs.writeSync = (fd, data, offset, length) => {
       if (!partialWritten) {
         partialWritten = true;
-        originalWrite(fd, data.slice(0, 5), position, encoding);
+        if (Buffer.isBuffer(data)) originalWrite(fd, data, offset, Math.min(5, length));
+        else originalWrite(fd, data.slice(0, 5), offset, length);
         throw new Error("simulated partial write failure");
       }
-      return originalWrite(fd, data, position, encoding);
+      return originalWrite(fd, data, offset, length);
     };
     syncBuiltinESMExports();
     try {
@@ -150,7 +151,11 @@ test("poisons the ledger and fails closed after a partial append write", () => {
     }
     assert.throws(() => ledger.consume(item(2)), /ADMISSION_LEDGER_POISONED/);
     ledger.close();
-    assert.throws(() => f.open(), /ADMISSION_LEDGER_PARTIAL_TAIL/);
+    const reopened = f.open();
+    try {
+      assert.equal(reopened.size, 0);
+      assert.equal(reopened.consume(item(1)).sequence, 1);
+    } finally { reopened.close(); }
   } finally {
     if (ledger) ledger.close();
     f.cleanup();

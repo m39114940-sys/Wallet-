@@ -2,6 +2,7 @@
 // Legacy ChainNode behavior in node.js is unchanged. This subclass adds the lease listener.
 import { RULES_HYBRID } from "../chain/core.js";
 import { DurableMiningLeaseStore } from "./mining-lease-store.js";
+import { formatStorageVerificationReport, recordStorageStartup } from "./storage-integrity-report.js";
 import { MiningLeaseCoordinator } from "./mining-lease-coordinator.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
@@ -40,8 +41,14 @@ export class LeaseMinerChainNode extends BaseChainNode {
     const previousPeerRegistry = this.miningP2PService?.registry ?? null;
     const previousPeerBrokerRegistry = this.miningP2PService?.broker?.registry ?? null;
     let transport = null;
+    const storageVerification = [];
     try {
-      leaseStore = new DurableMiningLeaseStore(leaseStorePath);
+      recordStorageStartup(storageVerification, "mining-lease-store", () => {
+        leaseStore = new DurableMiningLeaseStore(leaseStorePath, {
+          identity: this.genesis.chainId + "|" + (this.nodeIdentity?.nodeId ?? "self"),
+        });
+        return leaseStore.verificationSummary();
+      });
       // Lease mode uses the lease journal as the authoritative durable acceptance record
       // for the external-miner listener. The peer-miner path keeps its own durable
       // submission registry so a restart cannot reopen P2P replay either.
@@ -74,8 +81,10 @@ export class LeaseMinerChainNode extends BaseChainNode {
       this.externalMiningProvider = transport.provider;
       this.miningLeaseStore = leaseStore;
       this.miningLeaseCoordinator = coordinator;
+      this.log(formatStorageVerificationReport(storageVerification));
       return server;
     } catch (error) {
+      this.log(formatStorageVerificationReport(storageVerification));
       this.miningJobRegistry = previousRegistry;
       this.miningLeaseCoordinator = null;
       if (this.miningP2PService) {

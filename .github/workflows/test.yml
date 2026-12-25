@@ -57,7 +57,7 @@ jobs:
           const runId = process.env.RUN_ID;
           const output = fs.readFileSync('test-output.txt', 'utf8');
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
-          const tail = output.slice(-5000);
+          const tail = output.slice(0, 60000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
@@ -286,7 +286,7 @@ jobs:
           const runId = process.env.RUN_ID;
           const output = fs.readFileSync('test-output.txt', 'utf8');
           const failures = output.split('\n').filter(l => l.trim().startsWith('not ok')).slice(0, 80);
-          const tail = output.slice(-5000);
+          const tail = output.slice(0, 60000);
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);

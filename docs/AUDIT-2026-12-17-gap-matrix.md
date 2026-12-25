@@ -687,3 +687,22 @@
 ### 53.1 ما يبقى
 - اختيار backend مستقل ومراجعة أمنية.
 - #211 و#216 remain open.
+
+## 54. دفعة B16 — دورة حياة المعاملة (Transaction Lifecycle)
+
+**النطاق:** وحدة واحدة `node/tx-lifecycle.js` مع آلة حالة، معرّف determinism، إيصال execution، idempotency store (WAL)، تكامل send/execution، فحوصات invariant.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| آلة حالة Received → Validated → Accepted → Pending → Executing → Executed/Failed/Rejected → Settled | منفَّذ | `node/tx-lifecycle.js` |
+| انتقال واحد `transition()` يتحقق من الحالة السابقة ويرمي خطأ named | منفَّذ | `node/tx-lifecycle.js` |
+| معرّف determinism من المعاملة الموقّعة | منفَّذ | `node/tx-lifecycle.js` (`txIdOf`) |
+| إيصال execution (tx id, final state, fees, block) | منفَّذ | `node/tx-lifecycle.js` |
+| replay بنفس المعرّف/الإيصال = no-op | منفَّذ | `node/tx-lifecycle.js` |
+| idempotency store (WAL-style) + استئناف بعد restart | منفَّذ | `node/tx-lifecycle.js` |
+| فحوصات invariant (fees once, receipt iff) | منفَّذ | `node/tx-lifecycle.js` |
+| اختبارات | منفَّذ | `tests/tx-lifecycle-b16.test.js` |
+| توثيق | منفَّذ | `docs/security/b16-tx-lifecycle.md`, `docs/README.md` |
+
+### 54.1 ما يبقى
+- ربط أعمق مع مسارات send/execution في الإنتاج (حالياً متوافق).

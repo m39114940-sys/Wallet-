@@ -858,3 +858,23 @@
 | حزمة التدقيق | منفَّذ | `docs/security/audit-package.md` |
 | اختبارات | منفَّذ | full suite |
 | توثيق | منفَّذ | `docs/security/b25-residual-risks.md`, `docs/README.md` |
+
+## 65. دفعة B26 — تعدين P2P موزع، هوية المعدِّن، وأمان المكافآت
+
+**النطاق:** تعدين P2P موزع، هوية المعدِّن، أمان المكافآت، harness إجهاد متعدد العقد.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| jobs/shares عبر النقل P2P (لا منسق مركزي) | منفَّذ | `node/hybrid-mining-transport.js` |
+| ربط job/share بالهوية وhead وgenesis | منفَّذ | `chainId`, `genesisHash`, `headHash`, `workerKey` |
+| تحقق محلي للعمل | منفَّذ | `verifyMiningSubmission`, PoW |
+| عدم تداخل nonce ranges | منفَّذ | `nonceStart`/`nonceCount` checks |
+| عدم ادعاء نفس job id | منفَّذ | `HYBRID_TRANSPORT_DUPLICATE_JOB` |
+| هوية المعدِّن + أهلية الجهاز | منفَّذ | `node/mining-supervisor.js` |
+| adapter لموارد الجهاز (Android لاحقاً) | منفَّذ | `DeviceResourceAdapter`, `NodeDeviceResourceAdapter` |
+| لا مكافأة مزدوجة (restart/forward) | منفَّذ | submission store + `job.used` |
+| Fair work (units <= range) | منفَّذ | `HYBRID_TRANSPORT_EXCESS_UNITS` |
+| هوية معدِّن مزورة مرفوضة | منفَّذ | `HYBRID_TRANSPORT_WRONG_KEY` |
+| harness 2/10/50 node | منفَّذ | `tests/b26-p2p-mining-stress.test.js` |
+| اختبارات | منفَّذ | full suite |
+| توثيق | منفَّذ | `docs/security/b26-p2p-mining.md`, `docs/README.md` |

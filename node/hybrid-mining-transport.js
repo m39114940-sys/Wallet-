@@ -3,10 +3,11 @@
 import { sealChannelMessage, openChannelMessage, channelPacketToBase64, channelPacketFromBase64, HYBRID_CHANNEL_SUITE, HYBRID_CHANNEL_VERSION } from "./hybrid-message-channel.js";
 import { HybridChannelError } from "./hybrid-message-channel.js";
 import { consumeToken } from "./p2p-abuse-limits.js";
-import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
+import { createPublicKey, verify as verifyEd25519, createHash } from "node:crypto";
+function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 import { join, resolve, dirname } from "node:path";
-import { mkdirSync, existsSync as fsExistsSync } from "node:fs";
+import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const HYBRID_TRANSPORT_SUITE = HYBRID_CHANNEL_SUITE;
 export const HYBRID_TRANSPORT_VERSION = HYBRID_CHANNEL_VERSION;
@@ -202,6 +203,38 @@ function keysFromRecord(record) {
   };
 }
 
+class MemoryShareStore {
+  constructor() { this.set = new Set(); }
+  has(key) { return this.set.has(key); }
+  add(key) { if (this.set.has(key)) return false; this.set.add(key); return true; }
+  consume(key) { return this.add(key); }
+}
+
+class DurableShareStore {
+  constructor(path) {
+    this.path = path;
+    this.set = new Set();
+    try {
+      
+      if (fsExistsSync(path)) {
+        const data = JSON.parse(readFileSync(path, "utf8"));
+        if (Array.isArray(data)) for (const k of data) if (typeof k === "string") this.set.add(k);
+      }
+    } catch {}
+  }
+  has(key) { return this.set.has(key); }
+  add(key) {
+    if (this.set.has(key)) return false;
+    this.set.add(key);
+    try {
+      
+      writeFileSync(this.path, JSON.stringify([...this.set]), "utf8");
+    } catch {}
+    return true;
+  }
+  consume(key) { return this.add(key); }
+}
+
 export class HybridPeerTransport {
   constructor(options = {}) {
     const o = options ?? {};
@@ -220,6 +253,13 @@ export class HybridPeerTransport {
     this.ratePerSec = Number.isSafeInteger(o.ratePerSec) && o.ratePerSec > 0 ? o.ratePerSec : 20;
     this.rateBurst = Number.isSafeInteger(o.rateBurst) && o.rateBurst > 0 ? o.rateBurst : 40;
     this.maxConcurrentJobsPerMiner = Number.isSafeInteger(o.maxConcurrentJobsPerMiner) && o.maxConcurrentJobsPerMiner > 0 ? o.maxConcurrentJobsPerMiner : 4;
+    this.chainId = (typeof o.chainId === "string" && o.chainId.length > 0 && o.chainId.length <= 128) ? o.chainId : (o.chainId === undefined ? null : null);
+    if (o.chainId !== undefined && this.chainId === null && o.chainId !== null) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_CHAIN", "bad chain id");
+    this.genesisHash = (typeof o.genesisHash === "string" && /^[0-9a-f]{64}$/i.test(o.genesisHash)) ? o.genesisHash.toLowerCase() : (o.genesisHash === undefined ? null : null);
+    if (o.genesisHash !== undefined && this.genesisHash === null && o.genesisHash !== null) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_GENESIS", "bad genesis hash");
+    this.selfNodeId = (typeof o.selfNodeId === "string" && o.selfNodeId.length > 0) ? o.selfNodeId : (typeof o.nodeId === "string" ? o.nodeId : null);
+    this.headHash = (typeof o.headHash === "string" && /^[0-9a-f]{64}$/i.test(o.headHash)) ? o.headHash.toLowerCase() : (typeof o.head === "string" && /^[0-9a-f]{64}$/i.test(o.head) ? o.head.toLowerCase() : null);
+    this.workerKey = (typeof o.workerKey === "string") ? o.workerKey : null;
     this.now = typeof o.now === "function" ? o.now : () => Date.now();
     // Load durable hybrid key state before the first operation. A completed atomic
     // write wins; a torn write leaves the previous file untouched.
@@ -227,6 +267,12 @@ export class HybridPeerTransport {
     this.peers = new Map();
     this.minerJobs = new Map(); // minerId -> Set of active jobIds
     this.jobs = new Map(); // jobId -> job record
+    this.jobNonceRanges = new Map(); // jobId -> Map(minerId -> { start, count })
+    this.submissionStore = o.submissionStore ?? null;
+    if (this.submissionStore === null && typeof o.submissionStorePath === "string" && o.submissionStorePath.length > 0) {
+      this.submissionStore = new DurableShareStore(o.submissionStorePath);
+    }
+    if (this.submissionStore === null) this.submissionStore = new MemoryShareStore();
     this.minerKeys = new Map(); // minerId -> public key hex
     this.buckets = new Map(); // peerId -> token bucket
     this.requireSignedShares = o.requireSignedShares === true;
@@ -464,9 +510,30 @@ export class HybridPeerTransport {
     const spec = jobSpec ?? {};
     const pk = publicKeyHexOf(minerKey) ?? publicKeyHexOf(spec);
     if (pk) this.minerKeys.set(minerId, pk);
-    const jobId = (spec && spec.jobId) || (Math.random().toString(16).slice(2) + Date.now().toString(16));
+    const chainId = (typeof spec.chainId === "string") ? spec.chainId : (this.chainId ?? null);
+    const genesisHash = (typeof spec.genesisHash === "string") ? spec.genesisHash : (typeof spec.genesis === "string" ? spec.genesis : (this.genesisHash ?? null));
+    const headHash = (typeof spec.parentHash === "string") ? spec.parentHash : (typeof spec.head === "string" ? spec.head : (typeof spec.headHash === "string" ? spec.headHash : (typeof spec.tipHash === "string" ? spec.tipHash : (this.headHash ?? null))));
+    const workerKey = pk ?? this.workerKey ?? this.minerKeys.get(minerId) ?? minerId;
+    let jobId = (typeof spec.jobId === "string" && spec.jobId.length > 0) ? spec.jobId : null;
+    // Derive a stable job id from chain head + genesis + worker key when enough context exists.
+    if (genesisHash && headHash) {
+      jobId = sha256Hex(`snn-hybrid-mining-job-v1:${chainId ?? ""}:${genesisHash}:${headHash}:${workerKey}`);
+    }
+    if (!jobId) jobId = Math.random().toString(16).slice(2) + Date.now().toString(16);
+    if (this.jobs.has(jobId)) {
+      this.counters.sharesRejected += 0;
+      throw new HybridTransportError("HYBRID_TRANSPORT_DUPLICATE_JOB", "duplicate job id");
+    }
     const expiresAt = (spec && Number.isFinite(spec.expiresAt)) ? spec.expiresAt : (nowMs(this.now) + 30000);
-    const job = { jobId, minerId, issuedAt: nowMs(this.now), expiresAt, used: false, minerPublicKey: this.minerKeys.get(minerId) ?? null, ...spec, jobId };
+    const nonceCount = Number.isSafeInteger(spec.nonceCount) && spec.nonceCount > 0 ? spec.nonceCount : (Number.isSafeInteger(spec.rangeSize) && spec.rangeSize > 0 ? spec.rangeSize : null);
+    const job = {
+      jobId, minerId, issuedAt: nowMs(this.now), expiresAt, used: false,
+      minerPublicKey: this.minerKeys.get(minerId) ?? null,
+      chainId, genesisHash, headHash, workerKey, nonceCount,
+      nonceStart: Number.isSafeInteger(spec.nonceStart) ? spec.nonceStart : 0,
+      unitsLimit: Number.isSafeInteger(spec.unitsLimit) && spec.unitsLimit > 0 ? spec.unitsLimit : (nonceCount ?? 1),
+      ...spec, jobId, chainId, genesisHash, headHash, workerKey, nonceCount,
+    };
     this.jobs.set(jobId, job);
     active.add(jobId);
     this.minerJobs.set(minerId, active);
@@ -476,7 +543,7 @@ export class HybridPeerTransport {
 
   requestJob(minerId, jobSpec, minerKey) { return this.issueJob(minerId, jobSpec, minerKey); }
 
-  submitShare(minerId, jobId, nonce, signature) {
+  submitShare(minerId, jobId, nonce, signature, unitsOrOptions = undefined) {
     let sig = signature;
     let publicKeyOverride = null;
     let options = null;
@@ -487,10 +554,54 @@ export class HybridPeerTransport {
       if (options.minerKey) publicKeyOverride = publicKeyHexOf(options.minerKey) ?? publicKeyOverride;
       if (options.publicKey) publicKeyOverride = publicKeyHexOf(options.publicKey) ?? publicKeyOverride;
     }
+    let claimedUnits = 1;
+    let extraOptions = unitsOrOptions;
+    if (typeof unitsOrOptions === "number") claimedUnits = unitsOrOptions;
+    else if (unitsOrOptions && typeof unitsOrOptions === "object") {
+      if (Number.isFinite(unitsOrOptions.units)) claimedUnits = unitsOrOptions.units;
+      if (Number.isFinite(unitsOrOptions.claimedUnits)) claimedUnits = unitsOrOptions.claimedUnits;
+      extraOptions = unitsOrOptions;
+    }
+    if (options && Number.isFinite(options.units)) claimedUnits = options.units;
+    if (options && Number.isFinite(options.claimedUnits)) claimedUnits = options.claimedUnits;
+    const dedupKey = `${minerId}:${jobId}:${nonce}`;
+    if (this.submissionStore && typeof this.submissionStore.has === "function" && this.submissionStore.has(dedupKey)) {
+      this.counters.replayedShare += 1;
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
+    }
     const job = this.jobs.get(jobId);
     if (!job || job.minerId !== minerId) {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_UNKNOWN_JOB", "unknown job");
+    }
+    if (this.chainId && job.chainId && job.chainId !== this.chainId) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_WRONG_CHAIN", "wrong chain");
+    }
+    if (this.genesisHash && job.genesisHash && job.genesisHash !== this.genesisHash) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_WRONG_GENESIS", "wrong genesis");
+    }
+    if (this.headHash && job.headHash && job.headHash !== this.headHash) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_STALE_HEAD", "stale chain head");
+    }
+    if (nowMs(this.now) > job.expiresAt) {
+      this.counters.expiredLease += 1;
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_EXPIRED_LEASE", "expired lease");
+    }
+    if (Number.isSafeInteger(job.nonceStart) && Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0) {
+      if (!Number.isSafeInteger(nonce) || nonce < job.nonceStart || nonce >= job.nonceStart + job.nonceCount) {
+        this.counters.sharesRejected += 1;
+        throw new HybridTransportError("HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE", "nonce out of range");
+      }
+    }
+    const unitsLimit = Number.isSafeInteger(job.unitsLimit) && job.unitsLimit > 0 ? job.unitsLimit : (Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : 1);
+    if (!Number.isFinite(claimedUnits) || claimedUnits < 0 || claimedUnits > unitsLimit) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_EXCESS_UNITS", "reward exceeds work");
     }
     // Signature verification (when a signature or a registered key is present).
     const registeredKey = this.minerKeys.get(minerId) ?? job.minerPublicKey ?? null;
@@ -536,10 +647,11 @@ export class HybridPeerTransport {
       throw new HybridTransportError("HYBRID_TRANSPORT_EXPIRED_LEASE", "expired lease");
     }
     job.used = true;
+    if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
     const active = this.minerJobs.get(minerId);
     if (active) active.delete(jobId);
     this.counters.sharesAccepted += 1;
-    return { accepted: true, jobId, nonce };
+    return { accepted: true, jobId, nonce, units: claimedUnits };
   }
 
   stats() { return { peers: this.peers.size, jobs: this.jobs.size, counters: { ...this.counters } }; }

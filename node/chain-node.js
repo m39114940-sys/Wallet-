@@ -1078,7 +1078,7 @@ export class ChainNode {
       const peerId = await this.ensureHybridPeer(peer);
       if (peerId) {
         try {
-          const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }));
+          const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });
           const res = await peerRequest({
             url: peer,
             method: "POST",

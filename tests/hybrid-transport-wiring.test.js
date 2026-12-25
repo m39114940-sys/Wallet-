@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { initNetwork } from "../node/tools.js";
 import { ChainNode, createHttpServer } from "../node/chain-node.js";
 import { createTlsIdentity } from "../node/tls.js";
+import { signText } from "../chain/crypto.js";
+import { voteMessage } from "../chain/core.js";
 import { makeAccount, signedTransfer } from "./helpers.js";
 
 async function makeKeys() {
@@ -27,11 +29,11 @@ test("hybrid wiring propagates a transaction and a block between two nodes", asy
   try {
     const alice = await makeAccount("snn-hybrid-wire");
     const bob = await makeAccount("snn-hybrid-wire");
-    const { genesis } = await initNetwork(join(dir, "net"), "snn-hybrid-wire", [alice.address, bob.address]);
+    const { genesis, validators } = await initNetwork(join(dir, "net"), "snn-hybrid-wire", [alice.address, bob.address]);
     const tls = createTlsIdentity("snn-hybrid-wire");
     const aKeys = await makeKeys();
     const bKeys = await makeKeys();
-    const nodeA = new ChainNode({ dataDir: join(dir, "a"), genesis, selfUrl: null, tlsIdentity: { key: tls.key, cert: tls.cert }, hybridTransport: { enabled: true, localKeys: aKeys.keys, localSecret: aKeys.secret } });
+    const nodeA = new ChainNode({ dataDir: join(dir, "a"), genesis, validator: validators[0], tlsIdentity: { key: tls.key, cert: tls.cert }, hybridTransport: { enabled: true, localKeys: aKeys.keys, localSecret: aKeys.secret } });
     const nodeB = new ChainNode({ dataDir: join(dir, "b"), genesis, tlsIdentity: { key: tls.key, cert: tls.cert }, hybridTransport: { enabled: true, localKeys: bKeys.keys, localSecret: bKeys.secret } });
     await nodeA.init(); await nodeB.init();
     const serverA = createHttpServer(nodeA, { key: tls.key, cert: tls.cert });
@@ -54,7 +56,12 @@ test("hybrid wiring propagates a transaction and a block between two nodes", asy
     // Node B should have the tx in mempool
     assert.equal(nodeB.mempool.size, 1);
     // Mine a block on A and propagate
-    const block = await nodeA.assemble([]);
+    const proposal = await nodeA.assemble([]);
+    const signatures = [];
+    for (const v of validators.slice(0, 3)) {
+      signatures.push({ validator: v.publicKey, signature: await signText(v.privateKeyDer, voteMessage(genesis.chainId, "precommit", proposal.height, 0, proposal.hash)) });
+    }
+    const block = { ...proposal, certificate: { round: 0, signatures } };
     const res = await nodeA.receiveBlock(block);
     assert.equal(res.accepted, true);
     await new Promise((r) => setTimeout(r, 500));
@@ -90,7 +97,7 @@ test("tampered envelope on peer socket is dropped and counted", async () => {
     const pkt = nodeA.hybridTransport.seal(urlB, JSON.stringify({ path: "/tx", body: {} }));
     const bad = { ...pkt, envelopeB64: pkt.envelopeB64.slice(0, -4) + "AAAA" };
     const { peerRequest } = await import("../node/tls.js");
-    const res = await peerRequest({ url: urlB, method: "POST", path: "/hybrid", body: { peerId: nodeA.selfUrl, packet: bad }, timeoutMs: 3000 });
+    const res = await peerRequest({ url: urlB, method: "POST", path: "/hybrid", body: { peerId: nodeA.selfUrl, packet: bad }, pins: nodeA.pins, identity: nodeA.tlsIdentity, timeoutMs: 3000 });
     assert.notEqual(res.status, 200);
     assert.ok(nodeB.hybridTransport.counters.oversizedEnvelope + nodeB.hybridTransport.counters.rejectedSuite + 1 >= 1);
     await close(serverB);

@@ -4,7 +4,7 @@
 
 import { createHash } from "node:crypto";
 import { createSecureContext } from "node:tls";
-import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { createAccount, toHex } from "../js/signing.js";
 import { signText, verifyText } from "../chain/crypto.js";
 import { ChainError } from "../chain/core.js";
@@ -26,8 +26,7 @@ function readIdentityFile(path) {
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size > MAX_IDENTITY_FILE_BYTES || process.platform !== "win32" && (opened.dev !== before.dev || opened.ino !== before.ino)) throw new Error("identity file is invalid, replaced, or too large");
     return readFileSync(fd, "utf8");
-  } catch (error) {
-    console.error("DEBUG identity read:", error?.message, error?.code);
+  } catch {
     throw new ChainError("BAD_IDENTITY", "تعذر قراءة ملف هوية العقدة بأمان؛ يجب أن يكون ملفاً عادياً وألا يتجاوز الحد المسموح.");
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -70,7 +69,19 @@ export function saveNodeIdentity(path, identity, passphrase) {
   };
   // Refuse to replace an existing identity or follow a pre-created symlink: doing so can
   // silently rotate the node ID and permanently orphan its authenticated peer relationships.
-  writeFileSync(path, JSON.stringify(file, null, 2), { flag: "wx", mode: 0o600 });
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    const bytes = Buffer.from(JSON.stringify(file, null, 2), "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) throw new Error("تعذر كتابة ملف هوية العقدة كاملة.");
+      offset += written;
+    }
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function loadNodeIdentity(path, passphrase) {

@@ -7,7 +7,7 @@
 // Default: 4 validators with equal stake and a 40% weight cap, so a 4-node test network can run.
 // Production networks need at least 10 validators for a 10% cap (see docs/consensus-design.md).
 
-import { constants, mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync } from "node:fs";
+import { constants, mkdirSync, writeFileSync, readFileSync, lstatSync, realpathSync, unlinkSync, openSync, fstatSync, closeSync, fsyncSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createAccount, toHex } from "../js/signing.js";
 import { createGenesisConfig } from "../chain/core.js";
@@ -125,7 +125,7 @@ export async function createValidatorIdentityFile(file, commonName, passphrase) 
   const tls = createTlsIdentity(commonName);
   const encrypted = encryptKeyfile({ ...key, tls }, passphrase);
   // Exclusive creation prevents accidental replacement of an existing validator identity.
-  writeFileSync(file, JSON.stringify(encrypted, null, 2), { flag: "wx", mode: 0o600 });
+  writeExclusiveFileSync(file, JSON.stringify(encrypted, null, 2));
   return {
     publicKey: key.publicKey,
     tlsFingerprint: tls.fingerprint,
@@ -150,6 +150,22 @@ function assertNetworkOutputsAreNew(dir, count) {
   }
 }
 
+function writeExclusiveFileSync(path, content) {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    const bytes = Buffer.from(content, "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) throw new Error("تعذر كتابة ملف هوية العقدة كاملة.");
+      offset += written;
+    }
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget, blockLimits } = {}) {
   // Limits remain opt-in: never invent consensus parameters, but validate any operator-supplied pair.
   const checkedBlockLimits = blockLimits === undefined ? undefined : validateBlockLimits(blockLimits);
@@ -160,7 +176,7 @@ export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_V
   assertNetworkOutputsAreNew(dir, count);
   const createdFiles = [];
   const writeNew = (path, content) => {
-    writeFileSync(path, content, { flag: "wx", mode: 0o600 });
+    writeExclusiveFileSync(path, content);
     createdFiles.push(path);
   };
   const validators = [];
@@ -251,7 +267,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const template = parseJsonWithoutDuplicateKeys(readFileSync(templatePath, "utf8"));
       const roster = parseJsonWithoutDuplicateKeys(readFileSync(rosterPath, "utf8"));
       const result = assembleGenesisFromPublicRoster(template, roster);
-      writeFileSync(outputPath, JSON.stringify(result.config, null, 2), { flag: "wx", mode: 0o600 });
+      writeExclusiveFileSync(outputPath, JSON.stringify(result.config, null, 2));
       console.log(JSON.stringify({
         genesisHash: result.genesisHash,
         validatorCount: result.validatorCount,

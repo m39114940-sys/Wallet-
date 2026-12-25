@@ -165,7 +165,7 @@ test("two paths resolving through a symlink to the same directory share one lock
 });
 
  
-test("assertHeld and release reject a copied owner record at a replacement inode", async () => {
+test("assertHeld and release reject a copied owner record at a replacement inode", { skip: process.platform === "win32" }, async () => {
   await withDir((dir) => {
     const lock = new StorageLock(dir);
     lock.acquire();

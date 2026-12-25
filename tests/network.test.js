@@ -1097,7 +1097,7 @@ test("node shutdown releases its storage lock and reports signer shutdown failur
 });
 
  
-test("node refuses durable chain and consensus-safety writes after lock replacement", async () => {
+test("node refuses durable chain and consensus-safety writes after lock replacement", { skip: process.platform === "win32" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "snn-stale-node-lock-"));
   try {
     const allocation = await createAccount();

@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { TxConflictTracker } from "./tx-conflict.js";
 
 let txIdFromCore = null;
 try {
@@ -140,6 +141,7 @@ export class TransactionLifecycle {
     this.maxEntries = maxEntries;
     this.entries = new Map();
     this.pending = new Set();
+    this.conflicts = new TxConflictTracker();
     if (this.path && existsSync(this.path)) this.#load();
   }
 
@@ -539,6 +541,7 @@ export class TransactionLifecycle {
 
   onBlockCommitted(block) {
     if (!block) return;
+    this.conflicts.commitBlock(block);
     const height = Number.isInteger(block.height) ? block.height : null;
     const hash = typeof block.hash === "string" ? block.hash : null;
     for (const id of this.#legacyBlockTxs(block)) {
@@ -557,6 +560,10 @@ export class TransactionLifecycle {
       });
     }
   }
+
+  conflictOf(tx) { return this.conflicts.conflictOf(tx); }
+
+  admitTx(tx) { return this.conflicts.admit(tx); }
 
   onReorg({ removedBlocks = [], addedBlocks = [] } = {}) {
     for (const block of addedBlocks || []) this.onBlockCommitted(block);

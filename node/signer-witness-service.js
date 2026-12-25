@@ -15,18 +15,26 @@ function fail(code) {
 }
 
 function validIdentity(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).sort().join("|") !== "chainId|signerInstanceId|validatorPublicKey" ||
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("WITNESS_IDENTITY_INVALID");
+  const keys = Object.keys(value).sort().join("|");
+  const hasDeployment = value.deploymentId !== undefined;
+  const expected = hasDeployment
+    ? "chainId|deploymentId|signerInstanceId|validatorPublicKey"
+    : "chainId|signerInstanceId|validatorPublicKey";
+  if (keys !== expected ||
       !CHAIN_ID.test(value.chainId ?? "") ||
       !HASH.test(value.validatorPublicKey ?? "") ||
-      !INSTANCE_ID.test(value.signerInstanceId ?? "")) {
+      !INSTANCE_ID.test(value.signerInstanceId ?? "") ||
+      (hasDeployment && !INSTANCE_ID.test(value.deploymentId ?? ""))) {
     fail("WITNESS_IDENTITY_INVALID");
   }
-  return Object.freeze({
+  const result = {
     chainId: value.chainId,
     validatorPublicKey: value.validatorPublicKey,
     signerInstanceId: value.signerInstanceId,
-  });
+  };
+  if (hasDeployment) result.deploymentId = value.deploymentId;
+  return Object.freeze(result);
 }
 
 function identityKey(identity) {
@@ -38,8 +46,14 @@ function identityKey(identity) {
 
 function clientIdentityKey(identity) {
   // mTLS authorization remains bound to the exact provisioned signer instance.
+  if (identity.deploymentId === undefined) {
+    return createHash("sha256").update(JSON.stringify([
+      identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    ])).digest("hex");
+  }
   return createHash("sha256").update(JSON.stringify([
     identity.chainId, identity.validatorPublicKey, identity.signerInstanceId,
+    identity.deploymentId,
   ])).digest("hex");
 }
 

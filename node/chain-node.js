@@ -10,6 +10,7 @@ import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
+import { formatStorageVerificationReport, recordStorageStartup } from "./storage-integrity-report.js";
 import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
 import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
 import { requireInboundAdmission } from "./p2p-request-admission.js";
@@ -562,11 +563,21 @@ export class ChainNode {
       this.lifecycle.recover();
       // An independent witness journal: every signing intent is fsynced here before the
       // signer runs, and a restart refuses to sign below the highest recorded slot.
-      this.witnessHighWater = new WitnessHighWaterStore(join(this.dataDir, "witness-highwater.log"), {
-        storageLock: this.storageLock,
-        chainId: this.genesis.chainId,
-      });
-      this.witnessHighWater.load();
+      const storageVerification = [];
+      const storageIdentity = this.genesis.chainId + "|" + (this.nodeIdentity?.nodeId ?? "self");
+      try {
+        recordStorageStartup(storageVerification, "witness-highwater", () => {
+          this.witnessHighWater = new WitnessHighWaterStore(join(this.dataDir, "witness-highwater.log"), {
+            storageLock: this.storageLock,
+            chainId: this.genesis.chainId,
+          });
+          this.witnessHighWater.load();
+          return this.witnessHighWater.verificationSummary();
+        });
+      } catch (error) {
+        this.log(formatStorageVerificationReport(storageVerification));
+        throw error;
+      }
       this.updateService = new UpdateService({ dataDir: this.dataDir, storageLock: this.storageLock });
       this.updateService.load();
       // Storage recovery before any read: restore a corrupt chain.json from its verified backup,
@@ -576,7 +587,19 @@ export class ChainNode {
       // Load a stable verifier secret only after acquiring the exclusive node data-directory lock.
       // Startup fails closed if the secret is missing-but-uncreatable, malformed, or unsafe.
       this.admissionSecret = loadOrCreateAdmissionSecret(this.dataDir, { storageLock: this.storageLock });
-      this.admissionReplayLedger = new DurableAdmissionReplayLedger(join(this.dataDir, "p2p-admission-replay.log"), { storageLock: this.storageLock });
+      try {
+        recordStorageStartup(storageVerification, "admission-replay-ledger", () => {
+          this.admissionReplayLedger = new DurableAdmissionReplayLedger(
+            join(this.dataDir, "p2p-admission-replay.log"),
+            { storageLock: this.storageLock, identity: storageIdentity },
+          );
+          return this.admissionReplayLedger.verificationSummary();
+        });
+      } catch (error) {
+        this.log(formatStorageVerificationReport(storageVerification));
+        throw error;
+      }
+      this.log(formatStorageVerificationReport(storageVerification));
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.

@@ -28,11 +28,13 @@
 // If a process dies while holding the lock, the lock stays and every later append fails closed
 // with LOCK_BUSY. Clearing it is an operator action: confirm no signer process is running for
 // that scope, then remove the lock file. The store never deletes locks on its own.
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { isAbsolute, join, parse, resolve, sep } from "node:path";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { startupEvidenceDigest } from "./signer-startup-evidence-gate.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { sha256Hex, storageVerificationSummary, verifyHighWater } from "./atomic-store-file.js";
 
 const CURRENT_UID = typeof process.getuid === "function" ? process.getuid() : null;
 const DESCRIPTOR_DIRECTORY = process.platform === "linux"
@@ -41,7 +43,24 @@ const DESCRIPTOR_DIRECTORY = process.platform === "linux"
     ? "/dev/fd"
     : null;
 const MAX_SCOPE_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_ANCHOR_FILE_BYTES = 4096;
 const HASH = /^[0-9a-f]{64}$/;
+const STORE_NAME = "signer-evidence-file-store";
+const ANCHOR_KEYS = ["identity", "sequence", "stateHash", "store", "version"];
+const CODES = Object.freeze({
+  partialTail: "EVIDENCE_STORE_PARTIAL_TAIL",
+  corrupt: "EVIDENCE_STORE_CORRUPT",
+  duplicate: "EVIDENCE_STORE_CORRUPT_DUPLICATE",
+  tooLarge: "EVIDENCE_STORE_TOO_LARGE",
+  identityMismatch: "EVIDENCE_STORE_IDENTITY_MISMATCH",
+  rollback: "EVIDENCE_STORE_ROLLBACK",
+  hashMismatch: "EVIDENCE_STORE_HASH_MISMATCH",
+  highwaterMissing: "EVIDENCE_STORE_SIDECAR_MISSING",
+  highwaterCorrupt: "EVIDENCE_STORE_SIDECAR_CORRUPT",
+  highwaterTooLarge: "EVIDENCE_STORE_SIDECAR_TOO_LARGE",
+  stateMissing: "EVIDENCE_STORE_STATE_MISSING",
+  writeFailed: "EVIDENCE_STORE_WRITE_FAILED",
+});
 
 function coded(code, cause) {
   const error = new Error(code);
@@ -139,19 +158,20 @@ function scopeFileName(scope) {
   return createHash("sha256").update(scope, "utf8").digest("hex") + ".jsonl";
 }
 
-// Returns the parsed records for a scope, oldest first. A corrupt line throws, so the gate
-// fails closed instead of reading past damage.
-function readRecords(base, scope) {
+// Returns the parsed records and exact bytes for a scope. A corrupt, truncated,
+// duplicate, oversized, unsafe, or foreign-identity file throws, so startup fails
+// closed instead of reading past damage.
+function readRecords(base, scope, maxFileBytes = MAX_SCOPE_FILE_BYTES) {
   const path = join(base, scopeFileName(scope));
   let before;
   try {
     before = fs.lstatSync(path);
   } catch (error) {
-    if (error?.code === "ENOENT") return [];
+    if (error?.code === "ENOENT") return { records: [], text: null };
     throw coded("EVIDENCE_STORE_READ_FAILED", error);
   }
   assertOwnedPrivateFile(before);
-  if (before.size > MAX_SCOPE_FILE_BYTES) throw coded("EVIDENCE_STORE_TOO_LARGE");
+  if (before.size > maxFileBytes) throw coded("EVIDENCE_STORE_TOO_LARGE");
   let fd;
   let text;
   try {
@@ -159,11 +179,11 @@ function readRecords(base, scope) {
     const opened = fs.fstatSync(fd);
     assertOwnedPrivateFile(opened);
     if (!sameFile(before, opened) || opened.size !== before.size ||
-        opened.size > MAX_SCOPE_FILE_BYTES) {
+        opened.size > maxFileBytes) {
       throw coded("EVIDENCE_STORE_STATE_INVALID");
     }
     try {
-      text = readBoundedFileDescriptor(fd, MAX_SCOPE_FILE_BYTES, "evidence record", opened.size);
+      text = readBoundedFileDescriptor(fd, maxFileBytes, "evidence record", opened.size);
     } catch (error) {
       throw coded("EVIDENCE_STORE_STATE_INVALID", error);
     }
@@ -188,14 +208,157 @@ function readRecords(base, scope) {
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+  if (text.length > 0 && !text.endsWith("\n")) throw coded(CODES.partialTail);
   const lines = text.split("\n").filter((line) => line.length > 0);
-  return lines.map((line) => {
+  const seen = new Set();
+  const records = lines.map((line) => {
+    if (seen.has(line)) throw coded(CODES.duplicate);
+    seen.add(line);
+    let record;
     try {
-      return JSON.parse(line);
+      record = JSON.parse(line);
     } catch (error) {
-      throw coded("EVIDENCE_STORE_CORRUPT", error);
+      throw coded(CODES.corrupt, error);
     }
+    if (!record || typeof record !== "object" || Array.isArray(record) ||
+        typeof record.chainId !== "string" || typeof record.validator !== "string" ||
+        typeof record.signerInstanceId !== "string" ||
+        record.chainId + "|" + record.validator + "|" + record.signerInstanceId !== scope) {
+      throw coded(CODES.identityMismatch);
+    }
+    return record;
   });
+  return { records, text };
+}
+
+function readAnchor(base, scope) {
+  const path = join(base, highWaterFileName(scope));
+  let before;
+  try {
+    before = fs.lstatSync(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw coded("EVIDENCE_STORE_READ_FAILED", error);
+  }
+  assertOwnedPrivateFile(before);
+  if (before.size > MAX_ANCHOR_FILE_BYTES) throw coded(CODES.highwaterTooLarge);
+  let fd;
+  let text;
+  try {
+    fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const opened = fs.fstatSync(fd);
+    assertOwnedPrivateFile(opened);
+    if (!sameFile(before, opened) || opened.size !== before.size ||
+        opened.size > MAX_ANCHOR_FILE_BYTES) {
+      throw coded("EVIDENCE_STORE_STATE_INVALID");
+    }
+    text = readBoundedFileDescriptor(fd, MAX_ANCHOR_FILE_BYTES, "evidence sidecar", opened.size);
+    const after = fs.fstatSync(fd);
+    const pathAfter = fs.lstatSync(path);
+    assertOwnedPrivateFile(pathAfter);
+    if (!sameFile(opened, after) || !sameFile(opened, pathAfter) || after.size !== opened.size) {
+      throw coded("EVIDENCE_STORE_STATE_INVALID");
+    }
+  } catch (error) {
+    if (error?.code === "EVIDENCE_STORE_STATE_INVALID" ||
+        error?.code === CODES.highwaterTooLarge) throw error;
+    throw coded(CODES.highwaterCorrupt, error);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  let document;
+  try {
+    document = parseJsonWithoutDuplicateKeys(text);
+  } catch (error) {
+    throw coded(CODES.highwaterCorrupt, error);
+  }
+  if (!document || typeof document !== "object" || Array.isArray(document) ||
+      Object.keys(document).sort().join("|") !== ANCHOR_KEYS.join("|") ||
+      document.version !== 1 || document.store !== STORE_NAME ||
+      typeof document.identity !== "string" || document.identity.length === 0 ||
+      !Number.isSafeInteger(document.sequence) || document.sequence < 0 ||
+      typeof document.stateHash !== "string" || !HASH.test(document.stateHash)) {
+    throw coded(CODES.highwaterCorrupt);
+  }
+  if (document.identity !== scope) throw coded(CODES.identityMismatch);
+  return document;
+}
+
+function writeAtomicInDirectory(base, targetPath, text) {
+  const temporary = join(base, `.tmp-${process.pid}-${randomBytes(8).toString("hex")}`);
+  const bytes = Buffer.from(text, "utf8");
+  let fd;
+  let renamed = false;
+  try {
+    fd = fs.openSync(
+      temporary,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
+        fs.constants.O_NOFOLLOW,
+      0o600,
+    );
+    assertOwnedPrivateFile(fs.fstatSync(fd));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) throw new Error("EVIDENCE_STORE_SHORT_WRITE");
+      offset += written;
+    }
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(temporary, targetPath);
+    renamed = true;
+  } catch (error) {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* preserve original error */ }
+    }
+    if (!renamed) {
+      try { fs.unlinkSync(temporary); } catch { /* best-effort temp cleanup */ }
+    }
+    if (error?.code === "EVIDENCE_STORE_STATE_INVALID" ||
+        error?.code === CODES.writeFailed) throw error;
+    throw coded(CODES.writeFailed, error);
+  }
+}
+
+function highWaterFileName(scope) {
+  return scopeFileName(scope) + ".highwater.json";
+}
+
+function writeAnchor(base, scope, sequence, stateHash, dirFd) {
+  const document = {
+    version: 1,
+    store: STORE_NAME,
+    identity: scope,
+    sequence,
+    stateHash,
+  };
+  writeAtomicInDirectory(base, join(base, highWaterFileName(scope)), JSON.stringify(document) + "\n");
+  fs.fsyncSync(dirFd);
+}
+
+function verifyState(base, scope, loaded, dirFd) {
+  const anchor = readAnchor(base, scope);
+  const sequence = loaded.records.length;
+  const stateHash = loaded.text === null ? sha256Hex("") : sha256Hex(loaded.text);
+  const check = verifyHighWater({
+    anchor,
+    sequence,
+    stateHash,
+    codes: {
+      rollback: CODES.rollback,
+      hashMismatch: CODES.hashMismatch,
+      highwaterMissing: CODES.highwaterMissing,
+      highwaterCorrupt: CODES.highwaterCorrupt,
+      stateMissing: CODES.stateMissing,
+    },
+    stateExists: loaded.text !== null,
+    allowMissingEmpty: true,
+  });
+  if (check.needsAnchor) {
+    writeAnchor(base, scope, sequence, stateHash, dirFd);
+  }
+  return anchor;
 }
 
 export class FileEvidenceStore {
@@ -205,12 +368,14 @@ export class FileEvidenceStore {
    * @param {number} [options.lockAttempts=50]   attempts to take the lock before LOCK_BUSY
    * @param {number} [options.lockDelayMs=10]    delay between attempts
    */
-  constructor(dir, { lockAttempts = 50, lockDelayMs = 10 } = {}) {
+  constructor(dir, { lockAttempts = 50, lockDelayMs = 10, maxFileBytes = MAX_SCOPE_FILE_BYTES } = {}) {
     if (CURRENT_UID === null || !DESCRIPTOR_DIRECTORY ||
         !fs.constants.O_NOFOLLOW || !fs.constants.O_DIRECTORY ||
-        typeof dir !== "string" || dir.length === 0 || dir.length > 4096 || !isAbsolute(dir)) {
+        typeof dir !== "string" || dir.length === 0 || dir.length > 4096 || !isAbsolute(dir) ||
+        !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) {
       throw coded("EVIDENCE_STORE_DIR_INVALID");
     }
+    this.maxFileBytes = maxFileBytes;
     this.dir = resolve(dir);
     let finalStat;
     let probeFd;
@@ -247,9 +412,10 @@ export class FileEvidenceStore {
   async latest(scope) {
     if (typeof scope !== "string") throw coded("EVIDENCE_STORE_INPUT_INVALID");
     try {
-      return await this.#withDirectory(async (base) => {
-        const records = readRecords(base, scope);
-        return records.length === 0 ? null : records[records.length - 1];
+      return await this.#withDirectory(async (base, dirFd) => {
+        const loaded = readRecords(base, scope, this.maxFileBytes);
+        verifyState(base, scope, loaded, dirFd);
+        return loaded.records.length === 0 ? null : loaded.records[loaded.records.length - 1];
       });
     } catch (error) {
       if (error && typeof error.code === "string") throw error;
@@ -318,57 +484,20 @@ export class FileEvidenceStore {
         const lock = await this.#acquireLock(base, scope);
         let bodyError = null;
         try {
-          const records = readRecords(base, scope);
+          const loaded = readRecords(base, scope, this.maxFileBytes);
+          verifyState(base, scope, loaded, dirFd);
+          const records = loaded.records;
           const current = records.length === 0 ? null : records[records.length - 1];
           const currentDigest = current === null ? null : startupEvidenceDigest(current);
           if (currentDigest !== expectedPriorDigest) throw coded("PRIOR_MISMATCH");
           const path = join(base, scopeFileName(scope));
-          const line = Buffer.from(JSON.stringify(record) + "\n", "utf8");
-          let existing;
-          try {
-            existing = fs.lstatSync(path);
-          } catch (error) {
-            if (error?.code !== "ENOENT") throw coded("EVIDENCE_STORE_WRITE_FAILED", error);
+          const line = JSON.stringify(record) + "\n";
+          const nextText = (loaded.text ?? "") + line;
+          if (Buffer.byteLength(nextText, "utf8") > this.maxFileBytes) {
+            throw coded(CODES.tooLarge);
           }
-          if (existing) {
-            assertOwnedPrivateFile(existing);
-            if (existing.size + line.length > MAX_SCOPE_FILE_BYTES) {
-              throw coded("EVIDENCE_STORE_TOO_LARGE");
-            }
-          } else if (line.length > MAX_SCOPE_FILE_BYTES) {
-            throw coded("EVIDENCE_STORE_TOO_LARGE");
-          }
-          const isNewFile = existing === undefined;
-          let fd;
-          try {
-            fd = fs.openSync(
-              path,
-              fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT |
-                fs.constants.O_NOFOLLOW,
-              0o600,
-            );
-            const opened = fs.fstatSync(fd);
-            assertOwnedPrivateFile(opened);
-            const pathStat = fs.lstatSync(path);
-            assertOwnedPrivateFile(pathStat);
-            if (!sameFile(opened, pathStat) || (existing && !sameFile(opened, existing))) {
-              throw coded("EVIDENCE_STORE_STATE_INVALID");
-            }
-            fs.writeSync(fd, line, 0, line.length);
-            fs.fsyncSync(fd);
-            const after = fs.fstatSync(fd);
-            if (!sameFile(opened, after)) throw coded("EVIDENCE_STORE_STATE_INVALID");
-          } catch (error) {
-            if (error?.code === "EVIDENCE_STORE_STATE_INVALID" ||
-                error?.code === "EVIDENCE_STORE_TOO_LARGE") throw error;
-            if (error?.code === "ENOENT" || error?.code === "ELOOP") {
-              throw coded("EVIDENCE_STORE_STATE_INVALID");
-            }
-            throw coded("EVIDENCE_STORE_WRITE_FAILED", error);
-          } finally {
-            if (fd !== undefined) fs.closeSync(fd);
-          }
-          if (isNewFile) fs.fsyncSync(dirFd);
+          writeAtomicInDirectory(base, path, nextText);
+          writeAnchor(base, scope, records.length + 1, sha256Hex(nextText), dirFd);
           assertDirectoryCurrent(this.dir, dirFd, this.dirIdentity);
         } catch (error) {
           bodyError = error;

@@ -1,16 +1,56 @@
 // Durable witness high-water mark for one validator identity.
 //
-// Every signing intent this node makes (proposal or vote) is appended to a journal
-// and fsynced before the signer is called. After a restart the journal is replayed
-// and any attempt to sign below the highest recorded (height, round) is refused with
-// WITNESS_ROLLBACK, so a crashed or rolled-back node cannot sign twice for an older
-// slot it already used.
-import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
-import { mkdirSync } from "node:fs";
+// Every signing intent this node makes (proposal or vote) advances a durable
+// state file and fsynced high-water sidecar before the signer is called. The
+// state file is replaced atomically (temp + fsync + rename + directory fsync).
+// After a restart startup refuses corrupt, truncated, foreign, or rolled-back
+// state instead of ignoring torn lines. Any attempt to sign below the highest
+// recorded (height, round) is still refused with WITNESS_ROLLBACK.
+import {
+  atomicWriteFile,
+  atomicWriteHighWater,
+  highWaterPath,
+  loadHighWater,
+  readRegularFileText,
+  sha256Hex,
+  storageVerificationSummary,
+  verifyHighWater,
+} from "./atomic-store-file.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
-export const WITNESS_JOURNAL_VERSION = 1;
+export const WITNESS_JOURNAL_VERSION = 2;
 export const KINDS = new Set(["proposal", "vote"]);
+const STORE_NAME = "witness-highwater";
+const STATE_STORE = "SNN-WITNESS-HIGHWATER-V1";
+const STATE_KEYS = ["chainId", "checksum", "high", "sequence", "store", "version"];
+const HIGH_KEYS = ["height", "kind", "round"];
+const MAX_STATE_BYTES = 1024 * 1024;
+const MAX_ENTRIES = 1_000_000;
+const HASH = /^[0-9a-f]{64}$/;
+
+const CODES = Object.freeze({
+  corrupt: "WITNESS_HIGHWATER_CORRUPT",
+  corruptJson: "WITNESS_HIGHWATER_CORRUPT_JSON",
+  tooLarge: "WITNESS_HIGHWATER_TOO_LARGE",
+  unsafe: "WITNESS_HIGHWATER_UNSAFE_FILE",
+  readFailed: "WITNESS_HIGHWATER_READ_FAILED",
+  hashMismatch: "WITNESS_HIGHWATER_HASH_MISMATCH",
+  identityMismatch: "WITNESS_HIGHWATER_IDENTITY_MISMATCH",
+  rollback: "WITNESS_HIGHWATER_ROLLBACK",
+  highwaterMissing: "WITNESS_HIGHWATER_SIDECAR_MISSING",
+  highwaterCorrupt: "WITNESS_HIGHWATER_SIDECAR_CORRUPT",
+  highwaterTooLarge: "WITNESS_HIGHWATER_SIDECAR_TOO_LARGE",
+  stateMissing: "WITNESS_HIGHWATER_STATE_MISSING",
+  writeFailed: "WITNESS_HIGHWATER_WRITE_FAILED",
+  poisoned: "WITNESS_HIGHWATER_POISONED",
+});
+
+function coded(code, cause = undefined) {
+  const error = new Error(code);
+  error.code = code;
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
 
 export class WitnessRollbackError extends Error {
   constructor(message, details = {}) {
@@ -25,58 +65,149 @@ function isInt(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-function parseLine(line) {
-  let entry;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    return null;
+function stateChecksum({ chainId, sequence, high }) {
+  return sha256Hex(JSON.stringify([
+    STATE_STORE,
+    WITNESS_JOURNAL_VERSION,
+    chainId,
+    sequence,
+    high === null ? null : high.height,
+    high === null ? null : high.round,
+    high === null ? null : high.kind,
+  ]));
+}
+
+function validateState(document, expectedChainId) {
+  if (!document || typeof document !== "object" || Array.isArray(document) ||
+      Object.keys(document).sort().join("|") !== STATE_KEYS.join("|") ||
+      document.version !== WITNESS_JOURNAL_VERSION || document.store !== STATE_STORE) {
+    throw coded(CODES.corrupt);
   }
-  if (!entry || entry.v !== WITNESS_JOURNAL_VERSION) return null;
-  if (!isInt(entry.height) || !isInt(entry.round)) return null;
-  if (typeof entry.kind !== "string" || !KINDS.has(entry.kind)) return null;
-  return entry;
+  if (typeof document.chainId !== "string" || document.chainId.length === 0 ||
+      document.chainId.length > 128) {
+    throw coded(CODES.corrupt);
+  }
+  if (document.chainId !== expectedChainId) throw coded(CODES.identityMismatch);
+  if (!isInt(document.sequence) || document.sequence > MAX_ENTRIES) {
+    throw coded(CODES.corrupt);
+  }
+  let high = null;
+  if (document.high !== null) {
+    if (!document.high || typeof document.high !== "object" || Array.isArray(document.high) ||
+        Object.keys(document.high).sort().join("|") !== HIGH_KEYS.join("|") ||
+        !isInt(document.high.height) || !isInt(document.high.round) ||
+        typeof document.high.kind !== "string" || !KINDS.has(document.high.kind)) {
+      throw coded(CODES.corrupt);
+    }
+    high = { height: document.high.height, round: document.high.round, kind: document.high.kind };
+  }
+  if ((document.sequence === 0) !== (high === null)) throw coded(CODES.corrupt);
+  if (typeof document.checksum !== "string" || !HASH.test(document.checksum)) {
+    throw coded(CODES.corrupt);
+  }
+  if (stateChecksum({ chainId: document.chainId, sequence: document.sequence, high }) !==
+      document.checksum) {
+    throw coded(CODES.hashMismatch);
+  }
+  return { sequence: document.sequence, high };
 }
 
 export class WitnessHighWaterStore {
   constructor(path, { storageLock = null, chainId = null } = {}) {
-    if (typeof path !== "string" || path.length === 0) throw new TypeError("witness journal path is required");
+    if (typeof path !== "string" || path.length === 0) {
+      throw new TypeError("witness journal path is required");
+    }
+    if (typeof chainId !== "string" || chainId.length === 0 || chainId.length > 128) {
+      throw new TypeError("witness journal chainId is required");
+    }
     this.path = path;
+    this.anchorPath = highWaterPath(path);
     this.storageLock = storageLock;
     this.chainId = chainId;
     this.high = null; // { height, round, kind }
     this.entries = 0;
+    this.sequence = 0;
     this.loaded = false;
+    this.failed = false;
+  }
+
+  #assertUsable() {
+    if (this.failed) throw coded(CODES.poisoned);
+    if (this.storageLock) this.storageLock.assertHeld?.();
+  }
+
+  #stateText(high, sequence) {
+    const checksum = stateChecksum({ chainId: this.chainId, sequence, high });
+    return JSON.stringify({
+      version: WITNESS_JOURNAL_VERSION,
+      store: STATE_STORE,
+      chainId: this.chainId,
+      sequence,
+      high,
+      checksum,
+    }) + "\n";
   }
 
   load() {
     if (this.storageLock) this.storageLock.assertHeld?.();
-    let text = "";
-    try {
-      text = readFileSync(this.path, "utf8");
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
+    if (this.failed) throw coded(CODES.poisoned);
+    const text = readRegularFileText(this.path, {
+      maxBytes: MAX_STATE_BYTES,
+      tooLargeCode: CODES.tooLarge,
+      unsafeCode: CODES.unsafe,
+      readCode: CODES.readFailed,
+    });
+    const anchor = loadHighWater(this.anchorPath, {
+      store: STORE_NAME,
+      identity: this.chainId,
+      codes: CODES,
+    });
+    if (text === null) {
+      if (anchor !== null) throw coded(CODES.stateMissing);
+      this.high = null;
+      this.entries = 0;
+      this.sequence = 0;
       this.loaded = true;
       return this.high;
     }
-    let last = null;
-    for (const line of text.split("\n")) {
-      if (line.length === 0) continue;
-      const entry = parseLine(line);
-      if (entry === null) continue; // a torn last line is ignored, never trusted
-      if (last !== null && compare(entry, last) < 0) {
-        throw new WitnessRollbackError("سجل witness ليس تصاعدياً؛ رُفض الإقلاع.", { previous: last, entry });
-      }
-      last = entry;
-      this.entries += 1;
+    let document;
+    try {
+      document = parseJsonWithoutDuplicateKeys(text);
+    } catch (error) {
+      throw coded(CODES.corruptJson, error);
     }
-    this.high = last === null ? null : { height: last.height, round: last.round, kind: last.kind };
+    const { sequence, high } = validateState(document, this.chainId);
+    const check = verifyHighWater({
+      anchor,
+      sequence,
+      stateHash: sha256Hex(text),
+      codes: CODES,
+    });
+    this.high = high === null ? null : { ...high };
+    this.entries = sequence;
+    this.sequence = sequence;
+    if (check.needsAnchor) {
+      try {
+        atomicWriteHighWater(this.anchorPath, {
+          store: STORE_NAME,
+          identity: this.chainId,
+          sequence,
+          stateHash: sha256Hex(text),
+        });
+      } catch (error) {
+        throw coded(CODES.writeFailed, error);
+      }
+    }
     this.loaded = true;
     return this.high;
   }
 
   highest() {
     return this.high;
+  }
+
+  verificationSummary() {
+    return storageVerificationSummary("witness-highwater", this.sequence);
   }
 
   // Refuse anything below the durable high-water mark, then persist the new mark
@@ -94,30 +225,34 @@ export class WitnessHighWaterStore {
   record({ height, round, kind }) {
     if (!isInt(height) || !isInt(round)) throw new TypeError("height and round must be non-negative safe integers");
     if (typeof kind !== "string" || !KINDS.has(kind)) throw new TypeError("unknown signing kind");
-    if (this.storageLock) this.storageLock.assertHeld?.();
+    this.#assertUsable();
     this.assertAbove({ height, round });
     // The same slot repeats legitimately (proposal, then votes); the mark only moves forward.
     if (this.high !== null && height === this.high.height && round === this.high.round) {
       return null;
     }
-    const entry = { v: WITNESS_JOURNAL_VERSION, chainId: this.chainId, height, round, kind, at: Date.now() };
-    mkdirSync(dirname(this.path), { recursive: true });
-    const fd = openSync(this.path, "a", 0o600);
+    if (this.sequence >= MAX_ENTRIES) throw coded(CODES.corrupt);
+    const high = { height, round, kind };
+    const sequence = this.sequence + 1;
+    const text = this.#stateText(high, sequence);
+    const stateHash = sha256Hex(text);
     try {
-      writeSync(fd, JSON.stringify(entry) + "\n");
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
+      atomicWriteFile(this.path, text, { mode: 0o600 });
+      atomicWriteHighWater(this.anchorPath, {
+        store: STORE_NAME,
+        identity: this.chainId,
+        sequence,
+        stateHash,
+      });
+    } catch (error) {
+      this.failed = true;
+      throw coded(CODES.writeFailed, error);
     }
-    this.high = { height, round, kind };
-    this.entries += 1;
-    return entry;
+    this.high = high;
+    this.entries = sequence;
+    this.sequence = sequence;
+    return { v: WITNESS_JOURNAL_VERSION, chainId: this.chainId, height, round, kind, at: Date.now() };
   }
-}
-
-function compare(a, b) {
-  if (a.height !== b.height) return a.height - b.height;
-  return a.round - b.round;
 }
 
 export default WitnessHighWaterStore;

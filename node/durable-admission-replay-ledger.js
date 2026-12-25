@@ -1,20 +1,43 @@
 import {
-  constants,
-  closeSync,
-  fchmodSync,
-  fstatSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  writeSync,
-} from "node:fs";
+  atomicWriteFile,
+  atomicWriteHighWater,
+  highWaterPath,
+  loadHighWater,
+  readRegularFileText,
+  sha256Hex,
+  storageVerificationSummary,
+  verifyHighWater,
+} from "./atomic-store-file.js";
 import { dirname, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
 const ZERO_HASH = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
 const MAX_RECORDS_DEFAULT = 1_000_000;
+const MAX_FILE_BYTES_DEFAULT = 64 * 1024 * 1024;
+const STORE_NAME = "admission-replay-ledger";
+
+const CODES = Object.freeze({
+  corrupt: "ADMISSION_LEDGER_CORRUPT",
+  corruptJson: "ADMISSION_LEDGER_CORRUPT_JSON",
+  hashMismatch: "ADMISSION_LEDGER_CORRUPT_HASH",
+  sequence: "ADMISSION_LEDGER_CORRUPT_SEQUENCE",
+  tooLarge: "ADMISSION_LEDGER_TOO_LARGE",
+  unsafe: "ADMISSION_LEDGER_UNSAFE_FILE",
+  readFailed: "ADMISSION_LEDGER_READ_FAILED",
+  partialTail: "ADMISSION_LEDGER_PARTIAL_TAIL",
+  duplicateNonce: "ADMISSION_LEDGER_DUPLICATE_NONCE",
+  capacity: "ADMISSION_LEDGER_CAPACITY_EXCEEDED",
+  rollback: "ADMISSION_LEDGER_ROLLBACK",
+  identityMismatch: "ADMISSION_LEDGER_IDENTITY_MISMATCH",
+  highwaterMissing: "ADMISSION_LEDGER_SIDECAR_MISSING",
+  highwaterCorrupt: "ADMISSION_LEDGER_SIDECAR_CORRUPT",
+  highwaterTooLarge: "ADMISSION_LEDGER_SIDECAR_TOO_LARGE",
+  highwaterHashMismatch: "ADMISSION_LEDGER_HASH_MISMATCH",
+  stateMissing: "ADMISSION_LEDGER_STATE_MISSING",
+  writeFailed: "ADMISSION_LEDGER_WRITE_FAILED",
+  highwaterWriteFailed: "ADMISSION_LEDGER_SIDECAR_WRITE_FAILED",
+});
 
 function fail(code) {
   const error = new Error(code);
@@ -22,13 +45,11 @@ function fail(code) {
   throw error;
 }
 
-function syncDirectory(path) {
-  // POSIX filesystems require the parent directory to be synced for a newly
-  // created journal entry to survive a sudden power loss. Windows does not
-  // expose the same directory-fsync contract through this API.
-  if (process.platform === "win32") return;
-  const fd = openSync(path, "r");
-  try { fsyncSync(fd); } finally { closeSync(fd); }
+function failWithMessage(code, cause) {
+  const error = new Error(`${code}: ${cause?.message ?? String(cause)}`);
+  error.code = code;
+  error.cause = cause;
+  throw error;
 }
 
 function canonical(record) {
@@ -48,39 +69,54 @@ function recordHash(record) {
 
 function validateRecord(record, expectedSequence, previousHash) {
   if (!record || typeof record !== "object" || Array.isArray(record) ||
-      Object.getPrototypeOf(record) !== Object.prototype) fail("ADMISSION_LEDGER_CORRUPT");
+      Object.getPrototypeOf(record) !== Object.prototype) fail(CODES.corrupt);
   const keys = Reflect.ownKeys(record);
   const expected = ["sequence", "previousHash", "challengeNonce", "expiresAt", "proofDigest", "recordHash"];
-  if (keys.length !== expected.length || keys.some((key) => !expected.includes(key))) fail("ADMISSION_LEDGER_CORRUPT");
+  if (keys.length !== expected.length || keys.some((key) => !expected.includes(key))) fail(CODES.corrupt);
   for (const key of expected) {
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
-    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) fail("ADMISSION_LEDGER_CORRUPT");
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) fail(CODES.corrupt);
   }
   if (record.sequence !== expectedSequence ||
-      record.previousHash !== previousHash ||
-      typeof record.challengeNonce !== "string" || !/^[0-9a-f]{32}$/.test(record.challengeNonce) ||
+      record.previousHash !== previousHash) {
+    fail(CODES.sequence);
+  }
+  if (typeof record.challengeNonce !== "string" || !/^[0-9a-f]{32}$/.test(record.challengeNonce) ||
       !Number.isSafeInteger(record.expiresAt) || record.expiresAt < 0 ||
       typeof record.proofDigest !== "string" || !HEX32.test(record.proofDigest) ||
       typeof record.recordHash !== "string" || !HEX32.test(record.recordHash)) {
-    fail("ADMISSION_LEDGER_CORRUPT");
+    fail(CODES.corrupt);
   }
   const { recordHash: supplied, ...body } = record;
-  if (recordHash(body) !== supplied) fail("ADMISSION_LEDGER_CORRUPT");
+  if (recordHash(body) !== supplied) fail(CODES.hashMismatch);
 }
 
 export class DurableAdmissionReplayLedger {
-  #fd;
   #closed = false;
   #failed = false;
   #sequence = 0;
   #lastHash = ZERO_HASH;
   #nonces = new Set();
   #maxRecords;
+  #maxFileBytes;
   #storageLock;
+  #identity;
+  #anchorPath;
+  #stateText;
 
-  constructor(path, { maxRecords = MAX_RECORDS_DEFAULT, storageLock } = {}) {
+  constructor(path, {
+    maxRecords = MAX_RECORDS_DEFAULT,
+    storageLock,
+    identity = null,
+    maxFileBytes = MAX_FILE_BYTES_DEFAULT,
+  } = {}) {
     if (typeof path !== "string" || path.length === 0 ||
-        !Number.isSafeInteger(maxRecords) || maxRecords < 1) fail("ADMISSION_LEDGER_CONFIG_INVALID");
+        !Number.isSafeInteger(maxRecords) || maxRecords < 1 ||
+        (identity !== null && (typeof identity !== "string" || identity.length === 0 ||
+          identity.length > 256)) ||
+        !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) {
+      fail("ADMISSION_LEDGER_CONFIG_INVALID");
+    }
     if (storageLock === null || typeof storageLock !== "object" ||
         typeof storageLock.token !== "string" || storageLock.token.length === 0 ||
         typeof storageLock.dataDirectory !== "string" ||
@@ -88,49 +124,82 @@ export class DurableAdmissionReplayLedger {
         resolve(dirname(path)) !== resolve(storageLock.dataDirectory)) {
       fail("ADMISSION_LEDGER_STORAGE_LOCK_REQUIRED");
     }
+    this.path = path;
     this.#maxRecords = maxRecords;
+    this.#maxFileBytes = maxFileBytes;
     this.#storageLock = storageLock;
+    this.#identity = identity ?? "local";
+    this.#anchorPath = highWaterPath(path);
     this.#assertStorageLock();
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    const noFollow = constants.O_NOFOLLOW ?? 0;
-    // Create exclusively so we can distinguish a first-time journal from an
-    // existing one. A successful file fsync does not by itself make the new
-    // directory entry durable across a sudden power loss.
-    let created = false;
+    let contents;
     try {
-      this.#fd = openSync(path, constants.O_CREAT | constants.O_EXCL |
-        constants.O_RDWR | constants.O_APPEND | noFollow, 0o600);
-      created = true;
+      contents = readRegularFileText(path, {
+        maxBytes: maxFileBytes,
+        tooLargeCode: CODES.tooLarge,
+        unsafeCode: CODES.unsafe,
+        readCode: CODES.readFailed,
+        symlinkCode: "ELOOP",
+      });
     } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-      this.#fd = openSync(path, constants.O_RDWR | constants.O_APPEND | noFollow);
+      if (typeof error?.code === "string" && error.code.startsWith("ADMISSION_LEDGER_")) throw error;
+      throw error;
     }
+    let anchor;
     try {
-      const stat = fstatSync(this.#fd);
-      if (!stat.isFile()) fail("ADMISSION_LEDGER_NOT_REGULAR_FILE");
-      fchmodSync(this.#fd, 0o600);
-      if (created) {
-        // Persist the file metadata/content first, then its directory entry.
-        fsyncSync(this.#fd);
-        syncDirectory(dirname(path));
-      }
-      const contents = readFileSync(this.#fd, "utf8");
-      if (contents.length > 0 && !contents.endsWith("\n")) fail("ADMISSION_LEDGER_PARTIAL_TAIL");
+      anchor = loadHighWater(this.#anchorPath, {
+        store: STORE_NAME,
+        identity: identity,
+        codes: CODES,
+      });
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("ADMISSION_LEDGER_")) throw error;
+      failWithMessage(CODES.highwaterCorrupt, error);
+    }
+    if (contents === null) {
+      if (anchor !== null) fail(CODES.stateMissing);
+      contents = "";
+    } else {
+      if (identity === null && anchor !== null) this.#identity = anchor.identity;
+      if (contents.length > 0 && !contents.endsWith("\n")) fail(CODES.partialTail);
       const lines = contents.length === 0 ? [] : contents.slice(0, -1).split("\n");
-      if (lines.length > this.#maxRecords) fail("ADMISSION_LEDGER_CAPACITY_EXCEEDED");
+      if (lines.length > this.#maxRecords) fail(CODES.capacity);
       for (const line of lines) {
         let record;
-        try { record = JSON.parse(line); } catch { fail("ADMISSION_LEDGER_CORRUPT"); }
+        try { record = JSON.parse(line); } catch (error) {
+          failWithMessage(CODES.corruptJson, error);
+        }
         validateRecord(record, this.#sequence + 1, this.#lastHash);
-        if (this.#nonces.has(record.challengeNonce)) fail("ADMISSION_LEDGER_DUPLICATE_NONCE");
+        if (this.#nonces.has(record.challengeNonce)) fail(CODES.duplicateNonce);
         this.#nonces.add(record.challengeNonce);
         this.#sequence = record.sequence;
         this.#lastHash = record.recordHash;
       }
+    }
+    let check;
+    try {
+      check = verifyHighWater({
+        anchor,
+        sequence: this.#sequence,
+        stateHash: sha256Hex(contents),
+        codes: CODES,
+        stateExists: contents.length > 0,
+      });
     } catch (error) {
-      closeSync(this.#fd);
-      this.#closed = true;
+      if (typeof error?.code === "string" && error.code.startsWith("ADMISSION_LEDGER_")) throw error;
       throw error;
+    }
+    this.#stateText = contents;
+    if (check.needsAnchor) {
+      try {
+        atomicWriteHighWater(this.#anchorPath, {
+          store: STORE_NAME,
+          identity: this.#identity,
+          sequence: this.#sequence,
+          stateHash: sha256Hex(contents),
+        });
+      } catch (error) {
+        failWithMessage(CODES.highwaterWriteFailed, error);
+      }
     }
   }
 
@@ -146,6 +215,10 @@ export class DurableAdmissionReplayLedger {
   get size() {
     this.#assertStorageLock();
     return this.#sequence;
+  }
+
+  verificationSummary() {
+    return storageVerificationSummary("admission-replay-ledger", this.#sequence);
   }
 
   consume(untrustedInput) {
@@ -169,7 +242,7 @@ export class DurableAdmissionReplayLedger {
       fail("ADMISSION_LEDGER_INPUT_INVALID");
     }
     if (this.#nonces.has(input.challengeNonce)) fail("ADMISSION_REPLAY_DETECTED");
-    if (this.#sequence >= this.#maxRecords) fail("ADMISSION_LEDGER_CAPACITY_EXCEEDED");
+    if (this.#sequence >= this.#maxRecords) fail(CODES.capacity);
     const body = {
       sequence: this.#sequence + 1,
       previousHash: this.#lastHash,
@@ -180,23 +253,27 @@ export class DurableAdmissionReplayLedger {
     const record = { ...body, recordHash: recordHash(body) };
     const line = canonical(record).slice(0, -1) +
       `,"recordHash":"${record.recordHash}"}\n`;
+    const nextText = this.#stateText + line;
+    if (Buffer.byteLength(nextText, "utf8") > this.#maxFileBytes) fail(CODES.tooLarge);
     try {
       // Recheck immediately before the durable write and again before reporting success.
       this.#assertStorageLock();
-      let offset = 0;
-      while (offset < line.length) {
-        const written = writeSync(this.#fd, line.slice(offset), null, "utf8");
-        if (written <= 0) fail("ADMISSION_LEDGER_WRITE_FAILED");
-        offset += written;
-      }
-      fsyncSync(this.#fd);
+      atomicWriteFile(this.path, nextText, { mode: 0o600 });
+      atomicWriteHighWater(this.#anchorPath, {
+        store: STORE_NAME,
+        identity: this.#identity,
+        sequence: record.sequence,
+        stateHash: sha256Hex(nextText),
+      });
       this.#assertStorageLock();
     } catch (error) {
-      // A partial append or uncertain fsync result makes in-memory state unsafe.
-      // Require restart and full ledger reconciliation before another consume.
+      // Any uncertain write result makes in-memory state unsafe. A failed state
+      // rename leaves the previous good file in place; the next startup verifies it.
       this.#failed = true;
-      throw error;
+      if (typeof error?.code === "string" && error.code.startsWith("ADMISSION_LEDGER_")) throw error;
+      failWithMessage(CODES.writeFailed, error);
     }
+    this.#stateText = nextText;
     this.#nonces.add(input.challengeNonce);
     this.#sequence = record.sequence;
     this.#lastHash = record.recordHash;
@@ -205,11 +282,6 @@ export class DurableAdmissionReplayLedger {
 
   close() {
     if (this.#closed) return;
-    try {
-      if (!this.#failed) fsyncSync(this.#fd);
-    } finally {
-      closeSync(this.#fd);
-      this.#closed = true;
-    }
+    this.#closed = true;
   }
 }

@@ -28,9 +28,10 @@ const ALLOWED_WITNESS_MODULES = new Set([
   // Phase 1 P0 (issue #239): the composed Witness v2 signer runtime is now the
   // only v2 signing path reachable from the signer CLI (--witness-v2-module).
   // The runtime enforces durable startup evidence, durable replay refusal, and
-  // the INTENT -> key -> RESULT pipeline. The legacy prototype wrapper
-  // node/witness-v2-signing-gate.js stays excluded. Added with the runtime
-  // wiring; production activation still needs independent security review.
+  // the INTENT -> key -> RESULT pipeline. The signing gate is now also allow-listed
+  // because B25 wires it into the production journal path (remote signer service),
+  // so every signature passes the gate before it is written.
+  "node/witness-v2-signing-gate.js",
   "node/witness-v2-signer-runtime.js",
   "node/witness-v2-signing-pipeline.js",
   "node/witness-v2-file-checkpoint-store.js",
@@ -89,7 +90,7 @@ test("every node/ Witness module stays outside the production import graph unles
 });
 
 test("production code has no dynamic import other than the signer's operator-supplied modules", () => {
-  const allowed = new Map([["node/signer-cli.js", 3]]);
+  const allowed = new Map([["node/signer-cli.js", 3], ["node/remote-validator-signer-service.js", 1]]);
   for (const file of productionGraph()) {
     const count = (readFileSync(join(ROOT, file), "utf8").match(/\bimport\s*\(/g) ?? []).length;
     assert.equal(count, allowed.get(file) ?? 0, `${file}: unexpected dynamic import count`);

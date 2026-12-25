@@ -165,10 +165,21 @@ export class WitnessV2SigningGate {
       record.state = "signed";
       return signature;
     } catch (error) {
-      // The outcome is unknown: the journal may have persisted an intent, the key provider may
-      // have produced a signature, or neither. Fail closed and let reconciliation decide.
-      record.state = "unresolved";
-      this.unresolved = operationId;
+      // Only an outcome that is genuinely unknown poisons the gate. Deterministic
+      // refusals (anti-equivocation conflict, height/round regression, corrupt or
+      // stale journal, malformed input, ...) are final: no signature was produced,
+      // so the gate must not block later operations waiting for reconciliation.
+      const code = error?.code;
+      const unknownOutcome =
+        code === "SIGNER_KEY_INVOCATION_OUTCOME_UNKNOWN" ||
+        code === "SIGNER_JOURNAL_STORAGE_FAULT" ||
+        code === undefined || code === null;
+      if (unknownOutcome) {
+        record.state = "unresolved";
+        this.unresolved = operationId;
+      } else {
+        record.state = "refused";
+      }
       throw error;
     }
   }

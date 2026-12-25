@@ -114,8 +114,41 @@ export class ExternalAnchor {
     const path = this._path();
     if (path) {
       if (!existsSync(path)) return null;
-      const text = readFileSync(path, "utf8");
-      return JSON.parse(text);
+      let text;
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isFile() || stat.isSymbolicLink()) fail("STORAGE_CORRUPT");
+        text = readFileSync(path, "utf8");
+      } catch (error) {
+        if (error instanceof StorageRecoveryError) throw error;
+        fail("STORAGE_CORRUPT", `STORAGE_CORRUPT: ${error?.message ?? String(error)}`, error);
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        fail("STORAGE_CORRUPT", `STORAGE_CORRUPT: ${error?.message ?? String(error)}`, error);
+      }
+      // Validate structure and types, same pattern as #loadFeeHolds.
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        fail("STORAGE_CORRUPT", "STORAGE_CORRUPT: anchor must be a plain object.");
+      }
+      if (parsed.height !== undefined) {
+        if (!Number.isSafeInteger(parsed.height) || parsed.height < 0) {
+          fail("STORAGE_CORRUPT", "STORAGE_CORRUPT: anchor height must be a non-negative safe integer.");
+        }
+      }
+      if (parsed.hash !== undefined && (typeof parsed.hash !== "string" || parsed.hash.length === 0)) {
+        fail("STORAGE_CORRUPT", "STORAGE_CORRUPT: anchor hash must be a non-empty string.");
+      }
+      if (parsed.recordedAt !== undefined && !Number.isSafeInteger(parsed.recordedAt)) {
+        fail("STORAGE_CORRUPT", "STORAGE_CORRUPT: anchor recordedAt must be a safe integer.");
+      }
+      // A valid anchor requires height and hash together.
+      if ((parsed.height === undefined) !== (parsed.hash === undefined)) {
+        fail("STORAGE_CORRUPT", "STORAGE_CORRUPT: anchor height and hash must be present together.");
+      }
+      return parsed;
     }
     return this.state;
   }

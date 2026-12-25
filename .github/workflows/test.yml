@@ -61,10 +61,10 @@ jobs:
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
-          fetch(`https://api.github.com/repos/${repo}/issues/${{ github.event.pull_request.number || 478 }}/comments`, {
+          fetch(`https://api.github.com/repos/${repo}/issues`, {
             method: 'POST',
             headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+            body: JSON.stringify({ title: 'CI failure ' + runId, body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
           }).then(async (r) => {
             console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());
@@ -290,10 +290,10 @@ jobs:
           const body = `Run ${runId}\n\nFailing tests:\n\n${failures.join('\n')}\n\nTail:\n\n\`\`\`\n${tail}\n\`\`\``;
           for (const f of failures) console.log('::error::' + f);
           console.log('FAILURES_COUNT=' + failures.length);
-          fetch(`https://api.github.com/repos/${repo}/issues/${{ github.event.pull_request.number || 478 }}/comments`, {
+          fetch(`https://api.github.com/repos/${repo}/issues`, {
             method: 'POST',
             headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
+            body: JSON.stringify({ title: 'CI failure ' + runId, body: ('CI run ' + runId + '\n\n' + body).slice(0, 60000) })
           }).then(async (r) => {
             console.log('COMMENT_STATUS=' + r.status);
             console.log(await r.text());

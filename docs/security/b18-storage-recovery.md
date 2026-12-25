@@ -34,6 +34,16 @@ unchanged.
 and reports mismatches. Callers can assert exact equality of balances, block
 heights, and applied-reward counts.
 
+## Wired stores
+
+The following stores now use the shared atomic helpers and have truncation and
+restart recovery tests:
+- `node/mining-lease-store.js` (`DurableMiningLeaseStore`)
+- `node/signer-evidence-file-store.js` (`FileEvidenceStore`)
+- `node/validator-signer-journal.js` (`ValidatorSignerJournal`)
+- `node/consensus-finality.js` (`FinalityTracker` checkpoint persistence)
+- `node/atomic-store-file.js` (shared atomic write and validation helpers)
+
 ## What is NOT protected yet
 
 - True multi-process atomic directory replacement beyond rename and fsync.

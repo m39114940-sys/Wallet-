@@ -87,6 +87,7 @@
 - [security/pqc-algorithm-study.md](security/pqc-algorithm-study.md)
 - [security/vrf-validator-selection.md](security/vrf-validator-selection.md)
 - [security/update-security.md](security/update-security.md)
+- [security/b16-tx-lifecycle.md](security/b16-tx-lifecycle.md)
 - [security/pqc-independent-oracle.md](security/pqc-independent-oracle.md)
 - [security/pqc-runtime-probe-report.md](security/pqc-runtime-probe-report.md)
 - [security/pr-185-independent-production-gate-review.md](security/pr-185-independent-production-gate-review.md)

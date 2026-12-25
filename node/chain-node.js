@@ -84,7 +84,7 @@ import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHa
 import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
-import { TxLifecycle } from "./tx-lifecycle.js";
+import { LegacyTxLifecycle as TxLifecycle } from "./tx-lifecycle-legacy.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;

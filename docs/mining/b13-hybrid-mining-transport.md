@@ -15,3 +15,10 @@ Hybrid-encrypted peer and mining transport built on the X25519 + ML-KEM-768 enve
 - `tests/hybrid-mining-transport.test.js`
 
 No Mainnet, no Genesis change, no v1.1 number changes.
+
+## Wiring into ChainNode (B14)
+
+- `ChainNode` accepts `hybridTransport: { enabled, localKeys, localSecret }`.
+- Peer messages travel over `/hybrid` with handshake on peer connect.
+- Plaintext peer paths are gated when hybrid is enabled.
+- Transport counters are exposed in `status()` and metrics.

@@ -33,6 +33,7 @@ import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
 import { Handshake } from "./handshake.js";
+import { HybridPeerTransport, HYBRID_TRANSPORT_SUITE, HYBRID_TRANSPORT_VERSION, HybridTransportError } from "./hybrid-peer-transport.js";
 import { RULES_HYBRID, withWorkAsync, expectedTarget, stateRootOf } from "../chain/core.js";
 import { WitnessHighWaterStore } from "./witness-highwater-store.js";
 import { UpdateService } from "./update-service.js";
@@ -138,10 +139,57 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
+    // Hybrid transport wiring (B14).
+    this.hybridTransportConfig = hybridTransport;
+    this.hybridTransport = null;
+    this.hybridPeerTransport = null;
+    this.peerHybridKeys = new Map(); // url -> peerId
+    if (hybridTransport instanceof HybridPeerTransport) {
+      this.hybridTransport = hybridTransport;
+      this.hybridPeerTransport = hybridTransport;
+    }
+    if (hybridTransport && hybridTransport.enabled) {
+      const cfg = hybridTransport;
+      let localKeys = cfg.localKeys;
+      let localSecret = cfg.localSecret;
+      if (!localKeys || !localSecret) {
+        throw new HybridTransportError("HYBRID_TRANSPORT_REQUIRED", "hybrid channel required but absent");
+      }
+      this.hybridTransport = new HybridPeerTransport({
+        localKeys,
+        localSecret,
+        suite: cfg.suite,
+        maxEnvelopeBytes: cfg.maxEnvelopeBytes,
+        ratePerSec: cfg.ratePerSec,
+        rateBurst: cfg.rateBurst,
+        maxConcurrentJobsPerMiner: cfg.maxConcurrentJobsPerMiner,
+        now: cfg.now,
+        requireSignedShares: cfg.requireSignedShares === true,
+        minerKeys: cfg.minerKeys,
+      });
+      this.hybridPeerTransport = this.hybridTransport;
+      this.hybridTransportConfig = { ...cfg, enabled: true, localKeys, localSecret };
+    } else if (hybridTransport && (hybridTransport.localKeys || hybridTransport.localSecret)) {
+      // Allow constructing a transport from a config even when enabled is omitted.
+      const cfg = hybridTransport;
+      this.hybridTransport = new HybridPeerTransport({
+        localKeys: cfg.localKeys,
+        localSecret: cfg.localSecret,
+        suite: cfg.suite,
+        maxEnvelopeBytes: cfg.maxEnvelopeBytes,
+        ratePerSec: cfg.ratePerSec,
+        rateBurst: cfg.rateBurst,
+        maxConcurrentJobsPerMiner: cfg.maxConcurrentJobsPerMiner,
+        now: cfg.now,
+        requireSignedShares: cfg.requireSignedShares === true,
+        minerKeys: cfg.minerKeys,
+      });
+      this.hybridPeerTransport = this.hybridTransport;
+    }
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
@@ -265,6 +313,16 @@ export class ChainNode {
     }
     this.peerBook.admit(url, peerId);
     this.peers.add(this.peerBook.normalize(url));
+    if (this.hybridTransport) {
+      try {
+        const res = await peerRequest({ url, path: "/hybrid/keys", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS });
+        const keys = res?.body?.keys ?? res?.body;
+        if (keys) this.hybridTransport.handshake(url, keys);
+        this.peerHybridKeys.set(url, url);
+      } catch (e) {
+        // Hybrid handshake is best-effort on connect; failure is surfaced by later message attempts.
+      }
+    }
     return peerId;
   }
 
@@ -867,6 +925,15 @@ export class ChainNode {
     return this.blocks[this.blocks.length - 1];
   }
 
+  requireHybridTransport() {
+    if (!this.hybridTransport) throw new HybridTransportError("HYBRID_TRANSPORT_REQUIRED", "hybrid channel required but absent");
+    return this.hybridTransport;
+  }
+
+  hybridTransportStats() {
+    return this.hybridTransport ? this.hybridTransport.stats() : { enabled: false, peers: 0, jobs: 0, counters: {} };
+  }
+
   status() {
     this.assertStorageHealthy();
     return {
@@ -887,6 +954,8 @@ export class ChainNode {
       lifecycleState: this.lifecycle ? this.lifecycle.state : undefined,
       activationLevel: this.activation ? this.activation.currentLevel() : undefined,
       healthOk: this.health ? this.health.snapshot().ok : undefined,
+      hybridTransport: this.hybridTransport ? this.hybridTransport.stats() : { enabled: false },
+      hybridTransportCounters: this.hybridTransport ? this.hybridTransport.stats().counters : {},
     };
   }
 
@@ -910,6 +979,20 @@ export class ChainNode {
     }
     return true;
   }
+  async handleHybridMessage(msg, peerId, fromUrl) {
+    this.assertStorageHealthy();
+    if (!msg || typeof msg !== "object") throw new ChainError("BAD_HYBRID_MESSAGE", "invalid hybrid message");
+    const path = typeof msg.path === "string" ? msg.path : (typeof msg.type === "string" ? msg.type : null);
+    const body = (msg.body !== undefined) ? msg.body : (msg.payload !== undefined ? msg.payload : msg);
+    if (path === "/block" || path === "BLOCK") return this.receiveBlock(body?.block ?? body, fromUrl);
+    if (path === "/tx" || path === "TX") return this.submitTx(body?.tx ?? body);
+    if (path === "/evm-tx" || path === "EVM_TX") return this.submitEvmTx(body?.entry ?? body);
+    if (path === "/consensus" || path === "CONSENSUS") return this.receiveConsensus(body?.kind, body?.payload, fromUrl);
+    if (path === "/evidence" || path === "EVIDENCE") return this.receiveEvidence(body, fromUrl);
+    if (path === "PING") return { ok: true };
+    throw new ChainError("UNKNOWN_HYBRID_MESSAGE", "unknown hybrid message type");
+  }
+
   // Stage 6 helpers.
   healthSnapshot() { return this.health ? this.health.snapshot() : null; }
   healthStatusSnapshot() { return this.health ? this.health.snapshot() : null; }
@@ -974,8 +1057,44 @@ export class ChainNode {
   }
 
   // Every peer request is HTTPS and pinned to the validator fingerprints of the genesis configuration.
+  async ensureHybridPeer(peer) {
+    if (!this.hybridTransport) return null;
+    if (this.peerHybridKeys.has(peer)) return this.peerHybridKeys.get(peer);
+    try {
+      const res = await peerRequest({ url: peer, path: "/hybrid/keys", pins: this.pins, identity: this.tlsIdentity, timeoutMs: PEER_TIMEOUT_MS });
+      const keys = res?.body?.keys ?? res?.body;
+      if (keys) {
+        this.hybridTransport.handshake(peer, keys);
+        this.peerHybridKeys.set(peer, peer);
+        return peer;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
   async post(peer, path, body, headers = {}) {
     if (this.lossRate > 0 && Math.random() < this.lossRate) return false;
+    if (this.hybridTransport) {
+      const peerId = await this.ensureHybridPeer(peer);
+      if (peerId) {
+        try {
+          const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });
+          const res = await peerRequest({
+            url: peer,
+            method: "POST",
+            path: "/hybrid",
+            body: { peerId: this.selfUrl ?? peer, packet, aad: { chainId: this.genesis.chainId } },
+            headers: { "x-peer-url": this.selfUrl ?? "", ...headers },
+            pins: this.pins,
+            identity: this.tlsIdentity,
+            timeoutMs: PEER_TIMEOUT_MS,
+          });
+          return res.status === 200;
+        } catch (e) {
+          // Fall back to plaintext only if hybrid is not strictly required.
+        }
+      }
+    }
     const res = await peerRequest({
       url: peer,
       method: "POST",
@@ -1868,6 +1987,52 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           node.authenticatedPeerSources.set(sourceKey, (node.authenticatedPeerSources.get(sourceKey) ?? 0) + 1);
         }
         return sendJson(res, 200, { authenticated: peerIdentity.nodeId });
+      }
+      // Hybrid transport endpoints (B14).
+      if (req.method === "GET" && pathname === "/hybrid/keys") {
+        if (!node.hybridTransport) return sendJson(res, 404, { error: "hybrid transport disabled", code: "HYBRID_TRANSPORT_DISABLED" });
+        return sendJson(res, 200, { peerId: node.selfUrl ?? node.nodeIdentity?.nodeId ?? null, suite: node.hybridTransport.suite ?? HYBRID_TRANSPORT_SUITE, version: HYBRID_TRANSPORT_VERSION, keys: node.hybridTransport.localKeys });
+      }
+      if (req.method === "POST" && pathname === "/hybrid/handshake") {
+        if (!node.hybridTransport) return sendJson(res, 404, { error: "hybrid transport required", code: "HYBRID_TRANSPORT_REQUIRED" });
+        const body = await readJson(req);
+        const peerId = (typeof body?.peerId === "string" && body.peerId.length > 0) ? body.peerId : (fingerprint === null ? "unknown" : (node.authenticatedPeerCertificates?.get(fingerprint) ?? "unknown"));
+        try {
+          const r = node.hybridTransport.handshake(peerId, body?.keys ?? body);
+          return sendJson(res, 200, r);
+        } catch (e) {
+          return sendJson(res, 400, { error: e?.message ?? "handshake failed", code: e?.code ?? "HYBRID_TRANSPORT_HANDSHAKE_FAILED" });
+        }
+      }
+      if (req.method === "POST" && pathname === "/hybrid") {
+        if (!node.hybridTransport) return sendJson(res, 404, { error: "hybrid transport required", code: "HYBRID_TRANSPORT_REQUIRED" });
+        const body = await readJson(req);
+        const packet = body?.packet ?? body?.envelope ?? body?.message ?? body;
+        const peerId = (typeof body?.peerId === "string" && body.peerId.length > 0) ? body.peerId : (fromUrl ?? "unknown");
+        let plaintext;
+        try {
+          plaintext = node.hybridTransport.open(peerId, packet, body?.aad ?? {});
+        } catch (e) {
+          if (fingerprint !== null && node.guard) { try { node.guard.recordBad(fingerprint, e?.code ?? "HYBRID_BAD"); } catch {} }
+          return sendJson(res, 400, { error: e?.message ?? "open failed", code: e?.code ?? "HYBRID_OPEN_FAILED" });
+        }
+        let msg = plaintext;
+        if (Buffer.isBuffer(msg) || msg instanceof Uint8Array) {
+          try { msg = JSON.parse(Buffer.from(msg).toString("utf8")); } catch { msg = { type: "RAW", data: Buffer.from(msg).toString("base64") }; }
+        } else if (typeof msg === "string") {
+          try { msg = JSON.parse(msg); } catch { msg = { type: "TEXT", text: msg }; }
+        }
+        try {
+          const result = await node.run(() => node.handleHybridMessage(msg, peerId, fromUrl));
+          return sendJson(res, 200, result ?? { ok: true });
+        } catch (e) {
+          const known = e instanceof LedgerError || e instanceof ChainError;
+          return sendJson(res, known ? 400 : 500, { error: known ? e.message : "internal error", code: known ? e.code : "INTERNAL" });
+        }
+      }
+      // Gate plaintext peer message paths when hybrid transport is required/enabled.
+      if (node.hybridTransport && (pathname === "/block" || pathname === "/tx" || pathname === "/evm-tx" || pathname === "/consensus" || pathname === "/evidence")) {
+        return sendJson(res, 410, { error: "plaintext path disabled; use hybrid channel", code: "HYBRID_PLAINTEXT_DISABLED" });
       }
       if (req.method === "GET" && pathname === "/validators") return sendJson(res, 200, node.validatorsInfo());
       if (req.method === "GET" && pathname === "/peers") {

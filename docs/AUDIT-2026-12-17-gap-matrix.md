@@ -656,3 +656,19 @@
 ### 51.1 ما يبقى
 - ربط HTTP/peer transport في ChainNode (مسار wiring) — خارج هذه الدفعة.
 - التحقق على أجهزة حقيقية.
+
+## 52. دفعة B14 — ربط نقل هجين (Hybrid Transport Wiring)
+
+**النطاق:** ربط `node/hybrid-peer-transport.js` في `ChainNode` لرسائل الأقران والتعدين، handshake عند الاتصال، قنوات مختومة، عدادات، وثائق.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| خيار `hybridTransport` في `ChainNode` | منفَّذ | `node/chain-node.js` |
+| Handshake عند `connectPeer` وتخزين مفتاح Peer | منفَّذ | `node/chain-node.js` |
+| رسائل الأقران عبر `/hybrid` (gate للمسارات plaintext) | منفَّذ | `node/chain-node.js` |
+| بروتوكول تعدين (replay, expiry, concurrency, wrong key) | منفَّذ | `node/hybrid-mining-transport.js` |
+| عدادات في status وmetrics | منفَّذ | `node/chain-node.js`, `node/metrics.js` |
+| توثيق | منفَّذ | `docs/mining/b14-hybrid-transport-wiring.md`, `docs/README.md` |
+
+### 52.1 ما يبقى
+- التحقق على أجهزة حقيقية.

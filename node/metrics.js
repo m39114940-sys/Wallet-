@@ -75,6 +75,16 @@ export function nodeMetrics(node) {
     registry.setGauge("snn_health_ok", snapshot.ok ? 1 : 0, {}, "1 when the health snapshot is ok.");
     registry.setGauge("snn_health_errors", snapshot.errorCount ?? 0, {}, "Errors counted by the health monitor.");
   }
+  const ht = node.hybridTransport ?? node.hybridPeerTransport ?? null;
+  if (ht && typeof ht.stats === "function") {
+    const s = ht.stats();
+    registry.setGauge("snn_hybrid_peers", s.peers ?? 0, {}, "Hybrid transport peers.");
+    registry.setGauge("snn_hybrid_jobs", s.jobs ?? 0, {}, "Hybrid transport jobs.");
+    const c = s.counters ?? {};
+    for (const [k, v] of Object.entries(c)) {
+      registry.setCounter(`snn_hybrid_${k}`, Number(v) || 0, {}, `Hybrid transport ${k}.`);
+    }
+  }
   return registry;
 }
 

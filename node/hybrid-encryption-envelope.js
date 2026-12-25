@@ -41,6 +41,12 @@ function toBytes(value) {
   if (Buffer.isBuffer(value)) return new Uint8Array(value);
   if (typeof value === "string") return new TextEncoder().encode(value);
   if (Array.isArray(value)) return Uint8Array.from(value);
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value);
+    if (keys.length > 0 && keys.every((k) => /^\d+$/.test(k))) {
+      return Uint8Array.from(keys.sort((a, b) => Number(a) - Number(b)).map((k) => value[k]));
+    }
+  }
   fail("ENVELOPE_INVALID_BYTES");
 }
 
@@ -55,6 +61,12 @@ function fieldToBytes(value) {
     return new TextEncoder().encode(value);
   }
   if (Array.isArray(value)) return Uint8Array.from(value);
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value);
+    if (keys.length > 0 && keys.every((k) => /^\d+$/.test(k))) {
+      return Uint8Array.from(keys.sort((a, b) => Number(a) - Number(b)).map((k) => value[k]));
+    }
+  }
   fail("ENVELOPE_INVALID_BYTES");
 }
 

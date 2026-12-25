@@ -164,6 +164,12 @@ function writeExclusiveFileSync(path, content) {
   } finally {
     closeSync(fd);
   }
+  try {
+    const dirFd = openSync(dirname(path), "r");
+    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+  } catch {
+    // Directory fsync is not supported on every platform; ignore.
+  }
 }
 
 export async function initNetwork(dir, chainId, allocations, { count = DEFAULT_VALIDATORS, maxShareBps = DEFAULT_MAX_SHARE_BPS, passphrase = null, rules, powTarget, blockLimits } = {}) {

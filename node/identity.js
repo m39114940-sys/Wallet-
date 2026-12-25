@@ -3,6 +3,7 @@
 // passphrase and is never sent to another node.
 
 import { createHash } from "node:crypto";
+import { dirname } from "node:path";
 import { createSecureContext } from "node:tls";
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";
 import { createAccount, toHex } from "../js/signing.js";
@@ -81,6 +82,12 @@ export function saveNodeIdentity(path, identity, passphrase) {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+  try {
+    const dirFd = openSync(dirname(path), "r");
+    try { fsyncSync(dirFd); } finally { closeSync(dirFd); }
+  } catch {
+    // Directory fsync is not supported on every platform; ignore.
   }
 }
 

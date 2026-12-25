@@ -814,3 +814,17 @@
 | حدود الإدخال | منفَّذ | `readRawBody`, `makeLimiter` |
 | اختبارات | منفَّذ | `tests/b22-stress-ddos.test.js` |
 | توثيق | منفَّذ | `docs/security/b22-stress-ddos.md`, `docs/README.md` |
+
+## 62. دفعة B23 — تعدين الهواتف من البداية إلى النهاية (P1-04)
+
+**النطاق:** مسار تعدين الهاتف real path من المفتاح إلى المكافأة، shares خاطئة/مكررة، أمان إعادة التشغيل، موارد محدودة.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مسار كامل من المفتاح إلى المكافأة | منفَّذ | `tests/b23-mobile-mining.test.js` |
+| shares من مفتاح غير مصرّح | منفَّذ | `MINING_LEASE_UNKNOWN` / `MINER_LEASE_INVALID` |
+| share مكرر لا يُدفع مرتين | منفَّذ | `MINING_JOB_ALREADY_CONSUMED` |
+| أمان إعادة التشغيل | منفَّذ | إعادة فتح store + `rewardBalance` |
+| موارد محدودة | منفَّذ | `MINER_BODY_TOO_LARGE`, `MINING_LEASE_STORE_FULL` |
+| اختبارات | منفَّذ | `tests/b23-mobile-mining.test.js` (6) |
+| توثيق | منفَّذ | `docs/security/b23-mobile-mining.md`, `docs/README.md` |

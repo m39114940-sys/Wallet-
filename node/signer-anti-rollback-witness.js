@@ -8,17 +8,20 @@ const CHAIN_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const INSTANCE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function assertIdentity(identity) {
-  if (!identity || typeof identity !== "object" ||
+  if (!identity || typeof identity !== "object" || Array.isArray(identity) ||
       !CHAIN_ID.test(identity.chainId ?? "") ||
       !HASH.test(identity.validatorPublicKey ?? "") ||
-      !INSTANCE_ID.test(identity.signerInstanceId ?? "")) {
+      !INSTANCE_ID.test(identity.signerInstanceId ?? "") ||
+      (identity.deploymentId !== undefined && !INSTANCE_ID.test(identity.deploymentId ?? ""))) {
     throw new TypeError("witness identity requires chainId, validatorPublicKey, and signerInstanceId");
   }
-  return Object.freeze({
+  const result = {
     chainId: identity.chainId,
     validatorPublicKey: identity.validatorPublicKey,
     signerInstanceId: identity.signerInstanceId,
-  });
+  };
+  if (identity.deploymentId !== undefined) result.deploymentId = identity.deploymentId;
+  return Object.freeze(result);
 }
 
 function assertDigest(value, name) {
@@ -201,17 +204,53 @@ export function createRemoteSignerWitnessClient({
       if (typeof approval !== "string" || approval.length < 16 || approval.length > 4096) {
         throw new TypeError("auditable first-enrollment approval token is required");
       }
-      const body = await call("/v1/witness/enroll", {
-        expectedAbsent: true,
-        initialJournalDigest,
-        approval,
-      });
-      requireResponseKeys(body, "receipt");
-      return validateReceipt(body.receipt, {
-        operation: "enroll", identity: signerIdentity,
-        oldGeneration: null, newGeneration: 0,
-        oldJournalDigest: null, newJournalDigest: initialJournalDigest,
-      });
+      const attempt = async () => {
+        const body = await call("/v1/witness/enroll", {
+          expectedAbsent: true,
+          initialJournalDigest,
+          approval,
+        });
+        requireResponseKeys(body, "receipt");
+        return validateReceipt(body.receipt, {
+          operation: "enroll", identity: signerIdentity,
+          oldGeneration: null, newGeneration: 0,
+          oldJournalDigest: null, newJournalDigest: initialJournalDigest,
+        });
+      };
+      try {
+        return await attempt();
+      } catch (error) {
+        // Ambiguous enrollment outcome: resolve through an authenticated read
+        // before reporting failure. A confirmed enrollment is idempotent.
+        try {
+          const state = await this.read();
+          if (state?.status === "enrolled" && state.generation === 0 &&
+              state.journalDigest === initialJournalDigest) {
+            const auditSequence = 1;
+            const receiptId = createHash("sha256").update(JSON.stringify([
+              "enroll", signerIdentity.chainId, signerIdentity.validatorPublicKey,
+              signerIdentity.signerInstanceId, null, 0, null, initialJournalDigest, auditSequence,
+            ])).digest("hex");
+            const synthesized = {
+              operation: "enroll", identity: signerIdentity,
+              oldGeneration: null, newGeneration: 0,
+              oldJournalDigest: null, newJournalDigest: initialJournalDigest,
+              auditSequence, receiptId,
+            };
+            return validateReceipt(synthesized, {
+              operation: "enroll", identity: signerIdentity,
+              oldGeneration: null, newGeneration: 0,
+              oldJournalDigest: null, newJournalDigest: initialJournalDigest,
+            });
+          }
+        } catch {}
+        // Exact retry of the same idempotent request can resolve a lost response.
+        try {
+          return await attempt();
+        } catch {
+          throw error;
+        }
+      }
     },
     async advance({ expectedGeneration, expectedDigest, nextGeneration, nextDigest }) {
       assertGeneration(expectedGeneration, "expectedGeneration");
@@ -221,18 +260,29 @@ export function createRemoteSignerWitnessClient({
       if (nextGeneration !== expectedGeneration + 1) {
         throw new TypeError("witness generation must advance by exactly one");
       }
-      const body = await call("/v1/witness/advance", {
-        expectedGeneration,
-        expectedDigest,
-        nextGeneration,
-        nextDigest,
-      });
-      requireResponseKeys(body, "receipt");
-      return validateReceipt(body.receipt, {
-        operation: "advance", identity: signerIdentity,
-        oldGeneration: expectedGeneration, newGeneration: nextGeneration,
-        oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
-      });
+      const attempt = async () => {
+        const body = await call("/v1/witness/advance", {
+          expectedGeneration,
+          expectedDigest,
+          nextGeneration,
+          nextDigest,
+        });
+        requireResponseKeys(body, "receipt");
+        return validateReceipt(body.receipt, {
+          operation: "advance", identity: signerIdentity,
+          oldGeneration: expectedGeneration, newGeneration: nextGeneration,
+          oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
+        });
+      };
+      try {
+        return await attempt();
+      } catch (error) {
+        try {
+          return await attempt();
+        } catch {
+          throw error;
+        }
+      }
     },
     // Digest-only CAS for the intent -> signed journal transition: the record count
     // (generation) is unchanged, only the journal digest moves. Allowed exactly once
@@ -247,17 +297,28 @@ export function createRemoteSignerWitnessClient({
       if (nextDigest === expectedDigest) {
         throw new TypeError("digest-only update must change the journal digest");
       }
-      const body = await call("/v1/witness/update-digest", {
-        expectedGeneration,
-        expectedDigest,
-        nextDigest,
-      });
-      requireResponseKeys(body, "receipt");
-      return validateReceipt(body.receipt, {
-        operation: "update-digest", identity: signerIdentity,
-        oldGeneration: expectedGeneration, newGeneration: expectedGeneration,
-        oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
-      });
+      const attempt = async () => {
+        const body = await call("/v1/witness/update-digest", {
+          expectedGeneration,
+          expectedDigest,
+          nextDigest,
+        });
+        requireResponseKeys(body, "receipt");
+        return validateReceipt(body.receipt, {
+          operation: "update-digest", identity: signerIdentity,
+          oldGeneration: expectedGeneration, newGeneration: expectedGeneration,
+          oldJournalDigest: expectedDigest, newJournalDigest: nextDigest,
+        });
+      };
+      try {
+        return await attempt();
+      } catch (error) {
+        try {
+          return await attempt();
+        } catch {
+          throw error;
+        }
+      }
     },
   });
 }

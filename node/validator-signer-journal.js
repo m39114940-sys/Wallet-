@@ -613,8 +613,15 @@ export class ValidatorSignerJournal {
             nextDigest,
           });
         } catch (error) {
-          this.fault = witnessFault("SIGNER_WITNESS_ADVANCE_FAILED", error);
-          throw this.fault;
+          let resolved = false;
+          try {
+            const state = await this.witness.read();
+            if (state?.generation === nextGeneration && state?.journalDigest === nextDigest) resolved = true;
+          } catch {}
+          if (!resolved) {
+            this.fault = witnessFault("SIGNER_WITNESS_ADVANCE_FAILED", error);
+            throw this.fault;
+          }
         }
         this.witnessCursor = { generation: nextGeneration, digest: nextDigest, pendingDigestUpdate: true };
       }
@@ -661,8 +668,15 @@ export class ValidatorSignerJournal {
           nextDigest,
         });
       } catch (error) {
-        this.fault = witnessFault("SIGNER_WITNESS_DIGEST_UPDATE_FAILED", error);
-        throw this.fault;
+        let resolved = false;
+        try {
+          const state = await this.witness.read();
+          if (state?.generation === expected.generation && state?.journalDigest === nextDigest) resolved = true;
+        } catch {}
+        if (!resolved) {
+          this.fault = witnessFault("SIGNER_WITNESS_DIGEST_UPDATE_FAILED", error);
+          throw this.fault;
+        }
       }
       this.witnessCursor = { generation: expected.generation, digest: nextDigest };
     }

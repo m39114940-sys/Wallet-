@@ -1,0 +1,38 @@
+# B19: Unified Fee Model
+
+One fee model is used by every path. The single source of truth is
+`econ/fee-model.js`, which re-exports and wraps `econ/fees-v11.js`.
+
+## Holds and refunds
+
+- On submission the sender's balance is held for the maximum possible cost:
+  send fee plus worst-case execution fee.
+- A transaction that is never executed pays only the send fee; the rest of
+  the hold is released.
+- A transaction that fails execution pays the send fee plus the execution
+  actually consumed; the excess hold is released.
+- Nothing is charged twice for the same stage. The hold always ends at
+  exactly zero (released or spent), including after restart.
+
+## No double reward
+
+The same executed work can never pay validators, treasury or burn twice,
+across restart, re-execution, retry or duplicate block import. Settlement
+uses `SettlementDedup` keyed by block/execution id.
+
+## Validator selection
+
+Validator selection is deterministic from chain state and a seed. It is
+stable for the same height and seed and cannot be biased by a peer.
+Distribution over many heights shows no systematic bias.
+
+## Conservation invariant
+
+For every block: holds released + fees spent + rewards distributed + burn +
+treasury equals what the sender was debited, and the ledger total is
+unchanged except burn.
+
+## Approved numbers unchanged
+
+100 SNN/block, halving 300,000 blocks, 60M budget, 100M cap,
+0.001 SNN send fee, execution cost, 90/5/5 split.

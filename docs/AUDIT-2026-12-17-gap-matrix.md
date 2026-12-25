@@ -896,3 +896,21 @@
 | فوضى (drop/garbage/replay/expired) | منفَّذ | `tests/b27-stress.test.js` |
 | اختبارات | منفَّذ | full suite |
 | توثيق | منفَّذ | `docs/security/b27-phone-resources.md`, `docs/security/real-device-test-plan.md`, `docs/README.md` |
+
+## 67. دفعة B28 — أمان المكافآت وتصليد DDoS لتعدين P2P
+
+**النطاق:** ربط كل حصة ب هوية المعدِّن، دفع مرة واحدة، سجل تدقيق، Fairness، حدود per-peer، فحوصات رخيصة، backpressure.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| ربط الحصة ب هوية المعدِّن المسجلة | منفَّذ | `HYBRID_TRANSPORT_MINER_MISMATCH` |
+| دفع مرة واحدة (durable) | منفَّذ | `RewardLedger` |
+| سجل تدقيق عام (hash chain) | منفَّذ | `RewardAuditTrail` |
+| قاعدة استبدال العمل | منفَّذ | `HYBRID_TRANSPORT_STALE_HEAD`, docs |
+| Fairness عمل (units <= range, no gaps) | منفَّذ | `FairWorkAccountant` |
+| 3 miners equal credits | منفَّذ | `tests/b28-reward-security.test.js` |
+| حدود per-peer (msg/job/share) | منفَّذ | `MiningPeerQuota` |
+| فحوصات رخيصة + flood 10k | منفَّذ | `MiningMessageValidator` |
+| backpressure queue | منفَّذ | `MiningShareQueue` |
+| اختبارات | منفَّذ | `tests/b28-reward-security.test.js` (9) |
+| توثيق | منفَّذ | `docs/security/b28-reward-security.md`, `docs/README.md` |

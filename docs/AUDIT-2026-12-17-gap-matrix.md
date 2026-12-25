@@ -878,3 +878,21 @@
 | harness 2/10/50 node | منفَّذ | `tests/b26-p2p-mining-stress.test.js` |
 | اختبارات | منفَّذ | full suite |
 | توثيق | منفَّذ | `docs/security/b26-p2p-mining.md`, `docs/README.md` |
+
+## 66. دفعة B27 — إدارة موارد الهاتف ومرحلة الإجهاد complète
+
+**النطاق:** supervisor للعمال، adapters للموارد (Node + Android)، سياسة الحدود، إيقاف/استئناف، harness 2/10/50/100 node، فوضى.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| worker supervisor يملك كل العمال | منفَّذ | `MiningWorkerSupervisor` في `node/mining-supervisor.js` |
+| adapter واحد للموارد | منفَّذ | `DeviceResourceAdapter.read()` |
+| adapter Node | منفَّذ | `NodeDeviceResourceAdapter` |
+| adapter Android (bridge محقون) | منفَّذ | `AndroidDeviceResourceAdapter` |
+| حد CPU / ذاكرة / حرارة / بطارية | منفَّذ | `PhoneResourcePolicy` |
+| تقليل العمال على أجهزة ضعيفة | منفَّذ | `weakCpuCount`, `reducedMaxWorkers` |
+| إيقاف/استئناف مع checkpoint | منفَّذ | `pauseWorker`, `resumeWorker`, `normalizeCheckpoint` |
+| harness 2/10/50/100 node | منفَّذ | `tests/b27-stress.test.js` |
+| فوضى (drop/garbage/replay/expired) | منفَّذ | `tests/b27-stress.test.js` |
+| اختبارات | منفَّذ | full suite |
+| توثيق | منفَّذ | `docs/security/b27-phone-resources.md`, `docs/security/real-device-test-plan.md`, `docs/README.md` |

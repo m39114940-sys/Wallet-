@@ -60,6 +60,10 @@
 
 - [واجهة حالة معاملات SNN وحدودها](api/snn-transaction-status.md)
 
+## الحوكمة
+
+- [governance/authority-council-4plus4-reserve-design.md](governance/authority-council-4plus4-reserve-design.md)
+
 ## الأمان والتوقيع والشهود (docs/security)
 
 - [security/rollback-storage-integrity-gap-v1.md](security/rollback-storage-integrity-gap-v1.md)

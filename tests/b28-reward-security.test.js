@@ -170,18 +170,56 @@ test("B28 item 8: cheap checks and flood refusal", () => {
 
 test("B28 item 9: backpressure refuses when queue is full through the transport", () => {
   const q = new MiningShareQueue({ capacity: 1 });
+  // pre-fill the queue so the transport sees a genuinely full queue
+  q.submit("filler");
   const t = makeTransport({ shareQueue: q });
   const pub = Buffer.alloc(32, 1).toString("hex");
   const miner = "miner-bp";
   t.registerMiner(miner, pub);
   const job = t.issueJob(miner, jobSpec(), pub);
-  assert.deepEqual(t.submitShare(miner, job.jobId, 0, null), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
-  const otherPub3 = Buffer.alloc(32, 2).toString("hex");
-  const job2 = t.issueJob(miner, jobSpec(), otherPub3);
-  assert.throws(() => t.submitShare(miner, job2.jobId, 0, null), (e) => e.code === "MINING_BACKPRESSURE_QUEUE_FULL");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, null), (e) => e.code === "MINING_BACKPRESSURE_QUEUE_FULL");
   // honest path after drain
   q.drain();
   const otherPub4 = Buffer.alloc(32, 3).toString("hex");
   const job3 = t.issueJob(miner, jobSpec(), otherPub4);
   assert.deepEqual(t.submitShare(miner, job3.jobId, 1, null), { accepted: true, jobId: job3.jobId, nonce: 1, units: 1 });
+});
+
+test("B28 item 10: queue drains after each share through the transport", () => {
+  const t = makeTransport({
+    peerQuota: new MiningPeerQuota({ messagesPerSec: 1000000, jobsPerPeer: 1000000, sharesPerJob: 1, cooldownMs: 0 }),
+    shareQueue: new MiningShareQueue({ capacity: 100000 }),
+    rewardLedger: new RewardLedger({ path: null }),
+    rewardAuditTrail: new RewardAuditTrail({ path: null }),
+  });
+  const pub = Buffer.alloc(32, 1).toString("hex");
+  const miner = "miner-qd";
+  t.registerMiner(miner, pub);
+  for (let i = 0; i < 100001; i++) {
+    const uniqPub = `${i.toString(16).padStart(8, "0")}${"0".repeat(56)}`;
+    const job = t.issueJob(miner, { ...jobSpec(), nonceCount: 200000 }, uniqPub);
+    const res = t.submitShare(miner, job.jobId, i, null);
+    assert.equal(res.accepted, true);
+  }
+  assert.equal(t.shareQueue.stats().queued, 0);
+});
+
+test("B28 item 11: ledger and audit trail survive a restart through the transport", () => {
+  const dir = mkdtempSync(join(tmpdir(), "b28-restart-"));
+  const pub = Buffer.alloc(32, 1).toString("hex");
+  const miner = "miner-restart";
+  const spec = jobSpec();
+  const t1 = makeTransport({ dataDir: dir, rewardLedger: undefined, rewardAuditTrail: undefined });
+  // force default durable paths by not injecting ledger/audit
+  t1.registerMiner(miner, pub);
+  const job1 = t1.issueJob(miner, spec, pub);
+  assert.deepEqual(t1.submitShare(miner, job1.jobId, 0, null), { accepted: true, jobId: job1.jobId, nonce: 0, units: 1 });
+  // second transport on same data directory
+  const t2 = makeTransport({ dataDir: dir });
+  t2.registerMiner(miner, pub);
+  const job2 = t2.issueJob(miner, spec, pub);
+  assert.throws(() => t2.submitShare(miner, job2.jobId, 0, null), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT" || e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE");
+  const ledger = new RewardLedger({ path: join(dir, "reward-ledger.json") });
+  assert.equal(ledger.count(), 1);
+  rmSync(dir, { recursive: true, force: true });
 });

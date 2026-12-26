@@ -274,11 +274,17 @@ export class HybridPeerTransport {
       this.submissionStore = new DurableShareStore(o.submissionStorePath);
     }
     if (this.submissionStore === null) this.submissionStore = new MemoryShareStore();
-    // B28 reward security wiring.
+    // B28 reward security wiring. Derive durable paths from the data directory when none given.
+    const derivedDataDir = (typeof o.submissionStorePath === "string" && o.submissionStorePath.length > 0)
+      ? dirname(o.submissionStorePath)
+      : (this.storagePath ? dirname(this.storagePath) : null);
+    const dataDir = o.dataDir ?? o.dataDirectory ?? o.storageDir ?? o.dir ?? derivedDataDir;
+    const defaultLedgerPath = dataDir ? join(dataDir, "reward-ledger.json") : null;
+    const defaultAuditPath = dataDir ? join(dataDir, "reward-audit.json") : null;
     this.rewardLedger = (o.rewardLedger instanceof RewardLedger) ? o.rewardLedger
-      : new RewardLedger({ path: o.rewardLedgerPath ?? o.ledgerPath ?? null, now: this.now });
+      : new RewardLedger({ path: o.rewardLedgerPath ?? o.ledgerPath ?? defaultLedgerPath, now: this.now });
     this.rewardAuditTrail = (o.rewardAuditTrail instanceof RewardAuditTrail) ? o.rewardAuditTrail
-      : new RewardAuditTrail({ path: o.rewardAuditPath ?? o.auditPath ?? null, now: this.now });
+      : new RewardAuditTrail({ path: o.rewardAuditPath ?? o.auditPath ?? defaultAuditPath, now: this.now });
     this.fairWork = (o.fairWork instanceof FairWorkAccountant) ? o.fairWork : new FairWorkAccountant();
     this.peerQuota = (o.peerQuota instanceof MiningPeerQuota) ? o.peerQuota : new MiningPeerQuota(o.peerQuotaOptions ?? {});
     this.messageValidator = (o.messageValidator instanceof MiningMessageValidator) ? o.messageValidator : new MiningMessageValidator(o.messageValidatorOptions ?? {});
@@ -590,8 +596,6 @@ export class HybridPeerTransport {
     if (options && Number.isFinite(options.claimedUnits)) claimedUnits = options.claimedUnits;
     const quotaShare = this.peerQuota.recordShare(peerId, jobId);
     if (!quotaShare.ok) throw new HybridTransportError(quotaShare.code, "peer quota exceeded");
-    try { this.shareQueue.submit(jobId); }
-    catch (e) { throw new HybridTransportError(e.code ?? "MINING_BACKPRESSURE_QUEUE_FULL", e.message); }
     const dedupKey = `${minerId}:${jobId}:${nonce}`;
     if (this.submissionStore && typeof this.submissionStore.has === "function" && this.submissionStore.has(dedupKey)) {
       this.counters.replayedShare += 1;
@@ -687,16 +691,20 @@ export class HybridPeerTransport {
     job.used = true;
     if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
     try { if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) this.fairWork.recordShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); } catch {}
-    // B28: at-most-once payout ledger + audit trail.
+    // B28: enqueue, then process in this call, doing credit + audit in the drain handler.
+    try { this.shareQueue.submit(jobId); }
+    catch (e) { throw new HybridTransportError(e.code ?? "MINING_BACKPRESSURE_QUEUE_FULL", e.message); }
     const creditKey = this.rewardLedger.keyFor({ minerId, nonceStart: nonce, nonceCount: 1 });
-    const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits });
-    if (!creditResult.credited) {
-      this.counters.replayedShare += 1;
-      this.counters.sharesRejected += 1;
-      throw new HybridTransportError("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded");
-    }
     const minerKeyFingerprint = sha256Hex(String(this.minerKeys.get(minerId) ?? job.minerPublicKey ?? minerId));
-    this.rewardAuditTrail.append({ jobId, minerKeyFingerprint, nonceRange: { start: nonce, count: 1 }, unitsProven: claimedUnits, creditGiven: claimedUnits });
+    this.shareQueue.drain((item) => {
+      const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits });
+      if (!creditResult.credited) {
+        this.counters.replayedShare += 1;
+        this.counters.sharesRejected += 1;
+        throw new HybridTransportError("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded");
+      }
+      this.rewardAuditTrail.append({ jobId, minerKeyFingerprint, nonceRange: { start: nonce, count: 1 }, unitsProven: claimedUnits, creditGiven: claimedUnits });
+    });
     const active = this.minerJobs.get(minerId);
     if (active) active.delete(jobId);
     this.counters.sharesAccepted += 1;

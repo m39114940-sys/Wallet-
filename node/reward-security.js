@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 
 export class RewardSecurityError extends Error {
   constructor(code, message) {
@@ -14,13 +15,13 @@ const fail = (code, message) => { throw new RewardSecurityError(code, message); 
 function sha256(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 
 function safeReadJson(path) {
-  if (!path || !existsSync(path)) return null;
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+  if (!path) return null;
+  try { return readCrashSafeJson(path); } catch { return null; }
 }
 
 function safeWriteJson(path, value) {
   if (!path) return;
-  try { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify(value), "utf8"); } catch {}
+  try { mkdirSync(dirname(path), { recursive: true }); writeCrashSafeJson(path, value); } catch {}
 }
 
 // ---------- Durable at-most-once payout ledger ----------

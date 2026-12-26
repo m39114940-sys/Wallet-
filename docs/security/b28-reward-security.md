@@ -12,8 +12,14 @@
 - Fair work accounting: `node/hybrid-mining-transport.js`, `submitShare()` calls `FairWorkAccountant.validateShare()` and `recordShare()` from `node/reward-security.js`.
 - Per-peer quota: `node/hybrid-mining-transport.js`, `issueJob()` and `submitShare()` call `MiningPeerQuota` from `node/reward-security.js`.
 - Cheap message checks: `node/hybrid-mining-transport.js`, `issueJob()` and `submitShare()` call `MiningMessageValidator.cheapCheck()` from `node/reward-security.js`.
-- Backpressure: `node/hybrid-mining-transport.js`, `submitShare()` calls `MiningShareQueue.submit()` from `node/reward-security.js`.
+- Backpressure: `node/hybrid-mining-transport.js`, `submitShare()` calls `MiningShareQueue.submit()` then `drain()` with the credit/audit handler from `node/reward-security.js`.
 - Library-only helpers (not wired to transport): none; all classes above are used by `HybridPeerTransport`.
+
+## Durable reward storage (item 11)
+When no explicit path is given, `HybridPeerTransport` derives `reward-ledger.json` and `reward-audit.json` from the data directory next to `submissionStorePath` (or the transport storage path), and writes them crash-safe with `writeCrashSafeJson` from `node/storage-recovery.js`. If there is no data directory at all, both stay in memory.
+
+## Queue draining (item 10)
+`submitShare()` submits the share to `MiningShareQueue`, then drains the queue in the same call with a handler that performs the ledger credit and audit append. `queued` returns to 0 after each successful share. The full-queue refusal remains for a genuinely full queue.
 
 ## Payout rule (item 4)
 When honest work is proven for a job that was replaced (stale chain head), the share is refused with `HYBRID_TRANSPORT_STALE_HEAD` and is not credited. The miner bears the loss for that stale job. The same work, when submitted again under the replacement job and accepted, is credited to the replacement job only. No double payout occurs.

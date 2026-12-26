@@ -326,13 +326,19 @@ export class TxLifecycle {
   }
 
   // Reconcile the lifecycle with the currently committed chain.
-  // Committed chain transactions move to Committed. Non-terminal entries absent from the chain expire.
+  // Committed chain transactions move to Committed. Non-terminal entries absent from the chain expire,
+  // except explicitly preserved Queued/Selected mempool transactions recovered from durable storage.
   // A terminal conflict refuses recovery instead of silently rewriting proof.
-  reconcileChain(chainTransactions) {
+  reconcileChain(chainTransactions, { preserve = [] } = {}) {
     const chain = new Map();
     for (const item of chainTransactions) {
       assertTxId(item.txId);
       chain.set(item.txId, item);
+    }
+    const preserved = new Set();
+    for (const txId of preserve) {
+      assertTxId(txId);
+      preserved.add(txId);
     }
     const preview = new Map(this.#entries);
     const prepared = [];
@@ -361,6 +367,7 @@ export class TxLifecycle {
     }
     for (const [txId, entry] of [...preview]) {
       if (chain.has(txId) || TERMINAL_STATES.has(entry.state)) continue;
+      if (preserved.has(txId) && (entry.state === "Queued" || entry.state === "Selected")) continue;
       prepared.push(this.#previewTransition(preview, txId, "Expired", {
         reasonCode: "TX_RECOVERY_NOT_COMMITTED",
       }));

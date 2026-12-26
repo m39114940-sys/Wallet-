@@ -87,7 +87,10 @@ import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { TxLifecycle } from "./tx-lifecycle.js";
 import { TxTransitionLog } from "./tx-transition-log.js";
-import { readCrashSafeJson, writeCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
+import { TxSettlementLog } from "./tx-settlement-log.js";
+import { MempoolStore } from "./mempool-store.js";
+import { atomicWriteFile } from "./atomic-store-file.js";
+import { readCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
 import { executionFeeFor, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
@@ -266,6 +269,8 @@ export class ChainNode {
     this.txTransitionLog = null;
     this.feeHolds = new Map();
     this.feeHoldsPath = null;
+    this.txSettlementLog = null;
+    this.mempoolStore = null;
     // Durable witness high-water journal; created in init() once the data directory is locked.
     this.witnessHighWater = null;
     // Durable signed-update trust state; created in init() once the data directory is locked.
@@ -645,11 +650,10 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
-        this.initializeTxLifecycle(this.blocks);
+        await this.initializeTxLifecycle(this.blocks);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety();
         this.syncReceiptIndex();
-        this.#reconcileFeeHolds();
         this.initialized = true;
         return;
       }
@@ -657,11 +661,10 @@ export class ChainNode {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
-        this.initializeTxLifecycle(this.blocks);
+        await this.initializeTxLifecycle(this.blocks);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety({ allowInitialize: true });
         this.syncReceiptIndex();
-        this.#reconcileFeeHolds();
         this.initialized = true;
         return;
       }
@@ -675,11 +678,10 @@ export class ChainNode {
       this.state = await replayChain(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
-      this.initializeTxLifecycle(this.blocks);
+      await this.initializeTxLifecycle(this.blocks);
       this.checkExternalAnchor();
       await this.initializeConsensusSafety();
       this.syncReceiptIndex();
-      this.#reconcileFeeHolds();
       this.initialized = true;
     } catch (error) {
       this.initialized = false;
@@ -724,13 +726,79 @@ export class ChainNode {
     return out;
   }
 
-  // Load the durable transition log, then prove it matches the replayed committed chain.
-  initializeTxLifecycle(blocks) {
+  // Load the durable transition log, settlement log and mempool snapshot. Reconcile all three
+  // against the replayed committed chain before the node serves or signs anything.
+  async initializeTxLifecycle(blocks) {
     const identity = `${this.genesis.chainId}|${genesisBlock(this.genesis).hash}`;
     this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), { identity });
     this.txTransitionLog.load();
     this.txLifecycle = new TxLifecycle({ log: this.txTransitionLog });
-    this.txLifecycle.reconcileChain(this.chainTransactions(blocks));
+    this.txSettlementLog = new TxSettlementLog(join(this.dataDir, "tx-settlements.json"), { identity });
+    this.txSettlementLog.load();
+    this.mempoolStore = new MempoolStore(join(this.dataDir, "mempool.json"), {
+      identity,
+      maxEntries: MAX_MEMPOOL,
+      maxBytes: this.maxMempoolBytes,
+    });
+    this.mempoolStore.load();
+
+    const chain = new Map();
+    for (const item of this.chainTransactions(blocks)) chain.set(item.txId, item);
+    const normalized = [];
+    const seen = new Set();
+    for (const raw of this.mempoolStore.entries) {
+      let tx;
+      try {
+        tx = normalizeTx(raw);
+      } catch (error) {
+        const corrupt = new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملة غير صالحة.");
+        corrupt.cause = error;
+        throw corrupt;
+      }
+      const id = txId(tx);
+      if (seen.has(id)) throw new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملة مكررة.");
+      seen.add(id);
+      normalized.push({ tx, id });
+    }
+    // Explicit recovery rule: a persisted Queued/Selected transaction is re-entered into the
+    // mempool only when its lifecycle state agrees and the chain has not committed it. Every
+    // other non-terminal state (Received, Validated, Executing) closes as Expired.
+    const preserved = [];
+    for (const { id } of normalized) {
+      const state = this.txLifecycle.status(id).state;
+      if (!chain.has(id) && (state === "Queued" || state === "Selected")) preserved.push(id);
+    }
+    this.runTxLifecycle(() => this.txLifecycle.reconcileChain([...chain.values()], { preserve: preserved }));
+    this.syncReceiptIndex();
+
+    const trial = await cloneState(this.state);
+    this.mempool = new Map();
+    this.mempoolBytes = 0;
+    this.mempoolState = null;
+    for (const { tx, id } of normalized) {
+      const state = this.txLifecycle.status(id).state;
+      if (state !== "Queued" && state !== "Selected") continue;
+      const hold = this.feeHolds.get(id);
+      if (!hold) throw new ChainError("MEMPOOL_HOLD_MISSING", "معاملة معلنة في القائمة الدائمة بلا سجل احتجاز رسوم.");
+      if (hold.status !== "held" || hold.settled === true || this.txSettlementLog.has(id)) {
+        throw new ChainError("SETTLEMENT_STATE_MISMATCH", "حالة المعاملة المعلقة لا تطابق سجل التسوية.");
+      }
+      try {
+        await applyUserTx(trial, tx, this.genesis, hold.amount, this.tip.height + 1);
+      } catch {
+        this.runTxLifecycle(() => this.txLifecycle.transition(id, "Expired", {
+          reasonCode: "TX_RECOVERY_NOT_APPLICABLE",
+        }));
+        this.#appendSettlement(id, "Expired", hold, { reasonCode: "TX_RECOVERY_NOT_APPLICABLE" });
+        continue;
+      }
+      this.mempool.set(id, tx);
+      this.mempoolBytes += Buffer.byteLength(JSON.stringify(tx), "utf8");
+    }
+    if (this.mempool.size > 0) this.mempoolState = trial;
+    this.#reconcileSettlements();
+    this.#persistFeeHolds();
+    this.#persistMempool();
   }
 
   runTxLifecycle(fn) {
@@ -743,6 +811,25 @@ export class ChainNode {
         throw new ChainError(error.code, "فشل حفظ سجل انتقالات المعاملات؛ توقفت العقدة.");
       }
       throw error;
+    }
+  }
+
+  // Runtime durable write failure is fail-stop: the node never keeps serving or signing
+  // with uncertain storage state. The stable store reason code is preserved.
+  #durableCall(fn) {
+    try {
+      return fn();
+    } catch (error) {
+      const code = typeof error?.code === "string" ? error.code : "STORAGE_FAULT";
+      const failure = error instanceof ChainError ? error : new ChainError(code, "فشل حفظ حالة المعاملات الدائمة؛ أوقفت العقدة.");
+      if (failure.cause === undefined) failure.cause = error;
+      if (this.storageFault === null) this.storageFault = failure;
+      if (this.health) {
+        this.health.setMetric("halted", 1);
+        this.health.recordError(failure);
+      }
+      this.stop();
+      throw failure;
     }
   }
 
@@ -1248,71 +1335,297 @@ export class ChainNode {
         !Array.isArray(parsed.holds)) {
       throw new ChainError("STORAGE_CORRUPT", "ملف احتجاز الرسوم تالف.");
     }
+    const allowedStatus = new Set(["held", "spent", "released", "refunded", "charged"]);
     for (const hold of parsed.holds) {
       if (!hold || typeof hold !== "object" || Array.isArray(hold) ||
           typeof hold.txId !== "string" ||
           (typeof hold.amount !== "string" && typeof hold.amount !== "bigint" && typeof hold.amount !== "number") ||
-          (hold.status !== undefined && typeof hold.status !== "string")) {
+          (hold.status !== undefined && (typeof hold.status !== "string" || !allowedStatus.has(hold.status)))) {
         throw new ChainError("STORAGE_CORRUPT", "ملف احتجاز الرسوم يحتوي على حقول ذات أنواع خاطئة.");
       }
-      this.feeHolds.set(hold.txId, {
-        ...hold,
-        amount: typeof hold.amount === "string" ? BigInt(hold.amount) : hold.amount,
-        sendFee: typeof hold.sendFee === "string" ? BigInt(hold.sendFee) : (hold.sendFee ?? 0n),
-        charged: typeof hold.charged === "string" ? BigInt(hold.charged) : (hold.charged ?? 0n),
-        released: typeof hold.released === "string" ? BigInt(hold.released) : (hold.released ?? 0n),
-      });
+      const big = (value, fallback = 0n) => {
+        if (value === undefined || value === null) return fallback;
+        if (typeof value === "bigint") return value;
+        if (typeof value === "number" && Number.isSafeInteger(value)) return BigInt(value);
+        if (typeof value === "string") return BigInt(value);
+        throw new Error("bad integer");
+      };
+      try {
+        const amount = big(hold.amount);
+        const sendFee = big(hold.sendFee);
+        const admissionFee = big(hold.admissionFee, sendFee);
+        const executionFee = big(hold.executionFee, 0n);
+        const charged = big(hold.charged);
+        const released = big(hold.released, big(hold.refunded, 0n));
+        const refunded = big(hold.refunded, released);
+        if (amount < 0n || sendFee < 0n || admissionFee < 0n || executionFee < 0n ||
+            charged < 0n || released < 0n || refunded < 0n) {
+          throw new Error("negative amount");
+        }
+        this.feeHolds.set(hold.txId, {
+          txId: hold.txId,
+          amount,
+          sendFee,
+          admissionFee,
+          executionFee,
+          charged,
+          released,
+          refunded,
+          status: hold.status ?? "held",
+          settled: hold.settled === true,
+          outcome: typeof hold.outcome === "string" ? hold.outcome : null,
+          reasonCode: typeof hold.reasonCode === "string" ? hold.reasonCode : null,
+          admissionReason: typeof hold.admissionReason === "string" ? hold.admissionReason : null,
+          executionReason: typeof hold.executionReason === "string" ? hold.executionReason : null,
+          settledAt: Number.isSafeInteger(hold.settledAt) ? hold.settledAt : null,
+          createdAt: Number.isSafeInteger(hold.createdAt) ? hold.createdAt : null,
+        });
+      } catch (error) {
+        const corrupt = new ChainError("STORAGE_CORRUPT", "ملف احتجاز الرسوم يحتوي على أرقام غير صالحة.");
+        corrupt.cause = error;
+        throw corrupt;
+      }
     }
   }
 
   #persistFeeHolds() {
     if (!this.feeHoldsPath) return;
-    writeCrashSafeJson(this.feeHoldsPath, {
+    const b = (value) => String(value ?? 0n);
+    const document = {
       version: 1,
       holds: [...this.feeHolds.values()].map((hold) => ({
-        ...hold,
-        amount: String(hold.amount),
-        sendFee: String(hold.sendFee ?? 0n),
-        charged: String(hold.charged ?? 0n),
-        released: String(hold.released ?? 0n),
+        txId: hold.txId,
+        amount: b(hold.amount),
+        sendFee: b(hold.sendFee),
+        admissionFee: b(hold.admissionFee ?? hold.sendFee),
+        executionFee: b(hold.executionFee),
+        charged: b(hold.charged),
+        released: b(hold.released),
+        refunded: b(hold.refunded ?? hold.released),
+        chargedAdmissionFee: b(hold.chargedAdmissionFee ?? hold.admissionFee),
+        chargedExecutionFee: b(hold.chargedExecutionFee ?? hold.executionFee),
+        status: hold.status ?? "held",
+        settled: hold.settled === true,
+        outcome: hold.outcome ?? null,
+        reasonCode: hold.reasonCode ?? null,
+        admissionReason: hold.admissionReason ?? null,
+        executionReason: hold.executionReason ?? null,
+        settledAt: hold.settledAt ?? null,
+        createdAt: hold.createdAt ?? null,
       })),
-    });
+    };
+    try {
+      atomicWriteFile(this.feeHoldsPath, JSON.stringify(document), { mode: 0o600 });
+    } catch (error) {
+      const failure = new Error("FEE_HOLDS_WRITE_FAILED");
+      failure.code = "FEE_HOLDS_WRITE_FAILED";
+      failure.cause = error;
+      throw failure;
+    }
   }
 
-  #feeHoldAmount(tx) {
+  #persistMempool() {
+    if (!this.mempoolStore) return;
+    this.mempoolStore.save([...this.mempool.values()]);
+  }
+
+  #feeHoldAmount(tx, raw = tx) {
     const sendFee = this.nextFee();
-    const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ?? 0;
+    // Normalisation may strip a declared limit; read it from the raw signed envelope too.
+    const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ??
+      raw?.gasLimit ?? raw?.limit ?? raw?.resourceUnits ?? 0;
     let exec = 0n;
     try { exec = executionFeeFor(typeof limit === "bigint" ? limit : Number(limit) || 0, DEFAULT_FEES_V11); } catch { exec = 0n; }
     return sendFee + exec;
   }
 
-  #reconcileFeeHolds() {
-    for (const [holdTxId, hold] of this.feeHolds) {
-      if (hold.status !== "held") continue;
-      if (this.snnTransactions.has(holdTxId)) {
-        hold.status = "spent";
-        // Derive the fee actually charged from the committed block, not from a
-        // value that may have been stripped during normalisation.
-        let charged = 0n;
-        for (const block of this.blocks) {
-          const tx = (block.txs ?? []).find((candidate) => txId(candidate) === holdTxId);
-          if (!tx) continue;
-          if (isWithdrawal(tx)) { charged = 0n; break; }
-          const parent = block.height > 0 ? this.blocks[block.height - 1] : null;
-          charged = feeOf(parent ?? this.genesis, this.genesis);
-          break;
-        }
-        if (charged > hold.amount) charged = hold.amount;
-        hold.charged = charged;
-        hold.released = hold.amount - charged;
-      } else {
-        hold.status = "released";
-        hold.charged = 0n;
-        hold.released = hold.amount;
+  #settlementHoldId(txId) {
+    return `fee-hold:${txId}`;
+  }
+
+  #maxAdmission(hold) {
+    let base = hold?.admissionFee ?? hold?.sendFee ?? 0n;
+    if (base > hold.amount) base = hold.amount;
+    if (base < 0n) base = 0n;
+    return base;
+  }
+
+  #committedFeeFor(txIdToFind, hold) {
+    for (const block of this.blocks) {
+      const tx = (block.txs ?? []).find((candidate) => txId(candidate) === txIdToFind);
+      if (!tx) continue;
+      if (isWithdrawal(tx)) return 0n;
+      const parent = block.height > 0 ? this.blocks[block.height - 1] : this.genesis;
+      const fee = feeOf(parent ?? this.genesis, this.genesis);
+      return fee > hold.amount ? hold.amount : fee;
+    }
+    return this.#maxAdmission(hold);
+  }
+
+  #buildSettlementRecord(txIdToRecord, outcome, hold, options = {}) {
+    const held = hold ? hold.amount : 0n;
+    const big = (value, fallback = 0n) => {
+      if (value === undefined || value === null) return fallback;
+      try { return BigInt(value); } catch { return fallback; }
+    };
+    let admissionFee;
+    let executionFee;
+    let admissionReason;
+    let executionReason;
+    if (outcome === "Rejected") {
+      admissionFee = 0n;
+      executionFee = 0n;
+      admissionReason = "ADMISSION_FEE_NOT_CHARGED_REJECTED";
+      executionReason = "EXECUTION_COST_NOT_STARTED_REJECTED";
+    } else if (outcome === "NetworkFailure") {
+      admissionFee = 0n;
+      executionFee = 0n;
+      admissionReason = "ADMISSION_FEE_REFUNDED_NETWORK_FAILURE";
+      executionReason = "EXECUTION_COST_NONE_NETWORK_FAILURE";
+    } else if (outcome === "Expired" || outcome === "Cancelled") {
+      admissionFee = this.#maxAdmission(hold);
+      executionFee = 0n;
+      admissionReason = outcome === "Expired" ? "ADMISSION_FEE_EXPIRED" : "ADMISSION_FEE_CANCELLED";
+      executionReason = "EXECUTION_COST_ZERO_NOT_EXECUTED";
+    } else if (outcome === "ExecutionFailed") {
+      admissionFee = this.#maxAdmission(hold);
+      executionFee = big(options.executionFee ?? options.actualExecutionFee);
+      admissionReason = "ADMISSION_FEE_EXECUTED";
+      executionReason = "EXECUTION_COST_REAL_FAILED";
+    } else {
+      admissionFee = big(options.admissionFee, this.#committedFeeFor(txIdToRecord, hold));
+      executionFee = big(options.executionFee);
+      admissionReason = "ADMISSION_FEE_EXECUTED";
+      executionReason = "EXECUTION_COST_REAL";
+    }
+    if (admissionFee < 0n || executionFee < 0n) throw new ChainError("FEE_MODEL_AMOUNT_INVALID", "مبلغ رسم غير صالح.");
+    if (admissionFee + executionFee > held) throw new ChainError("FEE_MODEL_OVERCHARGE", "الرسم المطلوب يتجاوز مبلغ الاحتجاز.");
+    const charged = admissionFee + executionFee;
+    const refunded = held - charged;
+    let height = options.height ?? null;
+    let blockHash = options.blockHash ?? null;
+    if (outcome === "Committed") {
+      const location = this.snnTransactions?.get(txIdToRecord);
+      if (height === null && location) height = location.height;
+      if (blockHash === null && location) blockHash = location.blockHash;
+    }
+    return {
+      txId: txIdToRecord,
+      holdId: hold ? this.#settlementHoldId(txIdToRecord) : null,
+      held: String(held),
+      admissionFee: String(admissionFee),
+      admissionReason,
+      executionFee: String(executionFee),
+      executionReason,
+      charged: String(charged),
+      refunded: String(refunded),
+      reason: String(options.reasonCode ?? outcome).slice(0, 128),
+      outcome,
+      height,
+      blockHash,
+      at: Date.now(),
+    };
+  }
+
+  #applySettlementToHold(record, hold) {
+    const admissionFee = BigInt(record.admissionFee);
+    const executionFee = BigInt(record.executionFee);
+    const charged = BigInt(record.charged);
+    const refunded = BigInt(record.refunded);
+    hold.amount = BigInt(record.held);
+    hold.admissionFee = hold.admissionFee ?? hold.sendFee ?? admissionFee;
+    hold.executionFee = hold.executionFee ?? 0n;
+    hold.chargedAdmissionFee = admissionFee;
+    hold.chargedExecutionFee = executionFee;
+    hold.charged = charged;
+    hold.refunded = refunded;
+    hold.released = refunded;
+    hold.status = record.outcome === "NetworkFailure"
+      ? "refunded"
+      : (record.outcome === "Committed" || record.outcome === "ExecutionFailed" || charged > 0n ? "spent" : "released");
+    hold.settled = true;
+    hold.outcome = record.outcome;
+    hold.reasonCode = record.reason;
+    hold.admissionReason = record.admissionReason;
+    hold.executionReason = record.executionReason;
+    hold.settledAt = record.at;
+  }
+
+  #appendSettlement(txIdToRecord, outcome, hold, options = {}) {
+    if (this.txSettlementLog && this.txSettlementLog.has(txIdToRecord)) {
+      throw new ChainError("FEE_DOUBLE_DEBIT", "المعاملة سُوِّيت مسبقاً؛ رفض الخصم المزدوج.");
+    }
+    const raw = this.#buildSettlementRecord(txIdToRecord, outcome, hold, options);
+    if (!this.txSettlementLog) {
+      if (hold) this.#applySettlementToHold(raw, hold);
+      return raw;
+    }
+    const record = this.txSettlementLog.append(raw);
+    if (hold) this.#applySettlementToHold(record, hold);
+    return record;
+  }
+
+  #settleHold(txIdToSettle, outcome, options = {}) {
+    const hold = this.feeHolds.get(txIdToSettle);
+    if (!hold) throw new ChainError("SETTLEMENT_HOLD_MISSING", "لا يوجد سجل احتجاز لهذه المعاملة.");
+    if (hold.status !== "held" || hold.settled === true ||
+        (this.txSettlementLog && this.txSettlementLog.has(txIdToSettle))) {
+      throw new ChainError("FEE_DOUBLE_DEBIT", "الاحتجاز سُوِّي مسبقاً؛ رفض الخصم المزدوج.");
+    }
+    // Validate amounts before any durable mutation.
+    this.#buildSettlementRecord(txIdToSettle, outcome, hold, options);
+    if (!this.txSettlementLog) {
+      return this.#appendSettlement(txIdToSettle, outcome, hold, options);
+    }
+    return this.#durableCall(() => {
+      const record = this.#appendSettlement(txIdToSettle, outcome, hold, options);
+      this.#persistFeeHolds();
+      return record;
+    });
+  }
+
+  // Reconcile the settlement log, fee holds and transition log after restart or chain adoption.
+  #reconcileSettlements() {
+    if (!this.txSettlementLog) return;
+    let changed = false;
+    for (const record of this.txSettlementLog.entries) {
+      const committed = this.snnTransactions.has(record.txId);
+      if (record.outcome === "Committed" && !committed) {
+        throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يقول إن المعاملة معتمدة لكن السلسلة لا تحتويها.");
+      }
+      if (record.outcome !== "Committed" && record.outcome !== "Rejected" && committed) {
+        throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يخالف معاملة معتمدة في السلسلة.");
+      }
+      const hold = this.feeHolds.get(record.txId);
+      if (hold) {
+        this.#applySettlementToHold(record, hold);
+        changed = true;
+      } else if (BigInt(record.held) !== 0n) {
+        throw new ChainError("SETTLEMENT_HOLD_MISSING", "سجل التسوية يحتوي على احتجاز مفقود.");
       }
     }
-    this.#persistFeeHolds();
+    for (const [holdTxId, hold] of [...this.feeHolds]) {
+      if (this.txSettlementLog.has(holdTxId)) continue;
+      const committed = this.snnTransactions.has(holdTxId);
+      const status = this.txLifecycle ? this.txLifecycle.status(holdTxId) : { state: "UNKNOWN", reasonCode: null };
+      if (committed) {
+        this.#appendSettlement(holdTxId, "Committed", hold, { reasonCode: "TX_COMMITTED" });
+        changed = true;
+        continue;
+      }
+      if (hold.status === "held" && (status.state === "Queued" || status.state === "Selected") && this.mempool.has(holdTxId)) {
+        continue;
+      }
+      // Crash between a hold write and the settlement log write is repaired here from
+      // chain/lifecycle truth. Expired and cancelled pay admission only; execution is zero.
+      const outcome = status.state === "Cancelled" ? "Cancelled" : "Expired";
+      const reason = status.state === "Expired" || status.state === "Cancelled"
+        ? (status.reasonCode ?? "SETTLEMENT_RECOVERY_TERMINAL")
+        : "SETTLEMENT_RECOVERY_NOT_COMMITTED";
+      this.#appendSettlement(holdTxId, outcome, hold, { reasonCode: reason });
+      changed = true;
+    }
+    if (changed) this.#persistFeeHolds();
   }
 
   async submitTx(raw) {
@@ -1327,7 +1640,7 @@ export class ChainNode {
 
     const lifecycleState = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
     const sendFee = this.nextFee();
-    const holdAmount = this.#feeHoldAmount(tx);
+    const holdAmount = this.#feeHoldAmount(tx, raw);
     // A terminal transaction can never re-enter. Still validate it against a shadow copy first
     // so a replay or a second spend with the same nonce reports the stable ledger reason code.
     if (this.txLifecycle && lifecycleState !== "UNKNOWN" && lifecycleState !== "Committed" && this.txLifecycle.isTerminal(id)) {
@@ -1345,9 +1658,15 @@ export class ChainNode {
       await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
     } catch (error) {
       if (started) {
+        const reasonCode = error?.code ?? "BAD_TX";
         this.runTxLifecycle(() => this.txLifecycle.transition(id, "Rejected", {
-          reasonCode: error?.code ?? "BAD_TX",
+          reasonCode,
         }));
+        if (this.txSettlementLog && !this.txSettlementLog.has(id)) {
+          this.#durableCall(() => {
+            this.#appendSettlement(id, "Rejected", null, { reasonCode });
+          });
+        }
       }
       throw error;
     }
@@ -1369,10 +1688,129 @@ export class ChainNode {
 
     this.mempool.set(id, tx);
     this.mempoolBytes += txBytes;
-    this.feeHolds.set(id, { txId: id, amount: holdAmount, sendFee, status: "held", charged: 0n, released: 0n, createdAt: Date.now() });
-    this.#persistFeeHolds();
+    this.feeHolds.set(id, {
+      txId: id,
+      amount: holdAmount,
+      sendFee,
+      admissionFee: sendFee,
+      executionFee: holdAmount - sendFee,
+      chargedAdmissionFee: 0n,
+      chargedExecutionFee: 0n,
+      charged: 0n,
+      released: 0n,
+      refunded: 0n,
+      status: "held",
+      settled: false,
+      outcome: null,
+      reasonCode: null,
+      admissionReason: null,
+      executionReason: null,
+      settledAt: null,
+      createdAt: Date.now(),
+    });
+    this.#durableCall(() => {
+      this.#persistFeeHolds();
+      this.#persistMempool();
+    });
     this.gossip("/tx", tx);
     return { txId: id, status: "accepted" };
+  }
+
+  settlementFor(txIdToRead) {
+    this.assertStorageHealthy();
+    return this.txSettlementLog ? this.txSettlementLog.get(txIdToRead) : null;
+  }
+
+  // Explicit settlement entry point. A second debit or settlement for the same hold is refused
+  // with the stable code FEE_DOUBLE_DEBIT, including after restart.
+  settleFeeHold(txIdToSettle, outcome, options = {}) {
+    this.assertStorageHealthy();
+    if (typeof txIdToSettle !== "string" || !/^[0-9a-f]{64}$/.test(txIdToSettle)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    if (!["Committed", "ExecutionFailed", "Expired", "Cancelled", "NetworkFailure"].includes(outcome)) {
+      throw new ChainError("FEE_MODEL_OUTCOME_INVALID", "نتيجة تسوية غير معروفة.");
+    }
+    return this.#settleHold(txIdToSettle, outcome, options);
+  }
+
+  // Policy cancellation: not executed, so only the admission fee is charged.
+  async cancelTx(txIdToCancel, { reasonCode = "TX_CANCELLED_BY_POLICY" } = {}) {
+    this.assertStorageHealthy();
+    if (typeof txIdToCancel !== "string" || !/^[0-9a-f]{64}$/.test(txIdToCancel)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    const status = this.txLifecycle.status(txIdToCancel).state;
+    if (status === "UNKNOWN") throw new ChainError("TX_NOT_PENDING", "المعاملة غير معروفة في قائمة الانتظار.");
+    if (this.txLifecycle.isTerminal(txIdToCancel)) throw new ChainError("TX_TRANSITION_TERMINAL", "المعاملة في حالة نهائية.");
+    if (status !== "Queued" && status !== "Selected") {
+      throw new ChainError("TX_NOT_PENDING", "المعاملة ليست في قائمة الانتظار.");
+    }
+    this.runTxLifecycle(() => this.txLifecycle.transition(txIdToCancel, "Cancelled", { reasonCode }));
+    const pending = this.mempool.get(txIdToCancel);
+    if (pending !== undefined) {
+      this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+      this.mempool.delete(txIdToCancel);
+    }
+    const hold = this.feeHolds.get(txIdToCancel);
+    if (hold && hold.status === "held") {
+      this.#settleHold(txIdToCancel, "Cancelled", { reasonCode });
+    }
+    await this.pruneMempool();
+    return this.txSettlementLog ? this.txSettlementLog.get(txIdToCancel) : null;
+  }
+
+  // Execution failure: charge the admission fee plus the real execution cost only; refund excess.
+  async failTxExecution(txIdToFail, { actualExecutionFee = 0n, reasonCode = "EXECUTION_FAILED" } = {}) {
+    this.assertStorageHealthy();
+    if (typeof txIdToFail !== "string" || !/^[0-9a-f]{64}$/.test(txIdToFail)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    const status = this.txLifecycle.status(txIdToFail).state;
+    if (status === "UNKNOWN") throw new ChainError("TX_NOT_PENDING", "المعاملة غير معروفة في قائمة الانتظار.");
+    if (this.txLifecycle.isTerminal(txIdToFail)) throw new ChainError("TX_TRANSITION_TERMINAL", "المعاملة في حالة نهائية.");
+    if (!this.mempool.has(txIdToFail)) throw new ChainError("TX_NOT_PENDING", "المعاملة ليست في قائمة الانتظار.");
+    const actual = typeof actualExecutionFee === "bigint" ? actualExecutionFee : BigInt(actualExecutionFee);
+    const hold = this.feeHolds.get(txIdToFail);
+    if (hold) {
+      this.#buildSettlementRecord(txIdToFail, "ExecutionFailed", hold, { executionFee: actual, reasonCode });
+    }
+    this.runTxLifecycle(() => this.txLifecycle.transition(txIdToFail, "Rejected", { reasonCode }));
+    const pending = this.mempool.get(txIdToFail);
+    if (pending !== undefined) {
+      this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+      this.mempool.delete(txIdToFail);
+    }
+    if (hold && hold.status === "held") {
+      this.#settleHold(txIdToFail, "ExecutionFailed", { executionFee: actual, reasonCode });
+    }
+    await this.pruneMempool();
+    return this.txSettlementLog ? this.txSettlementLog.get(txIdToFail) : null;
+  }
+
+  // Network failure: refund the whole hold; no funds stay locked.
+  async failTxNetwork(txIdToFail, { reasonCode = "NETWORK_FAILURE" } = {}) {
+    this.assertStorageHealthy();
+    if (typeof txIdToFail !== "string" || !/^[0-9a-f]{64}$/.test(txIdToFail)) {
+      throw new ChainError("BAD_TX_ID", "معرّف المعاملة يجب أن يكون SHA-256 سداسياً بطول 64 خانة.");
+    }
+    const status = this.txLifecycle.status(txIdToFail).state;
+    if (status === "UNKNOWN") throw new ChainError("TX_NOT_PENDING", "المعاملة غير معروفة في قائمة الانتظار.");
+    if (this.txLifecycle.isTerminal(txIdToFail)) throw new ChainError("TX_TRANSITION_TERMINAL", "المعاملة في حالة نهائية.");
+    if (!this.mempool.has(txIdToFail)) throw new ChainError("TX_NOT_PENDING", "المعاملة ليست في قائمة الانتظار.");
+    const target = status === "Executing" ? "Rejected" : "Cancelled";
+    this.runTxLifecycle(() => this.txLifecycle.transition(txIdToFail, target, { reasonCode }));
+    const pending = this.mempool.get(txIdToFail);
+    if (pending !== undefined) {
+      this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+      this.mempool.delete(txIdToFail);
+    }
+    const hold = this.feeHolds.get(txIdToFail);
+    if (hold && hold.status === "held") {
+      this.#settleHold(txIdToFail, "NetworkFailure", { reasonCode });
+    }
+    await this.pruneMempool();
+    return this.txSettlementLog ? this.txSettlementLog.get(txIdToFail) : null;
   }
 
   // Signed EVM transfers. Accepted only on state-root-enabled chains, and checked against the confirmed EVM state first.
@@ -1688,15 +2126,18 @@ export class ChainNode {
       for (const tx of block.txs) {
         const id = txId(tx);
         const hold = this.feeHolds.get(id);
-        if (hold && hold.status === "held") {
-          const chargedBase = isWithdrawal(tx) ? 0n : blockFee;
-          const charged = chargedBase > hold.amount ? hold.amount : chargedBase;
-          hold.status = "spent";
-          hold.charged = charged;
-          hold.released = hold.amount - charged;
-        }
+        if (!hold) continue;
+        const admission = isWithdrawal(tx) ? 0n : (blockFee > hold.amount ? hold.amount : blockFee);
+        // Consensus currently debits only the admission fee for an SNN transfer.
+        // The execution hold is therefore refunded in full; execution cost is real (zero here).
+        this.#settleHold(id, "Committed", {
+          admissionFee: admission,
+          executionFee: 0n,
+          reasonCode: "TX_COMMITTED",
+          height: block.height,
+          blockHash: block.hash,
+        });
       }
-      this.#persistFeeHolds();
       for (const tx of block.txs) {
         const id = txId(tx);
         const pending = this.mempool.get(id);
@@ -1737,20 +2178,25 @@ export class ChainNode {
       } catch {
         this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
         this.mempool.delete(id);
+        let reasonCode = "TX_PRUNED_FROM_MEMPOOL";
+        let outcome = "Expired";
         if (this.txLifecycle) {
-          const lifecycleState = this.txLifecycle.status(id).state;
-          if (lifecycleState !== "UNKNOWN" && !this.txLifecycle.isTerminal(id)) {
-            this.runTxLifecycle(() => this.txLifecycle.transition(id, "Expired", {
-              reasonCode: "TX_PRUNED_FROM_MEMPOOL",
-            }));
+          const status = this.txLifecycle.status(id);
+          if (status.state !== "UNKNOWN" && !this.txLifecycle.isTerminal(id)) {
+            this.runTxLifecycle(() => this.txLifecycle.transition(id, "Expired", { reasonCode }));
+          } else if (status.state === "Cancelled") {
+            outcome = "Cancelled";
+            reasonCode = status.reasonCode ?? reasonCode;
+          } else if (status.state === "Expired") {
+            reasonCode = status.reasonCode ?? reasonCode;
+          } else if (status.state === "Rejected") {
+            outcome = null;
           }
         }
         const hold = this.feeHolds.get(id);
-        if (hold && hold.status === "held") {
-          hold.status = "released";
-          hold.charged = 0n;
-          hold.released = hold.amount;
-          this.#persistFeeHolds();
+        if (hold && hold.status === "held" && outcome !== null) {
+          // Not executed and dropped from the queue: charge admission fee only.
+          this.#settleHold(id, outcome, { reasonCode });
         }
       }
     }
@@ -1771,6 +2217,9 @@ export class ChainNode {
     } else {
       this.evmMempoolState = null;
     }
+    this.#durableCall(() => {
+      this.#persistMempool();
+    });
   }
 
   // ---------- Certified blocks from peers ----------
@@ -2001,6 +2450,7 @@ export class ChainNode {
         }
       }
       await this.pruneMempool();
+      this.#durableCall(() => this.#reconcileSettlements());
       return { adopted: true, height: this.tip.height };
     });
   }

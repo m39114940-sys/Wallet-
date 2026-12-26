@@ -44,15 +44,14 @@ test("B19 fee model: hold ends at zero after charge", () => {
   assert.equal(hold.charged + hold.released, hold.amount);
 });
 
-test("B19 fee model: no double charge on repeated charge", () => {
+test("B19 fee model: repeated charge is refused with FEE_DOUBLE_DEBIT", () => {
   const fm = new FeeModel();
   const q = fm.quote({ resourceUnits: 100n });
   const hold = fm.hold("alice", q.maxCost, "tx-once");
   const first = fm.charge(hold, { executionFee: 1n });
-  const second = fm.charge(hold, { executionFee: 1n });
   assert.equal(first.charged, SEND + 1n);
-  assert.equal(second.alreadySettled, true);
-  assert.equal(second.charged, SEND + 1n);
+  assert.throws(() => fm.charge(hold, { executionFee: 1n }), (err) => err.code === "FEE_DOUBLE_DEBIT");
+  assert.equal(hold.charged, SEND + 1n);
 });
 
 test("B19 fee model: validator selection is deterministic and stable", () => {
@@ -173,8 +172,10 @@ test("B19: ChainNode restart reconciles an open fee hold", async () => {
     node.storageLock.release();
     const node2 = new ChainNode({ dataDir: dir, genesis, validator });
     await node2.init();
-    // The transaction was never committed, so the open hold is released on restart.
-    assert.equal(node2.feeHolds.get(id).status, "released");
+    // Piece 18 recovery rule: a persisted Queued transaction with a valid hold is re-queued.
+    assert.equal(node2.txLifecycle.status(id).state, "Queued");
+    assert.equal(node2.mempool.has(id), true);
+    assert.equal(node2.feeHolds.get(id).status, "held");
     node2.stop();
     node2.storageLock.release();
   } finally {
@@ -275,19 +276,21 @@ test("B19: restart then commit refunds excess identically", async () => {
     node.storageLock.release();
     const node2 = new ChainNode({ dataDir: dir, genesis, validator });
     await node2.init();
-    // A non-terminal transaction absent from the restored chain is terminal Expired.
-    assert.equal(node2.txLifecycle.status(id).state, "Expired");
-    await assert.rejects(node2.submitTx(tx), (err) => err.code === "TX_TRANSITION_TERMINAL");
-    assert.equal(node2.feeHolds.get(id).status, "released");
-    // A fresh transaction with the same nonce can still be submitted and committed.
-    const fresh = await signedTransfer(alice, bob.address, "2", 0);
+    // Piece 18 recovery rule: a persisted Queued transaction is re-queued and not expired.
+    assert.equal(node2.txLifecycle.status(id).state, "Queued");
+    // One defined re-submission rule: the same signed tx is known while still pending.
+    assert.equal((await node2.submitTx(tx)).status, "known");
+    assert.equal(node2.feeHolds.get(id).status, "held");
+    // A fresh transaction with the next nonce can still be submitted and both commit.
+    const fresh = await signedTransfer(alice, bob.address, "2", 1);
     fresh.gasLimit = 100000;
     await node2.submitTx(fresh);
     const block = await node2.assemble([]);
     const state = await applyBlock(node2.state, block, node2.tip, genesis, node2.blocks);
     await node2.commitBlock(block, state);
     const after = node2.state.ledger.balanceOf(alice.address);
-    assert.equal(after, before - 2_000_000n);
+    assert.equal(after, before - 3_000_000n);
+    assert.equal(node2.feeHolds.get(id).status, "spent");
     node2.stop();
     node2.storageLock.release();
   } finally {

@@ -27,3 +27,17 @@
 - `adoptSyncedChain` reconciles the lifecycle with the candidate chain.
 - `GET /tx/<id>` (`transactionStatus`) keeps its old `status` field and adds `state` from the lifecycle.
 - Ledger checks: a replayed or double-spent nonce is refused with `NONCE_ALREADY_USED`; a transaction absent from the committed block is refused with `TX_NOT_IN_COMMITTED_BLOCK`; batch supply/nonce checks use `LEDGER_SUPPLY_INVARIANT` and `LEDGER_NONCE_INVARIANT`.
+
+## Durable settlement truth (Piece 18)
+
+- `tx-settlements.json` + `tx-settlements.json.highwater.json` hold one record per terminal transaction with a fee hold. Record fields separate `admissionFee`/`admissionReason` from `executionFee`/`executionReason`, and also store `held`, `charged`, `refunded`, outcome and reason code.
+- Expired/cancelled: admission fee only; execution cost zero. Execution failure: admission fee plus real execution cost only. Network failure: full refund. Committed: actual block fee, excess execution hold refunded.
+- `fee-holds.json` is written atomically. A hold always ends at zero remaining; a second debit/settlement is refused with `FEE_DOUBLE_DEBIT`.
+- On startup the settlement log is verified and reconciled with lifecycle, chain and holds. A crash between hold write and settlement log write is repaired from chain/lifecycle truth; corrupt/rolled-back logs refuse startup with `SETTLEMENT_LOG_*`.
+
+## Durable bounded mempool (Piece 18)
+
+- `mempool.json` + `mempool.json.highwater.json` persist queued/selected transactions with the atomic store helper and identity-bound sidecar.
+- Caps: `MAX_MEMPOOL` entries and `maxMempoolBytes`. Refusals use `MEMPOOL_FULL` and `MEMPOOL_BYTES_FULL`; persistence write failures use `MEMPOOL_WRITE_FAILED` / `MEMPOOL_SIDECAR_WRITE_FAILED` and stop the node (fail closed) with the previous good file intact.
+- Recovery rule: a persisted transaction is re-queued only when its lifecycle state is `Queued` or `Selected`, its hold is still `held`, and the chain has not committed it. Every other non-terminal state (`Received`, `Validated`, `Executing`) or a missing hold/snapshot closes as `Expired` and settles the admission fee only. Already committed transactions are never re-applied.
+- Re-submission rule: the same signed transaction returns `known` while it is still pending after restart. A terminal transaction remains refused with its existing code: `NONCE_ALREADY_USED` if committed, `TX_TRANSITION_TERMINAL` if expired/cancelled/rejected.

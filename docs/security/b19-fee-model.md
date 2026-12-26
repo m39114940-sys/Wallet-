@@ -3,31 +3,48 @@
 One fee model is used by every path. The single source of truth is
 `econ/fee-model.js`, which re-exports and wraps `econ/fees-v11.js`.
 
-## Where the hold is taken and settled
+## Where the hold is taken and settled (Piece 18)
 
-- Hold taken in `node/chain-node.js` `submitTx()` via `#feeHoldAmount()` and `applyUserTx()` (amount = send fee + worst-case execution cost). Recorded in `fee-holds.json` through `#persistFeeHolds()` and in `LegacyTxLifecycle.trackAccepted()`.
-- Settles in `node/chain-node.js` `commitBlock` path: included transactions become `spent`; dropped pending transactions become `released`.
-- Reconciled on restart in `node/chain-node.js` `#reconcileFeeHolds()` after `syncReceiptIndex()`, using committed `snnTransactions`.
+- Hold taken in `node/chain-node.js` `submitTx()` via `#feeHoldAmount()` and
+  `applyUserTx()`. The hold is the admission/send fee plus the worst-case
+  execution fee from the declared `gasLimit` (read from the raw signed
+  envelope, because normalisation strips it). The hold record keeps
+  `admissionFee` and `executionFee` as separate amounts.
+- Recorded atomically in `fee-holds.json` with `node/atomic-store-file.js`.
+- Settled in `node/chain-node.js` through one path:
+  - `commitBlock` -> outcome `Committed`: admission fee actually debited by the
+    block (`feeOf`), plus real execution cost. SNN consensus currently debits
+    only the admission fee, so real execution cost is zero and the execution
+    hold is refunded.
+  - `pruneMempool` / startup reconciliation -> outcome `Expired`: admission fee
+    only, execution cost zero, rest refunded.
+  - `cancelTx` -> outcome `Cancelled`: admission fee only, execution cost zero,
+    rest refunded.
+  - `failTxExecution` -> outcome `ExecutionFailed`: admission fee plus the real
+    `actualExecutionFee` supplied by the execution path, never the estimate;
+    excess refunded.
+  - `failTxNetwork` -> outcome `NetworkFailure`: the whole hold is refunded.
+- A second debit or settlement for the same transaction or hold is refused
+  with `FEE_DOUBLE_DEBIT`, including after restart. `FeeModel.charge`,
+  `refund`, `release` and `settle` all share this rule.
 
-## Settlement formula
+## Durable settlement log
 
-- `charged = send fee at admission + executionFeeFor(actual units consumed)`
-- `released = hold amount - charged`
-- Success: charged as above, excess released.
-- Failed execution: charged = send fee + actual units burned, excess released.
-- Dropped or expired pending tx: charged = 0, everything released.
-- A hold never uses `charged = amount` as a shortcut.
-
-## Holds and refunds
-
-- On submission the sender's balance is held for the maximum possible cost:
-  send fee plus worst-case execution fee.
-- A transaction that is never executed pays only the send fee; the rest of
-  the hold is released.
-- A transaction that fails execution pays the send fee plus the execution
-  actually consumed; the excess hold is released.
-- Nothing is charged twice for the same stage. The hold always ends at
-  exactly zero (released or spent), including after restart.
+- File `tx-settlements.json` plus `tx-settlements.json.highwater.json` in the
+  node data directory, identity-bound to `chainId|genesisHash`.
+- Written with `atomicWriteFile` and `atomicWriteHighWater`. Each record has
+  one terminal outcome, `held`, separate `admissionFee`/`executionFee`,
+  separate `admissionReason`/`executionReason`, `charged`, `refunded`,
+  `reason`, height/block hash and time.
+- Every terminal transaction with a hold gets one record. A rejected
+  admission with no hold gets a zero-amount record.
+- On restart the log is verified and reconciled with the transition log, fee
+  holds and replayed chain. If a crash left a settled hold without a log
+  entry, startup derives the entry from chain/lifecycle truth and appends it.
+  A corrupt or rolled-back log refuses startup with `SETTLEMENT_LOG_*`; a log
+  that contradicts the committed chain refuses with
+  `SETTLEMENT_LOG_CHAIN_MISMATCH`.
+- Runtime settlement write failure is fail-stop (`storageFault`, node stops).
 
 ## No double reward
 
@@ -51,3 +68,7 @@ unchanged except burn.
 
 100 SNN/block, halving 300,000 blocks, 60M budget, 100M cap,
 0.001 SNN send fee, execution cost, 90/5/5 split.
+
+No fee ratio or economic parameter is changed in Piece 18. The remaining
+execution-cost charging in consensus and owner approval of the fee ratios are
+follow-up items for owner approval.

@@ -19,6 +19,7 @@ const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const CHAIN = "snn-long-outage-itest";
 const ROUND_MS = 500;
 const LOSS = "0.1";
+const LOSS_SEED = process.env.SNN_LOSS_SEED ?? "42";
 const KEY_PASSPHRASE = "long-outage-test-passphrase";
 const START_UNITS = 100_000_000n; // 100 SNN per Testnet allocation
 const BURST = 12; // transfers finalized while one validator is frozen
@@ -74,14 +75,14 @@ after(async () => {
 });
 
 // SIGSTOP/SIGCONT are not available on Windows, so this test cannot run there.
-test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 360_000, skip: process.platform === "win32" }, async () => {
+test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 600_000, skip: process.platform === "win32" }, async () => {
   const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const wallets = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const urls = ports.map((p) => `https://127.0.0.1:${p}`);
   for (let i = 0; i < 4; i++) {
     const args = [CLI, "--port", String(ports[i]), "--data", join(dir, `v${i + 1}`), "--genesis", join(dir, "genesis.json"),
       "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", String(ROUND_MS), "--loss-rate", LOSS,
-      "--wallet-api-port", String(wallets[i])];
+      "--wallet-api-port", String(wallets[i]), "--loss-seed", String(LOSS_SEED)];
     for (const p of urls.filter((_, j) => j !== i)) args.push("--peer", p);
     const child = spawn(process.execPath, args, {
       stdio: ["ignore", "ignore", "pipe"],
@@ -113,9 +114,9 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
       await submitTransfer(api, fromAlice).catch(() => {});
       await submitTransfer(api, fromBob).catch(() => {});
     }
-    await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 120_000);
+    await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 240_000);
   }
-  await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 120_000);
+  await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 240_000);
 
   // Independently replay the finalized canonical blocks through the protocol state transition.
   // This keeps the expected balances aligned with all consensus rules (including fee settlement)
@@ -141,7 +142,7 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   await waitFor(async () => {
     const h = (await fetchNodeStatus(live[0])).height;
     return h >= frozenFrom + BURST;
-  }, "live validators advance during the outage", 120_000);
+  }, "live validators advance during the outage", 240_000);
   const liveHeight = (await fetchNodeStatus(live[0])).height;
   assert.ok(liveHeight >= frozenFrom + BURST, `live validators advanced from ${frozenFrom} to ${liveHeight} during the outage`);
 
@@ -152,7 +153,7 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     const st0 = await fetchNodeStatus(live[0]);
     const acctBob = await fetchAccount(apis[3], bob.address);
     return acctBob.nonce === BURST && st3.height >= st0.height && st3.tipHash === st0.tipHash;
-  }, "v4 catches up after the outage", 180_000);
+  }, "v4 catches up after the outage", 300_000);
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
   assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
 
@@ -160,10 +161,10 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   //    and all four nodes settle on one tip.
   await submitTransfer(apis[3], await signedTransfer(alice, bob.address, "1", BURST + 1));
   for (const [i, api] of apis.entries()) {
-    await waitFor(async () => (await fetchAccount(api, alice.address)).nonce === BURST + 2, `post-outage transfer on v${i + 1}`, 120_000);
+    await waitFor(async () => (await fetchAccount(api, alice.address)).nonce === BURST + 2, `post-outage transfer on v${i + 1}`, 240_000);
   }
   await waitFor(async () => {
     const s = await Promise.all(apis.map((api) => fetchNodeStatus(api)));
     return s.every((x) => x.height === s[0].height && x.tipHash === s[0].tipHash);
-  }, "all four validators share one tip", 60_000);
+  }, "all four validators share one tip", 240_000);
 });

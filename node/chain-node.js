@@ -147,7 +147,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -230,6 +230,18 @@ export class ChainNode {
     this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.authenticatedPeerSources = new Map(); // source bucket -> authenticated peer count
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
+    const seed = (lossSeed === null || lossSeed === undefined)
+      ? (Number(process.env.SNN_LOSS_SEED) || 0)
+      : Number(lossSeed);
+    this.lossSeed = Number.isFinite(seed) ? seed : 0;
+    // Seeded PRNG so the loss schedule is reproducible across runs (determinism for tests/CI).
+    let s = this.lossSeed >>> 0;
+    this.lossRng = () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
     this.dataDir = resolve(dataDir);
     this.storageLock = new StorageLock(this.dataDir);
     this.externalAnchor = externalAnchor instanceof ExternalAnchor ? externalAnchor : new ExternalAnchor(anchorPath || join(dirname(this.dataDir), `.snn-external-anchor-${basename(this.dataDir)}-${genesis.chainId}.json`));
@@ -1277,7 +1289,7 @@ export class ChainNode {
   }
 
   async post(peer, path, body, headers = {}) {
-    if (this.lossRate > 0 && Math.random() < this.lossRate) return false;
+    if (this.lossRate > 0 && this.lossRng() < this.lossRate) return false;
     if (this.hybridTransport) {
       const peerId = await this.ensureHybridPeer(peer);
       const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });

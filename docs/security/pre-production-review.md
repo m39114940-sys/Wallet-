@@ -57,3 +57,10 @@ The owner approvals still missing are:
 - Share accept and reward payout path reviewed; residual risks: submission store still swallows write errors, and `job.used` is set before queue drain.
 - CI flake `tests/long-outage-load.test.js` (issue #541) is not closed; not reproduced on Node 24 and not changed.
 - Mainnet remains unauthorized. Genesis, economics, consensus rules and activation gates unchanged.
+
+## B33: Android resource adapter and adaptive mining (Phase B)
+
+- Real Android adapter reads battery, thermal, memory, CPU, process limits; degrades to unavailable.
+- Adaptive policy: continue/throttle/pause/resume with hysteresis.
+- Production gate unchanged: defaults never authorize mining.
+- CI flake #541 addressed via seeded PRNG and condition waits.

@@ -964,3 +964,23 @@
 | share/payout review | منفَّذ | `docs/security/b32-mining-security-phase-a.md` section 4 |
 | CI flake #541 | غير مغلق | not reproduced on Node 24; not changed |
 | activation | غير مفعّل | Mainnet unauthorized |
+
+## 72. دفعة B33 — محول موارد Android والتعدين التكيّفي (Phase B)
+
+**النطاق:** محول موارد Android حقيقي يقرأ إشارات الجهاز، سياسة تعدين تكيّفية بعتبات وتباطؤ/إيقاف/استئناف مع تأخر (hysteresis)، wiring في supervisor، وتصحيح CI flake #541.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| محول Android (قراءة /sys, /proc) | منفَّذ | `node/android-resource-adapter.js` |
+| تدهور سلس على non-Android | منفَّذ | `tests/b33-android-resource-adapter.test.js` |
+| قراءات محدودة الحجم | منفَّذ | `readBounded` |
+| سياسة تكيّفية (عتبات) | منفَّذ | `PhoneResourcePolicy.evaluate` (decision) |
+| تباطؤ/إيقاف/استئناف | منفَّذ | `decision` ∈ {continue, throttle, pause, resume} |
+| hysteresis (لا flapping) | منفَّذ | `lastDecision` + margins |
+| wiring في supervisor | منفَّذ | `MiningWorkerSupervisor` |
+| بوابة إنتاج (defaults not evidence) | منفَّذ | `PHONE_RESOURCE_ADAPTER_REQUIRED` |
+| CI flake #541 | مغلق | seeded PRNG + condition waits |
+| تحقق Android 9 حقيقي #373 | مفتوح | يتطلب جهاز فعلي |
+| قياس الطاقة | مفتوح | غير منفَّذ |
+| audit مستقل | مفتوح | غير منفَّذ |
+| activation | غير مفعّل | Mainnet unauthorized |

@@ -61,7 +61,7 @@ function parseArgs(argv) {
   const args = { peers: [] };
   const valueOptions = new Set([
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
-    "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--self", "--max-mempool-bytes",
+    "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--loss-seed", "--self", "--max-mempool-bytes",
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
@@ -307,6 +307,9 @@ const storage = args.store ?? "json";
 if (storage !== "json" && storage !== "log") fail("--store must be json or log");
 const lossRate = Number(args["loss-rate"] ?? 0);
 if (!Number.isFinite(lossRate) || lossRate < 0 || lossRate > 1) fail("--loss-rate must be between 0 and 1");
+const lossSeedRaw = args["loss-seed"];
+const lossSeed = (lossSeedRaw === undefined || lossSeedRaw === null) ? null : Number(lossSeedRaw);
+if (lossSeed !== null && !Number.isFinite(lossSeed)) fail("--loss-seed must be a finite number");
 if (lossRate > 0 && process.env.SNN_ALLOW_TEST_FAULTS !== "1") fail("--loss-rate is test-only; set SNN_ALLOW_TEST_FAULTS=1 to use it");
 if (args.trust && !nodeIdentity) fail("--trust requires --identity");
 let trustedNodes;
@@ -325,6 +328,7 @@ const node = new ChainNode({
   tlsIdentity,
   nodeIdentity,
   lossRate,
+  lossSeed,
   trustedNodes,
   selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),

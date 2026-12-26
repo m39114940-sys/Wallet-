@@ -37,44 +37,105 @@ export class PhoneResourcePolicy {
     this.reducedMaxWorkers = safeNonNegativeInt(reducedMaxWorkers, "reducedMaxWorkers");
     this.maxWorkers = safeNonNegativeInt(maxWorkers, "maxWorkers");
     if (this.maxWorkers < 1) phoneFail("PHONE_RESOURCE_POLICY_INVALID", "maxWorkers must be at least 1.");
+    this.lastDecision = null;
   }
 
   #thermalRank(state) { return THERMAL_ORDER[state] ?? 0; }
 
-  evaluate(resources, activeCount = 0) {
+  evaluate(resources, activeCount = 0, previousState = null) {
     if (!resources || typeof resources !== "object") phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Device resources are invalid.");
     const availableMemoryBytes = Number.isSafeInteger(resources.availableMemoryBytes) ? resources.availableMemoryBytes
       : (Number.isSafeInteger(resources.freeMemoryBytes) ? resources.freeMemoryBytes : null);
-    if (!Number.isSafeInteger(availableMemoryBytes)) phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Available memory is invalid.");
-    const cpuLoad = Number(resources.cpuLoad);
-    if (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1) phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU load is invalid.");
-    const batteryLevel = Number(resources.batteryLevel);
-    if (!Number.isFinite(batteryLevel) || batteryLevel < 0 || batteryLevel > 1) phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Battery level is invalid.");
-    const thermalState = (typeof resources.thermalState === "string") ? resources.thermalState : "normal";
-    if (!(thermalState in THERMAL_ORDER)) phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Thermal state is invalid.");
+    const cpuLoadRaw = resources.cpuLoad;
+    const batteryLevelRaw = resources.batteryLevel;
+    const thermalStateRaw = (typeof resources.thermalState === "string") ? resources.thermalState : "normal";
     const charging = Boolean(resources.charging);
     const cpuCount = Number.isSafeInteger(resources.cpuCount) ? resources.cpuCount : null;
 
-    if (cpuLoad > this.maxCpuShare) {
-      return { ok: false, stopAll: true, reason: "PHONE_RESOURCE_STOP_CPU", maxWorkers: 0, reduceTo: 0 };
+    // Unavailable signals fail safe: stop (pause) instead of throwing.
+    if (availableMemoryBytes === null) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
-    if (availableMemoryBytes < this.minFreeMemoryBytes) {
-      return { ok: false, stopAll: true, reason: "PHONE_RESOURCE_STOP_MEMORY", maxWorkers: 0, reduceTo: 0 };
+    const cpuLoad = Number(cpuLoadRaw);
+    if (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1) {
+      // treat missing cpu load as unavailable -> pause
+      if (cpuLoadRaw === null || cpuLoadRaw === undefined) {
+        this.lastDecision = "pause";
+        return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
+      }
+      phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU load is invalid.");
     }
-    if (this.#thermalRank(thermalState) >= this.#thermalRank(this.thermalStopState)) {
-      return { ok: false, stopAll: true, reason: "PHONE_RESOURCE_STOP_THERMAL", maxWorkers: 0, reduceTo: 0 };
+    const batteryLevel = Number(batteryLevelRaw);
+    if (!Number.isFinite(batteryLevel) || batteryLevel < 0 || batteryLevel > 1) {
+      if (batteryLevelRaw === null || batteryLevelRaw === undefined) {
+        this.lastDecision = "pause";
+        return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
+      }
+      phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Battery level is invalid.");
     }
-    if (batteryLevel < this.minBatteryLevel && !(this.chargingExemptsBattery && charging)) {
-      return { ok: false, stopAll: true, reason: "PHONE_RESOURCE_STOP_BATTERY", maxWorkers: 0, reduceTo: 0 };
+    const thermalState = thermalStateRaw;
+    if (thermalState === "unavailable") {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
+    if (!(thermalState in THERMAL_ORDER)) phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Thermal state is invalid.");
+
+    const pauseTemp = this.#thermalRank(thermalState) >= this.#thermalRank(this.thermalStopState);
+    const pauseBattery = batteryLevel < this.minBatteryLevel && !(this.chargingExemptsBattery && charging);
+    const pauseMemory = availableMemoryBytes < this.minFreeMemoryBytes;
+    const pauseCpu = cpuLoad > this.maxCpuShare;
+    const shouldPause = pauseTemp || pauseBattery || pauseMemory || pauseCpu;
+    const pauseReason = pauseTemp ? "PHONE_RESOURCE_STOP_THERMAL"
+      : (pauseBattery ? "PHONE_RESOURCE_STOP_BATTERY"
+        : (pauseMemory ? "PHONE_RESOURCE_STOP_MEMORY"
+          : (pauseCpu ? "PHONE_RESOURCE_STOP_CPU" : null)));
+
+    const currentlyPaused = previousState === "paused" || previousState === "pause" ||
+      this.lastDecision === "pause";
+
+    // Hysteresis: once paused, require recovery margin before resuming.
+    if (currentlyPaused) {
+      const recoveredTemp = this.#thermalRank(thermalState) < this.#thermalRank(this.thermalStopState);
+      const recoveredBattery = charging || batteryLevel >= this.minBatteryLevel + 0.1;
+      const recoveredMemory = availableMemoryBytes >= this.minFreeMemoryBytes;
+      const recoveredCpu = cpuLoad <= this.maxCpuShare;
+      if (!(recoveredTemp && recoveredBattery && recoveredMemory && recoveredCpu)) {
+        // stay paused
+        this.lastDecision = "pause";
+        return { ok: false, stopAll: true, decision: "pause", reason: pauseReason || "PHONE_RESOURCE_STOP_THERMAL", maxWorkers: 0, reduceTo: 0 };
+      }
+      // resume
+      this.lastDecision = "resume";
+    }
+
+    if (shouldPause) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: pauseReason, maxWorkers: 0, reduceTo: 0 };
+    }
+
+    // Throttle thresholds (hysteresis: throttle band below pause).
+    const throttleTemp = this.#thermalRank(thermalState) >= this.#thermalRank("warm");
+    const throttleBattery = batteryLevel < (this.minBatteryLevel + 0.1) && !(this.chargingExemptsBattery && charging);
+    const throttleMemory = availableMemoryBytes < (this.minFreeMemoryBytes + 1);
+    const shouldThrottle = throttleTemp || throttleBattery || throttleMemory;
 
     let maxWorkers = this.maxWorkers;
     if (cpuCount !== null && this.weakCpuCount > 0 && cpuCount <= this.weakCpuCount) {
       maxWorkers = Math.min(maxWorkers, this.reducedMaxWorkers);
     }
+    if (shouldThrottle) {
+      maxWorkers = Math.max(1, Math.min(maxWorkers, this.reducedMaxWorkers || 1));
+    }
     if (maxWorkers < 1) maxWorkers = 1;
     const reduceTo = Math.min(activeCount, maxWorkers);
-    return { ok: true, stopAll: false, reason: null, maxWorkers, reduceTo };
+
+    let decision = "continue";
+    if (this.lastDecision === "resume") decision = "resume";
+    else if (shouldThrottle) decision = "throttle";
+    else decision = "continue";
+    this.lastDecision = decision === "resume" ? "continue" : decision;
+    return { ok: true, stopAll: false, decision, reason: null, maxWorkers, reduceTo };
   }
 
   check(resources) {
@@ -117,6 +178,7 @@ export class MiningWorkerSupervisor {
     this.workers = new Map();
     this.checkpoints = new Map();
     this.workerOrder = [];
+    this.lastDecision = null;
   }
 
   #resources() {
@@ -274,3 +336,5 @@ export { MiningWorkerSupervisor as PhoneWorkerSupervisor };
 export { MiningWorkerSupervisor as PhoneResourceManager };
 export { PhoneResourcePolicy as ResourcePolicy };
 export { PhoneResourcePolicy as PhonePolicy };
+export { PhoneResourcePolicy as AdaptiveMiningPolicy };
+export { PhoneResourcePolicy as AdaptivePolicy };

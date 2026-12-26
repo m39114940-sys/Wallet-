@@ -18,8 +18,8 @@ import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { EvmError } from "../evm/errors.js";
 import { checkBlockGas } from "../evm/gas.js";
 import { validateParams, feeForUtilisation, splitFee, issuanceFor, BPS_DENOMINATOR, EconError } from "../econ/rules.js";
-import { miningRewardAt, DEFAULT_MINING_PARAMS } from "../econ/mining-emission.js";
-import { sendFeeFor, executionFeeFor, splitBaseFee, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
+import { DEFAULT_MINING_PARAMS } from "../econ/mining-emission.js";
+import { sendFeeFor, executionFeeFor, splitBaseFee, DEFAULT_FEES_V11, minerRewardFor } from "../econ/fee-model.js";
 import { workPointsFromCertificate, splitByWorkPoints } from "../econ/validator-work-points.js";
 import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
@@ -598,9 +598,8 @@ async function settleEconomics(next, block, parent, state, config, fee) {
 
     // v1.1: mining reward paid from the pool to the block producer (miner). Never exceeds pool or budget.
     if (v11) {
-      const raw = miningRewardAt(BigInt(block.height), params.miningParams);
       const poolBal = next.ledger.balanceOf(e.poolAddress);
-      let reward = raw > poolBal ? poolBal : raw;
+      const reward = minerRewardFor(BigInt(block.height), params.miningParams, poolBal);
       if (reward > 0n) {
         const { weights } = validatorWeights(state, config.maxShareBps);
         let recipient = null;

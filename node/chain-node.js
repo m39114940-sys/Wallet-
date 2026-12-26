@@ -91,7 +91,7 @@ import { TxSettlementLog } from "./tx-settlement-log.js";
 import { MempoolStore } from "./mempool-store.js";
 import { atomicWriteFile } from "./atomic-store-file.js";
 import { readCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
-import { executionFeeFor, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
+import { executionFeeFor, DEFAULT_FEES_V11, orderMempoolTxs } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -1877,8 +1877,14 @@ export class ChainNode {
     const included = [];
     const fee = this.nextFee();
     const maxTxs = this.genesis.blockLimits?.maxTxs;
-    for (const tx of this.mempool.values()) {
-      // Honor the configured SNN transaction-count limit while preserving mempool order.
+    // Deterministic, fee-independent order: (sender, nonce, tx id). The producer
+    // cannot skip a lower-fee transaction and include a later higher-fee one.
+    const ordered = orderMempoolTxs([...this.mempool.entries()], {
+      txOf: ([, tx]) => tx,
+      idOf: ([id]) => id,
+    });
+    for (const [, tx] of ordered) {
+      // Honor the configured SNN transaction-count limit while preserving deterministic order.
       if (maxTxs !== undefined && included.length >= maxTxs) break;
       let applied = false;
       try {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HybridPeerTransport } from "../node/hybrid-mining-transport.js";
@@ -163,4 +163,40 @@ test("B28 item 9: backpressure refuses when queue is full and honest path keeps 
   const d2 = q2.drain((x) => {});
   console.log(`B28 item 9 measure: processed=${d2.processed} elapsed=${d2.elapsedMs}ms`);
   assert.equal(d2.processed, 100);
+});
+
+
+test("B28 regression: corrupt reward ledger fails closed instead of loading as empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "b28-corrupt-ledger-"));
+  try {
+    const path = join(dir, "ledger.json");
+    writeFileSync(path, '{"version":1,"credits":[', "utf8");
+    assert.throws(() => new RewardLedger({ path }), (error) =>
+      error.code === "REWARD_SECURITY_STORE_CORRUPT");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B28 regression: failed durable payout write does not publish an in-memory credit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "b28-failed-ledger-write-"));
+  try {
+    const path = join(dir, "missing-parent", "ledger.json");
+    const ledger = new RewardLedger({ path });
+    assert.throws(() => ledger.credit("miner:0:1", { minerId: "miner" }), (error) =>
+      error.code === "REWARD_SECURITY_STORE_WRITE_FAILED");
+    assert.equal(ledger.count(), 0);
+    assert.equal(ledger.has("miner:0:1"), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("B28 regression: failed audit write leaves the in-memory audit unchanged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "b28-failed-audit-write-"));
+  try {
+    const path = join(dir, "missing-parent", "audit.json");
+    const audit = new RewardAuditTrail({ path });
+    assert.throws(() => audit.append({
+      jobId: "job", minerKeyFingerprint: "fp",
+      nonceRange: { start: 0, count: 1 }, unitsProven: 1, creditGiven: 1,
+    }), (error) => error.code === "REWARD_SECURITY_STORE_WRITE_FAILED");
+    assert.equal(audit.read().length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

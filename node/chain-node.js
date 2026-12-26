@@ -2442,6 +2442,7 @@ export class ChainNode {
       this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks)));
       this.blocks = candidateBlocks;
       this.state = state;
+      this.syncReceiptIndex();
       this.checkExternalAnchor();
       for (const [key, ev] of this.evidence) {
         if (state.jailed.has(ev.validator)) {

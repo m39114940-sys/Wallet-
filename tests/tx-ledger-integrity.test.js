@@ -186,7 +186,7 @@ test("corrupt transition log and rolled-back transition state refuse to load", a
   });
 });
 
-test("node restart from Queued persists Expired and refuses re-inserting the terminal transaction", async () => {
+test("node restart from Queued recovers the durable mempool, then expires only when the snapshot is lost", async () => {
   const chainId = "snn-piece17-queued-restart";
   const { alice, bob, validator, genesis } = await setupNode(chainId);
   await withDir(async (dir) => {
@@ -204,13 +204,27 @@ test("node restart from Queued persists Expired and refuses re-inserting the ter
     const second = new ChainNode({ dataDir: dir, genesis, validator });
     try {
       await second.init();
-      assert.equal(second.txLifecycle.status(id).state, "Expired");
-      assert.equal(second.txLifecycle.status(id).reasonCode, "TX_RECOVERY_NOT_COMMITTED");
-      await assert.rejects(second.submitTx(tx), (error) => error.code === "TX_TRANSITION_TERMINAL");
-      assert.equal(second.mempool.size, 0);
+      // Piece 18: durable mempool recovery keeps a Queued transaction pending; it is not expired.
+      assert.equal(second.txLifecycle.status(id).state, "Queued");
+      assert.equal(second.mempool.has(id), true);
+      assert.equal((await second.submitTx(tx)).status, "known");
     } finally {
       second.stop();
       await second.close().catch(() => {});
+    }
+    // If the mempool snapshot is gone, the explicit rule closes the non-terminal tx as Expired.
+    rmSync(join(dir, "mempool.json"), { force: true });
+    rmSync(join(dir, "mempool.json.highwater.json"), { force: true });
+    const third = new ChainNode({ dataDir: dir, genesis, validator });
+    try {
+      await third.init();
+      assert.equal(third.txLifecycle.status(id).state, "Expired");
+      assert.equal(third.txLifecycle.status(id).reasonCode, "TX_RECOVERY_NOT_COMMITTED");
+      await assert.rejects(third.submitTx(tx), (error) => error.code === "TX_TRANSITION_TERMINAL");
+      assert.equal(third.mempool.size, 0);
+    } finally {
+      third.stop();
+      await third.close().catch(() => {});
     }
   });
 });

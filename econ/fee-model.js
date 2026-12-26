@@ -78,8 +78,16 @@ export class FeeHold {
     this.refunded = 0n;
     this.released = 0n;
     this.status = "held"; // held | charged | refunded | released
+    this.outcome = null;
+    this.reasonCode = null;
+    this.admissionReason = null;
+    this.executionReason = null;
+    this.settled = false;
+    this.settledAt = null;
     this.createdAt = Date.now();
   }
+  get admissionFee() { return this.chargedSendFee; }
+  get executionFee() { return this.chargedExecutionFee; }
   get remaining() {
     return this.amount - this.charged - this.released;
   }
@@ -159,93 +167,119 @@ export class FeeModel {
     fail("FEE_MODEL_HOLD_NOT_FOUND", "unknown fee hold");
   }
 
-  // Charge the send fee plus the execution actually consumed. Release the rest.
-  charge(holdOrId, consumed = {}) {
+  // One explicit settlement path. A second debit or settlement for the same hold is refused.
+  // outcome: Committed | ExecutionFailed | Expired | Cancelled | NetworkFailure
+  settle(holdOrId, outcome, options = {}) {
     const hold = this.#resolveHold(holdOrId);
-    if (hold.status === "charged" || hold.status === "refunded" || hold.status === "released") {
-      return Object.freeze({
-        holdId: hold.id,
-        charged: hold.charged,
-        refunded: hold.refunded,
-        released: hold.released,
-        remaining: hold.remaining,
-        alreadySettled: true,
-      });
+    if (hold.status !== "held" || hold.settled || this.settled.has(hold.id)) {
+      fail("FEE_DOUBLE_DEBIT", "hold is already settled; second debit refused");
     }
-    let consumedExecution = 0n;
+    if (!["Committed", "ExecutionFailed", "Expired", "Cancelled", "NetworkFailure"].includes(outcome)) {
+      fail("FEE_MODEL_OUTCOME_INVALID", "unknown settlement outcome");
+    }
+    const actualExecution = options.actualExecutionFee ?? options.executionFee ?? options.consumedExecutionFee ?? 0n;
+    const consumedExecution = toBigInt(actualExecution, "executionFee");
+    if (consumedExecution < 0n) fail("FEE_MODEL_AMOUNT_INVALID", "executionFee must not be negative");
     let sendFee = null;
-    if (consumed && typeof consumed === "object" && !Array.isArray(consumed)) {
-      if (consumed.executionFee !== undefined || consumed.consumedExecutionFee !== undefined ||
-          consumed.execution !== undefined || consumed.consumed !== undefined) {
-        consumedExecution = toBigInt(
-          consumed.executionFee ?? consumed.consumedExecutionFee ?? consumed.execution ?? consumed.consumed ?? 0n,
-          "executionFee");
-      }
-      if (consumed.sendFee !== undefined) sendFee = toBigInt(consumed.sendFee, "sendFee");
+    if (options.sendFee !== undefined) sendFee = toBigInt(options.sendFee, "sendFee");
+    else if (hold.quote) sendFee = toBigInt(hold.quote.sendFee, "sendFee");
+    else sendFee = toBigInt(this.params.sendFeeMicro ?? DEFAULT_FEES_V11.sendFeeMicro ?? 0n, "sendFee");
+    if (sendFee < 0n) sendFee = 0n;
+
+    let admissionFee;
+    let executionFee;
+    let admissionReason;
+    let executionReason;
+    let status;
+    if (outcome === "NetworkFailure") {
+      admissionFee = 0n;
+      executionFee = 0n;
+      admissionReason = "ADMISSION_FEE_REFUNDED_NETWORK_FAILURE";
+      executionReason = "EXECUTION_COST_NONE_NETWORK_FAILURE";
+      status = "refunded";
+    } else if (outcome === "Expired" || outcome === "Cancelled") {
+      // Not executed: admission fee only; the execution hold is never charged.
+      admissionFee = sendFee;
+      executionFee = 0n;
+      admissionReason = outcome === "Expired" ? "ADMISSION_FEE_EXPIRED" : "ADMISSION_FEE_CANCELLED";
+      executionReason = "EXECUTION_COST_ZERO_NOT_EXECUTED";
+      status = admissionFee > 0n ? "charged" : "released";
+    } else if (outcome === "ExecutionFailed") {
+      admissionFee = sendFee;
+      executionFee = consumedExecution;
+      admissionReason = "ADMISSION_FEE_EXECUTED";
+      executionReason = "EXECUTION_COST_REAL_FAILED";
+      status = "charged";
     } else {
-      consumedExecution = toBigInt(consumed, "executionFee");
+      admissionFee = sendFee;
+      executionFee = consumedExecution;
+      admissionReason = "ADMISSION_FEE_EXECUTED";
+      executionReason = "EXECUTION_COST_REAL";
+      status = "charged";
     }
-    if (sendFee === null) {
-      if (hold.quote) sendFee = hold.quote.sendFee;
-      else sendFee = this.params.sendFeeMicro ?? DEFAULT_FEES_V11.sendFeeMicro;
-      if (sendFee < 0n) sendFee = 0n;
-    }
-    // If no quote, derive send fee as min(sendFeeFor default, hold.amount).
-    if (!hold.quote && sendFee === 0n && hold.amount > 0n) {
-      sendFee = 0n;
-    }
-    const totalCharged = sendFee + consumedExecution;
+    const totalCharged = admissionFee + executionFee;
     if (totalCharged > hold.amount) {
       fail("FEE_MODEL_OVERCHARGE", "charged amount exceeds hold");
     }
-    hold.chargedSendFee = sendFee;
-    hold.chargedExecutionFee = consumedExecution;
+    const refunded = hold.amount - totalCharged;
+    hold.chargedSendFee = admissionFee;
+    hold.chargedExecutionFee = executionFee;
     hold.charged = totalCharged;
-    hold.refunded = 0n;
-    hold.released = hold.amount - totalCharged;
-    hold.status = "charged";
+    hold.refunded = refunded;
+    hold.released = refunded;
+    hold.status = status;
+    hold.outcome = outcome;
+    hold.reasonCode = options.reasonCode ?? null;
+    hold.admissionReason = admissionReason;
+    hold.executionReason = executionReason;
+    hold.settled = true;
+    hold.settledAt = Date.now();
+    this.settled.add(hold.id);
+    if (hold.txId !== null) this.settled.add(String(hold.txId));
     return Object.freeze({
       holdId: hold.id,
-      charged: hold.charged,
-      sendFee: hold.chargedSendFee,
-      executionFee: hold.chargedExecutionFee,
-      refunded: 0n,
-      released: hold.released,
+      held: hold.amount,
+      admissionFee,
+      executionFee,
+      charged: totalCharged,
+      sendFee: admissionFee,
+      refunded,
+      released: refunded,
       remaining: 0n,
+      outcome,
+      reason: options.reasonCode ?? outcome,
+      admissionReason,
+      executionReason,
     });
   }
 
-  // Release the whole hold without spending execution (still charges send fee).
-  refund(holdOrId, consumedExecution = 0n) {
-    const hold = this.#resolveHold(holdOrId);
-    if (hold.status === "charged") {
-      // Already charged; nothing to release.
-      return Object.freeze({
-        holdId: hold.id,
-        charged: hold.charged,
-        released: hold.released,
-        remaining: 0n,
-        alreadySettled: true,
-      });
+  // Charge the admission fee plus the execution actually consumed. Refund the excess.
+  charge(holdOrId, consumed = {}) {
+    let executionFee = 0n;
+    let sendFee;
+    let reasonCode;
+    if (consumed && typeof consumed === "object" && !Array.isArray(consumed)) {
+      if (consumed.executionFee !== undefined || consumed.consumedExecutionFee !== undefined ||
+          consumed.execution !== undefined || consumed.consumed !== undefined) {
+        executionFee = consumed.executionFee ?? consumed.consumedExecutionFee ?? consumed.execution ?? consumed.consumed ?? 0n;
+      }
+      if (consumed.sendFee !== undefined) sendFee = consumed.sendFee;
+      reasonCode = consumed.reasonCode;
+    } else {
+      executionFee = consumed;
     }
-    // Never executed: pay send fee only.
-    const sendFee = hold.quote ? hold.quote.sendFee : (this.params.sendFeeMicro ?? DEFAULT_FEES_V11.sendFeeMicro);
-    return this.charge(hold, { sendFee, executionFee: consumedExecution });
+    return this.settle(holdOrId, "Committed", { executionFee, sendFee, reasonCode });
   }
 
-  release(holdOrId) {
-    const hold = this.#resolveHold(holdOrId);
-    if (hold.status === "held") {
-      hold.released = hold.amount;
-      hold.charged = 0n;
-      hold.status = "released";
-    }
-    return Object.freeze({
-      holdId: hold.id,
-      charged: hold.charged,
-      released: hold.released,
-      remaining: hold.remaining,
-    });
+  // A transaction that is never executed pays the admission fee only; execution cost is zero.
+  refund(holdOrId, options = {}) {
+    const outcome = options && typeof options === "object" && options.outcome === "Cancelled" ? "Cancelled" : "Expired";
+    return this.settle(holdOrId, outcome, { reasonCode: options?.reasonCode });
+  }
+
+  // Network failure refunds the whole hold.
+  release(holdOrId, options = {}) {
+    return this.settle(holdOrId, "NetworkFailure", { reasonCode: options?.reasonCode });
   }
 
   // Idempotent settlement helper for "same work pays once".

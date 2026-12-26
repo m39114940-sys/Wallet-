@@ -183,9 +183,11 @@ async function runOneSize(nodeCount, options = {}) {
   }
 
   const restartIndex = 0;
+  const referenceNode = nodes.find((_, index) => index !== restartIndex) ?? nodes[restartIndex];
   const restarted = makeNode(restartIndex, rootDir).transport;
   restarted.registerMiner(nodes[restartIndex].miner, Buffer.alloc(32, (restartIndex % 255) + 1).toString("hex"));
-  const recoveryOk = restarted.headHash === HEAD && restarted.rewardLedger.count() >= 1;
+  const recoveryOk = restarted.headHash === referenceNode.transport.headHash
+    && restarted.rewardLedger.count() === referenceNode.transport.rewardLedger.count();
   heapSamples.push(process.memoryUsage().heapUsed);
 
   const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;

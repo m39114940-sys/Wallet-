@@ -135,6 +135,7 @@
 - [security/b27-phone-resources.md](security/b27-phone-resources.md)
 - [security/b28-reward-security.md](security/b28-reward-security.md)
 - [security/b29-stress-scale.md](security/b29-stress-scale.md)
+- [security/pre-production-review.md](security/pre-production-review.md)
 - [security/real-device-test-plan.md](security/real-device-test-plan.md)
 - [security/audit-package.md](security/audit-package.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)

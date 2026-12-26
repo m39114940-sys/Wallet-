@@ -914,3 +914,28 @@
 | backpressure queue | منفَّذ | `MiningShareQueue` |
 | اختبارات | منفَّذ | `tests/b28-reward-security.test.js` (9) |
 | توثيق | منفَّذ | `docs/security/b28-reward-security.md`, `docs/README.md` |
+
+## 68. دفعة B29 — harness ضغط وتوسع (graded stress and scale)
+
+**النطاق:** harness graded لـ 2، 10، 50 و 100 عقدة، assertions صارمة، حمل خبيث، حدود storage/memory، متغير CI، توثيق، وتنظيف PRs.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| harness ضغط/توسع | منفَّذ | `node/stress-scale.js` |
+| runner CLI | منفَّذ | `scripts/stress-scale.mjs` |
+| اختبار | منفَّذ | `tests/b29-stress-scale.test.js` |
+| توثيق | منفَّذ | `docs/security/b29-stress-scale.md` |
+| CI sizes 2/10/50 | منفَّذ | `STRESS_FULL=1` لـ 100 |
+| transport حقيقي | منفَّذ | `HybridPeerTransport` فقط |
+
+## 69. دفعة B30 — مراجعة ما قبل الإنتاج
+
+**النطاق:** مراجعة ما قبل الإنتاج، إغلاق فجوات B29، توثيق audit.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| row B29 في gap matrix | منفَّذ | قسم 68 |
+| strengthen recovery | منفَّذ | `node/stress-scale.js` |
+| npm test ×3 | منفَّذ | 0 فشل |
+| pre-production review | منفَّذ | `docs/security/pre-production-review.md` |
+| link docs index | منفَّذ | `docs/README.md` |

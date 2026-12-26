@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+import { atomicWriteFile, readRegularFileText } from "./atomic-store-file.js";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 export class RewardSecurityError extends Error {
   constructor(code, message) {
@@ -13,14 +14,45 @@ const fail = (code, message) => { throw new RewardSecurityError(code, message); 
 
 function sha256(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 
-function safeReadJson(path) {
-  if (!path || !existsSync(path)) return null;
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+function storeError(code, cause = undefined) {
+  const error = new RewardSecurityError(code, code);
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
+function safeReadJson(path, store) {
+  if (!path) return null;
+  let text;
+  try {
+    text = readRegularFileText(path, {
+      maxBytes: 16 * 1024 * 1024,
+      tooLargeCode: "REWARD_SECURITY_STORE_TOO_LARGE",
+      unsafeCode: "REWARD_SECURITY_STORE_UNSAFE",
+      readCode: "REWARD_SECURITY_STORE_READ_FAILED",
+    });
+  } catch (error) {
+    throw storeError(error?.code ?? "REWARD_SECURITY_STORE_READ_FAILED", error);
+  }
+  if (text === null) return null;
+  try {
+    const value = parseJsonWithoutDuplicateKeys(text);
+    if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1) {
+      fail("REWARD_SECURITY_STORE_CORRUPT", `${store} store header is invalid`);
+    }
+    return value;
+  } catch (error) {
+    if (error?.code === "REWARD_SECURITY_STORE_CORRUPT") throw error;
+    throw storeError("REWARD_SECURITY_STORE_CORRUPT", error);
+  }
 }
 
 function safeWriteJson(path, value) {
   if (!path) return;
-  try { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify(value), "utf8"); } catch {}
+  try {
+    atomicWriteFile(path, JSON.stringify(value), { mode: 0o600 });
+  } catch (error) {
+    throw storeError("REWARD_SECURITY_STORE_WRITE_FAILED", error);
+  }
 }
 
 // ---------- Durable at-most-once payout ledger ----------
@@ -29,10 +61,15 @@ export class RewardLedger {
     this.path = path ? resolve(path) : null;
     this.now = typeof now === "function" ? now : () => Date.now();
     this.credits = new Map();
-    const data = safeReadJson(this.path);
-    if (data && Array.isArray(data.credits)) {
-      for (const c of data.credits) {
-        if (c && typeof c.key === "string") this.credits.set(c.key, c);
+    const data = safeReadJson(this.path, "reward ledger");
+    if (data !== null) {
+      if (!Array.isArray(data.credits)) fail("REWARD_SECURITY_STORE_CORRUPT", "reward ledger credits are invalid");
+      for (const credit of data.credits) {
+        if (!credit || typeof credit !== "object" || typeof credit.key !== "string" || credit.key.length === 0 ||
+            this.credits.has(credit.key)) {
+          fail("REWARD_SECURITY_STORE_CORRUPT", "reward ledger contains an invalid or duplicate credit");
+        }
+        this.credits.set(credit.key, Object.freeze({ ...credit }));
       }
     }
   }
@@ -61,8 +98,10 @@ export class RewardLedger {
       credit: Number.isFinite(record.credit) ? record.credit : (Number.isFinite(record.units) ? record.units : 1),
       creditedAt: this.now(),
     });
-    this.credits.set(key, entry);
-    this.#persist();
+    const next = new Map(this.credits);
+    next.set(key, entry);
+    this.#persist(next);
+    this.credits = next;
     return entry;
   }
 
@@ -75,8 +114,8 @@ export class RewardLedger {
   entries() { return [...this.credits.values()]; }
   count() { return this.credits.size; }
 
-  #persist() {
-    safeWriteJson(this.path, { version: 1, credits: [...this.credits.values()] });
+  #persist(credits = this.credits) {
+    safeWriteJson(this.path, { version: 1, credits: [...credits.values()] });
   }
 }
 
@@ -86,9 +125,13 @@ export class RewardAuditTrail {
     this.path = path ? resolve(path) : null;
     this.now = typeof now === "function" ? now : () => Date.now();
     this.records = [];
-    const data = safeReadJson(this.path);
-    if (data && Array.isArray(data.records)) this.records = data.records.map((r) => ({ ...r }));
-    // Re-hash is not recomputed on load; verification walks the chain.
+    const data = safeReadJson(this.path, "reward audit");
+    if (data !== null) {
+      if (!Array.isArray(data.records)) fail("REWARD_SECURITY_STORE_CORRUPT", "reward audit records are invalid");
+      this.records = data.records.map((record) => ({ ...record }));
+      const verdict = this.verify();
+      if (!verdict.ok) fail("REWARD_SECURITY_AUDIT_CORRUPT", verdict.reason);
+    }
   }
 
   append(record) {
@@ -110,8 +153,9 @@ export class RewardAuditTrail {
     const base = { seq, jobId, minerKeyFingerprint, nonceRange: { start, count }, unitsProven, creditGiven, timestamp: this.now(), prevHash };
     const hash = sha256(JSON.stringify(base));
     const entry = Object.freeze({ ...base, hash });
-    this.records.push(entry);
-    this.#persist();
+    const next = [...this.records, entry];
+    this.#persist(next);
+    this.records = next;
     return entry;
   }
 
@@ -138,8 +182,8 @@ export class RewardAuditTrail {
     return { ok: true };
   }
 
-  #persist() {
-    safeWriteJson(this.path, { version: 1, records: this.records });
+  #persist(records = this.records) {
+    safeWriteJson(this.path, { version: 1, records });
   }
 }
 

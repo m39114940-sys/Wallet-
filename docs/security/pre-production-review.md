@@ -1,0 +1,49 @@
+# Pre-production review
+
+This document is the review an auditor and the owner read before launch. It lists the closed P0 and P1 items with their proof, the open risks, the limits of the evidence, and the launch checklist.
+
+## 1. Closed P0 and P1 items
+
+| Batch | Item | PR | Merge commit on `main` | Test that proves it | Doc that describes it |
+|---|---|---|---|---|---|
+| B15 | Signer Witness production boundary | #488 | `150395da` | `tests/production-signer-boundary.test.js` | `docs/security/b15-signer-witness-production.md` |
+| B16 | Unified transaction lifecycle with idempotent execution | #489 | `144381ac` | `tests/tx-lifecycle-b16.test.js` | `docs/security/b16-tx-lifecycle.md` |
+| B17 | Consensus safety and finality checkpoints | #490 | `0cd29e2b` | `tests/b17-consensus-safety.test.js` | `docs/security/b17-consensus-safety.md` |
+| B18 | Storage crash recovery and consistency | #512 | `6c2f695b` | `tests/b18-storage-recovery.test.js` | `docs/security/b18-storage-recovery.md` |
+| B19 | Unified fee model with holds and refunds | #513 | `a466a731` | `tests/b19-fee-model.test.js` | `docs/security/b19-fee-model.md` |
+| B20 | Hybrid crypto coverage, downgrade resistance and key rotation | #515 | `74f7bc9f` | `tests/b20-hybrid-coverage.test.js` | `docs/security/b20-hybrid-coverage.md` |
+| B21 | Signer safety and state equivalence after outage | #518 | `0958e487` | `tests/b21-signer-safety-state-equivalence.test.js` | `docs/security/b21-signer-safety.md` |
+| B22 | Stress and DDoS resilience | #519 | `7be6705a` | `tests/b22-stress-ddos.test.js` | `docs/security/b22-stress-ddos.md` |
+| B23 | Phone mining end to end | #521 | `32092bb4` | `tests/b23-mobile-mining.test.js` | `docs/security/b23-mobile-mining.md` |
+| B24 | Adversarial audit and fixes | #525 | `1eac3a6c` | `tests/b24-adversarial-audit.test.js` (where present) | `docs/security/b24-adversarial-audit.md` |
+| B25 | Close residual risks from B24 | #527 | `02650145` | `tests/b25-residual-risks.test.js` (where present) | `docs/security/b25-residual-risks.md` |
+| B26 | Distributed P2P mining, miner identity and reward safety | #528 | `042c19d4` | `tests/b26-p2p-mining.test.js` | `docs/security/b26-p2p-mining.md` |
+| B27 | Phone resource supervisor, Android adapter and 100-node stress | #529 | `688014fa` | `tests/b27-phone-resources.test.js`, `tests/b27-stress.test.js` | `docs/security/b27-phone-resources.md` |
+| B28 | Reward security, mining quotas and crash-safe payout ledger | #530 | `277da66d` | `tests/b28-reward-security.test.js` | `docs/security/b28-reward-security.md` |
+| B29 | Graded stress and scale harness | #537 | `16e1d178` | `tests/b29-stress-scale.test.js` | `docs/security/b29-stress-scale.md` |
+
+## 2. Open risks
+
+- ML-DSA is verifier-only. Signing is not implemented.
+- There is no real HSM or PKCS#11 support.
+- Real Android 9 device evidence is open (#373).
+- Real Android adapters and a real device fleet are not validated.
+- Final Genesis and the validator cost model are owner decisions and are not set.
+- The privacy and shielded ledger is design only and needs an independent crypto audit.
+- The 7% burn proposal has no independent simulation.
+
+## 3. What the evidence covers and what it does not
+
+The stress harness in `node/stress-scale.js` runs in one process. It uses real `HybridPeerTransport` code paths. It does not exercise a real network cluster. The state root it compares is a digest of the accepted share set and the ledger count. It is not a full chain state root.
+
+## 4. Mainnet status
+
+Mainnet is not authorized. Genesis is unchanged. No economic number changed.
+
+## 5. Launch checklist
+
+The owner approvals still missing are:
+
+- An independent security audit.
+- Four independent operational authorities.
+- The owner's explicit approval.

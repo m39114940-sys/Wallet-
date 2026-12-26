@@ -438,3 +438,48 @@ export class MiningShareQueue {
 
   stats() { return { queued: this.queue.length, capacity: this.capacity, processed: this.processed, rejected: this.rejected }; }
 }
+
+// ---------- Fair job allocation (no cherry-picking) ----------
+export class FairJobAllocator {
+  constructor({ seed = 0 } = {}) {
+    this.seed = Number.isFinite(seed) ? seed : 0;
+  }
+  // Deterministic seeded shuffle (mulberry32) of a job queue so no peer can steer allocation.
+  shuffle(items, seed = this.seed) {
+    const arr = [...items];
+    let s = seed >>> 0;
+    function rng() {
+      s |= 0; s = (s + 0x6D2B79F5) | 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+  // Assign equal nonce ranges to workers via deterministic rotation.
+  assignRanges(totalUnits, workerIds, { seed = this.seed } = {}) {
+    const workers = [...workerIds];
+    const shuffled = this.shuffle(workers, seed);
+    const n = shuffled.length;
+    if (n === 0) return new Map();
+    const base = Math.floor(totalUnits / n);
+    const rem = totalUnits % n;
+    const result = new Map();
+    let cursor = 0;
+    for (let i = 0; i < n; i++) {
+      const count = base + (i < rem ? 1 : 0);
+      result.set(shuffled[i], { start: cursor, count });
+      cursor += count;
+    }
+    return result;
+  }
+  // Equal expected payout per unit of accepted work.
+  expectedPayoutPerUnit(rewardUnits, totalUnits) {
+    if (!Number.isFinite(totalUnits) || totalUnits <= 0) return 0;
+    return (Number.isFinite(rewardUnits) ? rewardUnits : 1) / totalUnits;
+  }
+}

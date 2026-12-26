@@ -88,3 +88,62 @@ export class MiningAntiCheat {
     return true;
   }
 }
+// Anti-Sybil identity binding (recorded, never a substitute for PoW).
+export class MiningIdentityRegistry {
+  constructor() {
+    this.byMiner = new Map();
+    this.byKey = new Map();
+  }
+  register(minerId, publicKey) {
+    if (typeof minerId !== "string" || minerId.length === 0) throw new Error("MINING_IDENTITY_INVALID");
+    if (typeof publicKey !== "string" || publicKey.length === 0) throw new Error("MINING_IDENTITY_KEY_INVALID");
+    const owner = this.byKey.get(publicKey);
+    if (owner && owner !== minerId) throw new Error("MINING_SYBIL_IDENTITY_REUSED");
+    this.byMiner.set(minerId, publicKey);
+    this.byKey.set(publicKey, minerId);
+    return { ok: true };
+  }
+  minerForKey(publicKey) { return this.byKey.get(publicKey) ?? null; }
+  keyForMiner(minerId) { return this.byMiner.get(minerId) ?? null; }
+  isSybil(minerId, publicKey) {
+    const owner = this.byKey.get(publicKey);
+    return !!owner && owner !== minerId;
+  }
+}
+
+export class SybilGuard extends MiningIdentityRegistry {}
+
+export class ConnectionChurnLimiter {
+  constructor({ maxConnectionsPerWindow = 10, windowMs = 60_000, now = Date.now } = {}) {
+    this.max = maxConnectionsPerWindow;
+    this.windowMs = windowMs;
+    this.now = typeof now === "function" ? now : () => Date.now();
+    this.events = new Map();
+  }
+  record(peerId) {
+    const now = this.now();
+    if (!this.events.has(peerId)) this.events.set(peerId, []);
+    const arr = this.events.get(peerId);
+    const cutoff = now - this.windowMs;
+    while (arr.length && arr[0] < cutoff) arr.shift();
+    if (arr.length >= this.max) return { ok: false, code: "MINING_CONNECTION_CHURN_LIMIT" };
+    arr.push(now);
+    return { ok: true, count: arr.length };
+  }
+}
+
+export class ReputationLedger {
+  constructor() { this.scores = new Map(); }
+  record(minerId, delta, reason = null) {
+    if (!this.scores.has(minerId)) this.scores.set(minerId, { score: 0, events: [] });
+    const r = this.scores.get(minerId);
+    const d = Number.isFinite(delta) ? delta : 0;
+    r.score += d;
+    r.events.push({ delta: d, reason, at: Date.now() });
+    this.scores.set(minerId, r);
+    return { ...r };
+  }
+  score(minerId) { return this.scores.get(minerId)?.score ?? 0; }
+  // Reputation never replaces PoW; this method is informational only.
+  canBypassPoW() { return false; }
+}

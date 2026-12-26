@@ -8,6 +8,7 @@
 // so its signatures verify with verifyText() like every other validator signature.
 // See docs/AUDIT-2026-12-17-gap-matrix.md §26, §29.
 import { readFileSync, existsSync, statSync } from "node:fs";
+import { Pkcs11KeyProvider, createPkcs11KeyProvider, Pkcs11KeyProviderError } from "./key-provider-pkcs11.js";
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 
@@ -141,6 +142,7 @@ export function createKeyProvider(type, config = {}) {
   if (type === "memory") return new InMemoryKeyProvider(config.seedHex);
   if (type === "local-file") return new LocalFileKeyProvider(config.path);
   if (type === "external") return new ExternalKeyProvider(config.command, config.args);
+  if (type === "pkcs11" || type === "hsm" || type === "pkcs#11") return new Pkcs11KeyProvider(config);
   throw new KeyProviderError("BAD_TYPE", "unknown key provider type: " + String(type));
 }
 
@@ -195,3 +197,5 @@ export function signMessageWithKeyProvider(provider) {
     return sigHex;
   };
 }
+
+export { Pkcs11KeyProvider, createPkcs11KeyProvider, Pkcs11KeyProviderError };

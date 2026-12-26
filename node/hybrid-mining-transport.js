@@ -571,9 +571,13 @@ export class HybridPeerTransport {
       throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
     }
     const job = this.jobs.get(jobId);
-    if (!job || job.minerId !== minerId) {
+    if (!job) {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_UNKNOWN_JOB", "unknown job");
+    }
+    if (job.minerId !== minerId) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_MINER_MISMATCH", "share miner does not match job miner");
     }
     if (this.chainId && job.chainId && job.chainId !== this.chainId) {
       this.counters.sharesRejected += 1;

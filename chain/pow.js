@@ -80,12 +80,14 @@ export async function mineAsync(header, {
   startNonce = 0,
   maxAttempts = 1_000_000,
   chunkSize = 2_048,
+  nonceStride = 1,
   signal,
 } = {}) {
   if (!Number.isSafeInteger(startNonce) || startNonce < 0 ||
       !Number.isSafeInteger(maxAttempts) || maxAttempts < 1 ||
       !Number.isSafeInteger(chunkSize) || chunkSize < 1 ||
-      maxAttempts - 1 > Number.MAX_SAFE_INTEGER - startNonce) {
+      !Number.isSafeInteger(nonceStride) || nonceStride < 1 ||
+      (maxAttempts - 1) > Math.floor((Number.MAX_SAFE_INTEGER - startNonce) / nonceStride)) {
     throw new PowError("POW_BAD_LIMIT", "حدود البحث عن nonce غير صالحة.");
   }
   if (typeof header?.target !== "bigint" || header.target < 1n || header.target >= TWO_256) {
@@ -95,15 +97,17 @@ export async function mineAsync(header, {
     throw new PowError("POW_BAD_SIGNAL", "إشارة إلغاء التعدين غير صالحة.");
   }
 
-  const endNonce = startNonce + maxAttempts;
-  for (let base = startNonce; base < endNonce; base += chunkSize) {
+  // A worker owns one arithmetic progression: startNonce + attempt * nonceStride.
+  // Different worker IDs can therefore search disjoint nonce lanes for the same job.
+  for (let baseAttempt = 0; baseAttempt < maxAttempts; baseAttempt += chunkSize) {
     if (signal?.aborted) throw new PowError("POW_ABORTED", "تم إلغاء عملية التعدين.");
-    const end = Math.min(endNonce, base + chunkSize);
-    for (let nonce = base; nonce < end; nonce += 1) {
+    const endAttempt = Math.min(maxAttempts, baseAttempt + chunkSize);
+    for (let attempt = baseAttempt; attempt < endAttempt; attempt += 1) {
+      const nonce = startNonce + attempt * nonceStride;
       const candidate = { ...header, nonce };
       if (meetsTarget(workHash(candidate), header.target)) return candidate;
     }
-    if (end < endNonce) await yieldToEventLoop();
+    if (endAttempt < maxAttempts) await yieldToEventLoop();
   }
   throw new PowError("POW_NOT_FOUND", "لم يُعثر على nonce ضمن الحد الأقصى للمحاولات.");
 }

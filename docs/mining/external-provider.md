@@ -80,11 +80,13 @@ const result = await runExternalMiner({
   url: "https://your-node.example:9443",
   signal: controller.signal,
   pollIntervalMs: 2_000,
+  workerId: 0,
+  workerCount: 4,
   onStatus: (status) => process.stdout.write(JSON.stringify(status) + "\n"),
 });
 ```
 
-The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same two endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
+The reference client supports deterministic nonce partitioning for multiple workers mining the same job: assign each worker a unique `workerId` in `[0, workerCount)` and the same `workerCount`. Worker 0 searches nonces congruent to 0, worker 1 searches nonces congruent to 1, and so on; each worker advances by `workerCount`, so their search lanes do not overlap. Keep workerCount fixed for the lifetime of a job and do not run two processes with the same workerId. The default is one worker (`workerId: 0, workerCount: 1`). The wire protocol is plain HTTPS/JSON, so an Android application or another language can implement the same two endpoints without running Node.js. The proof-of-work preimage is the protocol's canonical JSON header with domain `snn-pow-v1`, chain ID, height, parent hash, Merkle root, timestamp, target and nonce; the hash is double SHA-256 and is compared as a big-endian integer with the target. A client must stop when the job expires or is replaced, and must never reuse a solution on a different job. The Node reference client is covered by an end-to-end HTTPS test; Android-specific battery, thermal, and device compatibility testing has not yet been performed.
 
 ### Reference client lease mode
 

@@ -6,6 +6,7 @@ import { consumeToken } from "./p2p-abuse-limits.js";
 import { createPublicKey, verify as verifyEd25519, createHash } from "node:crypto";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue } from "./reward-security.js";
 import { join, resolve, dirname } from "node:path";
 import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -273,6 +274,21 @@ export class HybridPeerTransport {
       this.submissionStore = new DurableShareStore(o.submissionStorePath);
     }
     if (this.submissionStore === null) this.submissionStore = new MemoryShareStore();
+    // B28 reward security wiring. Derive durable paths from the data directory when none given.
+    const derivedDataDir = (typeof o.submissionStorePath === "string" && o.submissionStorePath.length > 0)
+      ? dirname(o.submissionStorePath)
+      : (this.storagePath ? dirname(this.storagePath) : null);
+    const dataDir = o.dataDir ?? o.dataDirectory ?? o.storageDir ?? o.dir ?? derivedDataDir;
+    const defaultLedgerPath = dataDir ? join(dataDir, "reward-ledger.json") : null;
+    const defaultAuditPath = dataDir ? join(dataDir, "reward-audit.json") : null;
+    this.rewardLedger = (o.rewardLedger instanceof RewardLedger) ? o.rewardLedger
+      : new RewardLedger({ path: o.rewardLedgerPath ?? o.ledgerPath ?? defaultLedgerPath, now: this.now });
+    this.rewardAuditTrail = (o.rewardAuditTrail instanceof RewardAuditTrail) ? o.rewardAuditTrail
+      : new RewardAuditTrail({ path: o.rewardAuditPath ?? o.auditPath ?? defaultAuditPath, now: this.now });
+    this.fairWork = (o.fairWork instanceof FairWorkAccountant) ? o.fairWork : new FairWorkAccountant();
+    this.peerQuota = (o.peerQuota instanceof MiningPeerQuota) ? o.peerQuota : new MiningPeerQuota(o.peerQuotaOptions ?? {});
+    this.messageValidator = (o.messageValidator instanceof MiningMessageValidator) ? o.messageValidator : new MiningMessageValidator(o.messageValidatorOptions ?? {});
+    this.shareQueue = (o.shareQueue instanceof MiningShareQueue) ? o.shareQueue : new MiningShareQueue(o.shareQueueOptions ?? {});
     this.minerKeys = new Map(); // minerId -> public key hex
     this.buckets = new Map(); // peerId -> token bucket
     this.requireSignedShares = o.requireSignedShares === true;
@@ -503,6 +519,11 @@ export class HybridPeerTransport {
   // Mining job protocol
   issueJob(minerId, jobSpec, minerKey) {
     if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
+    // B28: quota + cheap checks before any storage work.
+    const q = this.peerQuota.requestJob(minerId);
+    if (!q.ok) throw new HybridTransportError(q.code, "peer quota exceeded");
+    const cheapPayload = { type: "ISSUE_JOB", minerId };
+    try { this.messageValidator.cheapCheck(cheapPayload, minerId); } catch (e) { throw new HybridTransportError(e.code ?? "MINING_MSG_INVALID", e.message); }
     const active = this.minerJobs.get(minerId) ?? new Set();
     if (active.size >= this.maxConcurrentJobsPerMiner) {
       throw new HybridTransportError("HYBRID_TRANSPORT_TOO_MANY_JOBS", "too many concurrent jobs");
@@ -537,6 +558,10 @@ export class HybridPeerTransport {
     this.jobs.set(jobId, job);
     active.add(jobId);
     this.minerJobs.set(minerId, active);
+    const totalUnits = Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : 0;
+    if (totalUnits > 0) {
+      try { this.fairWork.registerJob(jobId, totalUnits, { [minerId]: totalUnits }); } catch {}
+    }
     this.counters.jobsIssued += 1;
     return job;
   }
@@ -544,6 +569,11 @@ export class HybridPeerTransport {
   requestJob(minerId, jobSpec, minerKey) { return this.issueJob(minerId, jobSpec, minerKey); }
 
   submitShare(minerId, jobId, nonce, signature, unitsOrOptions = undefined) {
+    const peerId = (typeof minerId === "string" && minerId.length > 0) ? minerId : "unknown";
+    const cm = this.peerQuota.checkMessage(peerId);
+    if (!cm.ok) throw new HybridTransportError(cm.code, "peer quota exceeded");
+    try { this.messageValidator.cheapCheck({ type: "SUBMIT_SHARE", minerId: peerId }, peerId); }
+    catch (e) { throw new HybridTransportError(e.code ?? "MINING_MSG_INVALID", e.message); }
     let sig = signature;
     let publicKeyOverride = null;
     let options = null;
@@ -564,6 +594,8 @@ export class HybridPeerTransport {
     }
     if (options && Number.isFinite(options.units)) claimedUnits = options.units;
     if (options && Number.isFinite(options.claimedUnits)) claimedUnits = options.claimedUnits;
+    const quotaShare = this.peerQuota.recordShare(peerId, jobId);
+    if (!quotaShare.ok) throw new HybridTransportError(quotaShare.code, "peer quota exceeded");
     const dedupKey = `${minerId}:${jobId}:${nonce}`;
     if (this.submissionStore && typeof this.submissionStore.has === "function" && this.submissionStore.has(dedupKey)) {
       this.counters.replayedShare += 1;
@@ -571,9 +603,13 @@ export class HybridPeerTransport {
       throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
     }
     const job = this.jobs.get(jobId);
-    if (!job || job.minerId !== minerId) {
+    if (!job) {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_UNKNOWN_JOB", "unknown job");
+    }
+    if (job.minerId !== minerId) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_MINER_MISMATCH", "share miner does not match job miner");
     }
     if (this.chainId && job.chainId && job.chainId !== this.chainId) {
       this.counters.sharesRejected += 1;
@@ -646,8 +682,29 @@ export class HybridPeerTransport {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_EXPIRED_LEASE", "expired lease");
     }
+    // B28: fair work validation before marking used (only for jobs with a registered nonce range).
+    try {
+      if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) {
+        this.fairWork.validateShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits);
+      }
+    } catch (e) { this.counters.sharesRejected += 1; throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
     job.used = true;
     if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
+    try { if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) this.fairWork.recordShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); } catch {}
+    // B28: enqueue, then process in this call, doing credit + audit in the drain handler.
+    try { this.shareQueue.submit(jobId); }
+    catch (e) { throw new HybridTransportError(e.code ?? "MINING_BACKPRESSURE_QUEUE_FULL", e.message); }
+    const creditKey = this.rewardLedger.keyFor({ minerId, nonceStart: nonce, nonceCount: 1 });
+    const minerKeyFingerprint = sha256Hex(String(this.minerKeys.get(minerId) ?? job.minerPublicKey ?? minerId));
+    this.shareQueue.drain((item) => {
+      const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits });
+      if (!creditResult.credited) {
+        this.counters.replayedShare += 1;
+        this.counters.sharesRejected += 1;
+        throw new HybridTransportError("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded");
+      }
+      this.rewardAuditTrail.append({ jobId, minerKeyFingerprint, nonceRange: { start: nonce, count: 1 }, unitsProven: claimedUnits, creditGiven: claimedUnits });
+    });
     const active = this.minerJobs.get(minerId);
     if (active) active.delete(jobId);
     this.counters.sharesAccepted += 1;

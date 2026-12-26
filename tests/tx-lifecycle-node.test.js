@@ -1,5 +1,5 @@
-// Integration tests: the live node reports a transaction's lifecycle (PENDING -> INCLUDED -> FINALIZED)
-// and recovers its chain storage after a crash left a half-written file.
+// Integration tests: the live node reports a transaction's lifecycle
+// (Received -> Validated -> Queued -> Selected -> Executing -> Committed) and recovers its chain storage.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
@@ -27,7 +27,7 @@ function withDir(fn) {
   return fn(dir).finally(() => rmSync(dir, { recursive: true, force: true }));
 }
 
-test("a submitted transfer goes PENDING -> INCLUDED -> FINALIZED on the live node", async () => {
+test("a submitted transfer goes Queued -> Committed on the live node", async () => {
   const chainId = "snn-tx-lifecycle";
   const alice = await makeAccount(chainId);
   const bob = await makeAccount(chainId);
@@ -44,7 +44,7 @@ test("a submitted transfer goes PENDING -> INCLUDED -> FINALIZED on the live nod
       assert.equal((await node.submitTx(tx)).status, "accepted");
       const pending = node.transactionStatus(id);
       assert.equal(pending.status, "PENDING_LOCAL");
-      assert.equal(pending.state, "PENDING");
+      assert.equal(pending.state, "Queued");
 
       const block = await node.assemble([]);
       const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
@@ -52,7 +52,7 @@ test("a submitted transfer goes PENDING -> INCLUDED -> FINALIZED on the live nod
 
       const committed = node.transactionStatus(id);
       assert.equal(committed.status, "COMMITTED");
-      assert.equal(committed.state, "FINALIZED");
+      assert.equal(committed.state, "Committed");
       assert.equal(committed.height, 1);
       assert.equal(committed.blockHash, block.hash);
       assert.equal(node.mempool.size, 0);
@@ -63,7 +63,7 @@ test("a submitted transfer goes PENDING -> INCLUDED -> FINALIZED on the live nod
   });
 });
 
-test("a transaction pruned from the mempool is reported DROPPED, not pending forever", async () => {
+test("a transaction pruned from the mempool is reported Expired, not pending forever", async () => {
   const chainId = "snn-tx-dropped";
   const alice = await makeAccount(chainId);
   const bob = await makeAccount(chainId);
@@ -89,7 +89,8 @@ test("a transaction pruned from the mempool is reported DROPPED, not pending for
       const droppedId = txId(first);
       assert.equal(node.mempool.has(droppedId), false);
       assert.equal(node.transactionStatus(droppedId).status, "NOT_FOUND");
-      assert.equal(node.txLifecycle.status(droppedId).state, "DROPPED");
+      assert.equal(node.transactionStatus(droppedId).state, "Expired");
+      assert.equal(node.txLifecycle.status(droppedId).state, "Expired");
     } finally {
       node.stop();
       await node.close().catch(() => {});

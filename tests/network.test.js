@@ -697,7 +697,7 @@ test("four validators agree on certified blocks, survive a crash, and punish dou
   // 2. Forgeries are refused: a replayed transfer, a changed amount, and a block with one signature only.
   const replay = await post(v2, "/tx", pay);
   assert.equal(replay.status, 400);
-  assert.equal(replay.body.code, "NONCE_MISMATCH");
+  assert.equal(replay.body.code, "NONCE_ALREADY_USED");
   const forged = await post(v1, "/tx", { ...pay, amount: "300" });
   assert.equal(forged.body.code, "BAD_SIGNATURE");
 

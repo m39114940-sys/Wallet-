@@ -275,12 +275,19 @@ test("B19: restart then commit refunds excess identically", async () => {
     node.storageLock.release();
     const node2 = new ChainNode({ dataDir: dir, genesis, validator });
     await node2.init();
-    await node2.submitTx(tx);
+    // A non-terminal transaction absent from the restored chain is terminal Expired.
+    assert.equal(node2.txLifecycle.status(id).state, "Expired");
+    await assert.rejects(node2.submitTx(tx), (err) => err.code === "TX_TRANSITION_TERMINAL");
+    assert.equal(node2.feeHolds.get(id).status, "released");
+    // A fresh transaction with the same nonce can still be submitted and committed.
+    const fresh = await signedTransfer(alice, bob.address, "2", 0);
+    fresh.gasLimit = 100000;
+    await node2.submitTx(fresh);
     const block = await node2.assemble([]);
     const state = await applyBlock(node2.state, block, node2.tip, genesis, node2.blocks);
     await node2.commitBlock(block, state);
     const after = node2.state.ledger.balanceOf(alice.address);
-    assert.equal(after, before - 1000000n);
+    assert.equal(after, before - 2_000_000n);
     node2.stop();
     node2.storageLock.release();
   } finally {

@@ -87,11 +87,21 @@ test("B34: hybrid transport shareWeight and in-flight limit", async () => {
   assert.throws(() => t.issueJob("m", { expiresAt: 999999 }), { code: "HYBRID_TRANSPORT_IDENTITY_IN_FLIGHT_LIMIT" });
 });
 
-test("B34: strict identity binding opt-in", async () => {
+test("B34: strict identity binding is the default", async () => {
   const a = await makeKeys();
-  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, strictIdentityBinding: true });
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
   t.registerMiner("m1", "pkA");
   assert.throws(() => t.registerMiner("m2", "pkA"), { code: "HYBRID_TRANSPORT_SYBIL_IDENTITY" });
+  assert.throws(() => t.registerMiner("m1", "pkB"), { code: "HYBRID_TRANSPORT_IDENTITY_KEY_MISMATCH" });
+});
+
+test("B34: strict identity binding can be turned off explicitly", async () => {
+  const a = await makeKeys();
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, strictIdentityBinding: false });
+  t.registerMiner("m1", "pkA");
+  const res = t.registerMiner("m2", "pkA");
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "HYBRID_TRANSPORT_SYBIL_IDENTITY");
 });
 
 test("B34: require lease for work", async () => {

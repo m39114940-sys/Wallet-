@@ -13,7 +13,7 @@
 
 ## 2. Anti-Sybil (no central authority)
 
-- Miner identity is bound to the public key the P2P wire already authenticates (`registerMiner` / `MiningIdentityRegistry`). One key cannot appear as several independent miners (opt-in strict mode available).
+- Miner identity is bound to the public key the P2P wire already authenticates (`registerMiner` / `MiningIdentityRegistry`). One key cannot appear as several independent miners. Strict identity binding is enabled by default; an explicit `strictIdentityBinding: false` (or `registerMiner(..., { strict: false })`) opt-out exists for isolated tests.
 - Rate limits per identity and per peer: shares per second, jobs in flight, connection churn (`MiningPeerQuota`, `ConnectionChurnLimiter`, identity token bucket).
 - Economic/technical limits: per-identity ceiling on work in flight, a cost to churn identities (registered lease before work when `requireLeaseForWork` is set), and reputation signals that are recorded but never used as a substitute for proof of work.
 - Reputation never replaces PoW. No central server grants privileges. `ReputationLedger.canBypassPoW()` always returns false.
@@ -27,8 +27,8 @@
 
 ## 4. Independent multi-process proof
 
-- `tests/b34-multi-process.test.js` starts at least 10 real OS child processes that mine and exchange work over the real P2P mining transport with hybrid encryption enabled.
-- Proves: shares accepted and paid exactly once; restarting process recovers without double credit; forged or stale share rejected; no cherry-picking.
+- `tests/b34-multi-process.test.js` starts at least 10 real OS child processes that mine and exchange signed shares over the real P2P mining transport with hybrid encryption enabled. It also starts one forged-key process and one expired-lease process.
+- Proves: 10 distinct miners each get one accepted and paid share; restarting the coordinator recovers durable state and rejects a replay with no double credit; forged-key and stale-lease shares are rejected with typed codes; no cherry-picking.
 - Deterministic: seeded, injected clock, condition waits with bounded timeouts, no fixed sleeps. Fails loudly if processes cannot be spawned.
 
 ## 5. What this batch does not authorize

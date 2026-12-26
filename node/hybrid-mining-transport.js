@@ -296,7 +296,7 @@ export class HybridPeerTransport {
     this.registeredLeases = new Map(); // minerId -> Set of lease ids
     this.identityJobsInFlight = new Map(); // minerId -> Set of job ids
     this.connectionChurn = new Map(); // peerId -> timestamps
-    this.strictIdentityBinding = o.strictIdentityBinding === true;
+    this.strictIdentityBinding = o.strictIdentityBinding !== false;
     this.requireLeaseForWork = o.requireLeaseForWork === true;
     this.maxIdentityJobsInFlight = Number.isSafeInteger(o.maxIdentityJobsInFlight) && o.maxIdentityJobsInFlight > 0 ? o.maxIdentityJobsInFlight : this.maxConcurrentJobsPerMiner;
     this.identityRatePerSec = Number.isSafeInteger(o.identityRatePerSec) && o.identityRatePerSec > 0 ? o.identityRatePerSec : 100000;
@@ -490,7 +490,7 @@ export class HybridPeerTransport {
     if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
     const pk = publicKeyHexOf(publicKey);
     if (!pk) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_KEYS", "bad miner key");
-    const strict = options?.strict === true || this.strictIdentityBinding;
+    const strict = options?.strict !== false && this.strictIdentityBinding;
     // Identity binding: one public key may not appear as several independent miners.
     const existingOwner = this.identityByPublicKey.get(pk);
     if (existingOwner && existingOwner !== minerId) {

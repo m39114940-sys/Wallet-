@@ -21,7 +21,14 @@ function safeReadJson(path) {
 
 function safeWriteJson(path, value) {
   if (!path) return;
-  try { mkdirSync(dirname(path), { recursive: true }); writeCrashSafeJson(path, value); } catch {}
+  mkdirSync(dirname(path), { recursive: true });
+  writeCrashSafeJson(path, value);
+  // Verify the durable save actually landed and is readable. A torn or failed
+  // write must surface here instead of being swallowed, so callers can abort.
+  const readBack = readCrashSafeJson(path);
+  if (JSON.stringify(readBack) !== JSON.stringify(value)) {
+    throw new RewardSecurityError("REWARD_SECURITY_PERSIST_FAILED", "durable save verification failed");
+  }
 }
 
 // ---------- Durable at-most-once payout ledger ----------
@@ -62,8 +69,28 @@ export class RewardLedger {
       credit: Number.isFinite(record.credit) ? record.credit : (Number.isFinite(record.units) ? record.units : 1),
       creditedAt: this.now(),
     });
+    // Uniqueness rules for nonce ranges (B32 P1): a credit covers
+    // [nonceStart, nonceStart + nonceCount). Two credits for the same miner
+    // must never overlap, even across different or re-issued jobs, because
+    // overlapping ranges would pay the same work twice. Disjoint ranges and
+    // different miners remain valid.
+    if (entry.nonceCount > 0) {
+      for (const existing of this.credits.values()) {
+        if (existing.minerId !== entry.minerId) continue;
+        if (!Number.isSafeInteger(existing.nonceStart) || !Number.isSafeInteger(existing.nonceCount)) continue;
+        if (existing.nonceCount <= 0) continue;
+        const overlap = existing.nonceStart < entry.nonceStart + entry.nonceCount &&
+          entry.nonceStart < existing.nonceStart + existing.nonceCount;
+        if (overlap) fail("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded for overlapping work");
+      }
+    }
     this.credits.set(key, entry);
-    this.#persist();
+    try {
+      this.#persist();
+    } catch (error) {
+      this.credits.delete(key);
+      throw error;
+    }
     return entry;
   }
 
@@ -112,7 +139,12 @@ export class RewardAuditTrail {
     const hash = sha256(JSON.stringify(base));
     const entry = Object.freeze({ ...base, hash });
     this.records.push(entry);
-    this.#persist();
+    try {
+      this.#persist();
+    } catch (error) {
+      this.records.pop();
+      throw error;
+    }
     return entry;
   }
 

@@ -48,3 +48,12 @@ The owner approvals still missing are:
 - An independent security audit.
 - Four independent operational authorities.
 - The owner's explicit approval.
+
+## 6. Batch B32 notes (mining reward security and phone resource gating, Phase A)
+
+- Reward ledger and audit trail saves are now fail-closed: a failed save reverts the in-memory change and throws.
+- Production mining cannot start without a trusted resource adapter; default device values are not evidence.
+- Nonce range uniqueness rules documented; overlapping ranges and work reuse are rejected, disjoint ranges remain valid.
+- Share accept and reward payout path reviewed; residual risks: submission store still swallows write errors, and `job.used` is set before queue drain.
+- CI flake `tests/long-outage-load.test.js` (issue #541) is not closed; not reproduced on Node 24 and not changed.
+- Mainnet remains unauthorized. Genesis, economics, consensus rules and activation gates unchanged.

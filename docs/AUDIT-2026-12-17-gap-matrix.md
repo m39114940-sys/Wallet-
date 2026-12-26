@@ -951,3 +951,16 @@
 | pkcs11 adapter | منفَّذ | `node/key-provider-pkcs11.js` |
 | docs | منفَّذ | `docs/security/b31-pqc-signing-hsm.md` |
 | activation | غير مفعّل | Mainnet unauthorized |
+
+## 71. دفعة B32 — أمان تعدين المكافآت وبوابات موارد الهاتف (Phase A)
+
+**النطاق:** إغلاق مخاطر P0 في تعدين المكافآت، gating موارد الهاتف في الإنتاج، تدقيق مفتاح التكرار، مراجعة مسار قبول Share/payout، وتوثيق CI flake.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| fail-closed save | منفَّذ | `node/reward-security.js`, `tests/b32-mining-security-phase-a.test.js` |
+| phone resource production gating | منفَّذ | `node/phone-resource-supervisor.js`, `tests/b32-mining-security-phase-a.test.js` |
+| nonce range uniqueness | منفَّذ | `node/reward-security.js` (overlap check), docs |
+| share/payout review | منفَّذ | `docs/security/b32-mining-security-phase-a.md` section 4 |
+| CI flake #541 | غير مغلق | not reproduced on Node 24; not changed |
+| activation | غير مفعّل | Mainnet unauthorized |

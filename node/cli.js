@@ -29,6 +29,7 @@ import { normalizePeerSourceLimits } from "./p2p-source-diversity.js";
 import { genesisBlock } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
+import { normalizeDurableStoreOptions } from "./durable-store-lifecycle.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
@@ -66,6 +67,13 @@ function parseArgs(argv) {
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
     "--rollback-guard-ledger", "--rollback-guard-state-root", "--p2p-abuse-config", "--p2p-source-config",
+    "--max-tx-transition-entries", "--max-tx-transition-bytes",
+    "--max-tx-settlement-entries", "--max-tx-settlement-bytes",
+    "--max-mempool-entries", "--max-witness-entries", "--max-witness-bytes",
+    "--max-admission-ledger-entries", "--max-admission-ledger-bytes",
+    "--max-mining-lease-entries", "--max-mining-lease-bytes",
+    "--max-evidence-entries", "--max-evidence-bytes",
+    "--audit-retention-depth", "--sealed-segment-max-entries",
   ]);
   const flagOptions = new Set(["--rollback-guard"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -189,6 +197,35 @@ if (args["p2p-source-config"] !== undefined) {
   } catch (err) {
     fail(`invalid P2P source diversity config: ${err.message}`);
   }
+}
+
+const durableStoreOptions = {};
+for (const [flag, name] of Object.entries({
+  "max-tx-transition-entries": "maxTxTransitionEntries",
+  "max-tx-transition-bytes": "maxTxTransitionBytes",
+  "max-tx-settlement-entries": "maxTxSettlementEntries",
+  "max-tx-settlement-bytes": "maxTxSettlementBytes",
+  "max-mempool-entries": "maxMempoolEntries",
+  "max-witness-entries": "maxWitnessEntries",
+  "max-witness-bytes": "maxWitnessBytes",
+  "max-admission-ledger-entries": "maxAdmissionLedgerEntries",
+  "max-admission-ledger-bytes": "maxAdmissionLedgerBytes",
+  "max-mining-lease-entries": "maxMiningLeaseEntries",
+  "max-mining-lease-bytes": "maxMiningLeaseBytes",
+  "max-evidence-entries": "maxEvidenceEntries",
+  "max-evidence-bytes": "maxEvidenceBytes",
+  "audit-retention-depth": "auditRetentionDepth",
+  "sealed-segment-max-entries": "sealedSegmentMaxEntries",
+})) {
+  if (args[flag] === undefined) continue;
+  const value = Number(args[flag]);
+  if (!Number.isSafeInteger(value)) fail(`--${flag} must be an integer`);
+  durableStoreOptions[name] = value;
+}
+try {
+  normalizeDurableStoreOptions(durableStoreOptions);
+} catch (err) {
+  fail(err.message);
 }
 
 let genesis;
@@ -333,6 +370,7 @@ const node = new ChainNode({
   selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),
   maxMempoolBytes: Number(args["max-mempool-bytes"] ?? 8 * 1024 * 1024),
+  ...durableStoreOptions,
   p2pAbuseLimits,
   peerSourceLimits,
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),

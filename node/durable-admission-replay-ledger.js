@@ -218,7 +218,10 @@ export class DurableAdmissionReplayLedger {
   }
 
   verificationSummary() {
-    return storageVerificationSummary("admission-replay-ledger", this.#sequence);
+    return storageVerificationSummary("admission-replay-ledger", this.#sequence, {
+      entries: this.#sequence,
+      bytes: Buffer.byteLength(this.#stateText ?? "", "utf8"),
+    });
   }
 
   consume(untrustedInput) {

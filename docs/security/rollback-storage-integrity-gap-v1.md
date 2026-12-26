@@ -21,8 +21,11 @@ Stores covered:
 - `node/signer-evidence-file-store.js` (signer startup evidence)
 
 `node/storage-integrity-report.js` emits one bounded startup line with only store
-names, sequence numbers and stable refusal codes (no paths, keys or record data).
-`ChainNode` and `LeaseMinerChainNode` log this line during startup.
+names, sequence numbers, current entry/byte usage and stable refusal codes (no
+paths, keys or record data). `ChainNode` and `LeaseMinerChainNode` log this line
+during startup. Piece 19 also adds explicit budgets and sealed audit segments
+for the transition and settlement logs; see
+`docs/security/piece19-durable-store-lifecycle.md`.
 
 ## Remaining 1.3 gaps (not claimed as solved)
 

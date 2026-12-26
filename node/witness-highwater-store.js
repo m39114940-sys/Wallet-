@@ -43,6 +43,7 @@ const CODES = Object.freeze({
   stateMissing: "WITNESS_HIGHWATER_STATE_MISSING",
   writeFailed: "WITNESS_HIGHWATER_WRITE_FAILED",
   poisoned: "WITNESS_HIGHWATER_POISONED",
+  budget: "WITNESS_HIGHWATER_BUDGET_EXCEEDED",
 });
 
 function coded(code, cause = undefined) {
@@ -77,7 +78,7 @@ function stateChecksum({ chainId, sequence, high }) {
   ]));
 }
 
-function validateState(document, expectedChainId) {
+function validateState(document, expectedChainId, maxEntries = MAX_ENTRIES) {
   if (!document || typeof document !== "object" || Array.isArray(document) ||
       Object.keys(document).sort().join("|") !== STATE_KEYS.join("|") ||
       document.version !== WITNESS_JOURNAL_VERSION || document.store !== STATE_STORE) {
@@ -91,6 +92,7 @@ function validateState(document, expectedChainId) {
   if (!isInt(document.sequence) || document.sequence > MAX_ENTRIES) {
     throw coded(CODES.corrupt);
   }
+  if (document.sequence > maxEntries) throw coded(CODES.budget);
   let high = null;
   if (document.high !== null) {
     if (!document.high || typeof document.high !== "object" || Array.isArray(document.high) ||
@@ -113,13 +115,20 @@ function validateState(document, expectedChainId) {
 }
 
 export class WitnessHighWaterStore {
-  constructor(path, { storageLock = null, chainId = null } = {}) {
+  constructor(path, { storageLock = null, chainId = null, maxEntries = MAX_ENTRIES, maxBytes = MAX_STATE_BYTES } = {}) {
     if (typeof path !== "string" || path.length === 0) {
       throw new TypeError("witness journal path is required");
     }
     if (typeof chainId !== "string" || chainId.length === 0 || chainId.length > 128) {
       throw new TypeError("witness journal chainId is required");
     }
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 || maxEntries > MAX_ENTRIES ||
+        !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_STATE_BYTES) {
+      throw coded(CODES.budget);
+    }
+    this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
+    this.bytes = 0;
     this.path = path;
     this.anchorPath = highWaterPath(path);
     this.storageLock = storageLock;
@@ -152,7 +161,7 @@ export class WitnessHighWaterStore {
     if (this.storageLock) this.storageLock.assertHeld?.();
     if (this.failed) throw coded(CODES.poisoned);
     const text = readRegularFileText(this.path, {
-      maxBytes: MAX_STATE_BYTES,
+      maxBytes: this.maxBytes,
       tooLargeCode: CODES.tooLarge,
       unsafeCode: CODES.unsafe,
       readCode: CODES.readFailed,
@@ -167,6 +176,7 @@ export class WitnessHighWaterStore {
       this.high = null;
       this.entries = 0;
       this.sequence = 0;
+      this.bytes = 0;
       this.loaded = true;
       return this.high;
     }
@@ -176,7 +186,8 @@ export class WitnessHighWaterStore {
     } catch (error) {
       throw coded(CODES.corruptJson, error);
     }
-    const { sequence, high } = validateState(document, this.chainId);
+    const { sequence, high } = validateState(document, this.chainId, this.maxEntries);
+    if (Buffer.byteLength(text, "utf8") > this.maxBytes) throw coded(CODES.budget);
     const check = verifyHighWater({
       anchor,
       sequence,
@@ -186,6 +197,7 @@ export class WitnessHighWaterStore {
     this.high = high === null ? null : { ...high };
     this.entries = sequence;
     this.sequence = sequence;
+    this.bytes = Buffer.byteLength(text, "utf8");
     if (check.needsAnchor) {
       try {
         atomicWriteHighWater(this.anchorPath, {
@@ -207,7 +219,10 @@ export class WitnessHighWaterStore {
   }
 
   verificationSummary() {
-    return storageVerificationSummary("witness-highwater", this.sequence);
+    return storageVerificationSummary("witness-highwater", this.sequence, {
+      entries: this.sequence,
+      bytes: this.bytes,
+    });
   }
 
   // Refuse anything below the durable high-water mark, then persist the new mark
@@ -231,10 +246,11 @@ export class WitnessHighWaterStore {
     if (this.high !== null && height === this.high.height && round === this.high.round) {
       return null;
     }
-    if (this.sequence >= MAX_ENTRIES) throw coded(CODES.corrupt);
+    if (this.sequence >= this.maxEntries) throw coded(CODES.budget);
     const high = { height, round, kind };
     const sequence = this.sequence + 1;
     const text = this.#stateText(high, sequence);
+    if (Buffer.byteLength(text, "utf8") > this.maxBytes) throw coded(CODES.budget);
     const stateHash = sha256Hex(text);
     try {
       atomicWriteFile(this.path, text, { mode: 0o600 });
@@ -251,6 +267,7 @@ export class WitnessHighWaterStore {
     this.high = high;
     this.entries = sequence;
     this.sequence = sequence;
+    this.bytes = Buffer.byteLength(text, "utf8");
     return { v: WITNESS_JOURNAL_VERSION, chainId: this.chainId, height, round, kind, at: Date.now() };
   }
 }

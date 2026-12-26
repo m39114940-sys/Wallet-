@@ -60,6 +60,7 @@ const CODES = Object.freeze({
   highwaterTooLarge: "EVIDENCE_STORE_SIDECAR_TOO_LARGE",
   stateMissing: "EVIDENCE_STORE_STATE_MISSING",
   writeFailed: "EVIDENCE_STORE_WRITE_FAILED",
+  recordBudget: "EVIDENCE_STORE_RECORD_BUDGET_EXCEEDED",
 });
 
 function coded(code, cause) {
@@ -161,7 +162,7 @@ function scopeFileName(scope) {
 // Returns the parsed records and exact bytes for a scope. A corrupt, truncated,
 // duplicate, oversized, unsafe, or foreign-identity file throws, so startup fails
 // closed instead of reading past damage.
-function readRecords(base, scope, maxFileBytes = MAX_SCOPE_FILE_BYTES) {
+function readRecords(base, scope, maxFileBytes = MAX_SCOPE_FILE_BYTES, maxRecords = 1_000_000) {
   const path = join(base, scopeFileName(scope));
   let before;
   try {
@@ -210,6 +211,7 @@ function readRecords(base, scope, maxFileBytes = MAX_SCOPE_FILE_BYTES) {
   }
   if (text.length > 0 && !text.endsWith("\n")) throw coded(CODES.partialTail);
   const lines = text.split("\n").filter((line) => line.length > 0);
+  if (lines.length > maxRecords) throw coded(CODES.recordBudget);
   const seen = new Set();
   const records = lines.map((line) => {
     if (seen.has(line)) throw coded(CODES.duplicate);
@@ -368,14 +370,16 @@ export class FileEvidenceStore {
    * @param {number} [options.lockAttempts=50]   attempts to take the lock before LOCK_BUSY
    * @param {number} [options.lockDelayMs=10]    delay between attempts
    */
-  constructor(dir, { lockAttempts = 50, lockDelayMs = 10, maxFileBytes = MAX_SCOPE_FILE_BYTES } = {}) {
+  constructor(dir, { lockAttempts = 50, lockDelayMs = 10, maxFileBytes = MAX_SCOPE_FILE_BYTES, maxRecords = 1_000_000 } = {}) {
     if (CURRENT_UID === null || !DESCRIPTOR_DIRECTORY ||
         !fs.constants.O_NOFOLLOW || !fs.constants.O_DIRECTORY ||
         typeof dir !== "string" || dir.length === 0 || dir.length > 4096 || !isAbsolute(dir) ||
-        !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) {
+        !Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1 ||
+        !Number.isSafeInteger(maxRecords) || maxRecords < 1) {
       throw coded("EVIDENCE_STORE_DIR_INVALID");
     }
     this.maxFileBytes = maxFileBytes;
+    this.maxRecords = maxRecords;
     this.dir = resolve(dir);
     let finalStat;
     let probeFd;
@@ -413,7 +417,7 @@ export class FileEvidenceStore {
     if (typeof scope !== "string") throw coded("EVIDENCE_STORE_INPUT_INVALID");
     try {
       return await this.#withDirectory(async (base, dirFd) => {
-        const loaded = readRecords(base, scope, this.maxFileBytes);
+        const loaded = readRecords(base, scope, this.maxFileBytes, this.maxRecords);
         verifyState(base, scope, loaded, dirFd);
         return loaded.records.length === 0 ? null : loaded.records[loaded.records.length - 1];
       });
@@ -484,12 +488,13 @@ export class FileEvidenceStore {
         const lock = await this.#acquireLock(base, scope);
         let bodyError = null;
         try {
-          const loaded = readRecords(base, scope, this.maxFileBytes);
+          const loaded = readRecords(base, scope, this.maxFileBytes, this.maxRecords);
           verifyState(base, scope, loaded, dirFd);
           const records = loaded.records;
           const current = records.length === 0 ? null : records[records.length - 1];
           const currentDigest = current === null ? null : startupEvidenceDigest(current);
           if (currentDigest !== expectedPriorDigest) throw coded("PRIOR_MISMATCH");
+          if (records.length >= this.maxRecords) throw coded(CODES.recordBudget);
           const path = join(base, scopeFileName(scope));
           const line = JSON.stringify(record) + "\n";
           const nextText = (loaded.text ?? "") + line;

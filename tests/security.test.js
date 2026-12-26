@@ -104,7 +104,7 @@ test("replaying an identical signed transfer is rejected and moves no funds twic
   const ledger = await funded(alice);
   const tx = await signedTransfer(alice, BOB, "1", 0);
   await ledger.transfer(tx);
-  await expectCode(ledger.transfer(tx), "NONCE_MISMATCH");
+  await expectCode(ledger.transfer(tx), "NONCE_ALREADY_USED");
   assert.equal(ledger.balanceOf(BOB), parseAmount("1"));
   assert.equal(ledger.balanceOf(alice.address), parseAmount("99"));
 });
@@ -116,7 +116,7 @@ test("replaying an old transfer after later transfers is still rejected", async 
   await ledger.transfer(old);
   await ledger.transfer(await signedTransfer(alice, CAROL, "1", 1));
   await ledger.transfer(await signedTransfer(alice, CAROL, "1", 2));
-  await expectCode(ledger.transfer(old), "NONCE_MISMATCH");
+  await expectCode(ledger.transfer(old), "NONCE_ALREADY_USED");
   assert.equal(ledger.balanceOf(BOB), parseAmount("1"));
 });
 
@@ -126,7 +126,7 @@ test("double spend: two different signed transfers with the same nonce cannot bo
   const payBob = await signedTransfer(alice, BOB, "9", 0);
   const payCarol = await signedTransfer(alice, CAROL, "9", 0);
   await ledger.transfer(payBob);
-  await expectCode(ledger.transfer(payCarol), "NONCE_MISMATCH");
+  await expectCode(ledger.transfer(payCarol), "NONCE_ALREADY_USED");
   assert.equal(ledger.balanceOf(CAROL), 0n);
 });
 

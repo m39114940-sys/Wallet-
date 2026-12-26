@@ -272,8 +272,11 @@ export class Ledger {
     if (this.#faucetRecipients.has(address)) {
       throw new LedgerError("FAUCET_USED", "تم استخدام صنبور الاختبار لهذه المحفظة مسبقاً.");
     }
+    const before = this.balanceOf(address);
+    const after = before + units;
+    if (after - before !== units) throw new LedgerError("LEDGER_SUPPLY_INVARIANT", "قاعدة حفظ المعروض مكسورة في صنبور الاختبار.");
     const entry = this.#record({ type: "faucet", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
-    this.#balances.set(address, this.balanceOf(address) + units);
+    this.#balances.set(address, after);
     this.#faucetRecipients.add(address);
     return entry;
   }
@@ -317,17 +320,27 @@ export class Ledger {
     }
 
     const expected = this.nextNonce(from);
-    if (nonce !== expected) {
+    if (nonce < expected) {
+      throw new LedgerError("NONCE_ALREADY_USED", "رقم المعاملة (nonce) مستخدم مسبقاً.");
+    }
+    if (nonce > expected) {
       throw new LedgerError("NONCE_MISMATCH", `رقم المعاملة (nonce) غير صالح. المتوقع: ${expected}.`);
     }
     const senderBalance = this.balanceOf(from);
     if (senderBalance < units) {
       throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لإتمام التحويل.");
     }
+    const recipientBalance = this.balanceOf(to);
+    const senderAfter = senderBalance - units;
+    const recipientAfter = recipientBalance + units;
+    // A debit and its matching credit must conserve the touched-account supply exactly.
+    if (senderAfter + recipientAfter !== senderBalance + recipientBalance) {
+      throw new LedgerError("LEDGER_SUPPLY_INVARIANT", "قاعدة حفظ المعروض مكسورة في التحويل.");
+    }
 
     const entry = this.#record({ type: "transfer", from, to, amount: units, nonce: expected, publicKey, signature });
-    this.#balances.set(from, senderBalance - units);
-    this.#balances.set(to, this.balanceOf(to) + units);
+    this.#balances.set(from, senderAfter);
+    this.#balances.set(to, recipientAfter);
     this.#nonces.set(from, expected + 1);
     this.#sealed = true;
     return entry;
@@ -338,8 +351,11 @@ export class Ledger {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان التأسيس غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ التأسيس غير صالح.");
     if (this.#sealed) throw new LedgerError("LEDGER_SEALED", "لا يمكن إنشاء وحدات بعد بدء الحركة على السلسلة.");
+    const before = this.balanceOf(address);
+    const after = before + units;
+    if (after - before !== units) throw new LedgerError("LEDGER_SUPPLY_INVARIANT", "قاعدة حفظ المعروض مكسورة في التأسيس.");
     const entry = this.#record({ type: "genesis", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
-    this.#balances.set(address, this.balanceOf(address) + units);
+    this.#balances.set(address, after);
     return entry;
   }
 
@@ -349,8 +365,11 @@ export class Ledger {
   issue(address, units) {
     if (!isValidAddress(address)) throw new LedgerError("INVALID_RECIPIENT", "عنوان الإصدار غير صالح.");
     if (typeof units !== "bigint" || units <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الإصدار يجب أن يكون أكبر من صفر.");
+    const before = this.balanceOf(address);
+    const after = before + units;
+    if (after - before !== units) throw new LedgerError("LEDGER_SUPPLY_INVARIANT", "قاعدة حفظ المعروض مكسورة في الإصدار.");
     const entry = this.#record({ type: "issue", from: null, to: address, amount: units, nonce: null, publicKey: null, signature: null });
-    this.#balances.set(address, this.balanceOf(address) + units);
+    this.#balances.set(address, after);
     this.#sealed = true;
     return entry;
   }
@@ -375,6 +394,20 @@ export class Ledger {
     if (typeof amount !== "bigint" || amount <= 0n) throw new LedgerError("INVALID_AMOUNT", "مبلغ الحركة يجب أن يكون أكبر من صفر.");
     const balance = this.balanceOf(from);
     if (balance < amount) throw new LedgerError("INSUFFICIENT_FUNDS", "الرصيد غير كافٍ لحركة البروتوكول.");
+    // Compute final balances over the unique touched accounts, so from === to is a net no-op.
+    const finalBalances = new Map([[from, balance - amount]]);
+    if (to !== null) finalBalances.set(to, (finalBalances.get(to) ?? this.balanceOf(to)) + amount);
+    let beforeTouched = 0n;
+    let afterTouched = 0n;
+    for (const [address, after] of finalBalances) {
+      beforeTouched += this.balanceOf(address);
+      afterTouched += after;
+    }
+    // A protocol move to an account preserves supply; a move to null is an explicit burn.
+    const expectedDelta = to === null ? -amount : 0n;
+    if (afterTouched - beforeTouched !== expectedDelta) {
+      throw new LedgerError("LEDGER_SUPPLY_INVARIANT", "قاعدة حفظ المعروض مكسورة في حركة البروتوكول.");
+    }
     const entry = this.#record({
       type: "protocol",
       from,
@@ -385,8 +418,7 @@ export class Ledger {
       signature: null,
       ...(withdrawalId !== undefined ? { withdrawalId } : {}),
     });
-    this.#balances.set(from, balance - amount);
-    if (to !== null) this.#balances.set(to, this.balanceOf(to) + amount);
+    for (const [address, after] of finalBalances) this.#balances.set(address, after);
     this.#sealed = true;
     if (withdrawalId !== undefined) this.#withdrawals.add(withdrawalId);
     return entry;

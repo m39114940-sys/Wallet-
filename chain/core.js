@@ -25,6 +25,7 @@ import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
 import { isValidAddress } from "../js/ledger.js";
 import { checkBlockLimits, validateBlockLimits, BlockLimitError } from "./blocklimits.js";
+import { assertTransactionInBlock, assertLedgerBatchInvariants } from "./ledger-invariants.js";
 
 export const GENESIS_PREV_HASH = "0".repeat(64);
 export const SLASH_PERCENT = 5n; // double signing burns 5% of the stake and jails the validator
@@ -545,6 +546,13 @@ export async function applyUserTx(state, tx, config, fee, height) {
   }
 }
 
+// Applies one transaction only when its id is in the committed block transaction list.
+export async function applyBlockTransaction(state, tx, block, config, fee, height) {
+  const id = txId(tx);
+  assertTransactionInBlock(block, id, txId);
+  return applyUserTx(state, tx, config, fee, height);
+}
+
 // Splits `amount` among the parent block's certificate signers, by their weight at the current state.
 // Signers with no weight now (for example, jailed in the parent block) receive nothing. With no recipients, the
 // amount goes to the treasury. Remainder units go to the first signer in sorted order, so the split is exact.
@@ -987,14 +995,29 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
   }
 
   const fee = feeOf(parent, config);
+  const ledgerBefore = next.ledger.toJSON();
+  const ledgerStart = next.ledger.height;
   for (const tx of block.txs) {
     try {
-      await applyUserTx(next, tx, config, fee, block.height);
+      await applyBlockTransaction(next, tx, block, config, fee, block.height);
     } catch (err) {
+      if (err && ["TX_NOT_IN_COMMITTED_BLOCK", "NONCE_ALREADY_USED", "LEDGER_SUPPLY_INVARIANT", "LEDGER_NONCE_INVARIANT"].includes(err.code)) {
+        throw new ChainError(err.code, err.message);
+      }
       throw new ChainError("BAD_TX", `معاملة غير صالحة داخل الكتلة: ${err.message}`);
     }
+    assertLedgerBatchInvariants({
+      before: ledgerBefore,
+      after: next.ledger.toJSON(),
+      entries: next.ledger.toJSON().transactions.slice(ledgerStart),
+    });
   }
   if (config.economics !== undefined) await settleEconomics(next, block, parent, state, config, fee);
+  assertLedgerBatchInvariants({
+    before: ledgerBefore,
+    after: next.ledger.toJSON(),
+    entries: next.ledger.toJSON().transactions.slice(ledgerStart),
+  });
 
   if (block.evmTxs !== undefined) {
     if (!hasStateRoot(config)) throw new ChainError("BAD_EVM_TX", "معاملات EVM غير مسموحة في هذه السلسلة.");

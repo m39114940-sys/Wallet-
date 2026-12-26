@@ -1,19 +1,29 @@
 # دورة حياة المعاملة + استرجاع التخزين
 
 ## TxLifecycle
-- `trackAccepted(txId, {height})`: PENDING.
-- `onBlockCommitted(block)`: INCLUDED.
-- `onBlockFinalized(height)`: FINALIZED.
-- `onReorg({removedBlocks, addedBlocks})`: INCLUDED/FINALIZED → PENDING (إذا ما زالت فـmempool) وإلا DROPPED.
+- آلة حالات صريحة: `Received → Validated → Queued → Selected → Executing → Committed`.
+- الحالات النهائية: `Committed`, `Rejected`, `Expired`, `Cancelled`. لا تخرج منها أبداً.
+- كل انتقال خارج الجدول يُرفض بـ`TX_TRANSITION_ILLEGAL`؛ وأي انتقال من حالة نهائية يُرفض بـ`TX_TRANSITION_TERMINAL`.
+- `receive(txId)` أول انتقال إلى `Received`، وإعادة الاستقبال لا تغيّر الحالة. `transition` هو المسار الوحيد لتغيير الحالة.
+- `advanceTo(txId, target)` يمشي فقط على المسار الأمامي المسموح. `reconcileChain(chainTxs)` يثبّت معاملات السلسلة كـ`Committed` وينهي غير النهائية الغائبة كـ`Expired` بسبب `TX_RECOVERY_NOT_COMMITTED`.
+- `maxEntries` ممتلئ يرفض المعاملة الجديدة بـ`TX_LIFECYCLE_FULL` ولا يحذف إثباتاً نهائياً.
+
+## السجل الدائم للانتقالات
+- الملف `tx-transitions.json` مع `tx-transitions.json.highwater.json` فـ`dataDir`، والهوية مرتبطة بـ`chainId|genesisHash`.
+- الكتابة تستخدم `atomicWriteFile` و`atomicWriteHighWater` من `node/atomic-store-file.js` (ملف مؤقت، fsync، rename ذري، fsync للمجلد، وhigh-water مرتبط بالهوية).
+- عند إعادة التشغيل يُقرأ السجل ويتحقق التسلسل والهوية والبصمة. الكتابة التي تمّت قبل تحديث الـhighwater بمقدار سجل واحد تُستعاد؛ التراجع أو التلف يرفض الإقلاع بـ`TX_LOG_ROLLBACK` أو `TX_LOG_CORRUPT_JSON` أو `TX_LOG_SIDECAR_MISSING` أو `TX_LOG_HASH_MISMATCH` أو `TX_LOG_IDENTITY_MISMATCH`.
+- فشل كتابة السجل أثناء `commitBlock` يسجّل `storageFault` ويوقف العقدة برمز `TX_LOG_*`؛ إعادة التشغيل تعيد بناء الحالة من السلسلة وتوافق السجل دون تطبيق مزدوج.
 
 ## استرجاع التخزين
 - `recoverChainStorage(dataDir, {storageLock, log})` فـ`node/chain-recovery.js`.
 - JSON: `chain.json` مفسد/خاوا + `chain.json.bak` صالح → استرجاع؛ بلا .bak → `CHAIN_STORAGE_CORRUPT`.
 - LOG: سطر final مقطوع → truncate + log؛ السطور الصالحة لا تُمس.
-- لا يُصَنَّع أي блок جديد، ولا يُكتب فوق داتا صالحة.
+- لا يُصَنَّع أي بلوك جديد، ولا يُكتب فوق داتا صالحة.
 
 ## Wiring in the node
 
-- `ChainNode` keeps one `TxLifecycle`. `submitTx` records the accepted id, `commitBlock` records the committed block and finalizes it (this chain finalizes at depth one), `adoptSyncedChain` reports the removed and added blocks, and `pruneMempool` marks entries that can no longer apply as `DROPPED`.
-- `GET /tx/<id>` (`transactionStatus`) keeps its old `status` field and adds `state` from the lifecycle: `UNKNOWN`, `PENDING`, `INCLUDED`, `FINALIZED` or `DROPPED`.
-- `init()` calls `recoverChainStorage` before it reads anything: a corrupt `chain.json` is restored from `chain.json.bak`, a torn last line in the block log is cut, and a corrupt file with no valid backup stops startup with `CHAIN_STORAGE_CORRUPT`.
+- `ChainNode` keeps one `TxLifecycle` with the durable `TxTransitionLog`. `init()` calls `recoverChainStorage`, replays the chain, loads the transition log and reconciles it with committed blocks.
+- `submitTx` moves a new transaction `Received → Validated → Queued` and moves failed validation to `Rejected`. `assemble` marks included transactions `Selected`. `commitBlock` moves block transactions to `Committed`. `pruneMempool` marks entries that can no longer apply as `Expired`.
+- `adoptSyncedChain` reconciles the lifecycle with the candidate chain.
+- `GET /tx/<id>` (`transactionStatus`) keeps its old `status` field and adds `state` from the lifecycle.
+- Ledger checks: a replayed or double-spent nonce is refused with `NONCE_ALREADY_USED`; a transaction absent from the committed block is refused with `TX_NOT_IN_COMMITTED_BLOCK`; batch supply/nonce checks use `LEDGER_SUPPLY_INVARIANT` and `LEDGER_NONCE_INVARIANT`.

@@ -84,7 +84,7 @@ test("serialized concurrent SNN submissions cannot accept the same sender nonce 
 
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     const rejected = results.find((result) => result.status === "rejected");
-    assert.equal(rejected.reason.code, "NONCE_MISMATCH");
+    assert.equal(rejected.reason.code, "NONCE_ALREADY_USED");
     assert.equal(node.mempool.size, 1);
     assert.equal(node.mempoolState.ledger.nextNonce(alice.address), 1);
     assert.equal(node.mempoolState.ledger.balanceOf(alice.address), 99_000_000n);

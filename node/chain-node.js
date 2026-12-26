@@ -85,7 +85,8 @@ import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHa
 import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { checkBlockGas } from "../evm/gas.js";
-import { LegacyTxLifecycle as TxLifecycle } from "./tx-lifecycle-legacy.js";
+import { TxLifecycle } from "./tx-lifecycle.js";
+import { TxTransitionLog } from "./tx-transition-log.js";
 import { readCrashSafeJson, writeCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
 import { executionFeeFor, DEFAULT_FEES_V11 } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
@@ -260,8 +261,9 @@ export class ChainNode {
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
     this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
-    // Local view of where each accepted transaction stands: PENDING, INCLUDED, FINALIZED, DROPPED.
+    // One explicit transaction lifecycle with a durable transition log created in init().
     this.txLifecycle = new TxLifecycle();
+    this.txTransitionLog = null;
     this.feeHolds = new Map();
     this.feeHoldsPath = null;
     // Durable witness high-water journal; created in init() once the data directory is locked.
@@ -643,6 +645,7 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
+        this.initializeTxLifecycle(this.blocks);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety();
         this.syncReceiptIndex();
@@ -654,6 +657,7 @@ export class ChainNode {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
+        this.initializeTxLifecycle(this.blocks);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety({ allowInitialize: true });
         this.syncReceiptIndex();
@@ -671,6 +675,7 @@ export class ChainNode {
       this.state = await replayChain(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
+      this.initializeTxLifecycle(this.blocks);
       this.checkExternalAnchor();
       await this.initializeConsensusSafety();
       this.syncReceiptIndex();
@@ -706,6 +711,38 @@ export class ChainNode {
     }
     if (last.stateRoot !== stateRootOf(state, this.genesis)) {
       throw new ChainError("BAD_STATE_ROOT", "جذر الحالة المخزن لا يطابق إعادة تشغيل السلسلة.");
+    }
+  }
+
+  chainTransactions(blocks) {
+    const out = [];
+    for (const block of blocks) {
+      for (const tx of block.txs ?? []) {
+        out.push({ txId: txId(tx), height: block.height, blockHash: block.hash });
+      }
+    }
+    return out;
+  }
+
+  // Load the durable transition log, then prove it matches the replayed committed chain.
+  initializeTxLifecycle(blocks) {
+    const identity = `${this.genesis.chainId}|${genesisBlock(this.genesis).hash}`;
+    this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), { identity });
+    this.txTransitionLog.load();
+    this.txLifecycle = new TxLifecycle({ log: this.txTransitionLog });
+    this.txLifecycle.reconcileChain(this.chainTransactions(blocks));
+  }
+
+  runTxLifecycle(fn) {
+    try {
+      return fn();
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("TX_LOG_")) {
+        this.storageFault = error;
+        this.stop();
+        throw new ChainError(error.code, "فشل حفظ سجل انتقالات المعاملات؛ توقفت العقدة.");
+      }
+      throw error;
     }
   }
 
@@ -1251,15 +1288,15 @@ export class ChainNode {
   }
 
   #reconcileFeeHolds() {
-    for (const [txId, hold] of this.feeHolds) {
+    for (const [holdTxId, hold] of this.feeHolds) {
       if (hold.status !== "held") continue;
-      if (this.snnTransactions.has(txId)) {
+      if (this.snnTransactions.has(holdTxId)) {
         hold.status = "spent";
         // Derive the fee actually charged from the committed block, not from a
         // value that may have been stripped during normalisation.
         let charged = 0n;
         for (const block of this.blocks) {
-          const tx = (block.txs ?? []).find((candidate) => txId(candidate) === txId);
+          const tx = (block.txs ?? []).find((candidate) => txId(candidate) === holdTxId);
           if (!tx) continue;
           if (isWithdrawal(tx)) { charged = 0n; break; }
           const parent = block.height > 0 ? this.blocks[block.height - 1] : null;
@@ -1288,16 +1325,50 @@ export class ChainNode {
       throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات SNN ميزانية البيانات المعلقة لهذه العقدة.");
     }
 
-    // Apply against a cached shadow state that already includes earlier pending transactions.
-    // This preserves sequential nonce/balance checks while cloning the full ledger only once per mempool epoch.
+    const lifecycleState = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
     const sendFee = this.nextFee();
     const holdAmount = this.#feeHoldAmount(tx);
+    // A terminal transaction can never re-enter. Still validate it against a shadow copy first
+    // so a replay or a second spend with the same nonce reports the stable ledger reason code.
+    if (this.txLifecycle && lifecycleState !== "UNKNOWN" && lifecycleState !== "Committed" && this.txLifecycle.isTerminal(id)) {
+      const trial = await cloneState(this.mempoolState ?? this.state);
+      await applyUserTx(trial, tx, this.genesis, holdAmount, this.tip.height + 1);
+      throw new ChainError("TX_TRANSITION_TERMINAL", "المعاملة في حالة نهائية ولا يمكن إعادة إدخالها إلى قائمة الانتظار.");
+    }
+    let started = false;
+    if (this.txLifecycle && lifecycleState === "UNKNOWN") {
+      this.runTxLifecycle(() => this.txLifecycle.receive(id, { reasonCode: "TX_RECEIVED" }));
+      started = true;
+    }
     if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
-    await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
+    try {
+      await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
+    } catch (error) {
+      if (started) {
+        this.runTxLifecycle(() => this.txLifecycle.transition(id, "Rejected", {
+          reasonCode: error?.code ?? "BAD_TX",
+        }));
+      }
+      throw error;
+    }
+    if (this.txLifecycle) {
+      if (this.txLifecycle.status(id).state === "Received") {
+        this.runTxLifecycle(() => this.txLifecycle.transition(id, "Validated", { reasonCode: "TX_VALIDATED" }));
+      }
+      if (this.txLifecycle.status(id).state === "Validated") {
+        this.runTxLifecycle(() => this.txLifecycle.transition(id, "Queued", { reasonCode: "TX_QUEUED" }));
+      }
+      const afterState = this.txLifecycle.status(id).state;
+      if (this.txLifecycle.isTerminal(id)) {
+        throw new ChainError("TX_TRANSITION_TERMINAL", "المعاملة في حالة نهائية ولا يمكن إعادة إدخالها إلى قائمة الانتظار.");
+      }
+      if (afterState !== "Queued") {
+        throw new ChainError("TX_TRANSITION_ILLEGAL", "لا يمكن إعادة المعاملة إلى قائمة الانتظار من حالتها الحالية.");
+      }
+    }
 
     this.mempool.set(id, tx);
     this.mempoolBytes += txBytes;
-    this.txLifecycle.trackAccepted(id, { holdAmount });
     this.feeHolds.set(id, { txId: id, amount: holdAmount, sendFee, status: "held", charged: 0n, released: 0n, createdAt: Date.now() });
     this.#persistFeeHolds();
     this.gossip("/tx", tx);
@@ -1359,11 +1430,22 @@ export class ChainNode {
     for (const tx of this.mempool.values()) {
       // Honor the configured SNN transaction-count limit while preserving mempool order.
       if (maxTxs !== undefined && included.length >= maxTxs) break;
+      let applied = false;
       try {
         await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
-        included.push(tx);
+        applied = true;
       } catch {
         // Invalid after earlier transactions in this block. It is pruned after the commit.
+      }
+      if (applied) {
+        included.push(tx);
+        const id = txId(tx);
+        if (this.txLifecycle && this.txLifecycle.status(id).state === "Queued") {
+          this.runTxLifecycle(() => this.txLifecycle.transition(id, "Selected", {
+            reasonCode: "TX_SELECTED",
+            height: this.tip.height + 1,
+          }));
+        }
       }
     }
     const evmTxs = this.selectEvmTxs();
@@ -1591,8 +1673,14 @@ export class ChainNode {
       this.state = state;
       this.checkExternalAnchor();
       // The block is committed with a quorum, and this chain finalizes at depth one.
-      this.txLifecycle.onBlockCommitted(block);
-      this.txLifecycle.onBlockFinalized(block.height);
+      for (const tx of block.txs ?? []) {
+        const id = txId(tx);
+        this.runTxLifecycle(() => this.txLifecycle.advanceTo(id, "Committed", {
+          reasonCode: "TX_COMMITTED",
+          height: block.height,
+          blockHash: block.hash,
+        }));
+      }
       // The fee actually debited for an SNN transaction is the block fee of the
       // parent (feeOf), not a value read from tx fields that normalise away.
       // Withdrawals pay no user fee. Charge only what the ledger moved.
@@ -1649,7 +1737,14 @@ export class ChainNode {
       } catch {
         this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
         this.mempool.delete(id);
-        this.txLifecycle.dropPending(id);
+        if (this.txLifecycle) {
+          const lifecycleState = this.txLifecycle.status(id).state;
+          if (lifecycleState !== "UNKNOWN" && !this.txLifecycle.isTerminal(id)) {
+            this.runTxLifecycle(() => this.txLifecycle.transition(id, "Expired", {
+              reasonCode: "TX_PRUNED_FROM_MEMPOOL",
+            }));
+          }
+        }
         const hold = this.feeHolds.get(id);
         if (hold && hold.status === "held") {
           hold.status = "released";
@@ -1895,14 +1990,7 @@ export class ChainNode {
         this.stop();
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
-      const previousBlocks = this.blocks;
-      // Transactions only in the old chain are reverted; transactions only in the new one are included.
-      const keptHashes = new Set(candidateBlocks.map((b) => b.hash));
-      const addedHashes = new Set(previousBlocks.map((b) => b.hash));
-      this.txLifecycle.onReorg({
-        removedBlocks: previousBlocks.filter((b) => !keptHashes.has(b.hash)),
-        addedBlocks: candidateBlocks.filter((b) => !addedHashes.has(b.hash)),
-      });
+      this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks)));
       this.blocks = candidateBlocks;
       this.state = state;
       this.checkExternalAnchor();

@@ -1006,3 +1006,20 @@
 | verify Android 9 real #373 | مفتوح | يتطلب جهاز فعلي |
 | audit مستقل | مفتوح | غير منفَّذ |
 | activation | غير مفعّل | Mainnet unauthorized |
+
+## 74. دفعة B35 — استقرار المحفظة ونموذج الاقتصاد والرسوم
+
+**النطاق:** توحيد نموذج الرسوم في مصدر واحد، الشروط الثلاثة للرسوم الديناميكية، فصل رسوم الإرسال عن التنفيذ مع الاحتجاز والإرجاع، الحرق 90/5/5، ترتيب حتمي بلا انتقاء حسب الرسوم، واتساق مكافآت المعدنين والمدققين بلا تغيير في الأرقام المعتمدة.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مصدر حقيقة واحد لكل حساب الرسوم | منفَّذ | `econ/fee-policy.js`؛ إعادة تصدير/تفويض من `fees-v11`, `fee-model`, `rules`, `chain/fees`, `evm/gas`, `evm/transfer`, `economic-rewards` |
+| رسوم ديناميكية بثلاثة شروط فقط (حدود، ازدحام فقط، بلا أثر رجعي) | منفَّذ | `dynamicSendFee`, `DYNAMIC_FEE_CONDITIONS`, رمز `FEE_POLICY_EXTRA_CONDITION` |
+| فصل رسم الإرسال عن رسم التنفيذ + احتجاز السقف وإرجاع الفائض | منفَّذ | `quoteFee` / `FeeModel.hold` / `settle`، `node/chain-node.js` |
+| فشل التنفيذ بعد البدء يخصم التكلفة الحقيقية فقط | منفَّذ | `ExecutionFailed` في `FeeModel` و`failTxExecution` |
+| منع الخصم المزدوج | منفَّذ | `FEE_DOUBLE_DEBIT` + سجل التسوية الدائم |
+| التوزيع 90/5/5 والحرق 5% بلا تغيير Genesis/المعروض/الإجماع/الإصدار | منفَّذ | `splitBaseFee` / `splitApprovedFee`، اختبار `applyBlock` |
+| ترتيب حتمي بلا cherry-picking حسب الرسوم | منفَّذ | `orderMempoolTxs` و`compareMempoolOrder` واستعماله في `ChainNode.assemble` |
+| اتساق مكافآت المعدنين والمدققين مع الأرقام المعتمدة | منفَّذ | `minerRewardFor`, `validatorFeeShare`, `miningRewardAt`, `splitByWorkPoints` |
+| اختبارات حتمية | منفَّذ | `tests/b35-fee-model-stability.test.js` (9 اختبارات) |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

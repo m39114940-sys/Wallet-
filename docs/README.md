@@ -140,6 +140,7 @@
 - [security/b32-mining-security-phase-a.md](security/b32-mining-security-phase-a.md)
 - [security/b33-android-resource-adapter.md](security/b33-android-resource-adapter.md)
 - [security/b34-fair-mining-anti-sybil.md](security/b34-fair-mining-anti-sybil.md)
+- [security/b35-wallet-stability-fee-model.md](security/b35-wallet-stability-fee-model.md)
 - [security/real-device-test-plan.md](security/real-device-test-plan.md)
 - [security/audit-package.md](security/audit-package.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)

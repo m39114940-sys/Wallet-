@@ -9,6 +9,7 @@ import { isEvmAddress } from "./accounts.js";
 import { validateAccessList } from "./typed-tx.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "./params.js";
 import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js";
+import { evmGasFee } from "../econ/fee-policy.js";
 
 export const INTRINSIC_GAS = 21_000n; // a plain value transfer always uses exactly this much gas
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
@@ -66,7 +67,7 @@ export function applyTransferEntry(accounts, entry, chainId, baseFee = TESTNET_G
       throw new EvmError("BAD_NONCE", "nonce does not match the sender account");
     }
     const value = BigInt(entry.value);
-    const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
+    const fee = evmGasFee(INTRINSIC_GAS, TESTNET_GAS_POLICY.gasPriceBase);
     accounts.debit(sender, value + fee);
     accounts.credit(entry.to, value);
     accounts.bumpNonce(sender);
@@ -140,7 +141,7 @@ export function applyTransferEntry(accounts, entry, chainId, baseFee = TESTNET_G
   } else {
     effectiveGasPrice = TESTNET_GAS_POLICY.gasPriceBase;
   }
-  const fee = INTRINSIC_GAS * effectiveGasPrice;
+  const fee = evmGasFee(INTRINSIC_GAS, effectiveGasPrice);
   accounts.debit(sender, value + fee);
   accounts.credit(entry.to, value);
   accounts.bumpNonce(sender);

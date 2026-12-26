@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync, existsSync, copyFileSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { atomicWrite } from "./wallet-storage.js";
+import { splitByBps } from "../econ/fee-policy.js";
 
 export class EconomicRewardsError extends Error {
   constructor(code, message) {
@@ -75,11 +76,9 @@ export class RewardDistributor {
       if (typeof v !== "bigint" || v < 0n || v > 10000n) fail("REWARD_SPLIT_BPS_INVALID", "Split bps must be 0..10000.");
     }
     if (validators + miners + treasury + burn !== 10000n) fail("REWARD_SPLIT_SUM_INVALID", "Split bps must sum to 10000.");
-    const vAmt = (fee * validators) / 10000n;
-    const mAmt = (fee * miners) / 10000n;
-    const tAmt = (fee * treasury) / 10000n;
-    const bAmt = fee - vAmt - mAmt - tAmt;
-    return Object.freeze({ validators: vAmt, miners: mAmt, treasury: tAmt, burn: bAmt });
+    // Single source of truth: econ/fee-policy.js owns the split arithmetic.
+    const split = splitByBps(fee, { validators, miners, treasury, burn }, "burn");
+    return Object.freeze({ validators: split.validators, miners: split.miners, treasury: split.treasury, burn: split.burn });
   }
 }
 

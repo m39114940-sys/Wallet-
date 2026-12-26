@@ -12,9 +12,27 @@ import {
   executionFeeFor,
   splitBaseFee,
   DEFAULT_FEES_V11,
-} from "./fees-v11.js";
+} from "./fee-policy.js";
 
-export { sendFeeFor, executionFeeFor, splitBaseFee, DEFAULT_FEES_V11 } from "./fees-v11.js";
+export {
+  sendFeeFor,
+  executionFeeFor,
+  splitBaseFee,
+  splitApprovedFee,
+  DEFAULT_FEES_V11,
+  FEE_MODEL_APPROVED,
+  DYNAMIC_FEE_CONDITIONS,
+  dynamicSendFee,
+  splitByBps,
+  evmGasFee,
+  evmNextBaseFee,
+  evmEffectiveGasPrice,
+  evmFeeSplit,
+  orderMempoolTxs,
+  compareMempoolOrder,
+  minerRewardFor,
+  validatorFeeShare,
+} from "./fee-policy.js";
 
 export class FeeModelError extends Error {
   constructor(code, message) {

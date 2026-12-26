@@ -8,7 +8,9 @@
 // micro-SNN (1 SNN = 1,000,000 units, as in js/ledger.js) and use BigInt, so no
 // rounding loss occurs.
 
-export const BPS_DENOMINATOR = 10_000n;
+import { BPS_DENOMINATOR as _BPS, splitLegacyFee } from "./fee-policy.js";
+
+export const BPS_DENOMINATOR = _BPS;
 
 export class EconError extends Error {
   constructor(code, message) {
@@ -67,10 +69,8 @@ export function feeForUtilisation(utilisationBps, params) {
 // Splits a total fee exactly. Validators receive the remainder, so the three parts always sum to the fee.
 export function splitFee(fee, feeSplitBps) {
   if (!isUnits(fee)) fail("الرسم يجب أن يكون قيمة صحيحة غير سالبة.");
-  const securityTreasury = (fee * feeSplitBps.securityTreasury) / BPS_DENOMINATOR;
-  const burn = (fee * feeSplitBps.burn) / BPS_DENOMINATOR;
-  const validators = fee - securityTreasury - burn;
-  return { validators, securityTreasury, burn };
+  // Single source of truth: econ/fee-policy.js owns the split arithmetic.
+  return splitLegacyFee(fee, feeSplitBps);
 }
 
 // Supplementary issuance: tops validator fee income up to the target, capped by the remaining pool.

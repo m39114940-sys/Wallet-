@@ -85,15 +85,31 @@ export class PhoneResourcePolicy {
 }
 
 export class MiningWorkerSupervisor {
-  constructor({ resourceAdapter = null, policy = null, maxWorkers = null, now = Date.now, onStop = null } = {}) {
+  constructor({ resourceAdapter = null, policy = null, maxWorkers = null, now = Date.now, onStop = null,
+    mode = null, testMode = null, production = null, productionMode = null } = {}) {
+    // Separate test mode from production mode. Production mining must never
+    // start on default device values; only an injected, trusted resourceAdapter
+    // counts as evidence that a device is fit.
+    const explicitProduction = production === true || productionMode === true ||
+      mode === "production" || mode === "prod";
+    const explicitTest = testMode === true || mode === "test" || mode === "testing" ||
+      mode === "dev" || mode === "development";
+    let isTestMode;
+    if (explicitProduction) isTestMode = false;
+    else if (explicitTest) isTestMode = true;
+    else if (testMode === false || production === false || productionMode === false) isTestMode = false;
+    else isTestMode = true; // backward compatible default: tests may omit an adapter
+    this.testMode = isTestMode;
+    this.productionMode = !isTestMode;
     this.resourceAdapter = (resourceAdapter && typeof resourceAdapter.read === "function") ? resourceAdapter : null;
     this.policy = policy instanceof PhoneResourcePolicy ? policy : new PhoneResourcePolicy(policy ?? (maxWorkers ? { maxWorkers } : {}));
     if (maxWorkers !== null && maxWorkers !== undefined) {
       this.policy.maxWorkers = safeNonNegativeInt(maxWorkers, "maxWorkers");
       if (this.policy.maxWorkers < 1) this.policy.maxWorkers = 1;
     }
-    if (!this.resourceAdapter) {
-      // Lazy import is avoided; callers should inject. Fall back to a minimal adapter.
+    if (!this.resourceAdapter && this.testMode) {
+      // Test mode only: a minimal adapter so unit tests can exercise logic without
+      // a real device. These defaults are never treated as evidence in production.
       this.resourceAdapter = { read: () => ({ availableMemoryBytes: 0, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 1 }) };
     }
     this.now = typeof now === "function" ? now : () => Date.now();
@@ -103,7 +119,20 @@ export class MiningWorkerSupervisor {
     this.workerOrder = [];
   }
 
-  #resources() { return this.resourceAdapter.read(); }
+  #resources() {
+    if (!this.resourceAdapter) {
+      if (this.productionMode) throw new PhoneResourcePolicyError("PHONE_RESOURCE_ADAPTER_REQUIRED", "Production mining requires a trusted resource adapter.");
+      this.resourceAdapter = { read: () => ({ availableMemoryBytes: 0, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 1 }) };
+    }
+    return this.resourceAdapter.read();
+  }
+
+  #requireAdapter() {
+    if (this.productionMode && !this.resourceAdapter) {
+      return { ok: false, reason: "PHONE_RESOURCE_ADAPTER_REQUIRED" };
+    }
+    return { ok: true, reason: null };
+  }
 
   status() {
     return Object.freeze({
@@ -121,6 +150,8 @@ export class MiningWorkerSupervisor {
   canStart(workerId) {
     if (typeof workerId !== "string" || workerId.length === 0) phoneFail("PHONE_RESOURCE_WORKER_INVALID", "Worker id is required.");
     if (this.workers.has(workerId)) return { ok: false, reason: "PHONE_RESOURCE_WORKER_DUPLICATE" };
+    const adapterCheck = this.#requireAdapter();
+    if (!adapterCheck.ok) return adapterCheck;
     const evaluation = this.policy.evaluate(this.#resources(), this.workers.size);
     if (!evaluation.ok) return { ok: false, reason: evaluation.reason };
     if (this.workers.size >= evaluation.maxWorkers) return { ok: false, reason: "PHONE_RESOURCE_MAX_WORKERS" };

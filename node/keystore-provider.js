@@ -15,6 +15,7 @@
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
 import { decryptKeyfile, isEncryptedKeyfile } from "./keyfile.js";
+import { Pkcs11KeyProvider } from "./key-provider-pkcs11.js";
 
 export class KeystoreProviderError extends Error {
   constructor(code, message) {
@@ -181,40 +182,24 @@ export class Pkcs11KeystoreProvider {
   constructor(options = {}) {
     const o = (typeof options === "string") ? { modulePath: options } : (options || {});
     this.type = "pkcs11";
-    this.modulePath = o.modulePath ?? o.module ?? o.library ?? o.libraryPath ?? null;
-    this.slot = o.slot ?? o.slotId ?? 0;
-    this.pin = o.pin ?? o.password ?? null;
-    this.keyLabel = o.keyLabel ?? o.label ?? null;
+    this.provider = new Pkcs11KeyProvider(o);
     this.rotationWindowMs = Number.isFinite(o.rotationWindowMs) ? o.rotationWindowMs : 60_000;
     this.previous = [];
-    this.currentPublicKey = null;
     this.now = typeof o.now === "function" ? o.now : () => Date.now();
-    this._available = false;
-    this._detail = "pkcs11 not configured";
-    // Fail-closed probe: never load a module unless explicitly configured.
-    if (typeof this.modulePath === "string" && this.modulePath.length > 0) {
-      try {
-        // We deliberately do not require() a native addon; only check the file exists and is readable.
-        if (!existsSync(this.modulePath)) throw new Error("module not found");
-        statSync(this.modulePath);
-        this._available = false; // module present but no binding in this build
-        this._detail = "pkcs11 module present but no native binding available";
-      } catch (err) {
-        this._available = false;
-        this._detail = `pkcs11 unavailable: ${err.message}`;
-      }
-    } else {
-      this._detail = "pkcs11 module not configured";
-    }
   }
-  get publicKey() { this._fail(); }
-  _fail() { throw new KeystoreProviderError("HSM_UNAVAILABLE", this._detail); }
-  getPublicKey() { this._fail(); }
-  async sign() { this._fail(); }
-  async rotate() { this._fail(); }
-  async verify() { return false; }
-  get publicKeys() { return []; }
-  health() { return { ok: false, detail: this._detail, code: "HSM_UNAVAILABLE" }; }
+  get publicKey() { return this.provider.publicKey; }
+  getPublicKey() { return this.provider.getPublicKey(); }
+  async sign(data) { return this.provider.sign(data); }
+  async rotate(next) {
+    const old = this.provider.publicKey;
+    const nextKey = await this.provider.rotate(next);
+    this.previous.unshift({ publicKey: old, expiresAt: this.now() + this.rotationWindowMs });
+    this.previous = this.previous.filter((k) => k.expiresAt > this.now());
+    return nextKey;
+  }
+  async verify(data, signature) { return this.provider.verify(data, signature); }
+  get publicKeys() { return [this.provider.publicKey]; }
+  health() { return this.provider.health(); }
 }
 
 export function createKeystoreProvider(type, config = {}) {

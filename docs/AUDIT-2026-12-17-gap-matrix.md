@@ -408,7 +408,7 @@
 | اختبارات | منفَّذ | `tests/tx-lifecycle.test.js`، `tests/chain-recovery.test.js`، `tests/tx-lifecycle-node.test.js` |
 | وثائق | منفَّذ | `docs/operations/tx-lifecycle-and-recovery.md` |
 
-### 37.1 ما لم يُنجز، وسبته
+### 37.1 ما لم يُنجز، وسببه
 - استرجاع المقاعد (fsck) للسلسلة الطويلة ما تبدلش فهاد الدفعة: النطاق كان `chain.json` والـblock log.
 
 ## 38. دفعة 2026-12-24 — المرحلة 22: جذر الحالة عند الإقلاع والاعتماد + سياج witness الدائم
@@ -939,3 +939,15 @@
 | npm test ×3 | منفَّذ | 0 فشل |
 | pre-production review | منفَّذ | `docs/security/pre-production-review.md` |
 | link docs index | منفَّذ | `docs/README.md` |
+
+## 70. دفعة B31 — توقيع ما بعد الكم ومزوّد PKCS#11
+
+**النطاق:** حد توقيع هجين Ed25519 + ML-DSA-65، ومزوّد مفاتيح PKCS#11/HSM مع test doubles، توثيق.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| hybrid signer | منفَّذ | `node/hybrid-signer.js` |
+| envelope متوافق | منفَّذ | `node/hybrid-signature-envelope.js` |
+| pkcs11 adapter | منفَّذ | `node/key-provider-pkcs11.js` |
+| docs | منفَّذ | `docs/security/b31-pqc-signing-hsm.md` |
+| activation | غير مفعّل | Mainnet unauthorized |

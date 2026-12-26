@@ -21,11 +21,12 @@ This document is the review an auditor and the owner read before launch. It list
 | B27 | Phone resource supervisor, Android adapter and 100-node stress | #529 | `688014fa` | `tests/b27-phone-resources.test.js`, `tests/b27-stress.test.js` | `docs/security/b27-phone-resources.md` |
 | B28 | Reward security, mining quotas and crash-safe payout ledger | #530 | `277da66d` | `tests/b28-reward-security.test.js` | `docs/security/b28-reward-security.md` |
 | B29 | Graded stress and scale harness | #537 | `16e1d178` | `tests/b29-stress-scale.test.js` | `docs/security/b29-stress-scale.md` |
+| B31 | Hybrid Ed25519 + ML-DSA-65 signing and PKCS#11 key provider | #554 | in review | `tests/b31-pqc-signing-hsm.test.js` | `docs/security/b31-pqc-signing-hsm.md` |
 
 ## 2. Open risks
 
-- ML-DSA is verifier-only. Signing is not implemented.
-- There is no real HSM or PKCS#11 support.
+- ML-DSA signing exists behind `node/hybrid-signer.js`; the pure-JS implementation is not audited for side channels or timing.
+- The PKCS#11 provider is exercised against a fake in-memory module. No real HSM hardware is validated, and the module ABI assumptions are unverified on hardware.
 - Real Android 9 device evidence is open (#373).
 - Real Android adapters and a real device fleet are not validated.
 - Final Genesis and the validator cost model are owner decisions and are not set.
@@ -33,12 +34,12 @@ This document is the review an auditor and the owner read before launch. It list
 - The 7% burn proposal has no independent simulation.
 
 ## 3. What the evidence covers and what it does not
-
 The stress harness in `node/stress-scale.js` runs in one process. It uses real `HybridPeerTransport` code paths. It does not exercise a real network cluster. The state root it compares is a digest of the accepted share set and the ledger count. It is not a full chain state root.
 
 ## 4. Mainnet status
 
-Mainnet is not authorized. Genesis is unchanged. No economic number changed.
+Mainnet is not authorized.
+Genesis is unchanged. No economic number changed.
 
 ## 5. Launch checklist
 

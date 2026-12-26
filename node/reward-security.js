@@ -256,7 +256,7 @@ export class MiningPeerQuota {
   }
 
   #state(peerId) {
-    if (!this.peers.has(peerId)) this.peers.set(peerId, { messages: [], jobs: 0, shares: new Map(), cooldownUntil: 0 });
+    if (!this.peers.has(peerId)) this.peers.set(peerId, { messages: [], head: 0, jobs: 0, shares: new Map(), cooldownUntil: 0 });
     return this.peers.get(peerId);
   }
 
@@ -265,8 +265,21 @@ export class MiningPeerQuota {
     const st = this.#state(peerId);
     if (now < st.cooldownUntil) return { ok: false, code: "MINING_PEER_COOLDOWN" };
     const windowStart = now - 1000;
-    st.messages = st.messages.filter((t) => t > windowStart);
-    if (st.messages.length >= this.messagesPerSec) {
+    // Keep an index into the timestamp array instead of rebuilding it with
+    // filter() on every message: filtering copied and scanned the whole array
+    // each call, which made a tight loop O(n^2). Advancing head drops old
+    // timestamps in amortized O(1) because each entry is skipped once.
+    while (st.head < st.messages.length && st.messages[st.head] <= windowStart) st.head += 1;
+    // Compact occasionally so the array does not grow forever from dropped head.
+    if (st.head > 64 && st.head * 2 > st.messages.length) {
+      st.messages = st.messages.slice(st.head);
+      st.head = 0;
+    }
+    const liveCount = st.messages.length - st.head;
+    // Guard against unbounded growth when messagesPerSec is very large: reject
+    // once the live count reaches the limit, and never store more than
+    // messagesPerSec timestamps (oldest are dropped by the head index first).
+    if (liveCount >= this.messagesPerSec) {
       st.cooldownUntil = now + this.cooldownMs;
       return { ok: false, code: "MINING_QUOTA_MESSAGES_PER_SEC" };
     }

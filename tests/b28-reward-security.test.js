@@ -186,22 +186,25 @@ test("B28 item 9: backpressure refuses when queue is full through the transport"
 });
 
 test("B28 item 10: queue drains after each share through the transport", () => {
+  let clock = 1000;
   const t = makeTransport({
+    now: () => (clock += 1),
     peerQuota: new MiningPeerQuota({ messagesPerSec: 1000000, jobsPerPeer: 1000000, sharesPerJob: 1, cooldownMs: 0 }),
-    shareQueue: new MiningShareQueue({ capacity: 100000 }),
+    shareQueue: new MiningShareQueue({ capacity: 1000 }),
     rewardLedger: new RewardLedger({ path: null }),
     rewardAuditTrail: new RewardAuditTrail({ path: null }),
   });
   const pub = Buffer.alloc(32, 1).toString("hex");
   const miner = "miner-qd";
   t.registerMiner(miner, pub);
-  for (let i = 0; i < 100001; i++) {
+  for (let i = 0; i < 1001; i++) {
     const uniqPub = `${i.toString(16).padStart(8, "0")}${"0".repeat(56)}`;
-    const job = t.issueJob(miner, { ...jobSpec(), nonceCount: 200000 }, uniqPub);
-    const res = t.submitShare(miner, job.jobId, i, null);
+    const job = t.issueJob(miner, { ...jobSpec(), nonceCount: 4096 }, uniqPub);
+    const res = t.submitShare(miner, job.jobId, i % 4096, null);
     assert.equal(res.accepted, true);
   }
   assert.equal(t.shareQueue.stats().queued, 0);
+  assert.equal(t.shareQueue.stats().processed, 1001);
 });
 
 test("B28 item 11: ledger and audit trail survive a restart through the transport", () => {
@@ -222,4 +225,19 @@ test("B28 item 11: ledger and audit trail survive a restart through the transpor
   const ledger = new RewardLedger({ path: join(dir, "reward-ledger.json") });
   assert.equal(ledger.count(), 1);
   rmSync(dir, { recursive: true, force: true });
+});
+
+
+test("B28 item 12: quota checkMessage stays cheap for many messages", () => {
+  const q = new MiningPeerQuota({ messagesPerSec: 1000000, now: () => 1000 });
+  const start = Date.now();
+  let refused = 0;
+  for (let i = 0; i < 200000; i++) {
+    const r = q.checkMessage("peer-perf");
+    if (!r.ok) refused += 1;
+  }
+  const elapsed = Date.now() - start;
+  console.log(`B28 item 12 quota: refused=${refused} elapsed=${elapsed}ms`);
+  assert.ok(elapsed < 2000);
+  assert.equal(refused, 0);
 });

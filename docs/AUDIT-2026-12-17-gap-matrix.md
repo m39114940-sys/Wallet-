@@ -984,3 +984,25 @@
 | قياس الطاقة | مفتوح | غير منفَّذ |
 | audit مستقل | مفتوح | غير منفَّذ |
 | activation | غير مفعّل | Mainnet unauthorized |
+
+## 73. دفعة B34 — تعدين عادل، مكافحة Sybil، قياس الطاقة، إثبات متعدد العمليات (Phase C/D)
+
+**النطاق:** توزيع عادل بلا cherry-picking، حماية Sybil بلا سلطة مركزية، محاسبة طاقة، إثبات متعدد العمليات (10+).
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| توزيع عادل ( seeded shuffle/rotation) | منفَّذ | `FairJobAllocator` في `node/reward-security.js` |
+| وزن الحصة (shareWeight) | منفَّذ | `HybridPeerTransport.issueJob` |
+| منع double credit (كامل المسار) | منفَّذ | `submissionStore` + `RewardLedger` + `credited` |
+| رفض shares قديمة/مزورة (typed reasons) | منفَّذ | `HYBRID_TRANSPORT_EXPIRED_LEASE`, `NONCE_OUT_OF_RANGE`, `WRONG_KEY`, `REPLAYED_SHARE` |
+| ربط الهوية بالمفتاح | منفَّذ | `registerMiner`, `MiningIdentityRegistry` |
+| rate limits per identity/peer | منفَّذ | `MiningPeerQuota`, identity token bucket, `ConnectionChurnLimiter` |
+| سقف work in flight per identity | منفَّذ | `maxIdentityJobsInFlight` |
+| تكلفة churn (lease مسجل) | منفَّذ | `requireLeaseForWork` |
+| reputation (لا يحل محل PoW) | منفَّذ | `ReputationLedger.canBypassPoW() === false` |
+| محاسبة طاقة (measured/estimated/unavailable) | منفَّذ | `node/mining-energy.js` |
+| إثبات متعدد العمليات (10+) | منفَّذ | `tests/b34-multi-process.test.js` |
+| بوابة إنتاج (defaults not evidence) | منفَّذ | unchanged |
+| verify Android 9 real #373 | مفتوح | يتطلب جهاز فعلي |
+| audit مستقل | مفتوح | غير منفَّذ |
+| activation | غير مفعّل | Mainnet unauthorized |

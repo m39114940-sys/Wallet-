@@ -290,6 +290,18 @@ export class HybridPeerTransport {
     this.messageValidator = (o.messageValidator instanceof MiningMessageValidator) ? o.messageValidator : new MiningMessageValidator(o.messageValidatorOptions ?? {});
     this.shareQueue = (o.shareQueue instanceof MiningShareQueue) ? o.shareQueue : new MiningShareQueue(o.shareQueueOptions ?? {});
     this.minerKeys = new Map(); // minerId -> public key hex
+    this.minerIdentities = new Map(); // minerId -> publicKey hex (identity binding)
+    this.identityByPublicKey = new Map(); // publicKey hex -> minerId
+    this.reputation = new Map(); // minerId -> { accepted, rejected, churn, score }
+    this.registeredLeases = new Map(); // minerId -> Set of lease ids
+    this.identityJobsInFlight = new Map(); // minerId -> Set of job ids
+    this.connectionChurn = new Map(); // peerId -> timestamps
+    this.strictIdentityBinding = o.strictIdentityBinding === true;
+    this.requireLeaseForWork = o.requireLeaseForWork === true;
+    this.maxIdentityJobsInFlight = Number.isSafeInteger(o.maxIdentityJobsInFlight) && o.maxIdentityJobsInFlight > 0 ? o.maxIdentityJobsInFlight : this.maxConcurrentJobsPerMiner;
+    this.identityRatePerSec = Number.isSafeInteger(o.identityRatePerSec) && o.identityRatePerSec > 0 ? o.identityRatePerSec : 100000;
+    this.identityRateBurst = Number.isSafeInteger(o.identityRateBurst) && o.identityRateBurst > 0 ? o.identityRateBurst : 100000;
+    this.identityBuckets = new Map();
     this.buckets = new Map(); // peerId -> token bucket
     this.requireSignedShares = o.requireSignedShares === true;
     this.counters = {
@@ -455,6 +467,7 @@ export class HybridPeerTransport {
       this.counters.keyRotations += 1;
     }
     this.peers.set(peerId, { keys: normalized, since: nowMs(this.now) });
+    this.trackConnection(peerId, nowMs(this.now));
     this.counters.handshakes += 1;
     return { ok: true, rotated: !!existing };
   }
@@ -473,12 +486,62 @@ export class HybridPeerTransport {
     return true;
   }
 
-  registerMiner(minerId, publicKey) {
+  registerMiner(minerId, publicKey, options = {}) {
     if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
     const pk = publicKeyHexOf(publicKey);
     if (!pk) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_KEYS", "bad miner key");
+    const strict = options?.strict === true || this.strictIdentityBinding;
+    // Identity binding: one public key may not appear as several independent miners.
+    const existingOwner = this.identityByPublicKey.get(pk);
+    if (existingOwner && existingOwner !== minerId) {
+      this.counters.sharesRejected += 0;
+      if (strict) throw new HybridTransportError("HYBRID_TRANSPORT_SYBIL_IDENTITY", "miner identity already bound to another miner");
+      return { ok: false, code: "HYBRID_TRANSPORT_SYBIL_IDENTITY", minerId: existingOwner };
+    }
+    const previousKey = this.minerIdentities.get(minerId);
+    if (previousKey && previousKey !== pk && strict) {
+      throw new HybridTransportError("HYBRID_TRANSPORT_IDENTITY_KEY_MISMATCH", "miner identity key mismatch");
+    }
     this.minerKeys.set(minerId, pk);
-    return { ok: true, minerId };
+    this.minerIdentities.set(minerId, pk);
+    this.identityByPublicKey.set(pk, minerId);
+    if (!this.reputation.has(minerId)) this.reputation.set(minerId, { accepted: 0, rejected: 0, churn: 0, score: 0 });
+    return { ok: true, minerId, publicKey: pk };
+  }
+
+  bindMinerIdentity(minerId, publicKey, options = {}) { return this.registerMiner(minerId, publicKey, options); }
+
+  registerLease(minerId, leaseId) {
+    if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
+    if (typeof leaseId !== "string" || leaseId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_LEASE", "bad lease");
+    if (!this.registeredLeases.has(minerId)) this.registeredLeases.set(minerId, new Set());
+    this.registeredLeases.get(minerId).add(leaseId);
+    return { ok: true };
+  }
+
+  recordReputation(minerId, delta, reason = null) {
+    if (!this.reputation.has(minerId)) this.reputation.set(minerId, { accepted: 0, rejected: 0, churn: 0, score: 0 });
+    const r = this.reputation.get(minerId);
+    const d = Number.isFinite(delta) ? delta : 0;
+    r.score += d;
+    if (d >= 0) r.accepted += 1; else r.rejected += 1;
+    if (reason === "churn") r.churn += 1;
+    this.reputation.set(minerId, r);
+    // Reputation is recorded only; it never gates payouts or replaces PoW.
+    return { ...r };
+  }
+
+  reputationScore(minerId) { return this.reputation.get(minerId)?.score ?? 0; }
+
+  trackConnection(peerId, now = this.now()) {
+    if (typeof peerId !== "string" || peerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_PEER", "bad peer");
+    if (!this.connectionChurn.has(peerId)) this.connectionChurn.set(peerId, []);
+    const arr = this.connectionChurn.get(peerId);
+    arr.push(now);
+    // keep last 60s
+    const cutoff = now - 60_000;
+    while (arr.length && arr[0] < cutoff) arr.shift();
+    return arr.length;
   }
 
   seal(peerId, plaintext, aad = {}) {
@@ -528,6 +591,31 @@ export class HybridPeerTransport {
     if (active.size >= this.maxConcurrentJobsPerMiner) {
       throw new HybridTransportError("HYBRID_TRANSPORT_TOO_MANY_JOBS", "too many concurrent jobs");
     }
+    // Anti-Sybil: per-identity in-flight ceiling and rate limit.
+    const idActive = this.identityJobsInFlight.get(minerId) ?? new Set();
+    if (idActive.size >= this.maxIdentityJobsInFlight) {
+      throw new HybridTransportError("HYBRID_TRANSPORT_IDENTITY_IN_FLIGHT_LIMIT", "identity has too much work in flight");
+    }
+    const idBucket = this.identityBuckets.get(minerId);
+    const idRes = (idBucket ? idBucket : { tokens: this.identityRateBurst, last: nowMs(this.now) });
+    // simple token bucket
+    const now = nowMs(this.now);
+    const elapsed = Math.max(0, now - idRes.last);
+    const refill = (elapsed / 1000) * this.identityRatePerSec;
+    let tokens = Math.min(this.identityRateBurst, idRes.tokens + refill);
+    if (tokens < 1) {
+      this.identityBuckets.set(minerId, { tokens, last: now });
+      throw new HybridTransportError("HYBRID_TRANSPORT_IDENTITY_RATE_LIMITED", "identity rate limited");
+    }
+    tokens -= 1;
+    this.identityBuckets.set(minerId, { tokens, last: now });
+    // Cost to churn: identity must have a registered lease before it can receive work (when enabled).
+    if (this.requireLeaseForWork) {
+      const leases = this.registeredLeases.get(minerId);
+      if (!leases || leases.size === 0) {
+        throw new HybridTransportError("HYBRID_TRANSPORT_IDENTITY_LEASE_REQUIRED", "identity must register a lease before receiving work");
+      }
+    }
     const spec = jobSpec ?? {};
     const pk = publicKeyHexOf(minerKey) ?? publicKeyHexOf(spec);
     if (pk) this.minerKeys.set(minerId, pk);
@@ -547,17 +635,21 @@ export class HybridPeerTransport {
     }
     const expiresAt = (spec && Number.isFinite(spec.expiresAt)) ? spec.expiresAt : (nowMs(this.now) + 30000);
     const nonceCount = Number.isSafeInteger(spec.nonceCount) && spec.nonceCount > 0 ? spec.nonceCount : (Number.isSafeInteger(spec.rangeSize) && spec.rangeSize > 0 ? spec.rangeSize : null);
+    const shareWeight = Number.isFinite(spec.shareWeight) && spec.shareWeight > 0 ? spec.shareWeight : 1;
     const job = {
-      jobId, minerId, issuedAt: nowMs(this.now), expiresAt, used: false,
+      jobId, minerId, issuedAt: nowMs(this.now), expiresAt, used: false, settled: false,
       minerPublicKey: this.minerKeys.get(minerId) ?? null,
       chainId, genesisHash, headHash, workerKey, nonceCount,
       nonceStart: Number.isSafeInteger(spec.nonceStart) ? spec.nonceStart : 0,
       unitsLimit: Number.isSafeInteger(spec.unitsLimit) && spec.unitsLimit > 0 ? spec.unitsLimit : (nonceCount ?? 1),
-      ...spec, jobId, chainId, genesisHash, headHash, workerKey, nonceCount,
+      shareWeight,
+      ...spec, jobId, chainId, genesisHash, headHash, workerKey, nonceCount, shareWeight,
     };
     this.jobs.set(jobId, job);
     active.add(jobId);
     this.minerJobs.set(minerId, active);
+    idActive.add(jobId);
+    this.identityJobsInFlight.set(minerId, idActive);
     const totalUnits = Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : 0;
     if (totalUnits > 0) {
       try { this.fairWork.registerJob(jobId, totalUnits, { [minerId]: totalUnits }); } catch {}
@@ -689,6 +781,7 @@ export class HybridPeerTransport {
       }
     } catch (e) { this.counters.sharesRejected += 1; throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
     job.used = true;
+    job.settled = true;
     if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
     try { if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) this.fairWork.recordShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits); } catch {}
     // B28: enqueue, then process in this call, doing credit + audit in the drain handler.
@@ -707,6 +800,8 @@ export class HybridPeerTransport {
     });
     const active = this.minerJobs.get(minerId);
     if (active) active.delete(jobId);
+    const idActive2 = this.identityJobsInFlight.get(minerId);
+    if (idActive2) idActive2.delete(jobId);
     this.counters.sharesAccepted += 1;
     return { accepted: true, jobId, nonce, units: claimedUnits };
   }

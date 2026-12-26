@@ -35,3 +35,12 @@
 ## قواعد ثابتة
 
 بلا Mainnet، بلا تغيير فـGenesis ولا الاقتصاد بلا موافقة المالك، وكل ادعاء خاصو اختبار قابل لإعادة التشغيل فـGitHub Actions.
+
+## B34: Fair mining, anti-Sybil, power accounting, multi-process proof
+
+- Fair allocation via seeded shuffle/rotation; shareWeight on jobs.
+- Double-credit guards across full path; typed rejection for stale/forged shares.
+- Identity binding, rate limits, in-flight ceilings, churn cost, reputation (never replaces PoW).
+- Energy accounting (measured/estimated/unavailable), instrumentation only.
+- Multi-process proof test with 10+ real child processes.
+- Production gate unchanged; no consensus/Genesis/economy changes.

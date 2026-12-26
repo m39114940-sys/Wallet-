@@ -113,17 +113,21 @@ test("signed share accepted, replayed/expired/wrong key rejected", async () => {
   const transportKeys = { x25519PublicKey: pk, mlkemPublicKey: kem.publicKey };
   const transportSecret = { x25519SecretKey: sk, mlkemSecretKey: kem.secretKey };
 
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-  const pubHex = publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const kp1 = generateKeyPairSync("ed25519");
+  const kp2 = generateKeyPairSync("ed25519");
+  const kp3 = generateKeyPairSync("ed25519");
+  const pubHex1 = kp1.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const pubHex2 = kp2.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const pubHex3 = kp3.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
   const wrong = generateKeyPairSync("ed25519");
 
   const t = new HybridPeerTransport({ localKeys: transportKeys, localSecret: transportSecret, now: () => 1000, requireSignedShares: true });
-  t.registerMiner("miner1", pubHex);
-  const job = t.issueJob("miner1", { expiresAt: 10_000 }, { minerPublicKey: pubHex });
+  t.registerMiner("miner1", pubHex1);
+  const job = t.issueJob("miner1", { expiresAt: 10_000 }, { minerPublicKey: pubHex1 });
 
   const nonce = 42;
   const msg = `miner1:${job.jobId}:${nonce}`;
-  const sig = sign(null, Buffer.from(msg, "utf8"), privateKey).toString("hex");
+  const sig = sign(null, Buffer.from(msg, "utf8"), kp1.privateKey).toString("hex");
   const good = t.submitShare("miner1", job.jobId, nonce, sig);
   assert.equal(good.accepted, true);
   assert.equal(t.counters.sharesAccepted, 1);
@@ -133,16 +137,16 @@ test("signed share accepted, replayed/expired/wrong key rejected", async () => {
 
   // expired lease
   const t2 = new HybridPeerTransport({ localKeys: transportKeys, localSecret: transportSecret, now: () => 5000, requireSignedShares: true });
-  t2.registerMiner("miner2", pubHex);
-  const job2 = t2.issueJob("miner2", { expiresAt: 2000 }, { minerPublicKey: pubHex });
+  t2.registerMiner("miner2", pubHex2);
+  const job2 = t2.issueJob("miner2", { expiresAt: 2000 }, { minerPublicKey: pubHex2 });
   const msg2 = `miner2:${job2.jobId}:7`;
-  const sig2 = sign(null, Buffer.from(msg2, "utf8"), privateKey).toString("hex");
+  const sig2 = sign(null, Buffer.from(msg2, "utf8"), kp2.privateKey).toString("hex");
   assert.throws(() => t2.submitShare("miner2", job2.jobId, 7, sig2), { code: "HYBRID_TRANSPORT_EXPIRED_LEASE" });
 
   // wrong key
   const t3 = new HybridPeerTransport({ localKeys: transportKeys, localSecret: transportSecret, now: () => 1000, requireSignedShares: true });
-  t3.registerMiner("miner3", pubHex);
-  const job3 = t3.issueJob("miner3", { expiresAt: 10_000 }, { minerPublicKey: pubHex });
+  t3.registerMiner("miner3", pubHex3);
+  const job3 = t3.issueJob("miner3", { expiresAt: 10_000 }, { minerPublicKey: pubHex3 });
   const msg3 = `miner3:${job3.jobId}:9`;
   const badSig = sign(null, Buffer.from(msg3, "utf8"), wrong.privateKey).toString("hex");
   assert.throws(() => t3.submitShare("miner3", job3.jobId, 9, badSig), { code: "HYBRID_TRANSPORT_WRONG_KEY" });

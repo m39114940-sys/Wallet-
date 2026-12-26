@@ -17,6 +17,7 @@ const PQC_PROTOTYPES = [
   "node/hybrid-signature-envelope.js",
   "node/hybrid-signature-verifier.js",
   "node/hybrid-validator-envelope.js",
+  "node/hybrid-key-id.js",
 ];
 
 function graph() {

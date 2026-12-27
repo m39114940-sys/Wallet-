@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0 (2026-12-27)
+- Phone mining end-to-end with resource supervisor.
+- Reward security and hybrid share encryption.
+- Load tests 2-100 nodes.
+
 ## 0.13.0 (2026-12-27)
 - Flake elimination hardening for long outage.
 - PQC hybrid validator votes behind flag.

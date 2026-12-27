@@ -1161,3 +1161,11 @@
 | flake | محسّن | `node/cli.js` (catch-up loop), `node/chain-node.js` (p2pStats) |
 | PQC vote | منفَّذ (flag) | `chain/core.js` (verifyCertificate), `node/hybrid-vote-signing.js` |
 | scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js`
+
+## 86. دفعة B47 — تعدين الهاتف + أمن المكافآت + تشفير الأسهم الهجين
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| phone mining | منفَّذ | `node/phone-resource-supervisor.js`, `docs/mining/phone-mining.md` |
+| reward security | منفَّذ | `node/reward-security.js`, `docs/mining/reward-security.md` |
+| hybrid share encryption | منفَّذ | `node/hybrid-encryption-envelope.js` |

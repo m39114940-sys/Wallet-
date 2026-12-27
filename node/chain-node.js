@@ -34,6 +34,7 @@ const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 import { join, dirname, resolve, basename } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
+import { verifyHybridSignature, decodeHybridSignatureEnvelope } from "../chain/pqc/hybrid-signature.js";
 import { channelPacketFromBase64 } from "./hybrid-message-channel.js";
 import { workHash } from "../chain/pow.js";
 import http from "node:http";
@@ -3022,22 +3023,38 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           // Credit once via durable reward claim store.
           node.rewardClaims = node.rewardClaims ?? new RewardClaimStore({ filePath: join(node.dataDir, "reward-claims.jsonl") });
           const publicKey = share.publicKey ?? share.pubKey ?? null;
+          const mlPublicKey = share.mlPublicKey ?? share.mlPubKey ?? null;
           const identity = publicKey ? createHash("sha256").update(String(publicKey)).digest("hex") : peerId;
           const blockHash = job.parentHash ?? job.merkleRoot ?? "";
+          const shareSignature = share.signature ?? share.sig ?? share.s ?? null;
+          const signMessage = `${job.chainId}:${job.height}:${share.jobId}:${job.parentHash}:${share.nonce}:${(share.hash ?? "").toLowerCase()}:${peerId}`;
           try {
-            node.rewardClaims.recordClaim({
+            await node.rewardClaims.recordClaim({
               identity,
               height: job.height,
               blockHash,
               peerId: peerId,
               publicKey,
-              signature: share.signature ?? share.sig ?? share.s ?? null,
+              signature: shareSignature,
               chainId: job.chainId,
-              verifyHybrid: (pk, msg, sig) => typeof pk === "string" && pk.length > 0 &&
-                typeof sig === "string" && sig.length >= 16 && typeof msg === "string" && msg.length > 0,
+              message: signMessage,
+              verifyHybrid: async (pk, msg, sig) => {
+                try {
+                  const edPub = Buffer.from(String(pk ?? ""), "hex");
+                  const mlPub = Buffer.from(String(mlPublicKey ?? ""), "hex");
+                  const envBuf = Buffer.from(String(sig ?? ""), "hex");
+                  if (edPub.length !== 32 || mlPub.length !== 1952 || envBuf.length === 0) return false;
+                  const decoded = decodeHybridSignatureEnvelope(new Uint8Array(envBuf));
+                  if (Buffer.from(decoded.payload).toString("utf8") !== String(msg)) return false;
+                  return verifyHybridSignature(new Uint8Array(envBuf), new Uint8Array(edPub), new Uint8Array(mlPub), { enabled: true }) === true;
+                } catch {
+                  return false;
+                }
+              },
             });
           } catch (err) {
-            const code = (err && err.code) ? err.code : "SHARE_REJECTED";
+            const rawCode = (err && err.code) ? err.code : "SHARE_REJECTED";
+            const code = rawCode === "REWARD_CLAIM_SIGNATURE_INVALID" ? "SHARE_SIGNATURE_INVALID" : rawCode;
             if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY") {
               node.rejectedShares = (node.rejectedShares ?? 0) + 1;
               return sendJson(res, 400, { accepted: false, code: "DUPLICATE_SHARE" });

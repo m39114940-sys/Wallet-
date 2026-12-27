@@ -94,7 +94,7 @@ export class MiningSession {
     }
     const consumedNow = found.nonce - this.range.start + 1;
     this.consumed = consumedNow;
-    const share = { jobId: this.job.jobId, nonce: found.nonce, hash: found.hash, chainId: this.job.chainId };
+    const share = { jobId: this.job.jobId, nonce: found.nonce, hash: found.hash, chainId: this.job.chainId, height: this.job.height, parentHash: this.job.parentHash };
     const signed = this.identity ? await signShare(this.identity, share) : share;
     this.lastShare = signed;
     if (this.onShare) this.onShare(signed);

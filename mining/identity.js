@@ -27,7 +27,15 @@ export async function generateMinerKey() {
   const publicKey = new Uint8Array(await subtle.exportKey("raw", pair.publicKey));
   const minerId = sha256HexText(MINER_DOMAIN + ":" + hex(publicKey));
   const address = "snnminer1" + minerId.slice(0, 40);
-  const identity = { privateKeyDer, publicKey, minerId, address, key: pair.privateKey };
+  // Hybrid key material (required by hardened /submit-share).
+  const { generateHybridKeyPair } = await import("../chain/pqc/hybrid-signature.js");
+  const hybrid = generateHybridKeyPair({ enabled: true });
+  const identity = {
+    privateKeyDer, publicKey, minerId, address, key: pair.privateKey,
+    hybrid,
+    mlDsaSecretKey: hybrid.mldsa65.secretKey,
+    mlDsaPublicKey: hybrid.mldsa65.publicKey,
+  };
   return identity;
 }
 
@@ -104,14 +112,37 @@ export function exportIdentity(identity) {
 }
 
 // Share signing helpers
+export function canonicalSharePayload(share) {
+  return JSON.stringify({ jobId: share.jobId, nonce: share.nonce, hash: share.hash, minerId: share.minerId ?? null });
+}
+
+export function canonicalHybridShareMessage(share, peerId = null) {
+  const miner = peerId ?? share.minerId ?? "";
+  const hash = String(share.hash ?? "").toLowerCase();
+  return `${share.chainId}:${share.height}:${share.jobId}:${share.parentHash}:${share.nonce}:${hash}:${miner}`;
+}
+
 export async function signShare(identity, share) {
+  // Hybrid mode when ML-DSA key material is present (required by hardened /submit-share).
+  if (identity?.hybrid) {
+    const { signHybrid } = await import("../chain/pqc/hybrid-signature.js");
+    const hybrid = identity.hybrid;
+    const minerId = identity.minerId ?? minerIdFromPublicKey(hybrid.ed25519.publicKey);
+    const msg = canonicalHybridShareMessage({ ...share, minerId }, minerId);
+    const env = signHybrid(hybrid, new TextEncoder().encode(msg), { enabled: true });
+    return {
+      ...share,
+      minerId,
+      publicKey: hex(hybrid.ed25519.publicKey),
+      mlPublicKey: hex(hybrid.mldsa65.publicKey),
+      signature: Buffer.isBuffer(env) ? env.toString("hex") : hex(env),
+      signatureScheme: "ed25519+mldsa65",
+    };
+  }
+  // Legacy Ed25519-only fallback (not accepted by hardened /submit-share).
   const payload = canonicalSharePayload(share);
   const sig = await signBytes(identity, new TextEncoder().encode(payload));
   return { ...share, signature: sig, minerId: identity.minerId, publicKey: identity.publicKey ? hex(identity.publicKey) : null };
-}
-
-export function canonicalSharePayload(share) {
-  return JSON.stringify({ jobId: share.jobId, nonce: share.nonce, hash: share.hash, minerId: share.minerId ?? null });
 }
 
 export async function verifyShare(share, publicKey) {

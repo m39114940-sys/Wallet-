@@ -230,6 +230,14 @@ const METHODS = {
     needsEvm: false,
     run: (node) => node.feeMarket.estimateFee(Array.from(node.mempool?.values?.() ?? [])),
   },
+  "fee.getOps": {
+    needsEvm: false,
+    run: (node) => { attachFeeModel(node); return feeGetOps(node); },
+  },
+  "fee.getSummary": {
+    needsEvm: false,
+    run: (node) => { attachFeeModel(node); return feeGetSummary(node); },
+  },
   net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
   eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },
   eth_blockNumber: { needsEvm: true, run: (node) => toHex(node.tip.height) },
@@ -345,7 +353,8 @@ function handleOne(node, request) {
 }
 
 // Accepts one request object or a batch (array). A batch returns an array of responses in the same order.
-export function handleRpc(node, body) {
+import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js";
+(node, body) {
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Empty batch");
     if (body.length > MAX_RPC_BATCH_SIZE) {

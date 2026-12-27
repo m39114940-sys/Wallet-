@@ -257,3 +257,4 @@
 - [Mobile resource guard](mining/mobile-resource-guard.md))
 
 - [crypto/pqc-integration.md](crypto/pqc-integration.md)
+- [performance/fee-volume.md](performance/fee-volume.md)

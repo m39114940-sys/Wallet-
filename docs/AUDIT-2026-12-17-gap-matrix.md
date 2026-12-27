@@ -1173,3 +1173,10 @@
 | flake | محسّن | `node/cli.js` (catch-up loop), `node/chain-node.js` (p2pStats) |
 | PQC vote | منفَّذ (flag) | `chain/core.js` (verifyCertificate), `node/hybrid-vote-signing.js` |
 | scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js`
+
+## 87. B48 — unified fee model
+
+- Single source: `node/fee-model-unified.js`.
+- `sendFee`, `executionFee`, `estimatedTotal`; collection rules; 90/5/5 split; durable `feeOps`.
+- RPC: `fee.getOps`, `fee.getSummary`.
+- Benchmark: `tools/fee-volume.mjs`, `docs/performance/fee-volume.md`.

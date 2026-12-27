@@ -7,6 +7,8 @@ import { generateMinerKey, exportIdentity, loadMinerIdentity } from "../mining/i
 import { PeerPool } from "../mining/peer-pool.js";
 import { MiningSession } from "../mining/session.js";
 import { createResourceGuard } from "../mining/resource-guard.js";
+import { MiningWorkerSupervisor, PhoneResourcePolicy } from "../node/phone-resource-supervisor.js";
+import { readFileSync as _rf, writeFileSync as _wf, existsSync as _ex } from "node:fs";
 
 const { values } = parseArgs({
   options: {
@@ -17,6 +19,9 @@ const { values } = parseArgs({
     threads: { type: "string", default: "1" },
     maxCpuShare: { type: "string", default: "0.5" },
     minBattery: { type: "string", default: "0.2" },
+    maxTemp: { type: "string", default: "hot" },
+    checkpoint: { type: "string", default: "miner-checkpoint.json" },
+    resume: { type: "boolean", default: false },
     statsIntervalMs: { type: "string", default: "5000" },
     once: { type: "boolean", default: false },
   },
@@ -48,6 +53,23 @@ async function main() {
 
   const peers = values.peers ? values.peers.split(",").map((s) => s.trim()).filter(Boolean) : [];
   const pool = new PeerPool({ peers, chainId: null, genesisHash: null });
+  const policy = new PhoneResourcePolicy({
+    maxCpuShare: Number(values.maxCpuShare) || 0.5,
+    minBatteryLevel: Number(values.minBattery) || 0.2,
+    thermalStopState: values.maxTemp || "hot",
+    maxWorkers: Number(values.threads) || 1,
+  });
+  const supervisor = new MiningWorkerSupervisor({ policy, maxWorkers: Number(values.threads) || 1 });
+
+  // Resume from checkpoint if requested.
+  let checkpoint = null;
+  if (values.resume && _ex(values.checkpoint)) {
+    try { checkpoint = JSON.parse(_rf(values.checkpoint, "utf8")); } catch {}
+  }
+  if (checkpoint) {
+    console.error(JSON.stringify({ event: "resume", checkpoint }));
+  }
+
   const guard = createResourceGuard({ production: false, maxWorkers: Number(values.threads) || 1 });
   const session = new MiningSession({
     identity,
@@ -67,9 +89,33 @@ async function main() {
     console.log(JSON.stringify({ event: "stats", stats: session.stats, resources: guard.allowedWorkers() }));
   }, Number(values.statsIntervalMs) || 5000);
 
+  const writeCheckpoint = (cp) => {
+    try { _wf(values.checkpoint, JSON.stringify(cp, null, 2)); } catch {}
+  };
+
   const run = async () => {
     while (true) {
       if (values.once && session.stats.shares > 0) break;
+      // Resource guard check before each attempt.
+      try {
+        const evaluation = policy.evaluate(supervisor.resourceAdapter ? supervisor.resourceAdapter.read() : {}, supervisor.status().activeWorkers);
+        if (!evaluation.ok) {
+          const cp = {
+            jobId: checkpoint?.jobId ?? null,
+            height: checkpoint?.height ?? null,
+            templateHash: checkpoint?.templateHash ?? null,
+            nonceRange: checkpoint?.nonceRange ?? { start: 0, count: 0, consumed: 0 },
+            adapterSnapshot: evaluation,
+            createdAt: Date.now(),
+          };
+          writeCheckpoint(cp);
+          console.error(JSON.stringify({ event: "paused", reason: evaluation.reason, checkpoint: cp }));
+          await new Promise((r) => setTimeout(r, 1000));
+          continue;
+        }
+      } catch (err) {
+        console.error(JSON.stringify({ event: "resource-error", message: err?.message ?? String(err) }));
+      }
       try {
         await session.runOnce();
       } catch (err) {

@@ -6,3 +6,6 @@
 - Open mining framework (B40).
 - No Mainnet; hybrid signing remains disabled.
 EOF
+## 0.11.0 (2026-12-27)
+- PQC hybrid signatures behind flag.
+- Economy v1.1 assertSupplyInvariants + RPC economy.getSupply.

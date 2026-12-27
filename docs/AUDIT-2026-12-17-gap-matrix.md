@@ -1143,3 +1143,13 @@
 | إصلاح flake | منفَّذ | `node/chain-node.js` (syncFromPeers retry)، `node/cli.js` (SIGCONT sync) |
 | تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
 | CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |
+
+## 83. دفعة B44 — تفعيل PQC + اقتصاد v1.1
+
+**النطاق:** ML-DSA-65 hybrid behind flag، assertSupplyInvariants، RPC economy.getSupply، bench hybrid.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| اقتصاد v1.1 | منفَّذ | `chain/core.js` (assertSupplyInvariants)، `node/jsonrpc.js` (economy.getSupply) |
+| PQC | منفَّذ (flag) | `chain/pqc/hybrid-signature.js`، `docs/crypto/pqc-integration.md` |
+| benchmark | منفَّذ | `tools/bench.mjs` |

@@ -354,6 +354,13 @@ const DECIMAL = /^(0|[1-9][0-9]{0,30})$/;
 
 // Total supply, fixed by the decision document: 100,000,000 SNN in micro-units.
 export const ECON_MAX_SUPPLY = 100_000_000n * 1_000_000n;
+export function assertSupplyInvariants(state, config) {
+  if (config?.economics === undefined) return;
+  const total = state.ledger.totalBalance([]);
+  if (total > ECON_MAX_SUPPLY) throw new Error("supply exceeds ECON_MAX_SUPPLY");
+  if (total < 0n) throw new Error("supply negative");
+}
+
 
 function validateEconomics(e, bad, config) {
   if (e === null || typeof e !== "object") throw bad("إعدادات الاقتصاد غير صالحة.");
@@ -1059,6 +1066,7 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // from the committed block without storing anything extra in the block itself.
     next.evmExecutionResults = evmResults;
   }
+  assertSupplyInvariants(next, config);
   return next;
 }
 

@@ -284,7 +284,7 @@ export class Ledger {
   // Order of checks: shape, then signature, then nonce and funds. Signature comes first so that unauthenticated
   // input learns nothing about account state. Nonce and funds are checked after the last await, so the state
   // they read is the state they change.
-  async transfer({ chainId, from, to, amount, nonce, publicKey, signature }) {
+  async transfer({ chainId, from, to, amount, nonce, publicKey, signature, pqcPublicKey, pqcSignature }) {
     if (chainId !== this.#chainId) throw new LedgerError("CHAIN_ID_MISMATCH", "معرّف المعاملة لا يطابق شبكة هذا الدفتر.");
     if (!isValidAddress(from)) {
       throw new LedgerError("INVALID_SENDER", "عنوان المرسل غير صالح.");
@@ -314,6 +314,9 @@ export class Ledger {
       nonce,
       publicKey,
       signature,
+      pqcPublicKey,
+      pqcSignature,
+      enabled: typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1",
     });
     if (!verdict.ok) {
       throw new LedgerError(verdict.code, verdict.message);

@@ -252,3 +252,5 @@
 - [known-gaps.md](known-gaps.md)
 
 - [consensus/flake-elimination.md](consensus/flake-elimination.md)
+
+- [crypto/pqc-integration.md](crypto/pqc-integration.md)

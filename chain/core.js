@@ -9,6 +9,7 @@ import { validateWork, mine, mineAsync, nextTarget, PowError } from "./pow.js";
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, parseAmount, formatAmount } from "../js/ledger.js";
 import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf, proposerFor } from "./weights.js";
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
+import { verifyPqc, PQC_PUBLIC_KEY_BYTES, PQC_SIGNATURE_BYTES } from "../js/hybrid-pqc-bridge.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { EvmAccounts } from "../evm/state.js";
@@ -354,6 +355,13 @@ const DECIMAL = /^(0|[1-9][0-9]{0,30})$/;
 
 // Total supply, fixed by the decision document: 100,000,000 SNN in micro-units.
 export const ECON_MAX_SUPPLY = 100_000_000n * 1_000_000n;
+export function assertSupplyInvariants(state, config) {
+  if (config?.economics === undefined) return;
+  const total = state.ledger.totalBalance([]);
+  if (total > ECON_MAX_SUPPLY) throw new Error("supply exceeds ECON_MAX_SUPPLY");
+  if (total < 0n) throw new Error("supply negative");
+}
+
 
 function validateEconomics(e, bad, config) {
   if (e === null || typeof e !== "object") throw bad("إعدادات الاقتصاد غير صالحة.");
@@ -897,13 +905,23 @@ export async function verifyCertificate(chainId, parentState, block, maxShareBps
   const message = voteMessage(chainId, "precommit", block.height, cert.round, block.hash);
   const seen = new Set();
   let power = 0n;
-  for (const { validator, signature } of cert.signatures) {
+  const hybridEnabled = typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1";
+  for (const { validator, signature, pqcSignature, pqcPublicKey } of cert.signatures) {
     if (!weights.has(validator) || seen.has(validator)) {
       throw new ChainError("BAD_CERTIFICATE", "توقيع من مدقق غير معتمد أو مكرر.");
     }
     seen.add(validator);
     if (!(await verifyText(validator, message, signature))) {
       throw new ChainError("BAD_CERTIFICATE", "توقيع الاعتماد غير صحيح.");
+    }
+    if (hybridEnabled) {
+      if (typeof pqcPublicKey !== "string" || typeof pqcSignature !== "string" ||
+          pqcPublicKey.length !== PQC_PUBLIC_KEY_BYTES * 2 || pqcSignature.length !== PQC_SIGNATURE_BYTES * 2) {
+        throw new ChainError("BAD_CERTIFICATE", "PQC signature required.");
+      }
+      if (!verifyPqc(pqcPublicKey, message, pqcSignature)) {
+        throw new ChainError("BAD_CERTIFICATE", "PQC signature invalid.");
+      }
     }
     power += weights.get(validator);
   }
@@ -1059,6 +1077,7 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // from the committed block without storing anything extra in the block itself.
     next.evmExecutionResults = evmResults;
   }
+  assertSupplyInvariants(next, config);
   return next;
 }
 

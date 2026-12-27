@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
 import { generateMinerKey, exportIdentity, loadMinerIdentity } from "../mining/identity.js";
 import { PeerPool } from "../mining/peer-pool.js";
+import { sealChannelMessage, channelPacketToBase64 } from "../node/hybrid-message-channel.js";
 import { MiningSession } from "../mining/session.js";
 import { createResourceGuard } from "../mining/resource-guard.js";
 import { MiningWorkerSupervisor, PhoneResourcePolicy } from "../node/phone-resource-supervisor.js";
@@ -52,6 +53,14 @@ async function main() {
     }
   }
 
+  const { x25519 } = await import("@noble/curves/ed25519.js");
+  const mlkem = await import("../chain/pqc/mlkem768.js");
+  const _sk = x25519.utils.randomSecretKey();
+  const _pk = x25519.getPublicKey(_sk);
+  const _kem = mlkem.keygen();
+  const hybridKeys = { x25519PublicKey: _pk, mlkemPublicKey: _kem.publicKey };
+  const hybridSecret = { x25519SecretKey: _sk, mlkemSecretKey: _kem.secretKey };
+
   const peers = values.peers ? values.peers.split(",").map((s) => s.trim()).filter(Boolean) : [];
   const pool = new PeerPool({ peers, chainId: null, genesisHash: null, fetchWorkFn: async (peer) => {
     const base = peer.replace(/\/$/, "");
@@ -95,10 +104,22 @@ async function main() {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 5000);
           try {
+            // fetch recipient hybrid keys
+            let recipientKeys = null;
+            try {
+              const idRes = await fetch(peer.replace(/\/$/, "") + "/hybrid-identity", { signal: controller.signal });
+              const idJson = await idRes.json();
+              recipientKeys = idJson.keys;
+            } catch {}
+            let bodyToSend = share;
+            if (recipientKeys) {
+              const pkt = sealChannelMessage(recipientKeys, JSON.stringify(share), { chainId: share.chainId ?? null });
+              bodyToSend = { packet: channelPacketToBase64(pkt), minerId: share.minerId ?? null };
+            }
             const res = await fetch(peer.replace(/\/$/, "") + "/submit-share", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify(share),
+              body: JSON.stringify(bodyToSend),
               signal: controller.signal,
             });
             clearTimeout(timer);

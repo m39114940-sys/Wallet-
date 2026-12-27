@@ -17,7 +17,16 @@ const dir = mkdtempSync(join(tmpdir(), "b47-e2e-"));
 const keys = [];
 for (let i=0;i<2;i++) keys.push(await generateValidatorKey());
 const genesis = createGenesisConfig({ chainId:"b47-e2e", timestamp: Date.now()-60000, allocations:[], validators: keys.map(k=>({publicKey:k.publicKey, stake:DEFAULT_STAKE})), maxShareBps:4000, rules:"hybrid-v1", powTarget:"0000"+ "f".repeat(60) });
-const node = new ChainNode({ dataDir: dir, genesis });
+const { x25519 } = await import("file:///workspace/chats/f6d5091bba8a101746f7c0e3/repo/node_modules/@noble/curves/ed25519.js");
+const mlkem = await import("file:///workspace/chats/f6d5091bba8a101746f7c0e3/repo/chain/pqc/mlkem768.js");
+const sk = x25519.utils.randomSecretKey();
+const pk = x25519.getPublicKey(sk);
+const kem = mlkem.keygen();
+const localKeys = { x25519PublicKey: pk, mlkemPublicKey: kem.publicKey };
+const localSecret = { x25519SecretKey: sk, mlkemSecretKey: kem.secretKey };
+const { HybridPeerTransport } = await import("file:///workspace/chats/f6d5091bba8a101746f7c0e3/repo/node/hybrid-mining-transport.js");
+const hybridTransport = new HybridPeerTransport({ localKeys, localSecret, dataDir: dir });
+const node = new ChainNode({ dataDir: dir, genesis, hybridTransport });
 await node.init();
 const server = createHttpServer(node);
 await new Promise((r)=>server.listen(0,"127.0.0.1",r));
@@ -37,6 +46,7 @@ test("B47 e2e: miner submits share to node over HTTP", async () => {
   const server = spawn(process.execPath, [scriptPath], { cwd: process.cwd(), stdio: ["ignore","pipe","pipe"] });
   let readyPort = null;
   let serverStdout = "";
+  server.stderr.on("data", (d) => { console.error("SRVERR:", d.toString()); });
   server.stdout.on("data", (d) => {
     const s = d.toString();
     serverStdout += s;

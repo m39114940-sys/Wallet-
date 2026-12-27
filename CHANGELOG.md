@@ -27,3 +27,8 @@
 
 ## B47 breaking change
 - RewardLedger now rejects overlapping nonce ranges even when the miner identity changes (B47.4). Old callers that relied on per-miner reuse must use disjoint ranges.
+
+## B47 round 5
+- /submit-share now requires hybrid transport and a sealed packet; real PoW verification, job-scoped nonce range, durable credit via RewardClaimStore.
+- /work issues a job-scoped nonce range; duplicate shares rejected with DUPLICATE_SHARE.
+- p2p.stats exposes acceptedShares, invalidPow, duplicateClaims, credited.

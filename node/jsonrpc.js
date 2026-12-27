@@ -1,3 +1,4 @@
+import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js";
 // Ethereum-style JSON-RPC. It reads node.genesis, node.tip, node.state and node.evmMempool.
 // The only write is eth_sendRawTransaction, which adds a checked entry to the EVM mempool through node.addEvmEntry.
 // EVM methods answer only on chains with an explicitly selected state-root version.
@@ -229,6 +230,14 @@ const METHODS = {
   "tx.estimateFee": {
     needsEvm: false,
     run: (node) => node.feeMarket.estimateFee(Array.from(node.mempool?.values?.() ?? [])),
+  },
+  "fee.getOps": {
+    needsEvm: false,
+    run: (node) => { attachFeeModel(node); return feeGetOps(node); },
+  },
+  "fee.getSummary": {
+    needsEvm: false,
+    run: (node) => { attachFeeModel(node); return feeGetSummary(node); },
   },
   net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
   eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },

@@ -58,6 +58,7 @@ import {
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { attachFeeModel } from "./fee-model-unified.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 const MAX_ADMISSION_SESSIONS = 4096;
@@ -153,6 +154,7 @@ function readRegularFile(path) {
 const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 
 export class ChainNode {
+  #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
   constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0 }) {
@@ -611,6 +613,8 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
     this.#loadFeeHolds();
+    attachFeeModel(this, { filePath: join(this.dataDir, "fee-ops.jsonl") });
+    this.#feeOpRecorded = new Set((this.feeModel?.getOps() ?? []).map((op) => op.txHash).filter(Boolean));
     // Create lifecycle with the resolved (locked) data directory.
     this.lifecycle = new NodeLifecycle({
       dataDir: this.dataDir,
@@ -1537,7 +1541,6 @@ export class ChainNode {
 
   #feeHoldAmount(tx, raw = tx) {
     const sendFee = this.nextFee();
-    // Normalisation may strip a declared limit; read it from the raw signed envelope too.
     const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ??
       raw?.gasLimit ?? raw?.limit ?? raw?.resourceUnits ?? 0;
     let exec = 0n;
@@ -1657,6 +1660,25 @@ export class ChainNode {
     hold.settledAt = record.at;
   }
 
+  #recordFeeOp(txIdToRecord, record, options = {}) {
+    const model = this.feeModel;
+    if (!model) return;
+    if (record?.outcome === "Rejected") return;
+    if (this.#feeOpRecorded.has(txIdToRecord)) return;
+    model.charge({
+      txId: txIdToRecord,
+      type: "transfer",
+      sendFee: record.admissionFee,
+      executionFee: record.executionFee,
+      total: record.charged,
+      maxFee: record.held,
+      outcome: record.outcome,
+      reasonCode: options.reasonCode ?? null,
+      started: false,
+    });
+    this.#feeOpRecorded.add(txIdToRecord);
+  }
+
   #appendSettlement(txIdToRecord, outcome, hold, options = {}) {
     if (this.txSettlementLog && this.txSettlementLog.has(txIdToRecord)) {
       throw new ChainError("FEE_DOUBLE_DEBIT", "المعاملة سُوِّيت مسبقاً؛ رفض الخصم المزدوج.");
@@ -1664,10 +1686,12 @@ export class ChainNode {
     const raw = this.#buildSettlementRecord(txIdToRecord, outcome, hold, options);
     if (!this.txSettlementLog) {
       if (hold) this.#applySettlementToHold(raw, hold);
+      this.#recordFeeOp(txIdToRecord, raw, options);
       return raw;
     }
     const record = this.txSettlementLog.append(raw);
     if (hold) this.#applySettlementToHold(record, hold);
+    this.#recordFeeOp(txIdToRecord, record, options);
     return record;
   }
 
@@ -1708,6 +1732,7 @@ export class ChainNode {
           const repaired = this.#buildSettlementRecord(record.txId, "Committed", hold, { reasonCode: "TX_COMMITTED" });
           this.txSettlementLog.replace(record.txId, repaired);
           this.#applySettlementToHold(repaired, hold);
+          this.#recordFeeOp(record.txId, repaired, { reasonCode: "TX_COMMITTED" });
           changed = true;
           continue;
         }
@@ -1719,6 +1744,7 @@ export class ChainNode {
       const hold = this.feeHolds.get(record.txId);
       if (hold) {
         this.#applySettlementToHold(record, hold);
+        this.#recordFeeOp(record.txId, record, {});
         changed = true;
       } else if (BigInt(record.held) !== 0n) {
         throw new ChainError("SETTLEMENT_HOLD_MISSING", "سجل التسوية يحتوي على احتجاز مفقود.");
@@ -2282,6 +2308,31 @@ export class ChainNode {
       this.blocks = candidateBlocks;
       this.state = state;
       if (Array.isArray(state.evmExecutionResults)) this.evmResultsByHash.set(block.hash, state.evmExecutionResults);
+      const evmResults = Array.isArray(state.evmExecutionResults) ? state.evmExecutionResults : [];
+      for (let i = 0; i < (block.evmTxs ?? []).length; i++) {
+        const entry = block.evmTxs[i];
+        const id = evmEntryId(entry);
+        if (this.#feeOpRecorded.has(id)) continue;
+        const res = evmResults[i] ?? {};
+        const gasUsed = BigInt(res.gasUsed ?? 0n);
+        const fee = BigInt(res.fee ?? 0n);
+        const success = res.status === 1;
+        if (this.feeModel) {
+          this.feeModel.charge({
+            txId: id,
+            type: "evm",
+            sendFee: 0n,
+            executionFee: fee.toString(),
+            gasUsed: gasUsed.toString(),
+            total: fee.toString(),
+            maxFee: fee.toString(),
+            outcome: success ? "success" : "failed",
+            started: true,
+            success,
+          });
+        }
+        this.#feeOpRecorded.add(id);
+      }
       this.checkExternalAnchor();
       // The block is committed with a quorum, and this chain finalizes at depth one.
       for (const tx of block.txs ?? []) {

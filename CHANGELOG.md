@@ -1,3 +1,6 @@
+## 0.15.0 (2026-12-27)
+- B48 unified fee model: single source, sendFee/executionFee/estimatedTotal, 90/5/5 split, durable feeOps, fee.getOps/fee.getSummary.
+
 # Changelog
 
 ## 0.14.0 (2026-12-27)

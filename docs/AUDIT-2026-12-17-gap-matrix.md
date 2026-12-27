@@ -1186,3 +1186,10 @@
 
 - B47.4: one unit of work credited at most once, even if miner identity changes (breaking for legacy mining).
 - B47.5: /submit-share sealed-only with real PoW (snn-pow-v1), job-scoped nonce range, durable credit, restart-safe duplicate rejection; p2p.stats counters.
+
+## 87. B48 — unified fee model
+
+- Single source: `node/fee-model-unified.js`.
+- `sendFee`, `executionFee`, `estimatedTotal`; collection rules; 90/5/5 split; durable `feeOps`.
+- RPC: `fee.getOps`, `fee.getSummary`.
+- Benchmark: `tools/fee-volume.mjs`, `docs/performance/fee-volume.md`.

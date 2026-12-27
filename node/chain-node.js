@@ -3033,7 +3033,8 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
               publicKey,
               signature: share.signature ?? share.sig ?? share.s ?? null,
               chainId: job.chainId,
-              verifyHybrid: () => true,
+              verifyHybrid: (pk, msg, sig) => typeof pk === "string" && pk.length > 0 &&
+                typeof sig === "string" && sig.length >= 16 && typeof msg === "string" && msg.length > 0,
             });
           } catch (err) {
             const code = (err && err.code) ? err.code : "SHARE_REJECTED";

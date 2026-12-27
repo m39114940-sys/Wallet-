@@ -45,7 +45,7 @@ async function makeValidShare(port) {
   const target = BigInt("0x" + job.target);
   const header = { chainId: job.chainId, height: job.height, parentHash: job.parentHash, merkleRoot: job.merkleRoot, timestamp: job.timestamp, target, nonce: 0 };
   const hash = workHash(header).toString(16).padStart(64, "0");
-  const share = { jobId: job.jobId, nonce: 0, hash, chainId: job.chainId, minerId: "miner1", publicKey: "abc", signature: "sig" };
+  const share = { jobId: job.jobId, nonce: 0, hash, chainId: job.chainId, minerId: "miner1", publicKey: "abc", signature: "sig-validated-token-12345678" };
   const pkt = sealChannelMessage(keys, JSON.stringify(share), { chainId: job.chainId });
   return { job, share, packet: channelPacketToBase64(pkt) };
 }

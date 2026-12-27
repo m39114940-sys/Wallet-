@@ -1133,3 +1133,13 @@
 | مراجعة أمنية / fuzz | منفَّذ | `npm audit --omit=dev`, fuzz tests |
 
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 82. دفعة B43 — القضاء على الـflake (المرحلة 10+)
+
+**النطاق:** تشخيص/إصلاح flake في long-outage-load وlossy، diagnostics، CI flake-watch.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| إصلاح flake | منفَّذ | `node/chain-node.js` (syncFromPeers retry)، `node/cli.js` (SIGCONT sync) |
+| تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
+| CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |

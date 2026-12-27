@@ -1176,6 +1176,8 @@
 
 ## 86. دفعة B47 — تعدين الهاتف + أمن المكافآت + تشفير الأسهم الهجين
 
+- Real wiring: `tools/snn-miner.mjs`, `node/browser-resource-adapter.js`, `node/reward-claim-store.js`.
+
 | البند | الحالة | الدليل |
 |---|---|---|
 | phone mining | منفَّذ | `node/phone-resource-supervisor.js`, `docs/mining/phone-mining.md` |

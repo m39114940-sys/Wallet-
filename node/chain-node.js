@@ -18,6 +18,7 @@ import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTarget
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { FeeMarket } from "./fee-market.js";
+import { RewardClaimStore } from "./reward-claim-store.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -2679,6 +2680,7 @@ export class ChainNode {
     if (!this.miningDistributor) this.miningDistributor = new MiningDistributor();
     if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard();
     if (!this.feeMarket) this.feeMarket = new FeeMarket();
+    if (!this.rewardClaims) this.rewardClaims = new RewardClaimStore();
     const dist = this.miningDistributor.stats();
     const guard = this.ddosGuard.stats();
     const fee = this.feeMarket.estimateFee(Array.from(this.mempool?.values?.() ?? []));
@@ -2694,6 +2696,8 @@ export class ChainNode {
       backpressureDrops: guard.rejected,
       limits: guard.limits,
       fee,
+      duplicateClaims: this.rewardClaims.duplicateClaims,
+      rejectedShares: this.rewardClaims.rejectedShares,
     };
   }
 

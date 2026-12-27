@@ -73,6 +73,7 @@ export class RewardLedger {
     // even if the miner identity changes. Overlap across any miner is refused.
     if (entry.nonceCount > 0) {
       for (const existing of this.credits.values()) {
+        if (existing.jobId !== entry.jobId) continue;
         if (!Number.isSafeInteger(existing.nonceStart) || !Number.isSafeInteger(existing.nonceCount)) continue;
         if (existing.nonceCount <= 0) continue;
         const overlap = existing.nonceStart < entry.nonceStart + entry.nonceCount &&
@@ -212,12 +213,6 @@ export class FairWorkAccountant {
     if (claimedUnits > count) fail("FAIR_WORK_EXCESS_UNITS", "claimed units exceed nonce range");
     // gap check: range must fit within job total
     if (start < 0 || start + count > job.totalUnits) fail("FAIR_WORK_RANGE_GAP", "nonce range leaves a gap or exceeds job");
-    // B47.4: overlapping nonce ranges are refused even across different miners.
-    for (const [m, set] of job.coveredRanges.entries()) {
-      for (let i = start; i < start + count; i++) {
-        if (set.has(i)) fail("FAIR_WORK_OVERLAPPING_RANGE", "overlapping nonce range");
-      }
-    }
     // fairness: miner cannot exceed registered share
     const prev = job.accepted.get(minerId) ?? 0;
     const newTotal = prev + claimedUnits;
@@ -228,6 +223,12 @@ export class FairWorkAccountant {
     const minerFraction = totalAccepted > 0 ? newTotal / totalAccepted : 0;
     // registered share of job, not of accepted: miner cannot hold more than registered share of job units
     if (newTotal > maxAllowed + this.epsilon) fail("FAIR_WORK_OVER_SHARE", "miner exceeds registered share");
+    // B47.4: overlapping nonce ranges are refused even across different miners.
+    for (const [m, set] of job.coveredRanges.entries()) {
+      for (let i = start; i < start + count; i++) {
+        if (set.has(i)) fail("FAIR_WORK_OVERLAPPING_RANGE", "overlapping nonce range");
+      }
+    }
     // (miner fraction of accepted work is allowed to be 100% on a partial job)
     return true;
   }

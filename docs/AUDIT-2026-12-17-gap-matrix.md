@@ -1023,3 +1023,26 @@
 | اتساق مكافآت المعدنين والمدققين مع الأرقام المعتمدة | منفَّذ | `minerRewardFor`, `validatorFeeShare`, `miningRewardAt`, `splitByWorkPoints` |
 | اختبارات حتمية | منفَّذ | `tests/b35-fee-model-stability.test.js` (9 اختبارات) |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 75. دفعة B36 — توافق EVM (المرحلة 5 من خطة الإكمال)
+
+**النطاق:** حد أدنى محدد من توافق Shanghai للعقود الذكية، فصل حسابات EVM على SNN، غاز/nonce دقيق، MPT state root، receipts بـstatus/gasUsed/logsBloom/logs، حدود موارد، اختبارات عقود وatomicity، وتحقق انتقال الحالة. بلا تغيير فـGenesis/المعروض/الإجماع/قواعد الرسوم/الإصدار.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| `PUSH0`, `SELFBALANCE`, `CHAINID` | منفَّذ | `evm/execute.js` مع `hardfork: "shanghai"`؛ اختبارات `tests/b36-evm-contracts.test.js` |
+| `MCOPY` (Cancun) غير مفعّل | منفَّذ | يرجع `invalid opcode`؛ اختبار MCOPY |
+| `SELFDESTRUCT` Shanghai: حذف فآخر المعاملة (بما فيهم نفس المعاملة) | منفَّذ | `selfdestructedKeys` + `work.deleteAccount`؛ اختباران |
+| EIP-3860: حد 49152 بايت + 2 gas/word | منفَّذ | `MAX_INITCODE_SIZE` / `INITCODE_WORD_GAS` / `intrinsicGasOf`؛ رمز `INITCODE_TOO_LARGE` |
+| فصل حسابات EVM (`0x…`) على SNN (`snn1…`) | منفَّذ | `evm/accounts.js`, `js/ledger.js`؛ اختبار فصل العناوين |
+| عدم خلق قيمة بين المساحتين | منفَّذ | خصم/إضافة دقيق + `econ/fee-policy.js`؛ اختبار حفظ القيمة |
+| nonce تسلسلي صارم برموز مطبوعة | منفَّذ | `assertNonce`: `NONCE_TOO_LOW`, `NONCE_TOO_HIGH`؛ اختبار nonce |
+| intrinsic gas ورسوم التنفيذ من `econ/fee-policy.js` | منفَّذ | `intrinsicGasOf` + `evmGasFee`؛ بلا حساب موازي |
+| state root حتمي MPT مطابق لـ`MerkleStateManager` | منفَّذ | `EvmAccounts.root()` فـ`evm/state.js`؛ اختبار مطابقة الجذر |
+| receipts: status/gasUsed/logsBloom/logs حتمية | منفَّذ | `chain/receipts.js` + `receiptsOfBlock(block, results)`؛ اختبار بلوكات + restart |
+| حدود per-tx 3M وper-block 30M | منفَّذ | `checkGasLimit` / `checkBlockGas`؛ اختبارات `GAS_LIMIT_TOO_HIGH` و`BAD_EVM_TX` |
+| عمق call محدود وout-of-gas نظيف | منفَّذ | EVM depth 1024 + gas cap؛ اختبارا infinite loop وrecursion |
+| اختبارات العقود: نشر، استدعاء، revert، logs، CALL داخلي، قيمة، atomicity | منفَّذ | `tests/b36-evm-contracts.test.js` (15 اختبار) |
+| تحقق انتقال الحالة وإعادة التشغيل ورفض البلوك الفاشل بلا تغيير | منفَّذ | `tests/b36-evm-chain-state-receipts.test.js` (4 اختبارات) |
+| وثيقة النطاق بما مغطى وغير مغطى | منفَّذ | `docs/security/b36-evm-compat.md` |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

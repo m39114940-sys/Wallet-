@@ -167,11 +167,13 @@ function blockAt(node, tag) {
   return node.blocks[requested];
 }
 
-// Gas the committed block actually used. Receipts are derived from the block, so nothing is stored twice.
-function gasUsedOf(block) {
+// Gas the committed block actually used. Receipts are derived from the block and its execution
+// results (kept in memory by the node), so nothing is stored twice in the block.
+function gasUsedOf(block, node = null) {
   if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return 0n;
+  const results = node?.evmResultsByHash?.get(block.hash) ?? null;
   let total = 0n;
-  for (const { receipt } of receiptsOfBlock(block)) total += BigInt(receipt?.gasUsed ?? 0);
+  for (const { receipt } of receiptsOfBlock(block, results)) total += BigInt(receipt?.gasUsed ?? 0);
   return total;
 }
 
@@ -185,7 +187,7 @@ function baseFeeOf(block) {
   return block?.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
 }
 
-function blockView(block) {
+function blockView(block, node = null) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
   return {
     number: toHex(block.height),
@@ -201,7 +203,7 @@ function blockView(block) {
     difficulty: target === null ? "0x0" : toHex(TWO_256 / target),
     extraData: "0x",
     gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
-    gasUsed: toHex(gasUsedOf(block)),
+    gasUsed: toHex(gasUsedOf(block, node)),
     baseFeePerGas: toHex(baseFeeOf(block)),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
     transactions: block.txs.map((tx) => dataHex(txId(tx))),
@@ -231,7 +233,7 @@ const METHODS = {
       if (params?.[1] !== undefined && params[1] !== false) {
         throw new RpcParamError("full transaction objects are not supported; pass false");
       }
-      return blockView(blockAt(node, params?.[0]));
+      return blockView(blockAt(node, params?.[0]), node);
     },
   },
   eth_gasPrice: { needsEvm: true, run: (node) => toHex(baseFeeOf(node.tip)) },

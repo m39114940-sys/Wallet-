@@ -1174,6 +1174,19 @@
 | PQC vote | منفَّذ (flag) | `chain/core.js` (verifyCertificate), `node/hybrid-vote-signing.js` |
 | scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js`
 
+## 86. دفعة B47 — تعدين الهاتف + أمن المكافآت + تشفير الأسهم الهجين
+
+- Real wiring: `tools/snn-miner.mjs`, `node/browser-resource-adapter.js`, `node/reward-claim-store.js`.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| phone mining | منفَّذ | `node/phone-resource-supervisor.js`, `docs/mining/phone-mining.md` |
+| reward security | منفَّذ | `node/reward-security.js`, `docs/mining/reward-security.md` |
+| hybrid share encryption | منفَّذ | `node/hybrid-encryption-envelope.js` |
+
+- B47.4: one unit of work credited at most once, even if miner identity changes (breaking for legacy mining).
+- B47.5: /submit-share sealed-only with real PoW (snn-pow-v1), job-scoped nonce range, durable credit, restart-safe duplicate rejection; p2p.stats counters.
+
 ## 87. B48 — unified fee model
 
 - Single source: `node/fee-model-unified.js`.

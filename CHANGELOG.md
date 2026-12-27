@@ -3,24 +3,36 @@
 
 # Changelog
 
-<<<<<<< HEAD
+## 0.14.0 (2026-12-27)
+- Phone mining end-to-end with resource supervisor.
+- Reward security and hybrid share encryption.
+- Load tests 2-100 nodes.
+- /submit-share sealed-only with real PoW verification and durable exactly-once credit.
+
 ## 0.13.0 (2026-12-27)
 - Flake elimination hardening for long outage.
 - PQC hybrid validator votes behind flag.
 - P2P mining scoring and resource guard wiring.
 - PQC hybrid signatures behind flag (B44).
 - Economy v1.1 assertSupplyInvariants + RPC economy.getSupply (B44).
-=======
+
 ## 0.12.0 (2026-12-27)
 - Mining network hardening: P2P distribution scoring, DDoS guards, dynamic fee market, mobile resource guard.
 
 ## 0.11.0 (2026-12-27)
 - PQC hybrid signatures behind flag.
 - Economy v1.1 assertSupplyInvariants + RPC economy.getSupply.
->>>>>>> origin/main
 
 ## 0.10.0 (2026-12-27)
 - Final audit and launch readiness (B42).
 - Consensus hardening under load (B41).
 - Open mining framework (B40).
 - No Mainnet; hybrid signing remains disabled.
+
+## B47 breaking change
+- RewardLedger now rejects overlapping nonce ranges even when the miner identity changes (B47.4). Old callers that relied on per-miner reuse must use disjoint ranges.
+
+## B47 round 5
+- /submit-share now requires hybrid transport and a sealed packet; real PoW verification, job-scoped nonce range, durable credit via RewardClaimStore.
+- /work issues a job-scoped nonce range; duplicate shares rejected with DUPLICATE_SHARE.
+- p2p.stats exposes acceptedShares, invalidPow, duplicateClaims, credited.

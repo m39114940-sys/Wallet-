@@ -12,6 +12,7 @@ import {
   splitFeeShares,
   DEFAULT_SEND_FEE_MICRO,
 } from "../node/fee-model-unified.js";
+import { sendFeeFor, executionFeeFor, splitBaseFee, evmGasFee, DEFAULT_FEES_V11 } from "../econ/fee-policy.js";
 
 function tmpFile() {
   const dir = mkdtempSync(join(tmpdir(), "b48-"));
@@ -185,5 +186,26 @@ test("B48: property invariant over 1000 random cases", () => {
     assert.equal(r.charged + r.refund, maxFee, `case ${i}`);
     const shares = splitFeeShares(r.charged);
     assert.equal(shares.burn + shares.validatorShare + shares.treasuryShare, r.charged, `split ${i}`);
+  }
+});
+
+
+test("B48: single source equality across interfaces", () => {
+  for (let u = 0; u <= 10000; u += 1000) {
+    const a = sendFeeFor(BigInt(u), DEFAULT_FEES_V11);
+    const b = computeSendFee({ utilisationBps: BigInt(u) });
+    assert.equal(a, b);
+  }
+  for (let g = 0; g <= 100; g += 7) {
+    for (let p = 1; p <= 5; p++) {
+      assert.equal(evmGasFee(BigInt(g), BigInt(p)), computeExecutionFee(BigInt(g), BigInt(p)));
+    }
+  }
+  for (let f = 0; f <= 1000; f += 13) {
+    const old = splitBaseFee(BigInt(f));
+    const neu = splitFeeShares(BigInt(f));
+    assert.equal(old.validators, neu.validatorShare);
+    assert.equal(old.treasury, neu.treasuryShare);
+    assert.equal(old.burn, neu.burn);
   }
 });

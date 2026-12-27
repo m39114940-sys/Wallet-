@@ -55,6 +55,7 @@ import {
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { attachFeeModel } from "./fee-model-unified.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
 const MAX_ADMISSION_SESSIONS = 4096;
@@ -608,6 +609,7 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
     this.#loadFeeHolds();
+    attachFeeModel(this, { filePath: join(this.dataDir, "fee-ops.jsonl") });
     // Create lifecycle with the resolved (locked) data directory.
     this.lifecycle = new NodeLifecycle({
       dataDir: this.dataDir,
@@ -1661,10 +1663,34 @@ export class ChainNode {
     const raw = this.#buildSettlementRecord(txIdToRecord, outcome, hold, options);
     if (!this.txSettlementLog) {
       if (hold) this.#applySettlementToHold(raw, hold);
+      if (this.feeModel && hold) {
+        this.feeModel.recordSettlement({
+          txHash: txIdToRecord,
+          type: "native-transfer",
+          sendFee: raw.admissionFee,
+          gasUsed: 0n,
+          executionFee: raw.executionFee,
+          total: raw.charged,
+          refund: raw.refunded,
+          outcome: raw.outcome,
+        });
+      }
       return raw;
     }
     const record = this.txSettlementLog.append(raw);
     if (hold) this.#applySettlementToHold(record, hold);
+    if (this.feeModel) {
+      this.feeModel.recordSettlement({
+        txHash: txIdToRecord,
+        type: "native-transfer",
+        sendFee: record.admissionFee,
+        gasUsed: 0n,
+        executionFee: record.executionFee,
+        total: record.charged,
+        refund: record.refunded,
+        outcome: record.outcome,
+      });
+    }
     return record;
   }
 

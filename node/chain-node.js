@@ -2610,7 +2610,7 @@ export class ChainNode {
         this.stop();
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
-      this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks)));
+      this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks), { repairTerminal: true }));
       this.blocks = candidateBlocks;
       this.state = state;
       if (state.evmExecutionResultsByHash) this.evmResultsByHash = state.evmExecutionResultsByHash;
@@ -2653,6 +2653,7 @@ export class ChainNode {
           }
         }
         if (lastErr !== null) {
+          this.log("sync peer error: " + peer + " " + (lastErr?.code ?? "") + " " + (lastErr?.message ?? ""));
           // Ordinary peer/network failures must not prevent trying the remaining configured peers.
         }
       }

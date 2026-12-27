@@ -75,3 +75,9 @@ startup-time; runtime automatic rotation is not implemented.
 Out of scope: optional segment compression, automatic deletion of old sealed
 segments, runtime background compaction, segment encryption, and changes to
 consensus, Genesis, fee ratios or exposure rules.
+
+## Test harness note
+
+The long-outage integration test keeps state-driven polling and adds a restart
+fallback from the same durable data directory if a resumed process leaves its
+peer sync timer waiting. No production security limit was changed.

@@ -1688,6 +1688,20 @@ export class ChainNode {
         throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يقول إن المعاملة معتمدة لكن السلسلة لا تحتويها.");
       }
       if (record.outcome !== "Committed" && record.outcome !== "Rejected" && committed) {
+        // A transaction recorded as non-committed (expired/cancelled/etc.) is
+        // actually committed in the canonical chain. Repair the durable record
+        // instead of halting, so catch-up after a reorg/partition can proceed.
+        const hold = this.feeHolds.get(record.txId);
+        if (hold) {
+          const repaired = this.#buildSettlementRecord(record.txId, "Committed", hold, { reasonCode: "TX_COMMITTED" });
+          this.txSettlementLog.replace(record.txId, repaired);
+          this.#applySettlementToHold(repaired, hold);
+          changed = true;
+          continue;
+        }
+        if (BigInt(record.held) === 0n) {
+          continue;
+        }
         throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يخالف معاملة معتمدة في السلسلة.");
       }
       const hold = this.feeHolds.get(record.txId);

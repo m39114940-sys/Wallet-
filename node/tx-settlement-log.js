@@ -383,6 +383,65 @@ export class TxSettlementLog {
     return { ...entry };
   }
 
+  // Replace an existing terminal record with a corrected one (e.g. when a
+  // synced canonical chain shows a transaction committed that this node had
+  // recorded as expired/cancelled). Keeps the append-only sequence monotonic.
+  replace(txId, raw) {
+    this.#assertLoaded();
+    validateSettlementShape(raw);
+    if (typeof txId !== "string" || txId.length === 0) throw fail("SETTLEMENT_LOG_CORRUPT");
+    if (raw.txId !== txId) throw fail("SETTLEMENT_LOG_CORRUPT");
+    if (!this.#byTxId.has(txId)) return this.append(raw);
+    const filtered = this.#entries.filter((entry) => entry.txId !== txId);
+    if (filtered.length + 1 > this.#maxEntries) throw fail(CODES.budget);
+    const newSeq = this.#sequence + 1;
+    const entry = {
+      seq: newSeq,
+      txId: raw.txId,
+      holdId: raw.holdId ?? null,
+      held: String(raw.held),
+      admissionFee: String(raw.admissionFee),
+      admissionReason: raw.admissionReason,
+      executionFee: String(raw.executionFee),
+      executionReason: raw.executionReason,
+      charged: String(raw.charged),
+      refunded: String(raw.refunded),
+      reason: raw.reason,
+      outcome: raw.outcome,
+      height: raw.height ?? null,
+      blockHash: raw.blockHash ?? null,
+      at: raw.at,
+    };
+    validateEntry(entry);
+    const entries = [...filtered, Object.freeze(entry)];
+    const text = JSON.stringify(this.#document(entries, newSeq));
+    if (Buffer.byteLength(text, "utf8") > this.#maxBytes) throw fail(CODES.budget);
+    const stateHash = sha256Hex(text);
+    try {
+      this.#atomicWrite(this.#path, text, { mode: 0o600 });
+    } catch (error) {
+      throw fail("SETTLEMENT_LOG_WRITE_FAILED", error);
+    }
+    try {
+      this.#atomicWriteAnchor(this.#sidecar, {
+        store: STORE,
+        identity: this.#identity,
+        sequence: newSeq,
+        stateHash,
+      });
+    } catch (error) {
+      this.#poisoned = error;
+      throw fail("SETTLEMENT_LOG_SIDECAR_WRITE_FAILED", error);
+    }
+    this.#entries = entries;
+    this.#byTxId.delete(txId);
+    this.#byTxId.set(txId, entries[entries.length - 1]);
+    this.#sequence = newSeq;
+    this.#stateHash = stateHash;
+    this.#stateBytes = Buffer.byteLength(text, "utf8");
+    return { ...entry };
+  }
+
   *historyStream(txId, { limit = 10_000 } = {}) {
     if (typeof txId !== "string" || txId.length === 0) return;
     if (!Number.isSafeInteger(limit) || limit < 1) throw fail("SETTLEMENT_LOG_HISTORY_LIMIT");

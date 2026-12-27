@@ -1107,3 +1107,16 @@
 | عدالة/مقاومة تلاعب | منفَّذ | إعادة استخدام `node/mining-*.js`, `node/reward-security.js`, `node/p2p-mining-*.js` |
 | إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 80. دفعة B41 — تثبيت الإجماع تحت الحمل + تعميق التعدين والتشفير الهجين والاقتصاد
+
+**النطاق:** إصلاح flake الإجماع (تخزين/تسوية)، تعدين متعدد العقد، تشفير هجين على مسار التعدين، تكامل اقتصادي (halving + تقسيم رسوم)، بلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| إصلاح flake "validator frozen ..." | منفَّذ | `node/chain-node.js` (تسوية سجل التسوية عند catch-up)، `node/tx-settlement-log.js` (`replace`)، `tests/long-outage-load.test.js` |
+| سبب flake (جذري) | موثّق | سجل التسوية (Expired/Cancelled) يتعارض مع كتلة معتمدة في السلسلة المُتبنّاة (reorg/partition) → `SETTLEMENT_LOG_CHAIN_MISMATCH`. الإصلاح: إصلاح السجل (replace) بدلاً من إيقاف العقدة. |
+| تعدين متعدد العقد (e2e) | منفَّذ | `tests/b40-mining-e2e.test.js` (حالات مقاومة: stale, duplicate, forged, overlapping nonce, replay, conflicting job) |
+| تشفير هجين على مسار التعدين | منفَّذ | `node/hybrid-mining-transport.js` (X25519+ML-KEM-768)، رفض downgrade، توافق رسائل قديمة غير مشفرة (flag) |
+| محاسبة الاقتصاد | منفَّذ | `tests/b41-economics-integration.test.js` (halving 100 SNN/300000, split 90/5/5, reward ledger) |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

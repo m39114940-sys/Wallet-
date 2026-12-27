@@ -15,6 +15,8 @@ import { createTestnetCommon } from "../evm/engine.js";
 import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY } from "../chain/core.js";
 import { receiptsOfBlock } from "../chain/receipts.js";
 
+import { estimateFee } from "./fee-market.js";
+
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
   METHOD_NOT_FOUND: -32601,
@@ -297,6 +299,23 @@ const METHODS = {
       }
       return hash;
     },
+  },
+  "p2p.stats": {
+    needsEvm: false,
+    run: (node) => {
+      if (typeof node.p2pStats === "function") return node.p2pStats();
+      const dist = node.miningDistributor;
+      return {
+        peers: dist ? dist.stats().peers : (node.p2p?.peers?.size ?? 0),
+        rejected: dist ? dist.stats().rejected : (node.p2pRejected ?? 0),
+        blocked: dist ? dist.stats().blockedPeers : 0,
+        limits: { maxMessageBytes: 1000000, maxConnections: 100 },
+      };
+    },
+  },
+  "tx.estimateFee": {
+    needsEvm: false,
+    run: (node, params) => estimateFee(Array.from(node.mempool?.values?.() ?? []), params?.[0] ?? {}),
   },
 };
 

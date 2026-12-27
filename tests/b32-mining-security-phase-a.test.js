@@ -75,10 +75,10 @@ test("B32 P1: overlapping work ranges are refused, disjoint ranges are accepted"
   const kDisjoint = ledger.keyFor({ minerId: "miner-y", nonceStart: 2, nonceCount: 2 });
   ledger.credit(kDisjoint, { minerId: "miner-y", jobId: "j", nonceStart: 2, nonceCount: 2, units: 2 });
   assert.equal(ledger.count(), 2);
-  // a different miner may reuse the same range
+  // B47.4: a different miner may not reuse the same work even with a changed identity
   const kOther = ledger.keyFor({ minerId: "miner-z", nonceStart: 0, nonceCount: 2 });
-  ledger.credit(kOther, { minerId: "miner-z", jobId: "j", nonceStart: 0, nonceCount: 2, units: 2 });
-  assert.equal(ledger.count(), 3);
+  assert.throws(() => ledger.credit(kOther, { minerId: "miner-z", jobId: "j", nonceStart: 0, nonceCount: 2, units: 2 }), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
+  assert.equal(ledger.count(), 2);
 });
 
 test("B32 P2: production mining never starts without a trusted resource adapter", () => {

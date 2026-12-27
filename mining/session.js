@@ -94,10 +94,9 @@ export class MiningSession {
     }
     const consumedNow = found.nonce - this.range.start + 1;
     this.consumed = consumedNow;
-    const share = { jobId: this.job.jobId, nonce: found.nonce, hash: found.hash };
+    const share = { jobId: this.job.jobId, nonce: found.nonce, hash: found.hash, chainId: this.job.chainId };
     const signed = this.identity ? await signShare(this.identity, share) : share;
     this.lastShare = signed;
-    this.stats.shares++;
     if (this.onShare) this.onShare(signed);
     return signed;
   }
@@ -116,7 +115,7 @@ export class MiningSession {
     this.state = "running";
     this.stats.startedAt = this.stats.startedAt ?? Date.now();
     const share = await this.compute();
-    if (share) await this.submit(share);
+    if (share) { const res = await this.submit(share); if (res && res.ok === true) this.stats.shares++; }
     return share;
   }
 

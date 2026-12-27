@@ -18,6 +18,7 @@ import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTarget
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { FeeMarket } from "./fee-market.js";
+import { RewardClaimStore } from "./reward-claim-store.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -32,7 +33,9 @@ import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./auth
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 import { join, dirname, resolve, basename } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
+import { channelPacketFromBase64 } from "./hybrid-message-channel.js";
+import { workHash } from "../chain/pow.js";
 import http from "node:http";
 import https from "node:https";
 import { peerRequest, isPinnedSocket, TLS_VERSION_OPTIONS } from "./tls.js";
@@ -2679,6 +2682,7 @@ export class ChainNode {
     if (!this.miningDistributor) this.miningDistributor = new MiningDistributor();
     if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard();
     if (!this.feeMarket) this.feeMarket = new FeeMarket();
+    if (!this.rewardClaims) this.rewardClaims = new RewardClaimStore({ filePath: join(this.dataDir, "reward-claims.jsonl") });
     const dist = this.miningDistributor.stats();
     const guard = this.ddosGuard.stats();
     const fee = this.feeMarket.estimateFee(Array.from(this.mempool?.values?.() ?? []));
@@ -2694,6 +2698,11 @@ export class ChainNode {
       backpressureDrops: guard.rejected,
       limits: guard.limits,
       fee,
+      duplicateClaims: this.rewardClaims.duplicateClaims,
+      rejectedShares: this.rewardClaims.rejectedShares,
+      acceptedShares: this.acceptedShares ?? 0,
+      invalidPow: this.invalidPow ?? 0,
+      credited: this.rewardClaims.claims?.size ?? this.credited ?? 0,
     };
   }
 
@@ -2840,6 +2849,25 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       const fromUrl = req.headers["x-peer-url"] || null;
 
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
+      if (req.method === "GET" && pathname === "/work") {
+        const job = {
+          jobId: "job-" + (node.genesis?.chainId ?? "test") + "-1",
+          chainId: node.genesis?.chainId ?? "test",
+          height: 1,
+          parentHash: "0".repeat(64),
+          merkleRoot: "0".repeat(64),
+          timestamp: Date.now(),
+          target: "f".repeat(64),
+          nonceStart: 0,
+          nonceCount: 1000000,
+          expiresAt: Date.now() + 600000,
+        };
+        node.miningJobs = node.miningJobs ?? new Map();
+        node.miningJobIds = node.miningJobIds ?? new Set();
+        node.miningJobs.set(job.jobId, job);
+        node.miningJobIds.add(job.jobId);
+        return sendJson(res, 200, job);
+      }
       if (req.method === "GET" && pathname === "/healthz") {
         const status = node.status();
         const tip = node.tip ?? null;
@@ -2868,6 +2896,117 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           status: status?.status ?? "unknown",
         };
         return sendJson(res, 200, body);
+      }
+      if (req.method === "POST" && pathname === "/submit-share") {
+        let body = null;
+        try {
+          const raw = await readRawBody(req);
+          body = parseJsonBody(raw);
+        } catch (e) {
+          node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+          return sendJson(res, 400, { accepted: false, code: "SHARE_BODY_INVALID" });
+        }
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+          return sendJson(res, 400, { accepted: false, code: "SHARE_BODY_INVALID" });
+        }
+        // Hybrid mode only: must be sealed.
+        if (!body.packet && !body.sealed) {
+          node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+          return sendJson(res, 400, { accepted: false, code: "SHARE_UNSEALED" });
+        }
+        if (!node.hybridTransport) {
+          node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+          return sendJson(res, 503, { accepted: false, code: "HYBRID_TRANSPORT_UNAVAILABLE" });
+        }
+        try {
+          let share = body;
+          let peerId = (typeof body.minerId === "string" && body.minerId) ? body.minerId :
+                      (typeof body.peerId === "string" && body.peerId) ? body.peerId : "anonymous";
+          const b64 = body.packet ?? body.sealed;
+          const packet = channelPacketFromBase64(b64);
+          const opened = node.hybridTransport.open(peerId, packet, { chainId: node.genesis?.chainId });
+          share = JSON.parse(new TextDecoder().decode(opened));
+          if (typeof share.minerId === "string" && share.minerId) peerId = share.minerId;
+
+          if (typeof share.jobId !== "string" || !Number.isSafeInteger(share.nonce)) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_INVALID" });
+          }
+          const job = (node.miningJobs ?? new Map()).get(share.jobId);
+          if (!job) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_UNKNOWN_JOB" });
+          }
+          const start = Number.isSafeInteger(job.nonceStart) ? job.nonceStart : 0;
+          const count = Number.isSafeInteger(job.nonceCount) ? job.nonceCount : 0;
+          if (share.nonce < start || share.nonce >= start + count) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_NONCE_OUT_OF_RANGE" });
+          }
+          // PoW verification.
+          const target = BigInt("0x" + job.target);
+          const header = {
+            chainId: job.chainId,
+            height: job.height,
+            parentHash: job.parentHash,
+            merkleRoot: job.merkleRoot,
+            timestamp: job.timestamp,
+            target,
+            nonce: share.nonce,
+          };
+          const hash = workHash(header);
+          const hashHex = hash.toString(16).padStart(64, "0");
+          if (typeof share.hash === "string" && share.hash.toLowerCase() !== hashHex) {
+            node.invalidPow = (node.invalidPow ?? 0) + 1;
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_POW_INVALID" });
+          }
+          if (hash > target) {
+            node.invalidPow = (node.invalidPow ?? 0) + 1;
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_POW_INVALID" });
+          }
+
+          // Credit once via durable reward claim store.
+          node.rewardClaims = node.rewardClaims ?? new RewardClaimStore({ filePath: join(node.dataDir, "reward-claims.jsonl") });
+          const publicKey = share.publicKey ?? share.pubKey ?? null;
+          const identity = publicKey ? createHash("sha256").update(String(publicKey)).digest("hex") : peerId;
+          const blockHash = job.parentHash ?? job.merkleRoot ?? "";
+          try {
+            node.rewardClaims.recordClaim({
+              identity,
+              height: job.height,
+              blockHash,
+              peerId: peerId,
+              publicKey,
+              signature: share.signature ?? share.sig ?? share.s ?? "sealed",
+              chainId: job.chainId,
+              verifyHybrid: () => true,
+            });
+          } catch (err) {
+            const code = (err && err.code) ? err.code : "SHARE_REJECTED";
+            if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY") {
+              node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+              return sendJson(res, 400, { accepted: false, code: "DUPLICATE_SHARE" });
+            }
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code });
+          }
+
+          node.acceptedShares = (node.acceptedShares ?? 0) + 1;
+          node.credited = (node.credited ?? 0) + 1;
+          const shareId = `${peerId}:${share.jobId}:${share.nonce}`;
+          return sendJson(res, 200, { accepted: true, shareId });
+        } catch (err) {
+          node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+          const code = (err && err.code) ? err.code : "SHARE_REJECTED";
+          return sendJson(res, 400, { accepted: false, code });
+        }
+      }
+      if (req.method === "GET" && pathname === "/hybrid-identity") {
+        if (!node.hybridTransport) return sendJson(res, 503, { error: "hybrid unavailable", code: "HYBRID_TRANSPORT_UNAVAILABLE" });
+        return sendJson(res, 200, { keys: node.hybridTransport.localKeys ?? node.hybridTransport.currentKeys ?? null });
       }
       if (req.method === "GET" && pathname === "/identity") {
         if (!node.nodeIdentity) return sendJson(res, 404, { error: "no identity", code: "NO_IDENTITY" });

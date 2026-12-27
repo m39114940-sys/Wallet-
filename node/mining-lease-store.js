@@ -626,7 +626,10 @@ export class DurableMiningLeaseStore {
   }
 
   verificationSummary() {
-    return storageVerificationSummary("mining-lease-store", this.#sequence);
+    return storageVerificationSummary("mining-lease-store", this.#sequence, {
+      entries: this.#sequence,
+      bytes: Buffer.byteLength(this.#stateText ?? "", "utf8"),
+    });
   }
 
   close() {

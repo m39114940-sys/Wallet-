@@ -600,7 +600,7 @@ test("ChainNode startup emits one bounded verification line and a refusal code w
     await first.close();
     const report = logs.filter((line) => line.startsWith("storage-integrity:"));
     assert.equal(report.length, 1);
-    assert.match(report[0], /^storage-integrity: verified=2 refused=0 \[verified witness-highwater seq=0; verified admission-replay-ledger seq=0\]$/);
+    assert.match(report[0], /^storage-integrity: verified=5 refused=0 \[verified witness-highwater seq=0 entries=0 bytes=0; verified admission-replay-ledger seq=0 entries=0 bytes=0; verified tx-transition-log seq=0 entries=0 bytes=0; verified tx-settlement-log seq=0 entries=0 bytes=0; verified mempool-store seq=0 entries=0 bytes=0\]$/);
     assert.equal(report[0].includes(dir), false);
     assert.equal(report[0].includes(validator.privateKeyDer), false);
 

@@ -9,6 +9,7 @@ import {
   loadHighWater,
   readRegularFileText,
   sha256Hex,
+  storageVerificationSummary,
   verifyHighWater,
 } from "./atomic-store-file.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
@@ -50,6 +51,7 @@ export class MempoolStore {
   #entries = [];
   #sequence = 0;
   #stateHash = null;
+  #stateBytes = 0;
   #poisoned = null;
   #loaded = false;
 
@@ -78,6 +80,17 @@ export class MempoolStore {
   get stateHash() { return this.#stateHash; }
   get maxEntries() { return this.#maxEntries; }
   get maxBytes() { return this.#maxBytes; }
+  get usage() {
+    return Object.freeze({
+      entries: this.#entries.length,
+      bytes: this.#stateBytes,
+      maxEntries: this.#maxEntries,
+      maxBytes: this.#maxBytes,
+    });
+  }
+  verificationSummary() {
+    return storageVerificationSummary(STORE, this.#sequence, this.usage);
+  }
 
   #validateEntries(rawEntries, { corrupt = false } = {}) {
     const bad = (code) => { throw fail(corrupt ? "MEMPOOL_CORRUPT" : code); };
@@ -148,6 +161,7 @@ export class MempoolStore {
     this.#entries = entries;
     this.#sequence = sequence;
     this.#stateHash = stateHash;
+    this.#stateBytes = stateExists ? Buffer.byteLength(text, "utf8") : 0;
     this.#loaded = true;
     return this;
   }
@@ -186,6 +200,7 @@ export class MempoolStore {
     this.#entries = entries.map((tx) => Object.freeze(tx));
     this.#sequence = sequence;
     this.#stateHash = stateHash;
+    this.#stateBytes = Buffer.byteLength(text, "utf8");
     return sequence;
   }
 }

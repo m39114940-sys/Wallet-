@@ -90,6 +90,7 @@ import { TxTransitionLog } from "./tx-transition-log.js";
 import { TxSettlementLog } from "./tx-settlement-log.js";
 import { MempoolStore } from "./mempool-store.js";
 import { atomicWriteFile } from "./atomic-store-file.js";
+import { normalizeDurableStoreOptions } from "./durable-store-lifecycle.js";
 import { readCrashSafeJson, ExternalAnchor } from "./storage-recovery.js";
 import { executionFeeFor, DEFAULT_FEES_V11, orderMempoolTxs } from "../econ/fee-model.js";
 import { recoverChainStorage } from "./chain-recovery.js";
@@ -147,7 +148,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -208,6 +209,14 @@ export class ChainNode {
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
     this.maxMempoolBytes = maxMempoolBytes;
+    // Validate all durable-store budgets before any genesis, key, or storage work.
+    this.durableStoreOptions = normalizeDurableStoreOptions({
+      maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries,
+      maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes,
+      maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries,
+      maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes,
+      auditRetentionDepth, sealedSegmentMaxEntries,
+    });
     if (externalMiningProvider !== null && typeof externalMiningProvider !== "function") {
       throw new TypeError("externalMiningProvider must be a function or null");
     }
@@ -596,13 +605,15 @@ export class ChainNode {
       this.lifecycle.recover();
       // An independent witness journal: every signing intent is fsynced here before the
       // signer runs, and a restart refuses to sign below the highest recorded slot.
-      const storageVerification = [];
+      const storageVerification = (this.storageVerification = []);
       const storageIdentity = this.genesis.chainId + "|" + (this.nodeIdentity?.nodeId ?? "self");
       try {
         recordStorageStartup(storageVerification, "witness-highwater", () => {
           this.witnessHighWater = new WitnessHighWaterStore(join(this.dataDir, "witness-highwater.log"), {
             storageLock: this.storageLock,
             chainId: this.genesis.chainId,
+            maxEntries: this.durableStoreOptions.maxWitnessEntries,
+            maxBytes: this.durableStoreOptions.maxWitnessBytes,
           });
           this.witnessHighWater.load();
           return this.witnessHighWater.verificationSummary();
@@ -624,7 +635,12 @@ export class ChainNode {
         recordStorageStartup(storageVerification, "admission-replay-ledger", () => {
           this.admissionReplayLedger = new DurableAdmissionReplayLedger(
             join(this.dataDir, "p2p-admission-replay.log"),
-            { storageLock: this.storageLock, identity: storageIdentity },
+            {
+              storageLock: this.storageLock,
+              identity: storageIdentity,
+              maxRecords: this.durableStoreOptions.maxAdmissionLedgerEntries,
+              maxFileBytes: this.durableStoreOptions.maxAdmissionLedgerBytes,
+            },
           );
           return this.admissionReplayLedger.verificationSummary();
         });
@@ -632,7 +648,6 @@ export class ChainNode {
         this.log(formatStorageVerificationReport(storageVerification));
         throw error;
       }
-      this.log(formatStorageVerificationReport(storageVerification));
       this.miningSubmissionStore = new DurableMiningSubmissionStore(this.dataDir, { storageLock: this.storageLock });
       // Reclaim the space of submissions whose jobs have already expired; without this the journal
       // would fill its capacity and pause mining acceptance forever.
@@ -662,7 +677,7 @@ export class ChainNode {
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
-        await this.initializeTxLifecycle(this.blocks);
+        await this.initializeTxLifecycle(this.blocks, storageVerification);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety();
         this.syncReceiptIndex();
@@ -673,7 +688,7 @@ export class ChainNode {
         this.blocks = [genesisBlock(this.genesis)];
         this.state = genesisState(this.genesis);
         this.persist();
-        await this.initializeTxLifecycle(this.blocks);
+        await this.initializeTxLifecycle(this.blocks, storageVerification);
         this.checkExternalAnchor();
         await this.initializeConsensusSafety({ allowInitialize: true });
         this.syncReceiptIndex();
@@ -690,7 +705,7 @@ export class ChainNode {
       this.state = await replayChain(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
       this.blocks = stored.blocks;
-      await this.initializeTxLifecycle(this.blocks);
+      await this.initializeTxLifecycle(this.blocks, storageVerification);
       this.checkExternalAnchor();
       await this.initializeConsensusSafety();
       this.syncReceiptIndex();
@@ -740,19 +755,58 @@ export class ChainNode {
 
   // Load the durable transition log, settlement log and mempool snapshot. Reconcile all three
   // against the replayed committed chain before the node serves or signs anything.
-  async initializeTxLifecycle(blocks) {
+  async initializeTxLifecycle(blocks, storageVerification = this.storageVerification ?? []) {
     const identity = `${this.genesis.chainId}|${genesisBlock(this.genesis).hash}`;
-    this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), { identity });
-    this.txTransitionLog.load();
-    this.txLifecycle = new TxLifecycle({ log: this.txTransitionLog });
-    this.txSettlementLog = new TxSettlementLog(join(this.dataDir, "tx-settlements.json"), { identity });
-    this.txSettlementLog.load();
-    this.mempoolStore = new MempoolStore(join(this.dataDir, "mempool.json"), {
-      identity,
-      maxEntries: MAX_MEMPOOL,
-      maxBytes: this.maxMempoolBytes,
-    });
-    this.mempoolStore.load();
+    const limits = this.durableStoreOptions;
+    try {
+      recordStorageStartup(storageVerification, "tx-transition-log", () => {
+        this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), {
+          identity,
+          maxEntries: limits.maxTxTransitionEntries,
+          maxBytes: limits.maxTxTransitionBytes,
+        });
+        this.txTransitionLog.load();
+        if (limits.auditRetentionDepth > 0) {
+          this.txTransitionLog.compact({
+            retentionDepth: limits.auditRetentionDepth,
+            maxSegmentEntries: limits.sealedSegmentMaxEntries,
+          });
+        }
+        return this.txTransitionLog.verificationSummary();
+      });
+      this.txLifecycle = new TxLifecycle({
+        log: this.txTransitionLog,
+        sealedTerminalEntries: this.txTransitionLog.sealedTerminalEntries(),
+      });
+      recordStorageStartup(storageVerification, "tx-settlement-log", () => {
+        this.txSettlementLog = new TxSettlementLog(join(this.dataDir, "tx-settlements.json"), {
+          identity,
+          maxEntries: limits.maxTxSettlementEntries,
+          maxBytes: limits.maxTxSettlementBytes,
+        });
+        this.txSettlementLog.load();
+        if (limits.auditRetentionDepth > 0) {
+          this.txSettlementLog.compact({
+            retentionDepth: limits.auditRetentionDepth,
+            maxSegmentEntries: limits.sealedSegmentMaxEntries,
+          });
+        }
+        return this.txSettlementLog.verificationSummary();
+      });
+      recordStorageStartup(storageVerification, "mempool-store", () => {
+        this.mempoolStore = new MempoolStore(join(this.dataDir, "mempool.json"), {
+          identity,
+          maxEntries: limits.maxMempoolEntries,
+          maxBytes: this.maxMempoolBytes,
+        });
+        this.mempoolStore.load();
+        return this.mempoolStore.verificationSummary();
+      });
+    } catch (error) {
+      this.log(formatStorageVerificationReport(storageVerification));
+      throw error;
+    }
+    this.log(formatStorageVerificationReport(storageVerification));
 
     const chain = new Map();
     for (const item of this.chainTransactions(blocks)) chain.set(item.txId, item);
@@ -1731,6 +1785,51 @@ export class ChainNode {
   settlementFor(txIdToRead) {
     this.assertStorageHealthy();
     return this.txSettlementLog ? this.txSettlementLog.get(txIdToRead) : null;
+  }
+
+  // Bounded full-history read across sealed segments and the live log.
+  transactionHistory(txId, options = {}) {
+    this.assertStorageHealthy();
+    return {
+      txId,
+      transitions: this.txTransitionLog ? this.txTransitionLog.history(txId, options) : [],
+      settlements: this.txSettlementLog ? this.txSettlementLog.history(txId, options) : [],
+    };
+  }
+
+  *transactionHistoryStream(txId, { limit = 10_000 } = {}) {
+    this.assertStorageHealthy();
+    if (this.txTransitionLog) {
+      for (const entry of this.txTransitionLog.historyStream(txId, { limit })) {
+        yield Object.freeze({ kind: "transition", entry });
+      }
+    }
+    if (this.txSettlementLog) {
+      for (const entry of this.txSettlementLog.historyStream(txId, { limit })) {
+        yield Object.freeze({ kind: "settlement", entry });
+      }
+    }
+  }
+
+  // Seal terminal records older than the retention depth. Records inside the
+  // retention window stay in the live log and remain readable.
+  compactTxStores({
+    retentionDepth = this.durableStoreOptions.auditRetentionDepth,
+    maxSegmentEntries = this.durableStoreOptions.sealedSegmentMaxEntries,
+    onPhase = null,
+  } = {}) {
+    this.assertStorageHealthy();
+    const transitions = this.txTransitionLog
+      ? this.txTransitionLog.compact({ retentionDepth, maxSegmentEntries, onPhase })
+      : null;
+    const settlements = this.txSettlementLog
+      ? this.txSettlementLog.compact({ retentionDepth, maxSegmentEntries, onPhase })
+      : null;
+    return { transitions, settlements };
+  }
+
+  compactTransactionStores(options = {}) {
+    return this.compactTxStores(options);
   }
 
   // Explicit settlement entry point. A second debit or settlement for the same hold is refused

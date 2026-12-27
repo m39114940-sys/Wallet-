@@ -46,6 +46,8 @@ export class LeaseMinerChainNode extends BaseChainNode {
       recordStorageStartup(storageVerification, "mining-lease-store", () => {
         leaseStore = new DurableMiningLeaseStore(leaseStorePath, {
           identity: this.genesis.chainId + "|" + (this.nodeIdentity?.nodeId ?? "self"),
+          maxRecords: this.durableStoreOptions.maxMiningLeaseEntries,
+          maxFileBytes: this.durableStoreOptions.maxMiningLeaseBytes,
         });
         return leaseStore.verificationSummary();
       });

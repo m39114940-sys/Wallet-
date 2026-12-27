@@ -254,6 +254,11 @@ export function verifyHighWater({
   throw corrupt;
 }
 
-export function storageVerificationSummary(name, sequence) {
-  return Object.freeze({ name, status: "verified", sequence });
+export function storageVerificationSummary(name, sequence, usage = null) {
+  const summary = { name, status: "verified", sequence };
+  if (usage !== null && typeof usage === "object") {
+    if (Number.isSafeInteger(usage.entries) && usage.entries >= 0) summary.entries = usage.entries;
+    if (Number.isSafeInteger(usage.bytes) && usage.bytes >= 0) summary.bytes = usage.bytes;
+  }
+  return Object.freeze(summary);
 }

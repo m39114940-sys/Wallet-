@@ -18,8 +18,19 @@ function safeSequence(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;
 }
 
-export function verifiedStorageEntry(name, sequence) {
-  return Object.freeze({ name: safeName(name), status: "verified", sequence: safeSequence(sequence) });
+function safeUsage(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export function verifiedStorageEntry(name, sequence, usage = null) {
+  const entry = { name: safeName(name), status: "verified", sequence: safeSequence(sequence) };
+  if (usage !== null && typeof usage === "object") {
+    const entries = safeUsage(usage.entries);
+    const bytes = safeUsage(usage.bytes);
+    if (entries !== null) entry.entries = entries;
+    if (bytes !== null) entry.bytes = bytes;
+  }
+  return Object.freeze(entry);
 }
 
 export function refusedStorageEntry(name, error) {
@@ -39,7 +50,10 @@ export function formatStorageVerificationReport(entries) {
   for (const entry of bounded) {
     if (entry?.status === "verified") {
       verified += 1;
-      parts.push(`verified ${safeName(entry.name)} seq=${safeSequence(entry.sequence)}`);
+      let part = `verified ${safeName(entry.name)} seq=${safeSequence(entry.sequence)}`;
+      if (Number.isSafeInteger(entry.entries) && entry.entries >= 0) part += ` entries=${entry.entries}`;
+      if (Number.isSafeInteger(entry.bytes) && entry.bytes >= 0) part += ` bytes=${entry.bytes}`;
+      parts.push(part);
     } else {
       refused += 1;
       parts.push(`refused ${safeName(entry?.name)} code=${safeCode(entry?.reasonCode)}`);
@@ -60,7 +74,7 @@ export function recordStorageStartup(entries, name, operation) {
   try {
     const result = operation();
     if (result && result.status === "verified" && Number.isSafeInteger(result.sequence)) {
-      entries.push(result);
+      entries.push(verifiedStorageEntry(name, result.sequence, result.entries !== undefined || result.bytes !== undefined ? result : null));
     } else if (result !== null && result !== undefined) {
       entries.push(verifiedStorageEntry(name, result.sequence ?? result.size ?? 0));
     }

@@ -134,7 +134,7 @@ export class TxLifecycle {
   #updatedAt;
   #conflicts = new TxConflictTracker();
 
-  constructor({ maxEntries = 20_000, log = null, updatedAt = now } = {}) {
+  constructor({ maxEntries = 20_000, log = null, updatedAt = now, sealedTerminalEntries = [] } = {}) {
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
       throw new TypeError("maxEntries must be a positive safe integer");
     }
@@ -143,6 +143,20 @@ export class TxLifecycle {
     this.#updatedAt = updatedAt;
     if (log !== null) {
       for (const entry of log.entries) this.#hydrate(entry);
+    }
+    // Compacted terminal histories remain known so they cannot re-enter or be rewritten.
+    for (const entry of sealedTerminalEntries) {
+      if (!TERMINAL_STATES.has(entry.to)) {
+        const error = new Error("TX_LOG_STATE_MISMATCH");
+        error.code = "TX_LOG_STATE_MISMATCH";
+        throw error;
+      }
+      this.#entries.set(entry.txId, this.#makeEntry(entry.txId, entry.to, {
+        reasonCode: entry.reasonCode,
+        height: entry.height,
+        blockHash: entry.blockHash,
+        updatedAt: entry.at,
+      }));
     }
   }
 

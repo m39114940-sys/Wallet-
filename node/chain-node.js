@@ -149,7 +149,7 @@ const byEvidenceKey = (a, b) => (evidenceKey(a) < evidenceKey(b) ? -1 : 1);
 export class ChainNode {
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0 }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -240,6 +240,14 @@ export class ChainNode {
     this.authenticatedPeerCertificates = new Map(); // pinned TLS fingerprint -> one authenticated nodeId
     this.authenticatedPeerSources = new Map(); // source bucket -> authenticated peer count
     this.lossRate = lossRate; // TESTING ONLY: fraction of outbound peer requests dropped at random
+    this.delayMs = Number(delayMs) || 0; // TESTING ONLY: max delay applied to outbound peer requests
+    this.delayJitter = Boolean(delayJitter); // TESTING ONLY: random delay within [0, delayMs]
+    this.duplicateRate = Number(duplicateRate) || 0; // TESTING ONLY: probability of sending a duplicate
+    this.reorderWindowMs = Number(reorderWindowMs) || 0; // TESTING ONLY: reorder window (uses jitter)
+    if (this.delayMs < 0) this.delayMs = 0;
+    if (this.duplicateRate < 0) this.duplicateRate = 0;
+    if (this.duplicateRate > 1) this.duplicateRate = 1;
+    if (this.reorderWindowMs < 0) this.reorderWindowMs = 0;
     const seed = (lossSeed === null || lossSeed === undefined)
       ? (Number(process.env.SNN_LOSS_SEED) || 0)
       : Number(lossSeed);
@@ -1346,7 +1354,15 @@ export class ChainNode {
     }
   }
 
-  async post(peer, path, body, headers = {}) {
+  async post(peer, path, body, headers = {}, _dup = false) {
+    // TESTING ONLY: delay / reorder (jitter) injection.
+    const maxDelay = (this.reorderWindowMs > 0 ? this.reorderWindowMs : this.delayMs) || 0;
+    if (maxDelay > 0) {
+      const d = (this.delayJitter || this.reorderWindowMs > 0)
+        ? Math.floor(this.lossRng() * maxDelay)
+        : maxDelay;
+      if (d > 0) await new Promise((r) => setTimeout(r, d));
+    }
     if (this.lossRate > 0 && this.lossRng() < this.lossRate) return false;
     if (this.hybridTransport) {
       const peerId = await this.ensureHybridPeer(peer);
@@ -1361,7 +1377,11 @@ export class ChainNode {
         identity: this.tlsIdentity,
         timeoutMs: PEER_TIMEOUT_MS,
       });
-      return res.status === 200;
+      const __ok1 = res.status === 200;
+      if (!_dup && this.duplicateRate > 0 && this.lossRng() < this.duplicateRate) {
+        setTimeout(() => { this.post(peer, path, body, headers, true).catch(() => {}); }, Math.floor(this.lossRng() * 50));
+      }
+      return __ok1;
     }
     const res = await peerRequest({
       url: peer,
@@ -1373,7 +1393,11 @@ export class ChainNode {
       identity: this.tlsIdentity,
       timeoutMs: PEER_TIMEOUT_MS,
     });
-    return res.status === 200;
+    const __ok2 = res.status === 200;
+    if (!_dup && this.duplicateRate > 0 && this.lossRng() < this.duplicateRate) {
+      setTimeout(() => { this.post(peer, path, body, headers, true).catch(() => {}); }, Math.floor(this.lossRng() * 50));
+    }
+    return __ok2;
   }
 
   // Failures are ignored on purpose: a dead peer must never stop the local node.

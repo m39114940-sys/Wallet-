@@ -4,6 +4,7 @@
 - Phone mining end-to-end with resource supervisor.
 - Reward security and hybrid share encryption.
 - Load tests 2-100 nodes.
+- /submit-share sealed-only with real PoW verification and durable exactly-once credit.
 
 ## 0.13.0 (2026-12-27)
 - Flake elimination hardening for long outage.

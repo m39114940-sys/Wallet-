@@ -32,6 +32,7 @@
 ## وثائق الجذر
 
 - [AUDIT-2026-12-17-gap-matrix.md](AUDIT-2026-12-17-gap-matrix.md)
+- [AUDIT-2026-12-27-b49.md](AUDIT-2026-12-27-b49.md)
 - [consensus-design.md](consensus-design.md)
 - [economics/tokenomics-v1.md](economics/tokenomics-v1.md)
 - [economics/tokenomics-v1.1.md](economics/tokenomics-v1.1.md)

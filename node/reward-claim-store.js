@@ -122,12 +122,14 @@ export class RewardClaimStore {
     }
     // Signature verification covering chainId:height:blockHash:reward-claim
     const message = `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
-    if (typeof verifyHybrid === "function") {
-      const ok = verifyHybrid(publicKey, message, signature);
-      if (!ok) {
-        this.rejectedShares += 1;
-        fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");
-      }
+    if (typeof verifyHybrid !== "function") {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "hybrid verifier required");
+    }
+    const ok = verifyHybrid(publicKey, message, signature);
+    if (!ok) {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");
     }
     // Replay check
     if (signature) {

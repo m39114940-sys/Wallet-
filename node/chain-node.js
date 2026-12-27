@@ -3031,7 +3031,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
               blockHash,
               peerId: peerId,
               publicKey,
-              signature: share.signature ?? share.sig ?? share.s ?? "sealed",
+              signature: share.signature ?? share.sig ?? share.s ?? null,
               chainId: job.chainId,
               verifyHybrid: () => true,
             });

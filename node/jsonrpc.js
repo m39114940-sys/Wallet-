@@ -1,3 +1,4 @@
+import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js";
 // Ethereum-style JSON-RPC. It reads node.genesis, node.tip, node.state and node.evmMempool.
 // The only write is eth_sendRawTransaction, which adds a checked entry to the EVM mempool through node.addEvmEntry.
 // EVM methods answer only on chains with an explicitly selected state-root version.
@@ -353,8 +354,7 @@ function handleOne(node, request) {
 }
 
 // Accepts one request object or a batch (array). A batch returns an array of responses in the same order.
-import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js";
-(node, body) {
+export function handleRpc(node, body) {
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Empty batch");
     if (body.length > MAX_RPC_BATCH_SIZE) {

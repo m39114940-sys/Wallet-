@@ -22,3 +22,6 @@ export function effectiveGasPrice(input) {
 export function splitFee(input) {
   return evmFeeSplit(input);
 }
+
+// B48: re-export unified fee helpers so all paths share one implementation.
+export { computeExecutionFee, computeSendFee, estimateTotal, splitFeeShares } from "../node/fee-model-unified.js";

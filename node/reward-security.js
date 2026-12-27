@@ -69,14 +69,10 @@ export class RewardLedger {
       credit: Number.isFinite(record.credit) ? record.credit : (Number.isFinite(record.units) ? record.units : 1),
       creditedAt: this.now(),
     });
-    // Uniqueness rules for nonce ranges (B32 P1): a credit covers
-    // [nonceStart, nonceStart + nonceCount). Two credits for the same miner
-    // must never overlap, even across different or re-issued jobs, because
-    // overlapping ranges would pay the same work twice. Disjoint ranges and
-    // different miners remain valid.
+    // Uniqueness rules (B47.4): one unit of work is credited at most once,
+    // even if the miner identity changes. Overlap across any miner is refused.
     if (entry.nonceCount > 0) {
       for (const existing of this.credits.values()) {
-        if (existing.minerId !== entry.minerId) continue;
         if (!Number.isSafeInteger(existing.nonceStart) || !Number.isSafeInteger(existing.nonceCount)) continue;
         if (existing.nonceCount <= 0) continue;
         const overlap = existing.nonceStart < entry.nonceStart + entry.nonceCount &&
@@ -216,6 +212,12 @@ export class FairWorkAccountant {
     if (claimedUnits > count) fail("FAIR_WORK_EXCESS_UNITS", "claimed units exceed nonce range");
     // gap check: range must fit within job total
     if (start < 0 || start + count > job.totalUnits) fail("FAIR_WORK_RANGE_GAP", "nonce range leaves a gap or exceeds job");
+    // B47.4: overlapping nonce ranges are refused even across different miners.
+    for (const [m, set] of job.coveredRanges.entries()) {
+      for (let i = start; i < start + count; i++) {
+        if (set.has(i)) fail("FAIR_WORK_OVERLAPPING_RANGE", "overlapping nonce range");
+      }
+    }
     // fairness: miner cannot exceed registered share
     const prev = job.accepted.get(minerId) ?? 0;
     const newTotal = prev + claimedUnits;

@@ -78,9 +78,44 @@ async function main() {
     maxDifficulty: values.maxDifficulty ? Number(values.maxDifficulty) : null,
     threads: Number(values.threads) || 1,
     submitShare: async (share) => {
-      // submit to first available peer via fetch if possible
-      console.log(JSON.stringify({ event: "share", share }));
-      return { ok: true };
+      const peers = values.peers ? values.peers.split(",").map((s) => s.trim()).filter(Boolean) : [];
+      if (peers.length === 0) {
+        console.log(JSON.stringify({ event: "share", share }));
+        return { ok: false, reason: "no-peers" };
+      }
+      let lastError = null;
+      for (const peer of peers) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          try {
+            const res = await fetch(peer.replace(/\/$/, "") + "/submit-share", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(share),
+              signal: controller.signal,
+            });
+            clearTimeout(timer);
+            let body = {};
+            try { body = await res.json(); } catch {}
+            if (res.ok && body && body.accepted === true) {
+              console.log(JSON.stringify({ event: "share-accepted", peer, share }));
+              return { ok: true, peer, body };
+            }
+            if (res.status >= 400 && res.status < 500) {
+              console.log(JSON.stringify({ event: "share-rejected", peer, status: res.status, body }));
+              return { ok: false, reason: "rejected", status: res.status, body };
+            }
+            lastError = new Error(`HTTP ${res.status}`);
+          } catch (err) {
+            clearTimeout(timer);
+            lastError = err;
+          }
+          await new Promise((r) => setTimeout(r, 200 * Math.pow(2, attempt)));
+        }
+      }
+      console.log(JSON.stringify({ event: "share-unsent", error: lastError?.message ?? String(lastError) }));
+      return { ok: false, reason: "unsent", error: lastError?.message ?? String(lastError) };
     },
     onShare: (share) => console.log(JSON.stringify({ event: "found", share })),
   });

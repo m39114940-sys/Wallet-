@@ -132,7 +132,11 @@ test("P19: compaction seals only terminal records older than retention; in-windo
     assert.deepEqual(reopened.history(ID(2)), before.filter((e) => e.txId === ID(2)));
     assert.deepEqual(reopened.history(ID(3)), before.filter((e) => e.txId === ID(3)));
 
-    const manifest = JSON.parse(readFileSync(join(segmentDirectory(path), segmentFileName(1)), "utf8"));
+    const segmentText = readFileSync(join(segmentDirectory(path), segmentFileName(1)), "utf8");
+    const manifest = JSON.parse(segmentText);
+    assert.equal(manifest.entryEncoding, "gzip-base64");
+    assert.equal(typeof manifest.entries, "string");
+    assert.match(manifest.entriesHash, /^[0-9a-f]{64}$/);
     assert.equal(manifest.recordCount, 6);
     assert.equal(manifest.firstSeq, 1);
     assert.equal(manifest.lastSeq, 6);
@@ -258,10 +262,37 @@ test("P19: tampered sealed segments refuse startup with stable segment codes", a
 
     const cases = [
       ["flipped byte", (path, segment) => {
-        const flipped = original.replace(/"height":1/, '"height":9');
+        const flipped = original.replace(/"firstHeight":1/, '"firstHeight":9');
         assert.notEqual(flipped, original);
         writeFileSync(segment, flipped, "utf8");
       }, /^TX_LOG_SEGMENT_/],
+      ["corrupted compressed payload", (path, segment) => {
+        const parsed = JSON.parse(original);
+        const replacement = parsed.entries[0] === "A" ? "B" : "A";
+        parsed.entries = replacement + parsed.entries.slice(1);
+        const text = JSON.stringify(parsed);
+        assert.notEqual(text, original);
+        writeFileSync(segment, text, "utf8");
+        atomicWriteHighWater(highWaterPath(segment), {
+          store: "tx-transition-log",
+          identity: ID_A,
+          sequence: 1,
+          stateHash: sha256Hex(text),
+        });
+      }, /^TX_LOG_SEGMENT_(HASH_MISMATCH|CORRUPT|CORRUPT_JSON)$/],
+      ["truncated compressed payload", (path, segment) => {
+        const parsed = JSON.parse(original);
+        parsed.entries = parsed.entries.slice(0, Math.max(4, parsed.entries.length - 16));
+        while (parsed.entries.length % 4 !== 0) parsed.entries = parsed.entries.slice(0, -1);
+        const text = JSON.stringify(parsed);
+        writeFileSync(segment, text, "utf8");
+        atomicWriteHighWater(highWaterPath(segment), {
+          store: "tx-transition-log",
+          identity: ID_A,
+          sequence: 1,
+          stateHash: sha256Hex(text),
+        });
+      }, /^TX_LOG_SEGMENT_(HASH_MISMATCH|CORRUPT|CORRUPT_JSON)$/],
       ["edited count", (path, segment) => {
         const parsed = JSON.parse(original);
         parsed.recordCount += 1;
@@ -418,6 +449,55 @@ test("P19: node exposes bounded full history and restarts from compacted stores"
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("P19: sealed segments use deterministic compression with round-trip hash and never compress the live log", async () => {
+  await withDir(async (root) => {
+    const build = (name, options = {}) => {
+      const dir = join(root, name);
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, "tx-transitions.json");
+      const log = new TxTransitionLog(path, { identity: ID_A, ...options }).load();
+      addTerminalTx(log, ID(1), "Committed", 1);
+      addTerminalTx(log, ID(2), "Cancelled", 2);
+      log.compact({ retentionDepth: 2 });
+      return path;
+    };
+    const realNow = Date.now;
+    let firstPath;
+    let secondPath;
+    try {
+      Date.now = () => 1_700_000_000_000;
+      firstPath = build("first");
+      secondPath = build("second");
+    } finally {
+      Date.now = realNow;
+    }
+    const firstSegment = readFileSync(join(segmentDirectory(firstPath), segmentFileName(1)), "utf8");
+    const secondSegment = readFileSync(join(segmentDirectory(secondPath), segmentFileName(1)), "utf8");
+    assert.equal(firstSegment, secondSegment, "compression must be deterministic");
+    const parsed = JSON.parse(firstSegment);
+    assert.equal(parsed.entryEncoding, "gzip-base64");
+    assert.match(parsed.entriesHash, /^[0-9a-f]{64}$/);
+
+    const liveText = readFileSync(firstPath, "utf8");
+    const live = JSON.parse(liveText);
+    assert.equal(live.store, "tx-transition-log");
+    assert.ok(Array.isArray(live.entries), "live log must stay plain JSON");
+    assert.equal(live.entryEncoding, undefined);
+    assert.equal(readFileSync(highWaterPath(firstPath), "utf8").includes("gzip"), false);
+
+    // Legacy plain segments remain readable after the format addition.
+    const plainPath = build("plain", { compressSegments: false });
+    const plainRaw = JSON.parse(readFileSync(join(segmentDirectory(plainPath), segmentFileName(1)), "utf8"));
+    assert.equal(plainRaw.entryEncoding, undefined);
+    assert.ok(Array.isArray(plainRaw.entries));
+    const plainReopened = new TxTransitionLog(plainPath, { identity: ID_A }).load();
+    assert.equal(plainReopened.history(ID(1)).length, 6);
+    const compressedReopened = new TxTransitionLog(firstPath, { identity: ID_A }).load();
+    assert.equal(compressedReopened.history(ID(1)).length, 6);
+    assert.equal(compressedReopened.history(ID(2)).length, 2);
+  });
 });
 
 test("P19: sealed segment continuity manifest is verifiable from disk", async () => {

@@ -90,6 +90,7 @@ export class TxTransitionLog {
   #maxBytes;
   #atomicWrite;
   #atomicWriteAnchor;
+  #compressSegments;
   #entries = [];
   #txStates = new Map();
   #segments = [];
@@ -108,8 +109,10 @@ export class TxTransitionLog {
     maxBytes = MAX_BYTES,
     atomicWrite = atomicWriteFile,
     atomicWriteAnchor = atomicWriteHighWater,
+    compressSegments = true,
   }) {
     if (typeof identity !== "string" || identity.length === 0) throw fail("TX_LOG_IDENTITY_MISMATCH");
+    if (typeof compressSegments !== "boolean") throw fail("TX_LOG_COMPACT_CONFIG");
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw fail(CODES.budget);
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw fail(CODES.budget);
     if (typeof atomicWrite !== "function" || typeof atomicWriteAnchor !== "function") {
@@ -122,6 +125,7 @@ export class TxTransitionLog {
     this.#maxBytes = maxBytes;
     this.#atomicWrite = atomicWrite;
     this.#atomicWriteAnchor = atomicWriteAnchor;
+    this.#compressSegments = compressSegments;
   }
 
   get entries() {
@@ -482,6 +486,7 @@ export class TxTransitionLog {
         prefix: SEGMENT_PREFIX,
         atomicWrite: this.#atomicWrite,
         atomicWriteAnchor: this.#atomicWriteAnchor,
+        compress: this.#compressSegments,
       });
       previousHead = manifest.chainHead;
       totalRecords += manifest.recordCount;

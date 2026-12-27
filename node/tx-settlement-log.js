@@ -122,6 +122,7 @@ export class TxSettlementLog {
   #maxBytes;
   #atomicWrite;
   #atomicWriteAnchor;
+  #compressSegments;
   #entries = [];
   #byTxId = new Map();
   #segments = [];
@@ -140,8 +141,10 @@ export class TxSettlementLog {
     maxBytes = MAX_BYTES,
     atomicWrite = atomicWriteFile,
     atomicWriteAnchor = atomicWriteHighWater,
+    compressSegments = true,
   }) {
     if (typeof identity !== "string" || identity.length === 0) throw fail("SETTLEMENT_LOG_IDENTITY_MISMATCH");
+    if (typeof compressSegments !== "boolean") throw fail("SETTLEMENT_LOG_COMPACT_CONFIG");
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw fail(CODES.budget);
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw fail(CODES.budget);
     if (typeof atomicWrite !== "function" || typeof atomicWriteAnchor !== "function") {
@@ -154,6 +157,7 @@ export class TxSettlementLog {
     this.#maxBytes = maxBytes;
     this.#atomicWrite = atomicWrite;
     this.#atomicWriteAnchor = atomicWriteAnchor;
+    this.#compressSegments = compressSegments;
   }
 
   get entries() { return this.#entries.map((entry) => ({ ...entry })); }
@@ -445,6 +449,7 @@ export class TxSettlementLog {
         prefix: SEGMENT_PREFIX,
         atomicWrite: this.#atomicWrite,
         atomicWriteAnchor: this.#atomicWriteAnchor,
+        compress: this.#compressSegments,
       });
       previousHead = manifest.chainHead;
       totalRecords += manifest.recordCount;

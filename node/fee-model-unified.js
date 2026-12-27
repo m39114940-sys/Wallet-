@@ -76,16 +76,17 @@ export class UnifiedFeeModel {
     return { estimatedTotal, maxFee };
   }
   charge(input = {}) {
-    const txHash = input.txHash ?? null;
+    const txHash = input.txHash ?? input.txId ?? null;
     const type = input.type ?? "transfer";
-    const started = !!input.started;
+    const started = input.started !== undefined ? !!input.started : true;
     const success = input.success !== false;
-    const maxFee = BigInt(input.maxFee ?? this.sendFee);
+    const sendFee = input.sendFee !== undefined ? BigInt(input.sendFee) : this.sendFee;
     const gasUsed = BigInt(input.gasUsed ?? 0n);
     const gasPrice = input.gasPrice !== undefined ? BigInt(input.gasPrice) : this.gasPrice;
-    const sendFee = input.sendFee !== undefined ? BigInt(input.sendFee) : this.sendFee;
     let executionFee = 0n;
-    if (started) executionFee = computeExecutionFee(gasUsed, gasPrice);
+    if (input.executionFee !== undefined) executionFee = BigInt(input.executionFee);
+    else if (started) executionFee = computeExecutionFee(gasUsed, gasPrice);
+    const maxFee = BigInt(input.maxFee ?? (sendFee + executionFee));
     let charged = sendFee + executionFee;
     if (charged > maxFee) charged = maxFee;
     if (charged < sendFee && maxFee >= sendFee) charged = sendFee > maxFee ? maxFee : sendFee;
@@ -105,6 +106,7 @@ export class UnifiedFeeModel {
       validatorShare: shares.validatorShare.toString(),
       treasuryShare: shares.treasuryShare.toString(),
       outcome,
+      reasonCode: input.reasonCode ?? null,
     };
     this.ops.push(op);
     this.store.append(op);

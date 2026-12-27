@@ -1,8 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ChainNode } from "../node/node.js";
+import { createGenesisConfig, applyBlock, voteMessage, buildBlock } from "../chain/core.js";
+import { generateValidatorKey, DEFAULT_STAKE } from "../node/tools.js";
+import { makeAccount, signedTransfer } from "./helpers.js";
+import { signText } from "../chain/crypto.js";
 import {
   UnifiedFeeModel,
   FeeOpStore,
@@ -207,5 +212,101 @@ test("B48: single source equality across interfaces", () => {
     assert.equal(old.validators, neu.validatorShare);
     assert.equal(old.treasury, neu.treasuryShare);
     assert.equal(old.burn, neu.burn);
+  }
+});
+
+
+async function makeNode(dir) {
+  const alice = await makeAccount("snn-rt");
+  const bob = await makeAccount("snn-rt");
+  const fee = await makeAccount("snn-rt");
+  const treasury = await makeAccount("snn-rt");
+  const pool = await makeAccount("snn-rt");
+  const validator = await generateValidatorKey();
+  const econ = {
+    feeModel: "v1.1",
+    sendFeeMicro: "1000",
+    maxSendFeeMicro: "10000",
+    executionPricePer100UnitsMicro: "1",
+    feeSplitBps: { validators: "9000", securityTreasury: "500", burn: "500" },
+    issuancePool: "1000000000000",
+    blockCapacity: "10",
+    blocksPerPeriod: "4",
+    feeAddress: fee.address,
+    treasuryAddress: treasury.address,
+    poolAddress: pool.address,
+    genesisAllocations: [
+      { address: alice.address, units: "50000000000000", vesting: { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "0" } },
+      { address: pool.address, units: "1000000000000", vesting: { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "0" } },
+      { address: treasury.address, units: "49000000000000", vesting: { cliffBlocks: "0", cliffReleaseBps: "10000", durationBlocks: "0" } },
+    ],
+  };
+  const genesis = createGenesisConfig({
+    chainId: "snn-rt",
+    timestamp: Date.now() - 60000,
+    allocations: [],
+    validators: [{ publicKey: validator.publicKey, stake: DEFAULT_STAKE }],
+    maxShareBps: 10000,
+    rules: "hybrid-v1",
+    powTarget: "0000" + "f".repeat(60),
+    stateRootV1: true,
+    economics: econ,
+  });
+  const node = new ChainNode({ dataDir: dir, genesis, validator });
+  await node.init();
+  return { node, genesis, validator, alice, bob };
+}
+
+test("B48 real path: native transfer writes one feeOp", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "b48-rt-"));
+  try {
+    const { node, genesis, validator, alice, bob } = await makeNode(dir);
+    const tx = await signedTransfer(alice, bob.address, "1", 0);
+    await node.submitTx(tx);
+    const block = await node.assemble([]);
+    const next = await applyBlock(node.state, block, node.tip, genesis, node.blocks);
+    const sigs = [{ validator: validator.publicKey, signature: await signText(validator.privateKeyDer, voteMessage(genesis.chainId, "precommit", block.height, 0, block.hash)) }];
+    const certified = { ...block, certificate: { round: 0, signatures: sigs } };
+    await node.commitBlock(certified, next);
+    const feeFile = join(dir, "fee-ops.jsonl");
+    assert.ok(existsSync(feeFile));
+    const lines = readFileSync(feeFile, "utf8").trim().split("\n").filter(Boolean);
+    assert.equal(lines.length, 1);
+    const op = JSON.parse(lines[0]);
+    assert.ok(BigInt(op.total) > 0n);
+    // restart
+    try { node.storageLock.release(); } catch {}
+    const node2 = new ChainNode({ dataDir: dir, genesis, validator });
+    await node2.init();
+    assert.equal(node2.feeModel.getOps().length, 1);
+    // new tx after restart must add exactly one line
+    const tx2 = await signedTransfer(alice, bob.address, "1", 1);
+    await node2.submitTx(tx2);
+    const block2 = await node2.assemble([]);
+    const next2 = await applyBlock(node2.state, block2, node2.tip, genesis, node2.blocks);
+    const sigs2 = [{ validator: validator.publicKey, signature: await signText(validator.privateKeyDer, voteMessage(genesis.chainId, "precommit", block2.height, 0, block2.hash)) }];
+    await node2.commitBlock({ ...block2, certificate: { round: 0, signatures: sigs2 } }, next2);
+    const lines2 = readFileSync(feeFile, "utf8").trim().split("\n").filter(Boolean);
+    assert.equal(lines2.length, 2);
+    try { node2.storageLock.release(); } catch {}
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("B48 real path: rejected tx writes no feeOp", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "b48-rej-"));
+  try {
+    const { node, alice, bob } = await makeNode(dir);
+    const tx = await signedTransfer(alice, bob.address, "1", 5); // bad nonce
+    let threw = false;
+    try { await node.submitTx(tx); } catch { threw = true; }
+    assert.equal(threw, true);
+    const feeFile = join(dir, "fee-ops.jsonl");
+    const count = existsSync(feeFile) ? readFileSync(feeFile, "utf8").trim().split("\n").filter(Boolean).length : 0;
+    assert.equal(count, 0);
+    try { node.storageLock.release(); } catch {}
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

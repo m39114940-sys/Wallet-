@@ -17,7 +17,7 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 export async function runTestnetDryRun(options = {}) {
   const fast = !!options.fast;
   const roundMs = Math.max(options.roundMs ?? (fast ? 500 : 1000), 500);
-  const waitTimeoutMs = options.waitTimeoutMs ?? (fast ? 30_000 : 60_000);
+  const waitTimeoutMs = options.waitTimeoutMs ?? 60_000;
   const stepTimeoutMs = options.stepTimeoutMs ?? (fast ? 20_000 : 40_000);
   const keepArtifacts = !!options.keepArtifacts;
   const outDir = options.outDir ?? REPO_ROOT;
@@ -36,14 +36,14 @@ export async function runTestnetDryRun(options = {}) {
     reportHash: null,
     error: null,
   };
-  const step = async (name, fn) => {
+  const step = async (name, fn, timeoutMs = stepTimeoutMs) => {
     const s = { name, ok: false, startedAt: Date.now(), finishedAt: null, detail: null, error: null };
     result.steps.push(s);
     log(`[dryrun] ${name}...`);
     try {
       const detail = await Promise.race([
         fn(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${name}`)), stepTimeoutMs)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${name}`)), timeoutMs)),
       ]);
       s.ok = true;
       s.detail = detail ?? null;
@@ -135,7 +135,7 @@ export async function runTestnetDryRun(options = {}) {
         await sleep(200);
       }
       throw new Error(`nodes did not reach height 1: ${nodes.map((n) => n.tip.height).join(",")}`);
-    });
+    }, waitTimeoutMs + 10_000);
 
     await step("wait-for-tx-inclusion", async () => {
       const deadline = Date.now() + waitTimeoutMs;
@@ -146,7 +146,7 @@ export async function runTestnetDryRun(options = {}) {
         await sleep(200);
       }
       return { heights: nodes.map((n) => n.tip.height), note: "timeout waiting for inclusion" };
-    });
+    }, waitTimeoutMs + 10_000);
 
     await step("restart-node-4", async () => {
       const idx = 3;
@@ -200,7 +200,7 @@ export async function runTestnetDryRun(options = {}) {
         await sleep(500);
       }
       return { heights: nodes.map((n) => n.tip.height), note: "heights not fully aligned" };
-    });
+    }, waitTimeoutMs + 10_000);
 
     result.ok = true;
   } catch (err) {

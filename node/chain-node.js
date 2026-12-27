@@ -88,6 +88,7 @@ import {
   MAX_CLOCK_DRIFT_MS,
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
+import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { applyEvmEntry } from "../evm/execute.js";
 import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHashOf } from "../chain/receipts.js";
@@ -158,7 +159,7 @@ export class ChainNode {
   #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0 }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -219,6 +220,11 @@ export class ChainNode {
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
     this.maxMempoolBytes = maxMempoolBytes;
+    // Validate the opt-in election rule before any Genesis, key, or storage work.
+    // The default is the existing legacy proposer rule.
+    this.electionOptions = normalizeElectionOptions({
+      electionRule, electionMinimumStake, electionValidatorCount,
+    });
     // Validate all durable-store budgets before any genesis, key, or storage work.
     this.durableStoreOptions = normalizeDurableStoreOptions({
       maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries,
@@ -2221,6 +2227,18 @@ export class ChainNode {
   // ---------- Evidence ----------
 
   // Evidence that can be included in a block at `height`: one per validator, and only while still active.
+  // Validator keys excluded from the next election by locally verified evidence or a
+  // temporary local peer ban. The committed jail set is checked again in candidate building.
+  bannedValidatorKeys() {
+    const banned = new Set(this.evidenceValidators ?? []);
+    if (this.guard && typeof this.guard.isBanned === "function") {
+      for (const entry of this.genesis.validators) {
+        if (entry.tlsFingerprint && this.guard.isBanned(entry.tlsFingerprint)) banned.add(entry.publicKey);
+      }
+    }
+    return [...banned].sort();
+  }
+
   async pendingEvidence(height) {
     const chosen = [];
     const seen = new Set();

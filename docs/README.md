@@ -242,3 +242,11 @@
 - [Runbook: ترقية](operations/runbooks/upgrade.md)
 - [Runbook: إيقاف طارئ للسلطة](operations/runbooks/emergency-stop-authority.md)
 - [Runbook: تسريب مفتاح](operations/runbooks/key-leak.md)
+
+## B42
+- [operations/rollback-plan.md](operations/rollback-plan.md)
+- [operations/monitoring-alerts.md](operations/monitoring-alerts.md)
+- [security/audit-package-v3.md](security/audit-package-v3.md)
+- [performance/baseline.md](performance/baseline.md)
+
+- [known-gaps.md](known-gaps.md)

@@ -1107,3 +1107,16 @@
 | عدالة/مقاومة تلاعب | منفَّذ | إعادة استخدام `node/mining-*.js`, `node/reward-security.js`, `node/p2p-mining-*.js` |
 | إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 81. دفعة B42 — التدقيق النهائي والاستعداد للإطلاق (المرحلة 10)
+
+**النطاق:** جرد/تنظيف، حزمة تدقيق v3، استعداد الإطلاق، مراجعة أمنية، fuzz/input-validation، بلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| جرد TODO/FIXME/HACK | منفَّذ | لا TODO في الريبو |
+| حزمة تدقيق v3 | منفَّذ | `docs/security/audit-package-v3.md` |
+| استعداد الإطلاق | منفَّذ | `RELEASE-CHECKLIST.md`, `CHANGELOG.md` (0.10.0), `docs/operations/rollback-plan.md`, `docs/operations/monitoring-alerts.md` |
+| benchmark | منفَّذ | `tools/bench.mjs`, `docs/performance/baseline.md` |
+| مراجعة أمنية / fuzz | منفَّذ | `npm audit --omit=dev`, fuzz tests |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

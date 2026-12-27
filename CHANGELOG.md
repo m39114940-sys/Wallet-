@@ -1,0 +1,8 @@
+# Changelog
+
+## 0.10.0 (2026-12-27)
+- Final audit and launch readiness (B42).
+- Consensus hardening under load (B41).
+- Open mining framework (B40).
+- No Mainnet; hybrid signing remains disabled.
+EOF

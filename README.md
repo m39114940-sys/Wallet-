@@ -21,6 +21,16 @@
 
 التعدين في SNN بروتوكول مفتوح: يحتاج فقط الأكواد والمفاتيح، وأي مطور يقدر يبني تطبيق تعدين خاص بيه فوقه، بلا تطبيق مفروض وبلا مخزن تطبيقات. البروتوكول الكامل في `docs/protocols/mining-v1.md`، والمكتبة المرجعية في `mining/index.js`، ومثال بسيط في `examples/mining-browser.html`.
 
+مثال قصير (B40):
+
+```js
+import { generateMinerKey } from "./mining/identity.js";
+import { MiningSession } from "./mining/session.js";
+const identity = await generateMinerKey();
+const session = new MiningSession({ identity, workSource: async () => myPeerWork() });
+await session.runOnce();
+```
+
 ## التشغيل
 
 لا تحتاج إلى تثبيت أي مكتبة. يلزم فقط Node.js 20 أو أحدث للاختبارات، وPython 3 لتشغيل خادم محلي بسيط.

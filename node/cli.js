@@ -63,6 +63,7 @@ function parseArgs(argv) {
   const valueOptions = new Set([
     "--mode", "--port", "--host", "--data", "--genesis", "--validator-key",
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--loss-seed", "--self", "--max-mempool-bytes",
+    "--delay-ms", "--duplicate-rate", "--reorder-window-ms", "--delay-jitter",
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
@@ -348,6 +349,14 @@ const lossSeedRaw = args["loss-seed"];
 const lossSeed = (lossSeedRaw === undefined || lossSeedRaw === null) ? null : Number(lossSeedRaw);
 if (lossSeed !== null && !Number.isFinite(lossSeed)) fail("--loss-seed must be a finite number");
 if (lossRate > 0 && process.env.SNN_ALLOW_TEST_FAULTS !== "1") fail("--loss-rate is test-only; set SNN_ALLOW_TEST_FAULTS=1 to use it");
+const delayMs = Number(args["delay-ms"] ?? 0);
+if (!Number.isFinite(delayMs) || delayMs < 0) fail("--delay-ms must be a non-negative number");
+const duplicateRate = Number(args["duplicate-rate"] ?? 0);
+if (!Number.isFinite(duplicateRate) || duplicateRate < 0 || duplicateRate > 1) fail("--duplicate-rate must be between 0 and 1");
+const reorderWindowMs = Number(args["reorder-window-ms"] ?? 0);
+if (!Number.isFinite(reorderWindowMs) || reorderWindowMs < 0) fail("--reorder-window-ms must be a non-negative number");
+const delayJitter = String(args["delay-jitter"] ?? "0") === "1" || String(args["delay-jitter"] ?? "").toLowerCase() === "true";
+if ((delayMs > 0 || duplicateRate > 0 || reorderWindowMs > 0) && process.env.SNN_ALLOW_TEST_FAULTS !== "1") fail("test-only fault flags require SNN_ALLOW_TEST_FAULTS=1");
 if (args.trust && !nodeIdentity) fail("--trust requires --identity");
 let trustedNodes;
 try {
@@ -366,6 +375,10 @@ const node = new ChainNode({
   nodeIdentity,
   lossRate,
   lossSeed,
+  delayMs,
+  delayJitter,
+  duplicateRate,
+  reorderWindowMs,
   trustedNodes,
   selfUrl: args.self ?? normalizeUrl(`https://${host.includes(":") ? `[${host}]` : host}:${port}`),
   roundMs: Number(args["round-ms"] ?? 1000),

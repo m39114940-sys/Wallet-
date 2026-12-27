@@ -144,6 +144,7 @@
 - [security/b35-wallet-stability-fee-model.md](security/b35-wallet-stability-fee-model.md)
 - [security/b36-evm-compat.md](security/b36-evm-compat.md)
 - [security/b37-pqc.md](security/b37-pqc.md)
+- [security/b38-network-tests.md](security/b38-network-tests.md)
 - [security/real-device-test-plan.md](security/real-device-test-plan.md)
 - [security/audit-package.md](security/audit-package.md)
 - [security/startup-reconciliation-gate-reference.md](security/startup-reconciliation-gate-reference.md)

@@ -1062,3 +1062,20 @@
 | اختبارات التوافق: Ed25519 القديم، هجين صحيح، مزوّر/معدّل/مفتاح آخر، متجهات ACVP | منفَّذ | `tests/b37-pqc-transition.test.js` (11 اختباراً) مع `tests/fixtures/pqc/mldsa65-acvp.json` |
 | صدق التوثيق: الشبكة الحالية Ed25519 بلا ادعاء كمومي، الهجين نموذج غير مدقّق | منفَّذ | `docs/security/b37-pqc.md`؛ إدخال فـ`docs/README.md` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 77. دفعة B38 — اختبارات الشبكة تحت الضغط والظروف الصعبة (المرحلة 8)
+
+**النطاق:** سيناريوهات شبكة قابلة للتكرار، انقسام/شفاء، DDoS/ضغط، قياس على 100/1000/10000 محاكاة، تقرير نتائج. بلا تغيير فـGenesis/المعروض/الاقتصاد/الإجماع/الرسوم/الإصدار، وبلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| فقدان رسائل 5% و20% | منفَّذ | `tests/b38-network-resilience.test.js` (2 اختبار) |
+| تأخر 50/200/1000ms | منفَّذ | `tests/b38-network-resilience.test.js` (3 اختبار) |
+| تكرار رسائل | منفَّذ | `tests/b38-network-resilience.test.js` |
+| إعادة ترتيب | منفَّذ | `tests/b38-network-resilience.test.js` |
+| انقسام وشفاء بلا خسارة/تكرار | منفَّذ | `tests/b38-network-resilience.test.js` (partition) |
+| DDoS/ضغط: limits + فصل peers | منفَّذ | `node/p2p-message-limits.js`, `node/p2p-abuse-limits.js` |
+| قياس 100/1000/10000 محاكاة | منفَّذ | `node/b38-network-scale.js` + اختبار |
+| تقرير نتائج مقاسة | منفَّذ | `docs/security/b38-network-tests.md` |
+| إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

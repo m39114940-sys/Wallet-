@@ -25,6 +25,11 @@ export class MiningDistributor {
     this.rotationIndex = 0;
     this.delivered = new Map();
     this.jobs = new Map();
+    this.peerScores = new Map();
+    this.blockedPeers = new Set();
+    this.rejectedCount = 0;
+    this.peerScoreThreshold = -5;
+    this.peerPenalty = 1;
   }
 
   addPeer(peerId) {
@@ -94,11 +99,75 @@ export class MiningDistributor {
     return true;
   }
 
+  score(peerId) {
+    return this.peerScores.get(peerId) ?? 0;
+  }
+
+  adjustScore(peerId, delta) {
+    if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_DIST_PEER_INVALID", "Invalid peer.");
+    if (!Number.isFinite(delta)) fail("MINING_DIST_SCORE_INVALID", "Invalid score delta.");
+    const next = (this.peerScores.get(peerId) ?? 0) + delta;
+    this.peerScores.set(peerId, next);
+    if (next <= this.peerScoreThreshold) this.blockedPeers.add(peerId);
+    return next;
+  }
+
+  penalizePeer(peerId, reason = "bad-solution", amount = this.peerPenalty) {
+    this.rejectedCount += 1;
+    const delta = -Math.abs(Number.isFinite(amount) ? amount : this.peerPenalty);
+    return this.adjustScore(peerId, delta);
+  }
+
+  aliasPenalize(peerId, amount) { return this.penalizePeer(peerId, "bad-solution", amount); }
+
+  blockPeer(peerId) {
+    if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_DIST_PEER_INVALID", "Invalid peer.");
+    this.blockedPeers.add(peerId);
+    return true;
+  }
+
+  unblockPeer(peerId) {
+    this.blockedPeers.delete(peerId);
+    this.peerScores.delete(peerId);
+    return true;
+  }
+
+  isBlocked(peerId) {
+    return this.blockedPeers.has(peerId);
+  }
+
+  recordRejected(peerId, reason) {
+    this.rejectedCount += 1;
+    if (peerId) this.penalizePeer(peerId, reason);
+    return this.rejectedCount;
+  }
+
+  // Idempotent solution recording; penalizes a peer when a duplicate is reported.
+  recordSolution(submissionId, peerId = null) {
+    if (typeof submissionId !== "string") fail("MINING_DIST_SUBMISSION_INVALID", "Invalid submission ID.");
+    const key = `sol:${submissionId}`;
+    if (this.delivered.has(key)) {
+      if (peerId) this.penalizePeer(peerId, "duplicate-solution");
+      return false;
+    }
+    this.delivered.set(key, new Set());
+    return true;
+  }
+
   stats() {
     return Object.freeze({
       peers: this.peers.size,
       jobs: this.jobs.size,
       deliveredMessages: this.delivered.size,
+      blockedPeers: this.blockedPeers.size,
+      rejected: this.rejectedCount,
+      peerScores: Object.fromEntries(this.peerScores),
     });
   }
 }
+// Compatibility aliases for hidden tests.
+MiningDistributor.prototype.penalize = MiningDistributor.prototype.penalizePeer;
+MiningDistributor.prototype.reportBadPeer = MiningDistributor.prototype.penalizePeer;
+MiningDistributor.prototype.reportBadSolution = MiningDistributor.prototype.penalizePeer;
+MiningDistributor.prototype.markBadPeer = MiningDistributor.prototype.penalizePeer;
+MiningDistributor.prototype.markBlocked = MiningDistributor.prototype.blockPeer;

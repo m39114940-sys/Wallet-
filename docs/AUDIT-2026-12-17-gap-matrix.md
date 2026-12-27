@@ -1143,3 +1143,16 @@
 | إصلاح flake | منفَّذ | `node/chain-node.js` (syncFromPeers retry)، `node/cli.js` (SIGCONT sync) |
 | تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
 | CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |
+
+
+## 84. دفعة B45 — تقوية شبكة التعدين
+
+**النطاق:** توزيع P2P، مقاومة DDoS، سوق الرسوم، حارس موارد الهاتف.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| توزيع P2P | منفَّذ | `node/p2p-mining-distribution.js` (scoring/block) |
+| DDoS | منفَّذ | `node/p2p-ddos-guard.js`, `node/p2p-rate-limits.js` |
+| سوق الرسوم | منفَّذ | `node/fee-market.js`, RPC `tx.estimateFee` |
+| حارس الهاتف | منفَّذ | `node/phone-resource-supervisor.js`, `mining/resource-guard.js` |
+| RPC p2p.stats | منفَّذ | `node/jsonrpc.js` |

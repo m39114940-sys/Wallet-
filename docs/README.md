@@ -208,6 +208,7 @@
 - [mining/external-provider.md](mining/external-provider.md)
 - [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
 - [mining/mobile-miner.md](mining/mobile-miner.md)
+- [mining/mobile-resource-guard.md](mining/mobile-resource-guard.md)
 - [mining/standalone-miner-loop.md](mining/standalone-miner-loop.md)
 - [mining/b13-hybrid-mining-transport.md](mining/b13-hybrid-mining-transport.md)
 - [mining/b14-hybrid-transport-wiring.md](mining/b14-hybrid-transport-wiring.md)

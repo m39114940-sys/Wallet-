@@ -1046,3 +1046,19 @@
 | تحقق انتقال الحالة وإعادة التشغيل ورفض البلوك الفاشل بلا تغيير | منفَّذ | `tests/b36-evm-chain-state-receipts.test.js` (4 اختبارات) |
 | وثيقة النطاق بما مغطى وغير مغطى | منفَّذ | `docs/security/b36-evm-compat.md` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 76. دفعة B37 — التشفير ما بعد الكم (المرحلة 7 من خطة الإكمال)
+
+**النطاق:** جرد التوقيعات والهاشات الحالية ومخاطر الحوسبة الكمومية، خطة انتقال مرقّمة الإصدار من Ed25519 إلى توقيع هجين Ed25519 + ML-DSA-65، تنفيذ الهجين خلف feature flag مطفي، حماية المفاتيح طويلة الأجل بتخزين مشفّر عند الراحة، اختبارات توافق ومتجهات ACVP، وتوثيق صريح لما مغطى وما لا. بلا تغيير فـGenesis/المعروض/الإجماع/قواعد الرسوم/الإصدار، وبلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| جرد Ed25519 والهاشات والمخاطر الكمومية | منفَّذ | `docs/security/b37-pqc.md` القسم 1 |
+| خطة الانتقال وترقيم الإصدار (v1 قديم، v2 هجين) | منفَّذ | `docs/security/b37-pqc.md` القسم 2؛ v1 باقٍ مقبولاً |
+| توقيع هجين Ed25519 + ML-DSA-65 خلف flag مطفي | منفَّذ | `chain/pqc/hybrid-signature.js` (`SNN_HYBRID_SIGNATURES`، `HYBRID_SIGNATURE_ENABLED=false`) |
+| keygen/sign/verify ورفض الناقص/الطول الغالط/mismatch | منفَّذ | `generateHybridKeyPair`, `signHybrid`, `verifyHybridSignature`؛ اختبارات `tests/b37-pqc-transition.test.js` |
+| ربط الهجين بالإجماع/المحفظة/Genesis | غير مفعّل | ‏`tests/pqc-activation-guard.test.js` باقي كيضمن العزل |
+| حماية المفاتيح عند الراحة PBKDF2-SHA256 + AES-256-GCM | منفَّذ | `chain/pqc/hybrid-key-vault.js`؛ اختبارات عدم وجود نص صريح ورفض العبث |
+| اختبارات التوافق: Ed25519 القديم، هجين صحيح، مزوّر/معدّل/مفتاح آخر، متجهات ACVP | منفَّذ | `tests/b37-pqc-transition.test.js` (11 اختباراً) مع `tests/fixtures/pqc/mldsa65-acvp.json` |
+| صدق التوثيق: الشبكة الحالية Ed25519 بلا ادعاء كمومي، الهجين نموذج غير مدقّق | منفَّذ | `docs/security/b37-pqc.md`؛ إدخال فـ`docs/README.md` |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

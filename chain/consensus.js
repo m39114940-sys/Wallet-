@@ -25,11 +25,17 @@ import {
   MAX_CLOCK_DRIFT_MS,
   NIL,
   applyBlock,
+  genesisBlock,
   proposalMessage,
   validatorWeights,
   voteMessage,
 } from "./core.js";
 import { proposerFor, hasQuorum, hasOneThird } from "./weights.js";
+import {
+  ELECTION_RULES,
+  assertElectedValidator,
+  electRound,
+} from "./hybrid-elections.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const MAX_ROUND_AHEAD = 100;
@@ -105,7 +111,39 @@ export class Consensus {
     return this.height === this.node.tip.height + 1;
   }
 
+  electionEnabled() {
+    return this.node.electionOptions?.electionRule === ELECTION_RULES.HYBRID_POW_POS_V1;
+  }
+
+  // The new selection rule is opt-in. It derives the round election only from the
+  // committed parent block and the locally committed state; a peer never supplies
+  // the candidate list or seed.
+  roundElection(round) {
+    if (!this.electionEnabled()) return null;
+    const options = this.node.electionOptions;
+    const parent = this.node.tip;
+    try {
+      return electRound({
+        chainId: this.chainId,
+        genesisHash: this.node.blocks?.[0]?.hash ?? genesisBlock(this.node.genesis).hash,
+        height: this.height,
+        round,
+        parent,
+        genesis: this.node.genesis,
+        state: this.node.state,
+        bannedValidators: typeof this.node.bannedValidatorKeys === "function" ? this.node.bannedValidatorKeys() : [],
+        minimumStake: options.electionMinimumStake,
+        validatorCount: options.electionValidatorCount,
+        rule: options.electionRule,
+      });
+    } catch (error) {
+      if (error instanceof ChainError) throw error;
+      throw new ChainError(error?.code ?? "ELECTION_CONFIG_INVALID", error?.message ?? "election failed");
+    }
+  }
+
   isProposer(round) {
+    if (this.electionEnabled()) return this.roundElection(round).producer === this.keys.publicKey;
     return proposerFor(this.vset.weights, this.height, round) === this.keys.publicKey;
   }
 
@@ -279,7 +317,15 @@ export class Consensus {
     if (p.block === null || typeof p.block !== "object" || typeof p.block.hash !== "string") {
       throw new ChainError("BAD_BLOCK", "الكتلة المقترحة غير صالحة.");
     }
-    if (proposerFor(this.vset.weights, this.height, p.round) !== p.from) {
+    if (this.electionEnabled()) {
+      let election;
+      try { election = this.roundElection(p.round); } catch (error) {
+        throw new ChainError(error?.code ?? "ELECTION_CONFIG_INVALID", error?.message ?? "election refused");
+      }
+      if (election.producer !== p.from) {
+        throw new ChainError("ELECTION_PRODUCER_NOT_ELECTED", "المقترِح ليس منتخب هذه الجولة.");
+      }
+    } else if (proposerFor(this.vset.weights, this.height, p.round) !== p.from) {
       throw new ChainError("BAD_PROPOSER", "المقترِح ليس مدقق هذه الجولة.");
     }
     const message = proposalMessage(this.chainId, p.height, p.round, p.polkaRound, p.block.hash);
@@ -337,6 +383,11 @@ export class Consensus {
       throw new ChainError("BAD_VOTE", "هدف التصويت غير صالح.");
     }
     if (!this.vset.weights.has(v.validator)) throw new ChainError("BAD_VOTER", "المصوِّت ليس مدققاً نشطاً.");
+    if (this.electionEnabled()) {
+      try { assertElectedValidator(this.roundElection(v.round), v.validator); } catch (error) {
+        throw new ChainError(error?.code ?? "ELECTION_VALIDATOR_NOT_ELECTED", "المصوِّت ليس في مجموعة المدققين المنتخبة.");
+      }
+    }
     const message = voteMessage(this.chainId, v.type, this.height, v.round, v.blockHash);
     if (!(await verifyText(v.validator, message, v.signature))) {
       throw new ChainError("BAD_SIGNATURE", "توقيع التصويت غير صحيح.");
@@ -395,6 +446,12 @@ export class Consensus {
     if (!this.keys) {
       this.sent.add(key);
       return true; // relays do not sign, but the step is done
+    }
+    if (this.electionEnabled()) {
+      try { assertElectedValidator(this.roundElection(round), this.keys.publicKey); } catch {
+        this.sent.add(key);
+        return false; // a validator outside the elected roster cannot vote in this round
+      }
     }
     let signedHash = blockHash;
     try {

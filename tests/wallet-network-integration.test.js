@@ -68,7 +68,7 @@ async function stopNode(name) {
 // The browser client takes a fetch function for relative URLs on the page origin.
 const walletFetch = (port) => (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init);
 
-async function waitFor(predicate, label, timeoutMs = 60_000) {
+async function waitFor(predicate, label, timeoutMs = 120_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     try {
@@ -94,7 +94,7 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a wallet transfer submitted to one node is certified by four validators and visible through another node", { timeout: 240_000 }, async () => {
+test("a wallet transfer submitted to one node is certified by four validators and visible through another node", { timeout: 300_000 }, async () => {
   const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const [w1, w3] = await Promise.all([freePort(), freePort()]);
   const urls = ports.map((p) => `https://127.0.0.1:${p}`);

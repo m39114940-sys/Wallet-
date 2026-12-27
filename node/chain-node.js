@@ -1688,6 +1688,20 @@ export class ChainNode {
         throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يقول إن المعاملة معتمدة لكن السلسلة لا تحتويها.");
       }
       if (record.outcome !== "Committed" && record.outcome !== "Rejected" && committed) {
+        // A transaction recorded as non-committed (expired/cancelled/etc.) is
+        // actually committed in the canonical chain. Repair the durable record
+        // instead of halting, so catch-up after a reorg/partition can proceed.
+        const hold = this.feeHolds.get(record.txId);
+        if (hold) {
+          const repaired = this.#buildSettlementRecord(record.txId, "Committed", hold, { reasonCode: "TX_COMMITTED" });
+          this.txSettlementLog.replace(record.txId, repaired);
+          this.#applySettlementToHold(repaired, hold);
+          changed = true;
+          continue;
+        }
+        if (BigInt(record.held) === 0n) {
+          continue;
+        }
         throw new ChainError("SETTLEMENT_LOG_CHAIN_MISMATCH", "سجل التسوية يخالف معاملة معتمدة في السلسلة.");
       }
       const hold = this.feeHolds.get(record.txId);
@@ -2606,10 +2620,19 @@ export class ChainNode {
   async syncFromPeers() {
     for (const peer of this.peers) {
       if (this.closing || this.closed) break;
-      try {
-        await this.sync(peer);
-      } catch (err) {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3 && !this.closing && !this.closed; attempt++) {
+        try {
+          await this.sync(peer);
+          lastErr = null;
+          break;
+        } catch (err) {
+          if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+          lastErr = err;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      }
+      if (lastErr !== null) {
         // Ordinary peer/network failures must not prevent trying the remaining configured peers.
       }
     }

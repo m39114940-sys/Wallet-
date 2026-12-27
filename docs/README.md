@@ -250,3 +250,5 @@
 - [performance/baseline.md](performance/baseline.md)
 
 - [known-gaps.md](known-gaps.md)
+
+- [consensus/flake-elimination.md](consensus/flake-elimination.md)

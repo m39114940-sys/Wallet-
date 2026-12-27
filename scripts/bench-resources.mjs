@@ -130,7 +130,7 @@ async function run() {
       const args = [
         CLI, "--port", String(ports[i]), "--data", join(dir, `node-${i + 1}`),
         "--genesis", join(dir, "genesis.json"), "--validator-key", join(dir, `validator-${i + 1}.json`),
-        "--round-ms", "1000",
+        "--round-ms", "5000",
       ];
       for (const peer of urls.filter((_, index) => index !== i)) args.push("--peer", peer);
       const log = { stderr: "", exit: null };
@@ -205,7 +205,7 @@ async function run() {
     const drainSeconds = (performance.now() - burstStarted) / 1000;
     sampler.end();
     if (statuses.some((status) => status === null) || !statuses.every((status) => status.mempool === 0) || new Set(statuses.map((s) => s.tipHash)).size !== 1) {
-      throw new Error(`burst did not drain to one agreed tip: ${JSON.stringify(statuses)}`);
+      throw new Error(`burst did not drain to one agreed tip: ${JSON.stringify(statuses)}\nLOGS:${JSON.stringify(logs.map((l) => l.stderr))}`);
     }
     const committed = (await request(urls[3], `/blocks?from=${startHeight + 1}&limit=100`)).body ?? [];
     const committedTxs = committed.reduce((sum, block) => sum + (Array.isArray(block.txs) ? block.txs.length : 0), 0);

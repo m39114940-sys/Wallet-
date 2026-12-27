@@ -12,7 +12,8 @@ import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { EvmAccounts } from "../evm/state.js";
-import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
+import { INTRINSIC_GAS } from "../evm/transfer.js";
+import { applyEvmEntry } from "../evm/execute.js";
 import { nextBaseFee } from "./fees.js";
 import { EVM_CHAIN_IDS, TESTNET_GAS_POLICY } from "../evm/params.js";
 import { EvmError } from "../evm/errors.js";
@@ -206,12 +207,16 @@ export function checkEvmEntryShape(entry) {
     throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
   }
   const keys = Object.keys(entry).sort().join();
+  const optionalData = (fields) => {
+    const withData = [...fields, "data"].sort().join();
+    return keys === fields.join() || keys === withData;
+  };
   if (entry.type === undefined) {
-    if (keys !== EVM_ENTRY_FIELDS.join()) throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
+    if (!optionalData(EVM_ENTRY_FIELDS)) throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
     return;
   }
   const typed = typeof entry.type === "number" ? EVM_ENTRY_FIELDS_TYPED[entry.type] : undefined;
-  if (typed === undefined || keys !== typed.join()) {
+  if (typed === undefined || !optionalData(typed)) {
     throw new ChainError("BAD_EVM_TX", "حقول معاملة EVM غير مسموحة.");
   }
 }
@@ -1038,17 +1043,21 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
       throw new ChainError("BAD_BASE_FEE", "سعر الأساس ديال البلوك ما كيطابقش السعر المتوقع من الأب.");
     }
     let blockGasLimit = 0n;
+    const evmResults = [];
     for (const entry of block.evmTxs) {
       checkEvmEntryShape(entry);
       try {
-        applyTransferEntry(next.evm, entry, evmChainId, blockBaseFee);
-        // Enforce the Testnet cap on the sum of declared gas limits across this block.
+        // Enforce the Testnet cap on the sum of declared gas limits across this block before execution.
         blockGasLimit = checkBlockGas(blockGasLimit + BigInt(entry.gasLimit));
+        evmResults.push(await applyEvmEntry(next.evm, entry, evmChainId, blockBaseFee));
       } catch (err) {
         if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", `معاملة EVM غير صالحة داخل الكتلة: ${err.message}`);
         throw err;
       }
     }
+    // Execution results stay attached to this in-memory state so receipts can be derived
+    // from the committed block without storing anything extra in the block itself.
+    next.evmExecutionResults = evmResults;
   }
   return next;
 }
@@ -1068,9 +1077,12 @@ export async function replayChain(blocks, config) {
   }
   let state = genesisState(config);
   let parent = genesis;
+  const evmExecutionResultsByHash = new Map();
   for (const block of blocks.slice(1)) {
     state = await applyCommitted(state, block, parent, config, blocks);
+    if (Array.isArray(state.evmExecutionResults)) evmExecutionResultsByHash.set(block.hash, state.evmExecutionResults);
     parent = block;
   }
+  state.evmExecutionResultsByHash = evmExecutionResultsByHash;
   return state;
 }

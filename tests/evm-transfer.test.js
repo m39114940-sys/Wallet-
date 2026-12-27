@@ -44,7 +44,7 @@ test("replaying the same entry is refused by the nonce check", () => {
   const accounts = EvmAccounts.fromAllocations({ [KEY1_ADDRESS]: (10n * BASE_PER_SNN).toString() });
   const entry = toEntry(signTransfer({ privateKey: KEY1, nonce: 0, gasLimit: INTRINSIC_GAS, to: RECIPIENT, value: BASE_PER_SNN }));
   applyTransferEntry(accounts, entry, EVM_CHAIN_IDS.testnet);
-  expectEvmError(() => applyTransferEntry(accounts, entry, EVM_CHAIN_IDS.testnet), "BAD_NONCE");
+  expectEvmError(() => applyTransferEntry(accounts, entry, EVM_CHAIN_IDS.testnet), "NONCE_TOO_LOW");
 });
 
 test("a sender without value plus fee is refused and nothing moves", () => {

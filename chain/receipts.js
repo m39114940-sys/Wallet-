@@ -11,6 +11,25 @@ import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js"
 const hexOf = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const ZERO_BLOOM = "0x" + "00".repeat(256);
+const bytesOf = (hex) => (hex && hex !== "0x" ? Uint8Array.from(Buffer.from(hex.slice(2), "hex")) : new Uint8Array(0));
+
+// Ethereum logs bloom: 256 bytes, three low bits of keccak(address/topic) per set bit.
+export function logsBloomOf(logs) {
+  const bloom = new Uint8Array(256);
+  const add = (hex) => {
+    if (typeof hex !== "string" || !/^0x[0-9a-fA-F]*$/.test(hex)) return;
+    const hash = keccak_256(bytesOf(hex.toLowerCase()));
+    for (let i = 0; i < 6; i += 2) {
+      const bit = ((hash[i] << 8) | hash[i + 1]) & 0x7ff;
+      bloom[255 - (bit >> 3)] |= 1 << (bit & 7);
+    }
+  };
+  for (const log of logs) {
+    add(log.address);
+    for (const topic of log.topics ?? []) add(topic);
+  }
+  return hexOf(bloom);
+}
 
 // The signed transaction an entry stands for (legacy or typed).
 function signedTxOf(entry) {
@@ -22,9 +41,9 @@ function signedTxOf(entry) {
         nonce: BigInt(entry.nonce),
         gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
         gasLimit: BigInt(entry.gasLimit),
-        to: Uint8Array.from(Buffer.from(entry.to.slice(2), "hex")),
+        to: entry.to === null || entry.to === undefined ? undefined : bytesOf(entry.to),
         value: BigInt(entry.value),
-        data: new Uint8Array(0),
+        data: bytesOf(entry.data),
         v: BigInt(entry.v),
         r: BigInt(entry.r),
         s: BigInt(entry.s),
@@ -37,9 +56,9 @@ function signedTxOf(entry) {
     chainId: BigInt(chainId),
     nonce: BigInt(entry.nonce),
     gasLimit: BigInt(entry.gasLimit),
-    to: entry.to,
+    to: entry.to === null || entry.to === undefined ? undefined : entry.to,
     value: BigInt(entry.value),
-    data: new Uint8Array(0),
+    data: bytesOf(entry.data),
     accessList: entry.accessList || [],
     v: BigInt(entry.v),
     r: BigInt(entry.r),
@@ -69,11 +88,11 @@ function transactionView(entry, tx, hash, where) {
     blockNumber: where.blockNumber === null ? null : toHex(where.blockNumber),
     transactionIndex: where.index === null ? null : toHex(where.index),
     from: tx.getSenderAddress().toString().toLowerCase(),
-    to: entry.to,
+    to: entry.to ?? null,
     value: toHex(tx.value),
     gas: toHex(tx.gasLimit),
     gasPrice: toHex(tx.gasPrice ?? TESTNET_GAS_POLICY.gasPriceBase),
-    input: "0x",
+    input: entry.data ?? "0x",
     type: toHex(tx.type ?? 0),
     v: toHex(tx.v),
     r: toHex(tx.r),
@@ -101,11 +120,14 @@ export function pendingTransaction(entry, hash) {
 }
 
 // Receipts for the EVM entries of one block, in block order, as [{ hash, receipt }]. Empty when the block has none.
-// Every entry in a certified block succeeded, so each receipt reports success.
-export function receiptsOfBlock(block) {
+// `results` is the execution result list produced by applyBlock for that block (status, gasUsed,
+// logs, contractAddress, effectiveGasPrice, baseFee). Without it, entries default to a successful
+// 21,000-gas plain transfer, which is what transfer-only blocks contain. Ordering is block order only.
+export function receiptsOfBlock(block, results = null) {
   if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return [];
   const blockBaseFee = block.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
   let cumulative = 0n;
+  let logIndex = 0;
   return block.evmTxs.map((entry, index) => {
     const tx = signedTxOf(entry);
     const entryType = entry.type === undefined ? 0 : Number(entry.type);
@@ -114,8 +136,26 @@ export function receiptsOfBlock(block) {
     if (entryType === 2) {
       effectiveGasPrice = computeEffectiveGasPrice({ baseFee: blockBaseFee, maxFeePerGas: BigInt(entry.maxFeePerGas), maxPriorityFeePerGas: BigInt(entry.maxPriorityFeePerGas) });
     }
-    cumulative += INTRINSIC_GAS;
+    const result = Array.isArray(results) ? results[index] : undefined;
+    const gasUsed = typeof result?.gasUsed === "bigint" ? result.gasUsed : INTRINSIC_GAS;
+    const status = result?.status === 0 ? 0 : 1;
+    if (result?.effectiveGasPrice !== undefined) effectiveGasPrice = result.effectiveGasPrice;
+    const receiptBaseFee = result?.baseFee !== undefined ? result.baseFee : blockBaseFee;
+    const receiptContractAddress = status === 1 ? (result?.contractAddress ?? null) : null;
+    cumulative += gasUsed;
     const hash = hexOf(keccak_256(tx.serialize()));
+    const rawLogs = status === 1 && Array.isArray(result?.logs) ? result.logs : [];
+    const logs = rawLogs.map((log) => ({
+      address: log.address.toLowerCase(),
+      topics: (log.topics ?? []).map((topic) => topic.toLowerCase()),
+      data: log.data ?? "0x",
+      blockNumber: toHex(block.height),
+      blockHash: block.hash,
+      transactionHash: hash,
+      transactionIndex: toHex(index),
+      logIndex: toHex(logIndex++),
+      removed: false,
+    }));
     return {
       hash,
       receipt: {
@@ -124,15 +164,15 @@ export function receiptsOfBlock(block) {
         blockHash: block.hash,
         blockNumber: toHex(block.height),
         from: tx.getSenderAddress().toString().toLowerCase(),
-        to: entry.to,
+        to: entry.to ?? null,
         cumulativeGasUsed: toHex(cumulative),
-        gasUsed: toHex(INTRINSIC_GAS),
+        gasUsed: toHex(gasUsed),
         effectiveGasPrice: toHex(effectiveGasPrice),
-        baseFeePerGas: toHex(blockBaseFee),
-        contractAddress: null,
-        logs: [],
-        logsBloom: ZERO_BLOOM,
-        status: "0x1",
+        baseFeePerGas: toHex(receiptBaseFee),
+        contractAddress: receiptContractAddress,
+        logs,
+        logsBloom: logsBloomOf(logs),
+        status: `0x${status}`,
         type: toHex(entryType),
       },
     };

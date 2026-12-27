@@ -81,6 +81,7 @@ import {
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
 import { applyTransferEntry } from "../evm/transfer.js";
+import { applyEvmEntry } from "../evm/execute.js";
 import { receiptsOfBlock, transactionsOfBlock, pendingTransaction, transactionHashOf } from "../chain/receipts.js";
 import { EvmError } from "../evm/errors.js";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
@@ -284,6 +285,7 @@ export class ChainNode {
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
+    this.evmResultsByHash = new Map(); // block hash -> EVM execution results used to build receipts
     this.snnTransactions = new Map(); // canonical SNN tx id -> committed block location
     // One explicit transaction lifecycle with a durable transition log created in init().
     this.txLifecycle = new TxLifecycle();
@@ -674,6 +676,7 @@ export class ChainNode {
         const blocks = this.blockLog.readAll();
         this.state = await replayChain(blocks, this.genesis);
         this.assertReplayedStateRoot(blocks, this.state);
+        if (this.state.evmExecutionResultsByHash) this.evmResultsByHash = this.state.evmExecutionResultsByHash;
         this.blocks = blocks;
         this.loggedCount = blocks.length;
         this.loggedHash = blocks[blocks.length - 1].hash;
@@ -704,6 +707,7 @@ export class ChainNode {
       // A stored chain is accepted only if it replays from genesis with valid certificates.
       this.state = await replayChain(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
+      if (this.state.evmExecutionResultsByHash) this.evmResultsByHash = this.state.evmExecutionResultsByHash;
       this.blocks = stored.blocks;
       await this.initializeTxLifecycle(this.blocks, storageVerification);
       this.checkExternalAnchor();
@@ -2111,7 +2115,7 @@ export class ChainNode {
     for (let h = height + 1; h < this.blocks.length; h++) {
       const block = this.blocks[h];
       for (const tx of block.txs ?? []) this.snnTransactions.set(txId(tx), { height: block.height, blockHash: block.hash });
-      for (const { hash: txHash, receipt } of receiptsOfBlock(block)) this.evmReceipts.set(txHash, receipt);
+      for (const { hash: txHash, receipt } of receiptsOfBlock(block, this.evmResultsByHash?.get(block.hash) ?? null)) this.evmReceipts.set(txHash, receipt);
       for (const { hash: txHash, transaction } of transactionsOfBlock(block)) this.evmTransactions.set(txHash, transaction);
       height = h;
       hash = block.hash;
@@ -2226,6 +2230,7 @@ export class ChainNode {
       }
       this.blocks = candidateBlocks;
       this.state = state;
+      if (Array.isArray(state.evmExecutionResults)) this.evmResultsByHash.set(block.hash, state.evmExecutionResults);
       this.checkExternalAnchor();
       // The block is committed with a quorum, and this chain finalizes at depth one.
       for (const tx of block.txs ?? []) {
@@ -2324,7 +2329,7 @@ export class ChainNode {
       const chainId = evmChainIdOf(this.genesis);
       for (const [id, entry] of [...this.evmMempool]) {
         try {
-          applyTransferEntry(evmTrial, entry, chainId);
+          await applyEvmEntry(evmTrial, entry, chainId);
         } catch {
           this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(entry), "utf8");
           this.evmMempool.delete(id);
@@ -2559,6 +2564,7 @@ export class ChainNode {
       this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks)));
       this.blocks = candidateBlocks;
       this.state = state;
+      if (state.evmExecutionResultsByHash) this.evmResultsByHash = state.evmExecutionResultsByHash;
       this.syncReceiptIndex();
       this.checkExternalAnchor();
       for (const [key, ev] of this.evidence) {

@@ -316,6 +316,7 @@ export class Ledger {
       signature,
       pqcPublicKey,
       pqcSignature,
+      enabled: typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1",
     });
     if (!verdict.ok) {
       throw new LedgerError(verdict.code, verdict.message);

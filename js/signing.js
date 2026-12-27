@@ -2,6 +2,7 @@
 // Browsers without Ed25519 support fail closed: no account can be created or used on them.
 
 const subtle = globalThis.crypto.subtle;
+import { verifyPqc } from "./hybrid-pqc-bridge.js";
 const PQC_PUBLIC_KEY_BYTES = 1952;
 const PQC_SIGNATURE_BYTES = 3309;
 const encoder = new TextEncoder();
@@ -111,6 +112,10 @@ export async function verifyTransferSignature({ chainId, from, to, units, nonce,
     }
     if (pqcPub.length !== PQC_PUBLIC_KEY_BYTES || pqcSig.length !== PQC_SIGNATURE_BYTES) {
       return { ok: false, code: "PQC_SIGNATURE_REQUIRED", message: "توقيع PQC مطلوب." };
+    }
+    const msg = transferMessage({ chainId, from, to, units, nonce });
+    if (!verifyPqc(pqcPublicKey, msg, pqcSignature)) {
+      return { ok: false, code: "BAD_PQC_SIGNATURE", message: "توقيع PQC غير صحيح." };
     }
   }
   return { ok: true };

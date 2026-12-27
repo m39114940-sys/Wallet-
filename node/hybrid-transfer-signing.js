@@ -1,17 +1,16 @@
-// Node-side helper for hybrid transfer signing (ML-DSA-65).
-import { createMlDsa65Provider } from "../chain/pqc/mldsa65.js";
-import { fromHex, toHex } from "../js/signing.js";
+import { verifyPqc, signPqc, PQC_PUBLIC_KEY_BYTES, PQC_SIGNATURE_BYTES } from "../js/hybrid-pqc-bridge.js";
+import { transferMessage } from "../js/signing.js";
 
-const provider = createMlDsa65Provider();
-export function signTransferPqc(secretKey, message) {
-  const sig = provider.sign(secretKey, message);
-  return toHex(sig);
+export { signPqc, verifyPqc, PQC_PUBLIC_KEY_BYTES, PQC_SIGNATURE_BYTES };
+
+export function signTransferPqc(secretKey, fields) {
+  const message = (fields && fields.chainId) ? transferMessage(fields) : fields;
+  return signPqc(secretKey, message);
 }
-export function verifyTransferPqc(publicKeyHex, message, signatureHex) {
-  try {
-    return provider.verify(fromHex(publicKeyHex), message, fromHex(signatureHex));
-  } catch {
-    return false;
-  }
+
+export function verifyTransferPqc(publicKeyHex, fieldsOrMessage, signatureHex) {
+  const msg = (fieldsOrMessage instanceof Uint8Array || (typeof Buffer !== "undefined" && Buffer.isBuffer(fieldsOrMessage)))
+    ? fieldsOrMessage
+    : (fieldsOrMessage && fieldsOrMessage.chainId ? transferMessage(fieldsOrMessage) : fieldsOrMessage);
+  return verifyPqc(publicKeyHex, msg, signatureHex);
 }
-EOF

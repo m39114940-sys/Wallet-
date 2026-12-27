@@ -1094,3 +1094,16 @@
 | demo تعدين في المتصفح | منفَّذ | `examples/mining-browser.html`, `mining/browser-sha256.js`, `tests/b39-browser-sha256.test.js` |
 | إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 79. دفعة B40 — إطار عمل تعدين مفتوح وتجهيز للتعدين الحقيقي
+
+**النطاق:** مكتبة تعدين مفتوحة في `mining/`، CLI `tools/snn-miner.mjs`، بروتوكول مفتوح موثق، عدالة/مقاومة تلاعب (المرحلة C)، بلا سيرفر مركزي، بلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| مكتبة تعدين مفتوحة | منفَّذ | `mining/identity.js`, `mining/job.js`, `mining/session.js`, `mining/peer-pool.js`, `mining/resource-guard.js`, `mining/index.js` |
+| CLI معدّن headless | منفَّذ | `tools/snn-miner.mjs` |
+| بروتوكول مفتوح | منفَّذ | `docs/mining/open-mining-protocol.md`, `examples/mining-framework-example.mjs` |
+| عدالة/مقاومة تلاعب | منفَّذ | إعادة استخدام `node/mining-*.js`, `node/reward-security.js`, `node/p2p-mining-*.js` |
+| إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

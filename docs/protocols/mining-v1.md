@@ -19,3 +19,7 @@ examples/mining-browser.html
 ## Browser mining demo (B39)
 
 `examples/mining-browser.html` runs the real snn-pow-v1 double SHA-256 in the browser. Shared hash helper: `mining/browser-sha256.js`. Hash output matches `chain/pow.js` for the same header.
+
+## Open Mining Protocol (B40)
+
+See `docs/mining/open-mining-protocol.md` and `examples/mining-framework-example.mjs`. Framework modules: `mining/identity.js`, `mining/job.js`, `mining/session.js`, `mining/peer-pool.js`, `mining/resource-guard.js`, `mining/index.js`.

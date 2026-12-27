@@ -160,22 +160,7 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     const acctBob = await fetchAccount(apis[3], bob.address);
     return acctBob.nonce === BURST && st3.height >= st0.height && st3.tipHash === st0.tipHash;
   };
-  try {
-    await waitFor(caughtUp, "v4 catches up after the outage", 60_000);
-  } catch {
-    // Deterministic fallback: a resumed process can leave its peer sync timer
-    // waiting for the next interval. Restart the same node from its durable
-    // data directory so startup sync runs immediately without weakening limits.
-    const old = procs[3];
-    if (old.exitCode === null && old.signalCode === null) {
-      const exited = new Promise((r) => old.once("exit", r));
-      old.kill("SIGTERM");
-      await exited;
-    }
-    spawnValidator(3);
-    await waitFor(() => fetchNodeStatus(apis[3]), "wallet API on restarted v4", 120_000);
-    await waitFor(caughtUp, "v4 catches up after restart", 240_000);
-  }
+  await waitFor(caughtUp, "v4 catches up after the outage", 300_000);
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
   assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
 

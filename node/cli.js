@@ -438,6 +438,14 @@ try {
   await node.init();
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
+  // Resume from a SIGSTOP (used by tests and operators) should trigger catch-up immediately
+  // instead of waiting for the next periodic sync interval.
+  process.on("SIGCONT", () => {
+    if (shuttingDown) return;
+    node.syncFromPeers().catch((err) => {
+      if (err?.code !== "STORAGE_FAULT") return;
+    });
+  });
   for (const peer of args.peers) node.addPeer(peer);
 
   serverStartPromise = new Promise((resolve, reject) => {

@@ -14,6 +14,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   atomicWriteFile,
   atomicWriteHighWater,
@@ -76,6 +77,9 @@ const MANIFEST_KEYS = [
   "firstSeq", "lastSeq", "firstHeight", "lastHeight", "previousHead",
   "chainHead", "entries",
 ];
+const COMPRESSED_MANIFEST_KEYS = [...MANIFEST_KEYS, "entryEncoding", "entriesHash"];
+const ENTRY_ENCODING = "gzip-base64";
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const HEAD_KEYS = ["version", "store", "identity", "ordinal", "chainHead", "recordCount"];
 
 function segmentStore(store) {
@@ -92,6 +96,61 @@ function segmentCodes(codes, prefix) {
     hashMismatch: prefix + "_HASH_MISMATCH",
     stateMissing: prefix + "_STATE_MISSING",
   });
+}
+
+// Decode the deterministic gzip entries payload and verify its full round-trip
+// hash. Any decode or hash failure refuses the segment.
+function decodeCompressedEntries(manifest, prefix) {
+  if (manifest.entryEncoding !== ENTRY_ENCODING) throw coded(prefix + "_CORRUPT");
+  if (typeof manifest.entries !== "string" || !BASE64.test(manifest.entries) ||
+      manifest.entries.length % 4 !== 0 || typeof manifest.entriesHash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(manifest.entriesHash)) {
+    throw coded(prefix + "_CORRUPT");
+  }
+  let gz;
+  try {
+    gz = Buffer.from(manifest.entries, "base64");
+  } catch (error) {
+    throw coded(prefix + "_CORRUPT", error);
+  }
+  if (gz.toString("base64") !== manifest.entries) throw coded(prefix + "_CORRUPT");
+  let decoded;
+  try {
+    decoded = gunzipSync(gz, { maxOutputLength: SEALED_MAX_FILE_BYTES });
+  } catch (error) {
+    if (error?.code === "ERR_BUFFER_TOO_LARGE") throw coded(prefix + "_TOO_LARGE", error);
+    throw coded(prefix + "_CORRUPT", error);
+  }
+  let entriesText;
+  try {
+    entriesText = new TextDecoder("utf-8", { fatal: true }).decode(decoded);
+  } catch (error) {
+    throw coded(prefix + "_CORRUPT", error);
+  }
+  if (sha256Hex(entriesText) !== manifest.entriesHash) throw coded(prefix + "_HASH_MISMATCH");
+  try {
+    return parseJsonWithoutDuplicateKeys(entriesText);
+  } catch (error) {
+    throw coded(prefix + "_CORRUPT_JSON", error);
+  }
+}
+
+function encodeSealedManifest(manifest, { compress }) {
+  if (!compress) return JSON.stringify(manifest);
+  const entriesText = JSON.stringify(manifest.entries);
+  const entriesHash = sha256Hex(entriesText);
+  const gz = gzipSync(Buffer.from(entriesText, "utf8"), { level: 9 });
+  const text = JSON.stringify({
+    ...manifest,
+    entryEncoding: ENTRY_ENCODING,
+    entries: gz.toString("base64"),
+    entriesHash,
+  });
+  const parsed = parseJsonWithoutDuplicateKeys(text);
+  if (JSON.stringify(decodeCompressedEntries(parsed, "SEALED")) !== entriesText) {
+    throw coded("SEALED_COMPRESSION_ROUND_TRIP_FAILED");
+  }
+  return text;
 }
 
 function coded(code, cause = undefined) {
@@ -199,14 +258,16 @@ export function loadSealedSegments(path, {
     } catch (error) {
       throw coded(prefix + "_CORRUPT_JSON", error);
     }
-    if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest) ||
-        Object.keys(manifest).sort().join("|") !== [...MANIFEST_KEYS].sort().join("|")) {
-      throw coded(prefix + "_CORRUPT");
-    }
+    const keys = manifest !== null && typeof manifest === "object" && !Array.isArray(manifest)
+      ? Object.keys(manifest).sort().join("|") : null;
+    const plainManifest = keys !== null && keys === [...MANIFEST_KEYS].sort().join("|");
+    const compressedManifest = keys !== null && keys === [...COMPRESSED_MANIFEST_KEYS].sort().join("|");
+    if (!plainManifest && !compressedManifest) throw coded(prefix + "_CORRUPT");
     if (manifest.version !== 1 || manifest.store !== store) throw coded(prefix + "_CORRUPT");
     if (manifest.identity !== identity) throw coded(prefix + "_IDENTITY_MISMATCH");
     if (manifest.ordinal !== ordinal) throw coded(prefix + "_CORRUPT_SEQUENCE");
-    if (!Array.isArray(manifest.entries) || manifest.recordCount !== manifest.entries.length) {
+    const entries = compressedManifest ? decodeCompressedEntries(manifest, prefix) : manifest.entries;
+    if (!Array.isArray(entries) || manifest.recordCount !== entries.length) {
       throw coded(prefix + "_CORRUPT_SEQUENCE");
     }
     if (!Number.isSafeInteger(manifest.firstSeq) || !Number.isSafeInteger(manifest.lastSeq) ||
@@ -233,7 +294,7 @@ export function loadSealedSegments(path, {
     let previousSeq = null;
     try {
       validateState?.(manifest);
-      for (const raw of manifest.entries) {
+      for (const raw of entries) {
         validateEntry(raw, { corrupt: true, txStates });
         if (previousSeq !== null && raw.seq <= previousSeq) throw coded(prefix + "_CORRUPT_SEQUENCE");
         previousSeq = raw.seq;
@@ -244,7 +305,7 @@ export function loadSealedSegments(path, {
       throw coded(prefix + "_CORRUPT", error);
     }
     if (chainHead !== manifest.chainHead) throw coded(prefix + "_HASH_MISMATCH");
-    const range = heightRange(manifest.entries);
+    const range = heightRange(entries);
     if (manifest.firstHeight !== range.firstHeight || manifest.lastHeight !== range.lastHeight) {
       throw coded(prefix + "_HASH_MISMATCH");
     }
@@ -259,8 +320,8 @@ export function loadSealedSegments(path, {
       chainHead: manifest.chainHead,
     });
     if (manifest.segmentId !== expectedId) throw coded(prefix + "_ID_MISMATCH");
-    const entries = manifest.entries.map((entry) => Object.freeze({ ...entry }));
-    const normalized = Object.freeze({ ...manifest, entries });
+    const normalizedEntries = entries.map((entry) => Object.freeze({ ...entry }));
+    const normalized = Object.freeze({ ...manifest, entries: normalizedEntries });
     segments.push(normalized);
     previousHead = chainHead;
   }
@@ -424,10 +485,16 @@ export function buildSealedManifest({
   return Object.freeze(manifest);
 }
 
-export function writeSealedManifest(path, store, identity, manifest, { prefix, atomicWrite, atomicWriteAnchor }) {
+export function writeSealedManifest(path, store, identity, manifest, { prefix, atomicWrite, atomicWriteAnchor, compress = true }) {
   const dir = ensureSegmentDirectory(path, prefix);
   const file = join(dir, segmentFileName(manifest.ordinal));
-  const text = JSON.stringify(manifest);
+  let text;
+  try {
+    text = encodeSealedManifest(manifest, { compress });
+  } catch (error) {
+    if (typeof error?.code === "string" && error.code.startsWith(prefix + "_")) throw error;
+    throw coded(prefix + "_WRITE_FAILED", error);
+  }
   const stateHash = sha256Hex(text);
   try {
     atomicWrite(file, text, { mode: 0o600 });

@@ -35,13 +35,17 @@ inside the retention window are never removed. The default retention depth is
 `0` (compaction off). `ChainNode.compactTxStores()` and the startup setting
 `auditRetentionDepth` run compaction.
 
-Each segment is a plain JSON file under `<store>.segments/` written with the
-Piece 16 atomic helper and its own identity-bound high-water sidecar. The
+Each segment is a JSON manifest file under `<store>.segments/` written with
+the Piece 16 atomic helper and its own identity-bound high-water sidecar. The
 manifest stores the store name, store identity, ordinal, record count,
 first/last sequence, first/last height, previous head, running SHA-256 chain
 head and a deterministic segment id bound to all of those fields. A separate
-head anchor detects missing or rolled-back newest segments. No compression is
-used, so there is no decoder risk and no format that needs a round-trip check.
+head anchor detects missing or rolled-back newest segments. Piece 19 Part C
+compresses only the segment entries with deterministic gzip (`level=9`) encoded
+as base64, plus an entries hash. The writer verifies the decode and hash on
+seal, and the reader verifies the same round-trip hash before accepting the
+segment; a bad payload refuses startup. Legacy uncompressed segment files stay
+readable. The live log is never compressed.
 
 Compaction order: write sealed segment, verify it on read, write segment head,
 then rewrite the live snapshot and its sidecar. Recovery accepts the old live
@@ -53,7 +57,8 @@ Corruption refusal codes use the stable prefix `TX_LOG_SEGMENT_*` or
 `SETTLEMENT_LOG_SEGMENT_*` with suffixes `CORRUPT`, `CORRUPT_JSON`,
 `CORRUPT_SEQUENCE`, `CORRUPT_CHAIN`, `HASH_MISMATCH`, `ID_MISMATCH`,
 `IDENTITY_MISMATCH`, `ROLLBACK`, `STATE_MISSING`, `TOO_LARGE`, `UNSAFE_FILE`,
-`READ_FAILED` and `WRITE_FAILED`.
+`READ_FAILED` and `WRITE_FAILED`. Compressed payload decode failures and
+entries-hash mismatches use the same `CORRUPT` and `HASH_MISMATCH` codes.
 
 ## Read API
 
@@ -72,9 +77,9 @@ and audit segments together. Sealed segments are never deleted automatically,
 so disk planning must include their retained size. Compaction is manual or
 startup-time; runtime automatic rotation is not implemented.
 
-Out of scope: optional segment compression, automatic deletion of old sealed
-segments, runtime background compaction, segment encryption, and changes to
-consensus, Genesis, fee ratios or exposure rules.
+Out of scope: automatic deletion of old sealed segments, runtime background
+compaction, segment encryption, and changes to consensus, Genesis, fee ratios
+or exposure rules.
 
 ## Test harness note
 

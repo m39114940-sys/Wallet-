@@ -2,6 +2,7 @@
 // JSONL + fsync, crash-safe load (ignores a truncated final line).
 
 import fs from "node:fs";
+import path from "node:path";
 import crypto from "node:crypto";
 
 export class RewardClaimError extends Error {
@@ -26,6 +27,7 @@ export class RewardClaimStore {
     this.blockedPeers = blockedPeers instanceof Set ? blockedPeers : new Set(blockedPeers || []);
     this.usedSignatures = new Set();
     this.duplicateClaims = 0;
+    this.loadErrors = [];
     this.rejectedShares = 0;
     if (this.filePath) this.load();
   }
@@ -60,40 +62,56 @@ export class RewardClaimStore {
   appendLine(obj) {
     if (!this.filePath) return;
     const line = JSON.stringify(obj) + "\n";
-    const fd = fs.openSync(this.filePath, "a", 0o600);
+    const dir = path.dirname(this.filePath);
+    const tmp = this.filePath + ".tmp-" + process.pid + "-" + Date.now();
+    let existing = "";
+    try { existing = fs.readFileSync(this.filePath, "utf8"); } catch (err) {
+      if (err && err.code !== "ENOENT") throw err;
+    }
+    const fd = fs.openSync(tmp, "w", 0o600);
     try {
-      fs.writeSync(fd, line);
+      fs.writeSync(fd, existing + line);
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
+    fs.renameSync(tmp, this.filePath);
+    try { fs.fsyncSync(fs.openSync(dir, "r")); } catch {}
   }
 
   load() {
     if (!this.filePath || !fs.existsSync(this.filePath)) return;
     const raw = fs.readFileSync(this.filePath, "utf8");
     const lines = raw.split("\n");
-    // Drop a possible trailing empty element from final newline.
+    // Parse every line; a corrupt middle line is quarantined (recorded) but does
+    // not discard the tail of the file.
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line === "") continue;
       let obj;
       try { obj = JSON.parse(line); }
-      catch {
-        // Truncated final line: stop, do not crash.
-        break;
+      catch (err) {
+        this.loadErrors.push({ line: i + 1, raw: line, error: String(err && err.message ? err.message : err) });
+        continue;
       }
-      if (!obj || typeof obj !== "object") continue;
+      if (!obj || typeof obj !== "object") {
+        this.loadErrors.push({ line: i + 1, raw: line, error: "not an object" });
+        continue;
+      }
       if (obj.type === "claim") {
-        const k = this.key(obj.identity, obj.height, obj.blockHash);
-        this.claims.set(k, Object.freeze({ identity: obj.identity, height: obj.height, blockHash: obj.blockHash, peerId: obj.peerId ?? null, claimedAt: obj.claimedAt ?? this.now() }));
+        try {
+          const k = this.key(obj.identity, obj.height, obj.blockHash);
+          this.claims.set(k, Object.freeze({ identity: obj.identity, height: obj.height, blockHash: obj.blockHash, peerId: obj.peerId ?? null, claimedAt: obj.claimedAt ?? this.now() }));
+        } catch (err) {
+          this.loadErrors.push({ line: i + 1, raw: line, error: String(err && err.message ? err.message : err) });
+        }
       } else if (obj.type === "sig") {
         this.usedSignatures.add(obj.value);
       }
     }
   }
 
-  recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, verifyHybrid = null }) {
+  async recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, message = null, verifyHybrid = null }) {
     if (peerId && this.isBlocked(peerId)) {
       this.rejectedShares += 1;
       fail("REWARD_CLAIM_PEER_BLOCKED", "peer is blocked");
@@ -120,13 +138,15 @@ export class RewardClaimStore {
       this.duplicateClaims += 1;
       fail("REWARD_SECURITY_DUPLICATE_CREDIT", "duplicate claim");
     }
-    // Signature verification covering chainId:height:blockHash:reward-claim
-    const message = `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
+    // Signature verification covering the domain-separated message (default kept for compat).
+    const signMessage = (typeof message === "string" && message.length > 0)
+      ? message
+      : `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
     if (typeof verifyHybrid !== "function") {
       this.rejectedShares += 1;
       fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "hybrid verifier required");
     }
-    const ok = verifyHybrid(publicKey, message, signature);
+    const ok = await verifyHybrid(publicKey, signMessage, signature);
     if (!ok) {
       this.rejectedShares += 1;
       fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");

@@ -10,35 +10,35 @@ function keys() {
   return { pub, identity, verify };
 }
 
-test("B47 claims: duplicate claim rejected", () => {
+test("B47 claims: duplicate claim rejected", async () => {
   const store = new RewardClaimStore();
   const { pub, identity, verify } = keys();
   const msg = `:1:h:reward-claim`;
-  store.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify });
-  assert.throws(() => store.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
+  await store.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify });
+  assert.rejects(async () => await store.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
 });
 
-test("B47 claims: blocked peer rejected", () => {
+test("B47 claims: blocked peer rejected", async () => {
   const store = new RewardClaimStore();
   const { pub, identity, verify } = keys();
   store.blockPeer("p");
   const msg = `:2:h2:reward-claim`;
-  assert.throws(() => store.recordClaim({ identity, height: 2, blockHash: "h2", peerId: "p", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_PEER_BLOCKED");
+  assert.rejects(async () => await store.recordClaim({ identity, height: 2, blockHash: "h2", peerId: "p", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_PEER_BLOCKED");
 });
 
-test("B47 claims: stats track duplicates", () => {
+test("B47 claims: stats track duplicates", async () => {
   const store = new RewardClaimStore();
   const { pub, identity, verify } = keys();
   const msg = `:3:h3:reward-claim`;
-  store.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify });
-  try { store.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }); } catch {}
+  await store.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify });
+  try { await store.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: pub, signature: `sig:${msg}`, chainId: null, verifyHybrid: verify }); } catch {}
   assert.equal(store.stats().duplicateClaims, 1);
 });
 
-test("B47 claims: missing signature rejected", () => {
+test("B47 claims: missing signature rejected", async () => {
   const store = new RewardClaimStore();
   const { identity } = keys();
-  assert.throws(() => store.recordClaim({ identity, height: 4, blockHash: "h4", publicKey: "pubkey-A" }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_REQUIRED");
+  assert.rejects(async () => await store.recordClaim({ identity, height: 4, blockHash: "h4", publicKey: "pubkey-A" }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_REQUIRED");
 });
 
 test("B47 browser adapter: reads signals", async () => {

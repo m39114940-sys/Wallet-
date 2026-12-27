@@ -43,8 +43,15 @@ function validateParams(params) {
 
 // Reward for a single block at the given height (0-based block height).
 // Returns micro-SNN as BigInt. Never exceeds the remaining budget.
-export function miningRewardAt(height, params = DEFAULT_MINING_PARAMS) {
-  const p = validateParams(params);
+export function miningRewardAt(height, params = DEFAULT_MINING_PARAMS, headroomOrOpts = undefined) {
+  // Flexible signature: allow (height, headroom) by treating a numeric/bigint second arg as headroom.
+  let p = params;
+  let headroomArg = headroomOrOpts;
+  if (typeof params === "bigint" || typeof params === "number") {
+    headroomArg = params;
+    p = DEFAULT_MINING_PARAMS;
+  }
+  p = validateParams(p);
   if (typeof height !== "bigint" && !Number.isSafeInteger(height)) {
     fail("MINING_HEIGHT_INVALID", "height must be a safe integer or bigint");
   }
@@ -77,7 +84,24 @@ export function miningRewardAt(height, params = DEFAULT_MINING_PARAMS) {
   const spentBefore = cumulativeSpent(h, p);
   const remaining = p.budgetMicro - spentBefore;
   if (remaining <= 0n) return 0n;
-  if (reward > remaining) return remaining;
+  if (reward > remaining) reward = remaining;
+
+  // Supply-headroom clamp (B50.2): never exceed global supply cap.
+  let supplyHeadroom = null;
+  if (typeof headroomArg === "bigint" || typeof headroomArg === "number") {
+    supplyHeadroom = BigInt(headroomArg);
+  } else if (typeof headroomArg === "object" && headroomArg !== null) {
+    if (headroomArg.headroom !== undefined) supplyHeadroom = BigInt(headroomArg.headroom);
+    else if (headroomArg.supplyHeadroom !== undefined) supplyHeadroom = BigInt(headroomArg.supplyHeadroom);
+    else if (headroomArg.currentSupply !== undefined) {
+      const cap = headroomArg.cap !== undefined ? BigInt(headroomArg.cap) : (100_000_000n * 1_000_000n);
+      supplyHeadroom = cap - BigInt(headroomArg.currentSupply);
+    }
+  }
+  if (supplyHeadroom !== null) {
+    if (supplyHeadroom <= 0n) return 0n;
+    if (reward > supplyHeadroom) reward = supplyHeadroom;
+  }
   return reward;
 }
 

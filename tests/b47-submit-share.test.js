@@ -42,12 +42,22 @@ async function makeValidShare(port) {
   const job = await (await fetch(`http://127.0.0.1:${port}/work`)).json();
   const { keys } = await (await fetch(`http://127.0.0.1:${port}/hybrid-identity`)).json();
   const { workHash } = await import("../chain/pow.js");
+  const { generateHybridKeyPair, signHybrid } = await import("../chain/pqc/hybrid-signature.js");
   const target = BigInt("0x" + job.target);
   const header = { chainId: job.chainId, height: job.height, parentHash: job.parentHash, merkleRoot: job.merkleRoot, timestamp: job.timestamp, target, nonce: 0 };
   const hash = workHash(header).toString(16).padStart(64, "0");
-  const share = { jobId: job.jobId, nonce: 0, hash, chainId: job.chainId, minerId: "miner1", publicKey: "abc", signature: "sig" };
+  const kp = generateHybridKeyPair({ enabled: true, ed25519Seed: new Uint8Array(32).fill(7), mldsaSeed: new Uint8Array(32).fill(9) });
+  const minerId = "miner1";
+  const message = `${job.chainId}:${job.height}:${job.jobId}:${job.parentHash}:0:${hash}:${minerId}`;
+  const env = signHybrid(kp, message, { enabled: true });
+  const share = {
+    jobId: job.jobId, nonce: 0, hash, chainId: job.chainId, minerId,
+    publicKey: Buffer.from(kp.ed25519.publicKey).toString("hex"),
+    mlPublicKey: Buffer.from(kp.mldsa65.publicKey).toString("hex"),
+    signature: Buffer.from(env).toString("hex"),
+  };
   const pkt = sealChannelMessage(keys, JSON.stringify(share), { chainId: job.chainId });
-  return { job, share, packet: channelPacketToBase64(pkt) };
+  return { job, share, packet: channelPacketToBase64(pkt), kp, message };
 }
 
 test("B47 share: valid sealed share accepted and credited once", async () => {

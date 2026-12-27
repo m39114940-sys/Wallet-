@@ -13,36 +13,36 @@ function makeKeys() {
   return { pub, identity, verify };
 }
 
-test("B47 hybrid: claim without signature rejected", () => {
+test("B47 hybrid: claim without signature rejected", async () => {
   const s = new RewardClaimStore({});
   const { identity } = makeKeys();
-  assert.throws(() => s.recordClaim({ identity, height: 1, blockHash: "h", publicKey: "pubkey-A" }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_REQUIRED");
+  assert.rejects(async () => await s.recordClaim({ identity, height: 1, blockHash: "h", publicKey: "pubkey-A" }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_REQUIRED");
 });
 
-test("B47 hybrid: valid signature accepted", () => {
+test("B47 hybrid: valid signature accepted", async () => {
   const s = new RewardClaimStore({});
   const { pub, identity, verify } = makeKeys();
   const msg = `c:1:h:reward-claim`.replace("c", "");
   // chainId null -> message ":1:h:reward-claim"
   const message = `:1:h:reward-claim`;
   const sig = `sig:${message}`;
-  const r = s.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify });
+  const r = await s.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify });
   assert.ok(r);
 });
 
-test("B47 hybrid: tampered signature rejected", () => {
+test("B47 hybrid: tampered signature rejected", async () => {
   const s = new RewardClaimStore({});
   const { pub, identity, verify } = makeKeys();
-  assert.throws(() => s.recordClaim({ identity, height: 2, blockHash: "h2", publicKey: pub, signature: "sig:bad", chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_INVALID");
+  assert.rejects(async () => await s.recordClaim({ identity, height: 2, blockHash: "h2", publicKey: pub, signature: "sig:bad", chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_SIGNATURE_INVALID");
 });
 
-test("B47 hybrid: wrong key rejected", () => {
+test("B47 hybrid: wrong key rejected", async () => {
   const s = new RewardClaimStore({});
   const { identity, verify } = makeKeys();
-  assert.throws(() => s.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: "pubkey-B", signature: "sig:x", chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_IDENTITY_MISMATCH");
+  assert.rejects(async () => await s.recordClaim({ identity, height: 3, blockHash: "h3", publicKey: "pubkey-B", signature: "sig:x", chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_IDENTITY_MISMATCH");
 });
 
-test("B47 hybrid: replay after restart rejected", () => {
+test("B47 hybrid: replay after restart rejected", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rc-"));
   const file = path.join(dir, "claims.jsonl");
   const pub = "pubkey-A";
@@ -50,7 +50,7 @@ test("B47 hybrid: replay after restart rejected", () => {
   const verify = (pk, msg, sig) => pk === pub && sig === "replaysig";
   const sig = "replaysig";
   const s1 = new RewardClaimStore({ filePath: file });
-  s1.recordClaim({ identity, height: 4, blockHash: "h4", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify });
+  await s1.recordClaim({ identity, height: 4, blockHash: "h4", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify });
   const s2 = new RewardClaimStore({ filePath: file });
-  assert.throws(() => s2.recordClaim({ identity, height: 5, blockHash: "h5", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_REPLAY");
+  assert.rejects(async () => await s2.recordClaim({ identity, height: 5, blockHash: "h5", publicKey: pub, signature: sig, chainId: null, verifyHybrid: verify }), (e) => e.code === "REWARD_CLAIM_REPLAY");
 });

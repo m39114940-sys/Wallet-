@@ -12,7 +12,7 @@ import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
-import { evmChainIdOf, hasStateRoot, txId } from "../chain/core.js";
+import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY } from "../chain/core.js";
 import { receiptsOfBlock } from "../chain/receipts.js";
 
 import { estimateFee } from "./fee-market.js";
@@ -215,6 +215,13 @@ function blockView(block, node = null) {
 
 const METHODS = {
   web3_clientVersion: { needsEvm: false, run: () => "SNN-EVM/0.1" },
+  "economy.getSupply": {
+    needsEvm: false,
+    run: (node) => {
+      const total = node.state.ledger.totalBalance([]);
+      return { supply: total.toString(), maxSupply: ECON_MAX_SUPPLY.toString(), budgetUsed: "0", remaining: (ECON_MAX_SUPPLY - total).toString() };
+    },
+  },
   net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
   eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },
   eth_blockNumber: { needsEvm: true, run: (node) => toHex(node.tip.height) },

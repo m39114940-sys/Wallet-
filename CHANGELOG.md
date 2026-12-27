@@ -24,3 +24,6 @@
 - Consensus hardening under load (B41).
 - Open mining framework (B40).
 - No Mainnet; hybrid signing remains disabled.
+
+## B47 breaking change
+- RewardLedger now rejects overlapping nonce ranges even when the miner identity changes (B47.4). Old callers that relied on per-miner reuse must use disjoint ranges.

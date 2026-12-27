@@ -24,6 +24,7 @@ const { values } = parseArgs({
     resume: { type: "boolean", default: false },
     statsIntervalMs: { type: "string", default: "5000" },
     once: { type: "boolean", default: false },
+    requireSealed: { type: "boolean", default: false },
   },
   allowPositionals: false,
 });
@@ -52,7 +53,12 @@ async function main() {
   }
 
   const peers = values.peers ? values.peers.split(",").map((s) => s.trim()).filter(Boolean) : [];
-  const pool = new PeerPool({ peers, chainId: null, genesisHash: null });
+  const pool = new PeerPool({ peers, chainId: null, genesisHash: null, fetchWorkFn: async (peer) => {
+    const base = peer.replace(/\/$/, "");
+    const res = await fetch(base + "/work");
+    if (!res.ok) throw new Error(`work fetch ${res.status}`);
+    return res.json();
+  } });
   const policy = new PhoneResourcePolicy({
     maxCpuShare: Number(values.maxCpuShare) || 0.5,
     minBatteryLevel: Number(values.minBattery) || 0.2,

@@ -16,12 +16,11 @@ export function identityFromPublicKey(publicKey) {
 }
 
 export class RewardClaimStore {
-  constructor({ filePath = null, maxPerMinute = 60, now = Date.now, hybrid = true, blockedPeers = new Set() } = {}) {
+  constructor({ filePath = null, maxPerMinute = 60, now = Date.now, blockedPeers = new Set() } = {}) {
     if (!Number.isSafeInteger(maxPerMinute) || maxPerMinute < 1) fail("REWARD_CLAIM_CONFIG_INVALID", "maxPerMinute must be positive");
     this.filePath = filePath;
     this.maxPerMinute = maxPerMinute;
     this.now = typeof now === "function" ? now : () => Date.now();
-    this.hybrid = hybrid !== false;
     this.claims = new Map();
     this.claimTimes = new Map();
     this.blockedPeers = blockedPeers instanceof Set ? blockedPeers : new Set(blockedPeers || []);
@@ -100,15 +99,13 @@ export class RewardClaimStore {
       fail("REWARD_CLAIM_PEER_BLOCKED", "peer is blocked");
     }
     // Hybrid mode: signature required.
-    if (this.hybrid) {
-      if (typeof signature !== "string" || signature.length === 0) {
-        this.rejectedShares += 1;
-        fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "signature required");
-      }
-      if (publicKey === null || publicKey === undefined) {
-        this.rejectedShares += 1;
-        fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "public key required");
-      }
+    if (typeof signature !== "string" || signature.length === 0) {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "signature required");
+    }
+    if (publicKey === null || publicKey === undefined) {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "public key required");
     }
     // Identity derived from public key.
     if (publicKey !== null && publicKey !== undefined) {
@@ -125,7 +122,7 @@ export class RewardClaimStore {
     }
     // Signature verification covering chainId:height:blockHash:reward-claim
     const message = `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
-    if (this.hybrid && typeof verifyHybrid === "function") {
+    if (typeof verifyHybrid === "function") {
       const ok = verifyHybrid(publicKey, message, signature);
       if (!ok) {
         this.rejectedShares += 1;
@@ -133,7 +130,7 @@ export class RewardClaimStore {
       }
     }
     // Replay check
-    if (this.hybrid && signature) {
+    if (signature) {
       const sigHash = crypto.createHash("sha256").update(String(signature)).digest("hex");
       if (this.usedSignatures.has(sigHash)) {
         this.rejectedShares += 1;

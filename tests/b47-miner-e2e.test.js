@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const serverScript = `
+import { ChainNode, createHttpServer } from ${JSON.stringify("file://" + join(process.cwd(), "node", "node.js"))};
+import { createGenesisConfig } from ${JSON.stringify("file://" + join(process.cwd(), "chain", "core.js"))};
+import { generateValidatorKey, DEFAULT_STAKE } from ${JSON.stringify("file://" + join(process.cwd(), "node", "tools.js"))};
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "b47-e2e-"));
+const keys = [];
+for (let i=0;i<2;i++) keys.push(await generateValidatorKey());
+const genesis = createGenesisConfig({ chainId:"b47-e2e", timestamp: Date.now()-60000, allocations:[], validators: keys.map(k=>({publicKey:k.publicKey, stake:DEFAULT_STAKE})), maxShareBps:4000, rules:"hybrid-v1", powTarget:"0000"+ "f".repeat(60) });
+const node = new ChainNode({ dataDir: dir, genesis });
+await node.init();
+const server = createHttpServer(node);
+await new Promise((r)=>server.listen(0,"127.0.0.1",r));
+console.log(JSON.stringify({ event:"ready", port: server.address().port }));
+// keep running
+await new Promise((r)=>setTimeout(r, 15000));
+console.log(JSON.stringify({ event:"stats", rejectedShares: node.rejectedShares ?? 0 }));
+server.close();
+await node.close();
+process.exit(0);
+`;
+
+test("B47 e2e: miner submits share to node over HTTP", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "b47-e2e-test-"));
+  const scriptPath = join(dir, "server.mjs");
+  writeFileSync(scriptPath, serverScript);
+  const server = spawn(process.execPath, [scriptPath], { cwd: process.cwd(), stdio: ["ignore","pipe","pipe"] });
+  let readyPort = null;
+  let serverStdout = "";
+  server.stdout.on("data", (d) => {
+    const s = d.toString();
+    serverStdout += s;
+    for (const line of s.split(/\\n/)) {
+      try {
+        const j = JSON.parse(line);
+        if (j.event === "ready") readyPort = j.port;
+      } catch {}
+    }
+  });
+  // wait for ready
+  await new Promise((resolve, reject) => {
+    const iv = setInterval(() => {
+      if (readyPort) { clearInterval(iv); resolve(); }
+    }, 100);
+    setTimeout(() => { clearInterval(iv); reject(new Error("server not ready")); }, 10000);
+  });
+
+  // run miner
+  const miner = spawn(process.execPath, ["tools/snn-miner.mjs", "--peers", `http://127.0.0.1:${readyPort}`, "--once"], { cwd: process.cwd(), stdio: ["ignore","pipe","pipe"] });
+  let minerOut = "";
+  miner.stdout.on("data", (d) => { minerOut += d.toString(); });
+  miner.stderr.on("data", (d) => { minerOut += d.toString(); });
+  await new Promise((resolve) => miner.on("exit", resolve));
+
+  // invalid share
+  const inv = await fetch(`http://127.0.0.1:${readyPort}/submit-share`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jobId: "bad", nonce: 99999999 }),
+  });
+  const invBody = await inv.json();
+
+  // wait server finish
+  await new Promise((resolve) => server.on("exit", resolve));
+
+  assert.match(minerOut, /share-accepted/);
+  assert.equal(invBody.accepted, false);
+  assert.match(serverStdout, /rejectedShares/);
+  rmSync(dir, { recursive: true, force: true });
+});

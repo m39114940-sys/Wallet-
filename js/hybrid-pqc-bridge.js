@@ -16,14 +16,26 @@ function toHex(bytes) {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function toBytes(message) {
+  if (message instanceof Uint8Array) return message;
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer(message)) return new Uint8Array(message);
+  if (typeof message === "string") return new TextEncoder().encode(message);
+  if (ArrayBuffer.isView(message)) return new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+  throw new Error("message must be bytes or string");
+}
 export function signPqc(secretKey, message) {
-  const signature = provider.sign(secretKey, message);
+  const signature = provider.sign(secretKey, toBytes(message));
   return toHex(signature);
 }
 
+export const HYBRID_VOTE_DOMAIN = "snn-vote-hybrid-v1";
+export const HYBRID_VOTE_VERSION = 1;
+export function hybridVoteMessageBytes(voteMessageText) {
+  return new TextEncoder().encode(`${HYBRID_VOTE_DOMAIN}\x00v${HYBRID_VOTE_VERSION}\x00${voteMessageText}`);
+}
 export function verifyPqc(publicKeyHex, message, signatureHex) {
   try {
-    return provider.verify(fromHex(publicKeyHex), message, fromHex(signatureHex));
+    return provider.verify(fromHex(publicKeyHex), toBytes(message), fromHex(signatureHex));
   } catch {
     return false;
   }

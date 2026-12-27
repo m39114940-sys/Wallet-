@@ -442,9 +442,12 @@ try {
   // instead of waiting for the next periodic sync interval.
   process.on("SIGCONT", () => {
     if (shuttingDown) return;
-    node.syncFromPeers().catch((err) => {
-      if (err?.code !== "STORAGE_FAULT") return;
-    });
+    (async () => {
+      for (let i = 0; i < 5; i++) {
+        try { await node.syncFromPeers(); } catch (err) { if (err?.code === "STORAGE_FAULT") throw err; }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    })().catch(() => {});
   });
   for (const peer of args.peers) node.addPeer(peer);
 

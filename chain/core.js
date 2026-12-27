@@ -9,7 +9,7 @@ import { validateWork, mine, mineAsync, nextTarget, PowError } from "./pow.js";
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, parseAmount, formatAmount } from "../js/ledger.js";
 import { capWeights, DEFAULT_MAX_SHARE_BPS, hasQuorum, sumOf, proposerFor } from "./weights.js";
 import { sha256Hex, canonicalJson, verifyText } from "./crypto.js";
-import { verifyPqc, PQC_PUBLIC_KEY_BYTES, PQC_SIGNATURE_BYTES } from "../js/hybrid-pqc-bridge.js";
+import { verifyPqc, PQC_PUBLIC_KEY_BYTES, PQC_SIGNATURE_BYTES, hybridVoteMessageBytes } from "../js/hybrid-pqc-bridge.js";
 import { compositeStateRoot } from "./stateroot.js";
 import { compositeStateRootV2 } from "./stateroot-v2.js";
 import { EvmAccounts } from "../evm/state.js";
@@ -919,7 +919,7 @@ export async function verifyCertificate(chainId, parentState, block, maxShareBps
           pqcPublicKey.length !== PQC_PUBLIC_KEY_BYTES * 2 || pqcSignature.length !== PQC_SIGNATURE_BYTES * 2) {
         throw new ChainError("BAD_CERTIFICATE", "PQC signature required.");
       }
-      if (!verifyPqc(pqcPublicKey, message, pqcSignature)) {
+      if (!verifyPqc(pqcPublicKey, hybridVoteMessageBytes(message), pqcSignature)) {
         throw new ChainError("BAD_CERTIFICATE", "PQC signature invalid.");
       }
     }

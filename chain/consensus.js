@@ -19,6 +19,7 @@
 // New proposals are made only when there is pending work; a previously locked valid block is always re-proposed after restart.
 
 import { signValidatorMessage, verifyText } from "./crypto.js";
+import { signPqc, verifyPqc, hybridVoteMessageBytes } from "../js/hybrid-pqc-bridge.js";
 import {
   ChainError,
   MAX_CLOCK_DRIFT_MS,
@@ -340,6 +341,15 @@ export class Consensus {
     if (!(await verifyText(v.validator, message, v.signature))) {
       throw new ChainError("BAD_SIGNATURE", "توقيع التصويت غير صحيح.");
     }
+    const hybridEnabled = typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1";
+    if (hybridEnabled) {
+      if (typeof v.pqcPublicKey !== "string" || typeof v.pqcSignature !== "string") {
+        throw new ChainError("BAD_SIGNATURE", "PQC signature required.");
+      }
+      if (!verifyPqc(v.pqcPublicKey, hybridVoteMessageBytes(message), v.pqcSignature)) {
+        throw new ChainError("BAD_SIGNATURE", "PQC signature invalid.");
+      }
+    }
     const result = await this.record(v);
     if (result === "new") {
       this.noteSeen(v.validator, v.round);
@@ -401,12 +411,21 @@ export class Consensus {
     }
     // Durable witness fence: never sign a vote for a slot at or below the high-water mark.
     this.node.assertWitnessEpoch?.({ kind: "vote", height: this.height, round });
+    const voteMessageText = voteMessage(this.chainId, type, this.height, round, signedHash);
     const signature = await signValidatorMessage(
       this.keys,
-      voteMessage(this.chainId, type, this.height, round, signedHash),
+      voteMessageText,
       { timeoutMs: this.signerTimeoutMs },
     );
-    const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature };
+    const hybridEnabled = typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1";
+    let pqcSignature;
+    let pqcPublicKey;
+    if (hybridEnabled && this.keys?.pqcSecretKey && this.keys?.pqcPublicKey) {
+      const pk = this.keys.pqcPublicKey;
+      pqcPublicKey = pk instanceof Uint8Array ? [...pk].map((b) => b.toString(16).padStart(2, "0")).join("") : String(pk);
+      pqcSignature = signPqc(this.keys.pqcSecretKey, hybridVoteMessageBytes(voteMessageText));
+    }
+    const vote = { type, height: this.height, round, blockHash: signedHash, validator: this.keys.publicKey, signature, pqcSignature, pqcPublicKey };
     await this.record(vote);
     this.sent.add(key);
     const message = { kind: "vote", payload: vote };

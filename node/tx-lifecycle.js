@@ -343,7 +343,7 @@ export class TxLifecycle {
   // Committed chain transactions move to Committed. Non-terminal entries absent from the chain expire,
   // except explicitly preserved Queued/Selected mempool transactions recovered from durable storage.
   // A terminal conflict refuses recovery instead of silently rewriting proof.
-  reconcileChain(chainTransactions, { preserve = [] } = {}) {
+  reconcileChain(chainTransactions, { preserve = [], repairTerminal = false } = {}) {
     const chain = new Map();
     for (const item of chainTransactions) {
       assertTxId(item.txId);
@@ -359,6 +359,10 @@ export class TxLifecycle {
     for (const [txId, item] of chain) {
       const current = preview.get(txId)?.state ?? null;
       if (current !== null && TERMINAL_STATES.has(current) && current !== "Committed") {
+        if (repairTerminal && current === "Rejected") {
+          preview.delete(txId);
+          continue;
+        }
         const error = new Error(`terminal state ${current} conflicts with committed chain`);
         error.code = "TX_LOG_CHAIN_MISMATCH";
         throw error;

@@ -253,5 +253,7 @@
 - [known-gaps.md](known-gaps.md)
 
 - [consensus/flake-elimination.md](consensus/flake-elimination.md)
+- [Mobile resource guard](mining/mobile-resource-guard.md)
+- [Mobile resource guard](mining/mobile-resource-guard.md))
 
 - [crypto/pqc-integration.md](crypto/pqc-integration.md)

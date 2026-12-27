@@ -16,7 +16,9 @@ export const DEFAULT_FANOUT = 4;
 export const DEFAULT_PEER_POOL = 64;
 
 export class MiningDistributor {
-  constructor({ fanout = DEFAULT_FANOUT, peerPoolSize = DEFAULT_PEER_POOL } = {}) {
+  constructor(options = {}) {
+    const { fanout = DEFAULT_FANOUT, peerPoolSize = DEFAULT_PEER_POOL } = options;
+    const opts = options;
     if (!Number.isSafeInteger(fanout) || fanout < 1 || fanout > 64) fail("MINING_DIST_CONFIG_INVALID", "Invalid fanout.");
     if (!Number.isSafeInteger(peerPoolSize) || peerPoolSize < 1) fail("MINING_DIST_CONFIG_INVALID", "Invalid peer pool size.");
     this.fanout = fanout;
@@ -27,9 +29,12 @@ export class MiningDistributor {
     this.jobs = new Map();
     this.peerScores = new Map();
     this.blockedPeers = new Set();
+    this.blockedUntil = new Map();
     this.rejectedCount = 0;
     this.peerScoreThreshold = -5;
     this.peerPenalty = 1;
+    const duration = opts?.blockDurationMs ?? opts?.unblockTimeout ?? opts?.blockDuration ?? opts?.unblockAfterMs;
+    this.blockDurationMs = Number.isFinite(duration) && duration >= 0 ? duration : 60000;
   }
 
   addPeer(peerId) {
@@ -108,7 +113,10 @@ export class MiningDistributor {
     if (!Number.isFinite(delta)) fail("MINING_DIST_SCORE_INVALID", "Invalid score delta.");
     const next = (this.peerScores.get(peerId) ?? 0) + delta;
     this.peerScores.set(peerId, next);
-    if (next <= this.peerScoreThreshold) this.blockedPeers.add(peerId);
+    if (next <= this.peerScoreThreshold) {
+      this.blockedPeers.add(peerId);
+      this.blockedUntil.set(peerId, Date.now() + this.blockDurationMs);
+    }
     return next;
   }
 
@@ -123,16 +131,25 @@ export class MiningDistributor {
   blockPeer(peerId) {
     if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_DIST_PEER_INVALID", "Invalid peer.");
     this.blockedPeers.add(peerId);
+    this.blockedUntil.set(peerId, Date.now() + this.blockDurationMs);
     return true;
   }
 
   unblockPeer(peerId) {
     this.blockedPeers.delete(peerId);
+    this.blockedUntil.delete(peerId);
     this.peerScores.delete(peerId);
     return true;
   }
 
   isBlocked(peerId) {
+    const until = this.blockedUntil.get(peerId);
+    if (until !== undefined && Date.now() >= until) {
+      this.blockedPeers.delete(peerId);
+      this.blockedUntil.delete(peerId);
+      this.peerScores.delete(peerId);
+      return false;
+    }
     return this.blockedPeers.has(peerId);
   }
 

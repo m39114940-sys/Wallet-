@@ -222,6 +222,14 @@ const METHODS = {
       return { supply: total.toString(), maxSupply: ECON_MAX_SUPPLY.toString(), budgetUsed: "0", remaining: (ECON_MAX_SUPPLY - total).toString() };
     },
   },
+  "p2p.stats": {
+    needsEvm: false,
+    run: (node) => node.p2pStats(),
+  },
+  "tx.estimateFee": {
+    needsEvm: false,
+    run: (node) => node.feeMarket.estimateFee(Array.from(node.mempool?.values?.() ?? [])),
+  },
   net_version: { needsEvm: true, run: (node) => chainIdOf(node).toString() },
   eth_chainId: { needsEvm: true, run: (node) => toHex(chainIdOf(node)) },
   eth_blockNumber: { needsEvm: true, run: (node) => toHex(node.tip.height) },

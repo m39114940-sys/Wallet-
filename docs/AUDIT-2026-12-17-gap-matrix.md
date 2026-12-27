@@ -1143,3 +1143,12 @@
 | إصلاح flake | منفَّذ | `node/chain-node.js` (syncFromPeers retry)، `node/cli.js` (SIGCONT sync) |
 | تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
 | CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |
+
+
+## 85. دفعة B46 — حتمية الـflake + PQC تصويت + ربط الحارس
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| flake | محسّن | `node/cli.js` (catch-up loop), `node/chain-node.js` (p2pStats) |
+| PQC vote | منفَّذ (flag) | `chain/core.js` (verifyCertificate), `node/hybrid-vote-signing.js` |
+| scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js` |

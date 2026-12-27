@@ -15,6 +15,9 @@ import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
 import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
 import { requireInboundAdmission } from "./p2p-request-admission.js";
 import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
+import { MiningDistributor } from "./p2p-mining-distribution.js";
+import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
+import { FeeMarket } from "./fee-market.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -2637,6 +2640,26 @@ export class ChainNode {
       }
     }
   }
+
+  p2pStats() {
+    if (!this.miningDistributor) this.miningDistributor = new MiningDistributor();
+    if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard();
+    if (!this.feeMarket) this.feeMarket = new FeeMarket();
+    const dist = this.miningDistributor.stats();
+    const guard = this.ddosGuard.stats();
+    const fee = this.feeMarket.estimateFee(Array.from(this.mempool?.values?.() ?? []));
+    return {
+      peers: dist.peers,
+      jobsSent: dist.deliveredMessages,
+      jobsReceived: dist.jobs,
+      rejected: dist.rejected + guard.rejected,
+      blockedPeers: dist.blockedPeers,
+      backpressureDrops: guard.rejected,
+      limits: guard.limits,
+      fee,
+    };
+  }
+
 }
 
 // ---------- HTTP interface ----------

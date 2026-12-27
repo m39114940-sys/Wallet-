@@ -1079,3 +1079,18 @@
 | تقرير نتائج مقاسة | منفَّذ | `docs/security/b38-network-tests.md` |
 | إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 78. دفعة B39 — المرحلة 9: العمل المتقدم
+
+**النطاق:** اختبارات أجهزة Android حقيقية (harness)، قياس الطاقة، HSM حقيقي عبر SoftHSM2، حزمة مراجعة مستقلة، testnet محدودة، demo تعدين في المتصفح، shared SHA-256. بلا تغيير فـGenesis/المعروض/الاقتصاد/الإجماع/الرسوم/الإصدار، وبلا Mainnet، hybrid signing مازال مطفي.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| harness أجهزة Android | منفَّذ | `tools/android-device/collect.js`, `tools/android-device/run.js`, `tests/b39-android-device-harness.test.js` |
+| قياس الطاقة | منفَّذ | `tools/energy-probe.js`, `tests/b39-energy-probe.test.js` |
+| HSM PKCS#11 (SoftHSM2 CI) | منفَّذ | `node/key-provider-pkcs11.js`, `tests/b39-hsm-pkcs11.test.js`, job `hsm-pkcs11` |
+| حزمة المراجعة المستقلة | منفَّذ | `docs/security/audit-package-v2.md`, `tools/audit-bundle.js` |
+| testnet محدودة | منفَّذ | `scripts/testnet-launch.mjs`, `docs/testnet-runbook.md` |
+| demo تعدين في المتصفح | منفَّذ | `examples/mining-browser.html`, `mining/browser-sha256.js`, `tests/b39-browser-sha256.test.js` |
+| إدخال فـdocs/README.md | منفَّذ | `tests/docs-index.test.js` |
+| activation / Mainnet | غير مفعّل | Mainnet unauthorized |

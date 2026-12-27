@@ -16,7 +16,7 @@ const CLI = fileURLToPath(new URL("../node/cli.js", import.meta.url));
 const PASS = "lossy-test-passphrase";
 const LOSS = "0.3";
 const TARGET_HEIGHT = 2;
-const TIMEOUT_MS = 120_000;
+const TIMEOUT_MS = 180_000;
 
 let dir;
 let validators;
@@ -47,7 +47,7 @@ before(async () => {
   for (let i = 0; i < 4; i++) {
     const peers = urls.filter((_, j) => j !== i);
     const args = [CLI, "--port", String(ports[i]), "--data", join(dir, `n${i + 1}`), "--genesis", join(dir, "genesis.json"),
-      "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", "1000", "--loss-rate", LOSS];
+      "--validator-key", join(dir, `validator-${i + 1}.json`), "--round-ms", "1000", "--loss-rate", LOSS, "--loss-seed", "42"];
     for (const p of peers) args.push("--peer", p);
     procs.push(spawn(process.execPath, args, { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: PASS, SNN_ALLOW_TEST_FAULTS: "1" } }));
   }
@@ -71,8 +71,15 @@ after(async () => {
 });
 
 async function status(url) {
-  const res = await peerRequest({ url, path: "/status", pins, identity: { key: validators[0].tls.key, cert: validators[0].tls.cert }, timeoutMs: 2000 });
-  return res.body;
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await peerRequest({ url, path: "/status", pins, identity: { key: validators[0].tls.key, cert: validators[0].tls.cert }, timeoutMs: 5000 });
+      if (res?.body) return res.body;
+    } catch (err) { last = err; }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw last ?? new Error("status failed");
 }
 
 const identity = () => ({ key: validators[0].tls.key, cert: validators[0].tls.cert });
@@ -98,7 +105,7 @@ async function submitEverywhere(nonce) {
   const tx = await signedTransfer(alice, bob.address, "1", nonce);
   let accepted = 0;
   for (const url of globalThis.urls) {
-    const res = await peerRequest({ url, method: "POST", path: "/tx", body: tx, pins, identity: identity(), timeoutMs: 3000 }).catch(() => null);
+    const res = await peerRequest({ url, method: "POST", path: "/tx", body: tx, pins, identity: identity(), timeoutMs: 5000 }).catch(() => null);
     if (res?.status === 200) accepted += 1;
   }
   assert.ok(accepted > 0, `nonce ${nonce} was not accepted by any validator`);

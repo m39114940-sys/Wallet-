@@ -2620,10 +2620,19 @@ export class ChainNode {
   async syncFromPeers() {
     for (const peer of this.peers) {
       if (this.closing || this.closed) break;
-      try {
-        await this.sync(peer);
-      } catch (err) {
-        if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3 && !this.closing && !this.closed; attempt++) {
+        try {
+          await this.sync(peer);
+          lastErr = null;
+          break;
+        } catch (err) {
+          if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+          lastErr = err;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      }
+      if (lastErr !== null) {
         // Ordinary peer/network failures must not prevent trying the remaining configured peers.
       }
     }

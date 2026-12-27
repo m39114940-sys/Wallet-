@@ -1119,4 +1119,27 @@
 | تعدين متعدد العقد (e2e) | منفَّذ | `tests/b40-mining-e2e.test.js` (حالات مقاومة: stale, duplicate, forged, overlapping nonce, replay, conflicting job) |
 | تشفير هجين على مسار التعدين | منفَّذ | `node/hybrid-mining-transport.js` (X25519+ML-KEM-768)، رفض downgrade، توافق رسائل قديمة غير مشفرة (flag) |
 | محاسبة الاقتصاد | منفَّذ | `tests/b41-economics-integration.test.js` (halving 100 SNN/300000, split 90/5/5, reward ledger) |
+
+## 81. دفعة B42 — التدقيق النهائي والاستعداد للإطلاق (المرحلة 10)
+
+**النطاق:** جرد/تنظيف، حزمة تدقيق v3، استعداد الإطلاق، مراجعة أمنية، fuzz/input-validation، بلا Mainnet.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| جرد TODO/FIXME/HACK | منفَّذ | لا TODO في الريبو |
+| حزمة تدقيق v3 | منفَّذ | `docs/security/audit-package-v3.md` |
+| استعداد الإطلاق | منفَّذ | `RELEASE-CHECKLIST.md`, `CHANGELOG.md` (0.10.0), `docs/operations/rollback-plan.md`, `docs/operations/monitoring-alerts.md` |
+| benchmark | منفَّذ | `tools/bench.mjs`, `docs/performance/baseline.md` |
+| مراجعة أمنية / fuzz | منفَّذ | `npm audit --omit=dev`, fuzz tests |
+
 | activation / Mainnet | غير مفعّل | Mainnet unauthorized |
+
+## 82. دفعة B43 — القضاء على الـflake (المرحلة 10+)
+
+**النطاق:** تشخيص/إصلاح flake في long-outage-load وlossy، diagnostics، CI flake-watch.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| إصلاح flake | منفَّذ | `node/chain-node.js` (syncFromPeers retry)، `node/cli.js` (SIGCONT sync) |
+| تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
+| CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |

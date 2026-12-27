@@ -20,3 +20,6 @@
 ## Emergency kill-switch
 Call `triggerKillSwitch(reason)`; node forces level 0 immediately.
 EOF
+## B39 limited testnet
+
+Launch with `node scripts/testnet-launch.mjs --nodes 4 --chain-id snn-testnet --fast`. Runs 4-7 validators in-process with smoke tests. Testnet chainId only; no Mainnet.

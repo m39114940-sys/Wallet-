@@ -23,6 +23,7 @@ export async function runTestnetDryRun(options = {}) {
   const outDir = options.outDir ?? REPO_ROOT;
   const log = typeof options.log === "function" ? options.log : () => {};
   const chainId = options.chainId ?? "snn-dryrun";
+  const validatorCount = Math.max(4, Math.min(7, Number(options.validatorCount ?? options.nodes ?? 4)));
   const startedAt = Date.now();
 
   const result = {
@@ -72,7 +73,7 @@ export async function runTestnetDryRun(options = {}) {
       recipient = await makeAccount(chainId);
       const initDir = join(dir, "net");
       mkdirSync(initDir, { recursive: true });
-      const r = await initNetwork(initDir, chainId, [sender.address], { count: 4, passphrase: null });
+      const r = await initNetwork(initDir, chainId, [sender.address], { count: validatorCount, passphrase: null });
       genesis = r.genesis;
       validators = r.validators;
       return { validators: validators.length };

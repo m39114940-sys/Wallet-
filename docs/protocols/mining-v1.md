@@ -15,3 +15,7 @@ mining/index.js exports validateShare, handleJob, isReplayed.
 
 ## Browser example
 examples/mining-browser.html
+
+## Browser mining demo (B39)
+
+`examples/mining-browser.html` runs the real snn-pow-v1 double SHA-256 in the browser. Shared hash helper: `mining/browser-sha256.js`. Hash output matches `chain/pow.js` for the same header.

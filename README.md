@@ -113,3 +113,5 @@ snn-wallet-web/
 
 - [فهرس الوثائق الكامل](docs/README.md)
 - [مصفوفة الفجوات والجاهزية (2026-12-17)](docs/AUDIT-2026-12-17-gap-matrix.md)
+
+Browser mining demo: `examples/mining-browser.html` (shared hash: `mining/browser-sha256.js`).

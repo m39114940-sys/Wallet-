@@ -1,6 +1,7 @@
 name: Flake watch
 
 on:
+  push:
   pull_request:
   workflow_dispatch:
 
@@ -36,4 +37,3 @@ jobs:
             echo "=== iteration $i ==="
             node --test "${{ matrix.test }}" || exit 1
           done
-EOF

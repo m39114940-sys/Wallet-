@@ -71,7 +71,13 @@ before(async () => {
     procs.push(child);
   }
   globalThis.urls = urls;
-  await new Promise((r) => setTimeout(r, 4000)); // let the nodes start listening
+  // Wait for every node to answer /status instead of assuming a fixed startup delay.
+  const readyDeadline = Date.now() + 60_000;
+  while (Date.now() < readyDeadline) {
+    const states = await Promise.all(globalThis.urls.map((u) => status(u).catch(() => null)));
+    if (states.every((s) => s && typeof s.height === "number")) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
 });
 
 after(async () => {

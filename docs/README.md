@@ -34,6 +34,7 @@
 - [AUDIT-2026-12-17-gap-matrix.md](AUDIT-2026-12-17-gap-matrix.md)
 - [AUDIT-2026-12-27-b49.md](AUDIT-2026-12-27-b49.md)
 - [AUDIT-2026-12-27-b50.md](AUDIT-2026-12-27-b50.md)
+- [AUDIT-2026-12-27-b51.md](AUDIT-2026-12-27-b51.md)
 - [consensus-design.md](consensus-design.md)
 - [economics/tokenomics-v1.md](economics/tokenomics-v1.md)
 - [economics/tokenomics-v1.1.md](economics/tokenomics-v1.1.md)
@@ -67,6 +68,7 @@
 
 - [security/rollback-storage-integrity-gap-v1.md](security/rollback-storage-integrity-gap-v1.md)
 - [security/piece19-durable-store-lifecycle.md](security/piece19-durable-store-lifecycle.md)
+- [security/piece20-hybrid-elections.md](security/piece20-hybrid-elections.md)
 
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)

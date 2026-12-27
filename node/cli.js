@@ -30,6 +30,7 @@ import { genesisBlock } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { normalizeDurableStoreOptions } from "./durable-store-lifecycle.js";
+import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_VALIDATOR_KEY_FILE_BYTES = 256 * 1024;
@@ -75,6 +76,7 @@ function parseArgs(argv) {
     "--max-mining-lease-entries", "--max-mining-lease-bytes",
     "--max-evidence-entries", "--max-evidence-bytes",
     "--audit-retention-depth", "--sealed-segment-max-entries",
+    "--election-rule", "--election-minimum-stake", "--election-validator-count",
   ]);
   const flagOptions = new Set(["--rollback-guard"]);
   for (let i = 0; i < argv.length; i += 1) {
@@ -225,6 +227,20 @@ for (const [flag, name] of Object.entries({
 }
 try {
   normalizeDurableStoreOptions(durableStoreOptions);
+} catch (err) {
+  fail(err.message);
+}
+
+const electionOptions = {};
+if (args["election-rule"] !== undefined) electionOptions.electionRule = args["election-rule"];
+if (args["election-minimum-stake"] !== undefined) electionOptions.electionMinimumStake = args["election-minimum-stake"];
+if (args["election-validator-count"] !== undefined) {
+  const value = Number(args["election-validator-count"]);
+  if (!Number.isSafeInteger(value)) fail("--election-validator-count must be an integer");
+  electionOptions.electionValidatorCount = value;
+}
+try {
+  normalizeElectionOptions(electionOptions);
 } catch (err) {
   fail(err.message);
 }
@@ -384,6 +400,7 @@ const node = new ChainNode({
   roundMs: Number(args["round-ms"] ?? 1000),
   maxMempoolBytes: Number(args["max-mempool-bytes"] ?? 8 * 1024 * 1024),
   ...durableStoreOptions,
+  ...electionOptions,
   p2pAbuseLimits,
   peerSourceLimits,
   log: (msg) => console.error(JSON.stringify({ event: "log", msg })),

@@ -288,6 +288,9 @@ export class ChainNode {
     this.state = null;
     this.mempool = new Map();
     this.mempoolBytes = 0;
+    this.catchUpAttempts = 0;
+    this.catchUpFailures = 0;
+    this.stalledHeads = 0;
     // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
     // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
     this.mempoolState = null;
@@ -855,6 +858,9 @@ export class ChainNode {
     const trial = await cloneState(this.state);
     this.mempool = new Map();
     this.mempoolBytes = 0;
+    this.catchUpAttempts = 0;
+    this.catchUpFailures = 0;
+    this.stalledHeads = 0;
     this.mempoolState = null;
     for (const { tx, id } of normalized) {
       const state = this.txLifecycle.status(id).state;
@@ -2262,7 +2268,8 @@ export class ChainNode {
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);
-        try { this.externalAnchor.record(block.height, block.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
+        const adoptedTip = candidateBlocks[candidateBlocks.length - 1];
+        try { this.externalAnchor.record(adoptedTip.height, adoptedTip.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
       } catch (err) {
         if (this.storageFault === null) this.storageFault = err;
         if (this.health) { this.health.setMetric("halted", 1); this.health.recordError(err); }
@@ -2596,7 +2603,8 @@ export class ChainNode {
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);
-        try { this.externalAnchor.record(block.height, block.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
+        const adoptedTip = candidateBlocks[candidateBlocks.length - 1];
+        try { this.externalAnchor.record(adoptedTip.height, adoptedTip.hash); } catch (anchorErr) { this.log("external anchor record failed: " + (anchorErr?.message ?? String(anchorErr))); }
       } catch (err) {
         if (this.storageFault === null) this.storageFault = err;
         this.stop();
@@ -2621,23 +2629,48 @@ export class ChainNode {
   }
 
   async syncFromPeers() {
-    for (const peer of this.peers) {
-      if (this.closing || this.closed) break;
-      let lastErr = null;
-      for (let attempt = 0; attempt < 3 && !this.closing && !this.closed; attempt++) {
-        try {
-          await this.sync(peer);
-          lastErr = null;
-          break;
-        } catch (err) {
-          if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
-          lastErr = err;
-          if (attempt < 2) await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+    if (this.closing || this.closed) return;
+    this.catchUpAttempts = (this.catchUpAttempts ?? 0) + 1;
+    const startedHeight = this.tip?.height ?? 0;
+    let lastHeight = startedHeight;
+    let stalledRounds = 0;
+    let anyFailure = false;
+    for (let round = 0; round < 8 && !this.closing && !this.closed; round++) {
+      let progress = false;
+      for (const peer of this.peers) {
+        if (this.closing || this.closed) break;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 5 && !this.closing && !this.closed; attempt++) {
+          try {
+            await this.sync(peer);
+            lastErr = null;
+            break;
+          } catch (err) {
+            if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
+            lastErr = err;
+            anyFailure = true;
+            if (attempt < 4) await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+          }
+        }
+        if (lastErr !== null) {
+          // Ordinary peer/network failures must not prevent trying the remaining configured peers.
         }
       }
-      if (lastErr !== null) {
-        // Ordinary peer/network failures must not prevent trying the remaining configured peers.
+      if ((this.tip?.height ?? 0) > lastHeight) {
+        lastHeight = this.tip.height;
+        stalledRounds = 0;
+        progress = true;
+      } else {
+        stalledRounds += 1;
       }
+      if (stalledRounds >= 2) {
+        if (lastHeight === startedHeight) this.stalledHeads = (this.stalledHeads ?? 0) + 1;
+        break;
+      }
+      if (!progress && round > 0) break;
+    }
+    if ((this.tip?.height ?? 0) <= startedHeight && this.peers.size > 0) {
+      this.catchUpFailures = (this.catchUpFailures ?? 0) + 1;
     }
   }
 
@@ -2654,6 +2687,9 @@ export class ChainNode {
       jobsReceived: dist.jobs,
       rejected: dist.rejected + guard.rejected,
       blockedPeers: dist.blockedPeers,
+      catchUpAttempts: this.catchUpAttempts ?? 0,
+      catchUpFailures: this.catchUpFailures ?? 0,
+      stalledHeads: this.stalledHeads ?? 0,
       backpressureDrops: guard.rejected,
       limits: guard.limits,
       fee,

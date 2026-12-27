@@ -1144,6 +1144,15 @@
 | تشخيص | موثّق | `docs/consensus/flake-elimination.md` |
 | CI flake-watch | منفَّذ | `.github/workflows/flake-watch.yml` (10x) |
 
+## 83. دفعة B44 — تفعيل PQC + اقتصاد v1.1
+
+**النطاق:** ML-DSA-65 hybrid behind flag، assertSupplyInvariants، RPC economy.getSupply، bench hybrid.
+
+| البند | الحالة | الدليل |
+|---|---|---|
+| اقتصاد v1.1 | منفَّذ | `chain/core.js` (assertSupplyInvariants)، `node/jsonrpc.js` (economy.getSupply) |
+| PQC | منفَّذ (flag) | `chain/pqc/hybrid-signature.js`، `docs/crypto/pqc-integration.md` |
+| benchmark | منفَّذ | `tools/bench.mjs` |
 
 ## 85. دفعة B46 — حتمية الـflake + PQC تصويت + ربط الحارس
 
@@ -1151,4 +1160,4 @@
 |---|---|---|
 | flake | محسّن | `node/cli.js` (catch-up loop), `node/chain-node.js` (p2pStats) |
 | PQC vote | منفَّذ (flag) | `chain/core.js` (verifyCertificate), `node/hybrid-vote-signing.js` |
-| scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js` |
+| scoring/wiring | منفَّذ | `node/chain-node.js` (p2pStats), `node/p2p-mining-distribution.js`

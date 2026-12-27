@@ -2,6 +2,9 @@
 // Browsers without Ed25519 support fail closed: no account can be created or used on them.
 
 const subtle = globalThis.crypto.subtle;
+import { verifyPqc } from "./hybrid-pqc-bridge.js";
+const PQC_PUBLIC_KEY_BYTES = 1952;
+const PQC_SIGNATURE_BYTES = 3309;
 const encoder = new TextEncoder();
 const ADDRESS_DOMAIN = "SNN-ADDR-v2";
 const TX_DOMAIN = "SNN-TX-v2";
@@ -83,7 +86,7 @@ export async function signTransfer(signingKey, fields) {
 }
 
 // Checks that the public key belongs to the claimed sender, then that the signature matches the exact fields.
-export async function verifyTransferSignature({ chainId, from, to, units, nonce, publicKey, signature }) {
+export async function verifyTransferSignature({ chainId, from, to, units, nonce, publicKey, signature, pqcPublicKey, pqcSignature, enabled }) {
   let pub;
   let sig;
   try {
@@ -100,7 +103,20 @@ export async function verifyTransferSignature({ chainId, from, to, units, nonce,
   }
   const key = await subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
   const valid = await subtle.verify("Ed25519", key, sig, transferMessage({ chainId, from, to, units, nonce }));
-  return valid
-    ? { ok: true }
-    : { ok: false, code: "BAD_SIGNATURE", message: "التوقيع لا يطابق بيانات التحويل." };
+  if (!valid) return { ok: false, code: "BAD_SIGNATURE", message: "التوقيع لا يطابق بيانات التحويل." };
+  const flagEnabled = enabled === true || (typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1");
+  if (flagEnabled) {
+    let pqcPub, pqcSig;
+    try { pqcPub = fromHex(pqcPublicKey); pqcSig = fromHex(pqcSignature); } catch {
+      return { ok: false, code: "PQC_SIGNATURE_REQUIRED", message: "توقيع PQC مطلوب." };
+    }
+    if (pqcPub.length !== PQC_PUBLIC_KEY_BYTES || pqcSig.length !== PQC_SIGNATURE_BYTES) {
+      return { ok: false, code: "PQC_SIGNATURE_REQUIRED", message: "توقيع PQC مطلوب." };
+    }
+    const msg = transferMessage({ chainId, from, to, units, nonce });
+    if (!verifyPqc(pqcPublicKey, msg, pqcSignature)) {
+      return { ok: false, code: "BAD_PQC_SIGNATURE", message: "توقيع PQC غير صحيح." };
+    }
+  }
+  return { ok: true };
 }

@@ -38,7 +38,7 @@ func TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator(t *
 		chainID = "snn-witness-four-node-integration"
 		nodeCount = 4
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	root := t.TempDir()

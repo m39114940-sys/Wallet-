@@ -79,6 +79,38 @@ export class ConsensusEconomicsIntegration {
     return out;
   }
 
+  // Production entry point for owner-authorized checkpoints / consensus changes.
+  // Finality is never recorded without a valid owner quorum (2-of-3 or higher).
+  async recordOwnerCheckpoint(block, ownerAuthorization = {}) {
+    if (!this.featureOn("consensusFinality")) {
+      const err = new Stage5IntegrationError("CONSENSUS_FINALITY_DISABLED", "consensus finality feature is disabled.");
+      this._audit("finality.skipped", { reason: "disabled" });
+      throw err;
+    }
+    const auth = ownerAuthorization && typeof ownerAuthorization === "object" ? ownerAuthorization : {};
+    if (!Array.isArray(auth.ownerSignatures) || !auth.ownerRegistry) {
+      const err = new Stage5IntegrationError("OWNER_AUTHORIZATION_MISSING", "Owner signatures and registry are required.");
+      this._audit("finality.error", { code: err.code });
+      throw err;
+    }
+    try {
+      const entry = await this.finality.recordOwnerAuthorizedCommitment({
+        ...block,
+        ownerOperationType: auth.ownerOperationType ?? "CHECKPOINT",
+        ownerChainId: auth.ownerChainId ?? block.chainId,
+        ownerSignatures: auth.ownerSignatures,
+        ownerRegistry: auth.ownerRegistry,
+        ownerReplayGuard: auth.ownerReplayGuard,
+        ownerThreshold: auth.ownerThreshold,
+      });
+      this._audit("finality.owner_commit", { height: block.height });
+      return entry;
+    } catch (e) {
+      this._audit("finality.error", { code: e.code || e.message });
+      throw e;
+    }
+  }
+
   applySlash(stakes, evidence) {
     if (!this.featureOn("slashing")) return { skipped: true, stakes: new Map(stakes) };
     const r = this.slashing.applySlash(stakes, evidence);

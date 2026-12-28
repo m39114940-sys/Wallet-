@@ -24,4 +24,4 @@ This document describes `node/owner-key-consensus.js`.
 
 - `tests/security/owner-key-consensus.test.js`
 
-No Genesis, consensus, or Mainnet changes are made. Production signing remains gated.
+Integration point: `ConsensusFinality.recordOwnerAuthorizedCommitment()` / `recordOwnerAuthorizedCheckpoint()` on the real finality path (`node/consensus-finality.js`). A valid owner quorum is required before a commitment is recorded. No Genesis, consensus rules, or Mainnet changes are made. Production signing remains gated.

@@ -52,6 +52,7 @@ function atomicWrite(filePath, value) {
     } finally {
       closeSync(fd);
     }
+    if (process.platform === "win32" && existsSync(filePath)) { try { unlinkSync(filePath); } catch { /* best effort */ } }
     renameSync(tmp, filePath);
     syncDirectory(dir);
   } finally {

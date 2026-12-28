@@ -26,7 +26,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-DATA_ROOT="/tmp/snn-local-cluster"
+DATA_ROOT="${TMPDIR:-/tmp}/snn-local-cluster"
 rm -rf "$DATA_ROOT"
 mkdir -p "$DATA_ROOT"
 

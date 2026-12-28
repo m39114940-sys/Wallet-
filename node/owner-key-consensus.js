@@ -239,22 +239,37 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
     const signerId = entry?.signerId ?? keyId;
     if (seenSigners.has(signerId)) {
       rejected.push({ keyId, reason: "DUPLICATE_SIGNER" });
-      continue;
+      fail("OWNER_DUPLICATE_SIGNER");
     }
     seenSigners.add(signerId);
     if (replayGuard) {
       const replay = replayGuard.check({ ...input, signerId, keyId }, signature);
       if (replay.replay) {
         rejected.push({ keyId, reason: replay.duplicate ? "REPLAY_DUPLICATE" : "REPLAY_STALE_HEIGHT" });
-        continue;
+        fail("OWNER_REPLAY_DETECTED");
       }
     }
-    const ok = await registry.verifySignature({ ...input, signedAt: entry?.signedAt }, signature, keyId);
+    const key = registry.getKey(keyId);
+    if (!key) {
+      rejected.push({ keyId, reason: "UNKNOWN_KEY" });
+      fail("OWNER_KEY_UNKNOWN");
+    }
+    const signedAt = Number.isSafeInteger(entry?.signedAt) ? entry.signedAt : registry.now();
+    if (key.revoked) {
+      rejected.push({ keyId, reason: "REVOKED_KEY" });
+      fail("OWNER_KEY_REVOKED");
+    }
+    if (signedAt < key.validFrom || signedAt > key.validUntil) {
+      rejected.push({ keyId, reason: "EXPIRED_KEY" });
+      fail("OWNER_KEY_EXPIRED");
+    }
+    const ok = await registry.verifySignature({ ...input, signedAt }, signature, keyId);
     if (ok) {
       validCount += 1;
       validSigners.push(keyId);
     } else {
-      rejected.push({ keyId, reason: "INVALID_SIGNATURE_OR_KEY" });
+      rejected.push({ keyId, reason: "INVALID_SIGNATURE" });
+      fail("OWNER_SIGNATURE_INVALID");
     }
   }
   const quorum = validCount >= threshold;

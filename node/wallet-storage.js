@@ -72,6 +72,7 @@ export function atomicWrite(filePath, data) {
     writeFileSync(tmp, data, { mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
+    if (process.platform === "win32" && existsSync(filePath)) { try { unlinkSync(filePath); } catch { /* best effort */ } }
     renameSync(tmp, filePath);
   } catch {
     try { unlinkSync(tmp); } catch { /* best effort */ }

@@ -6,6 +6,7 @@
 // This module is pure state tracking. It does not sign, gossip or touch the ledger.
 
 import { hasQuorum, hasOneThird } from "../chain/weights.js";
+import { verifyOwnerThreshold, OwnerKeyRegistry, OwnerReplayGuard } from "./owner-key-consensus.js";
 import { keepsCommittedPrefix, decideAdoption } from "../chain/forkchoice.js";
 import { atomicWrite } from "./wallet-storage.js";
 import { readFileSync, existsSync, copyFileSync } from "node:fs";
@@ -104,6 +105,41 @@ export class FinalityTracker {
 
   // Alias used by checkpoint-oriented callers and tests.
   recordCheckpoint(args) { return this.recordCommitment(args); }
+
+  // Owner-key authorized checkpoint/block/consensus-change gate. This is an
+  // async, fail-closed entry point on the real finality path: a valid owner
+  // quorum (2-of-3 or higher) is required before the commitment is recorded.
+  async recordOwnerAuthorizedCommitment(args) {
+    if (!args || typeof args !== "object" || Array.isArray(args)) {
+      throw new ConsensusFinalityError("FINALITY_OWNER_INPUT_INVALID", "Owner authorization input must be an object.");
+    }
+    const registry = args.ownerRegistry;
+    if (!(registry instanceof OwnerKeyRegistry)) {
+      throw new ConsensusFinalityError("FINALITY_OWNER_REGISTRY_MISSING", "An OwnerKeyRegistry is required.");
+    }
+    const operationType = args.ownerOperationType ?? "CHECKPOINT";
+    const chainId = args.ownerChainId ?? args.chainId ?? "snn-testnet";
+    const height = args.height;
+    const hash = args.hash;
+    await verifyOwnerThreshold(
+      { operationType, chainId, height, blockHash: hash },
+      args.ownerSignatures,
+      registry,
+      { replayGuard: args.ownerReplayGuard, threshold: args.ownerThreshold }
+    );
+    const {
+      ownerSignatures, ownerRegistry, ownerReplayGuard, ownerThreshold,
+      ownerOperationType, ownerChainId, ...rest
+    } = args;
+    return this.recordCommitment(rest);
+  }
+
+  async recordOwnerAuthorizedCheckpoint(args) {
+    return this.recordOwnerAuthorizedCommitment(args);
+  }
+  async authorizeOwnerConsensus(args) {
+    return this.recordOwnerAuthorizedCommitment(args);
+  }
 
   checkpoint() {
     return Object.freeze({ height: this.finalizedHeight, hash: this.finalizedHash, validators: Object.freeze([...this.finalizedValidators]) });

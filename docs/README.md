@@ -69,6 +69,7 @@
 - [security/rollback-storage-integrity-gap-v1.md](security/rollback-storage-integrity-gap-v1.md)
 - [security/piece19-durable-store-lifecycle.md](security/piece19-durable-store-lifecycle.md)
 - [security/piece20-hybrid-elections.md](security/piece20-hybrid-elections.md)
+- [security/piece21-validators-anchors.md](security/piece21-validators-anchors.md)
 
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)

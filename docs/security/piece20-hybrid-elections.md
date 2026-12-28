@@ -43,6 +43,28 @@ controls the parent block can grind block contents before that parent commits,
 but cannot choose the seed after commitment. PoW work and the validator quorum
 are the cost limits on that grinding.
 
+### Authoritative construction and the unwired committee VRF helper
+
+`chain/hybrid-elections.js` (`SNN-HYBRID-ELECTION-RANDOMNESS-v1`) is the only
+authoritative randomness source for Phase 3.1 hybrid elections. Main also has
+`node/verified-committee-randomness.js`, which verifies an RFC 9381 ECVRF proof
+for a precommitted committee scope and derives `SNN-COMMITTEE-SEED-v1`. That
+helper is not imported by `chain/consensus.js`, `node/chain-node.js` or this
+module. It is a separate verification primitive reserved for the closed VRF
+safety gate, not a second live election source.
+
+They differ by design: the VRF helper takes `chainId`, `committeePurpose`,
+`epoch` and `candidateSetCommitment`, and requires a validator VRF proof keyed
+before the output; it does not bind `height`, `round`, `parentHeight` or
+`parentHash`, and Genesis/validator records do not carry authorized VRF keys.
+The Phase 3.1 rule needs deterministic leader-independent bytes per height and
+round that every node can recompute from committed chain data without new
+Genesis fields. Wiring the VRF helper would therefore require a separate
+protocol and Genesis change, so Phase 3.1 deliberately uses the public hash
+construction above and does not accept VRF proofs as an alternative. Enabling
+a VRF-backed rule later requires a new explicit rule name and owner approval;
+it must not silently replace this construction.
+
 ## Participant and election rules
 
 `buildCandidateSet` derives the participant list from committed `state` and
@@ -87,5 +109,7 @@ The new selection rule is off by default and must not be enabled for an
 existing network. Before enabling it on a new network, the owner should approve
 the rule version, minimum stake, validator count, candidate exclusion policy
 (including how local bans are represented), parent-hash grinding assumptions,
-independent review of the hash randomness and an explicit network activation
-plan. Genesis, fee-ratio, exposure, signing and Mainnet economics are unchanged.
+independent review of the hash randomness, a decision on whether to replace it
+with the unwired committee VRF helper under a new rule name, and an explicit
+network activation plan. Genesis, fee-ratio, exposure, signing and Mainnet
+economics are unchanged.

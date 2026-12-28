@@ -13,6 +13,11 @@
 // commitment is derived from the committed state and Genesis validator roster, never
 // from a peer-supplied list. A missing or mismatched parent/candidate set refuses
 // election with a stable code.
+//
+// Authority: this module is the single live randomness/election source for the
+// opt-in hybrid-pow-pos-v1 rule. node/verified-committee-randomness.js is an
+// unwired ECVRF verification helper for a future VRF-gated rule and is not
+// imported here; it does not supply a second silent source for this rule.
 import { createHash } from "node:crypto";
 import { capWeights, sumOf } from "./weights.js";
 

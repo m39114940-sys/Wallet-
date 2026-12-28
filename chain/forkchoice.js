@@ -45,3 +45,30 @@ export function decideAdoption(local, candidate, config) {
   }
   return candidate.length > local.length ? { adopt: true, reason: "heavier" } : { adopt: false, reason: "lighter" };
 }
+
+// Fixed canonical order for competing candidates, independent of arrival order.
+// Rule: greater cumulative work first; then greater length; then lower tip hash.
+// Returns -1 when `first` is preferred, 1 when `second` is preferred, 0 when equal.
+export function compareCanonicalChains(first, second, config) {
+  const firstWork = chainWork(first, config);
+  const secondWork = chainWork(second, config);
+  if (firstWork !== secondWork) return firstWork > secondWork ? -1 : 1;
+  if (first.length !== second.length) return first.length > second.length ? -1 : 1;
+  const firstTip = first.length === 0 ? "" : String(first[first.length - 1]?.hash ?? "");
+  const secondTip = second.length === 0 ? "" : String(second[second.length - 1]?.hash ?? "");
+  if (firstTip !== secondTip) return firstTip < secondTip ? -1 : 1;
+  return 0;
+}
+
+// Picks the canonical chain from a non-empty list. Same inputs give the same winner
+// on every node, whatever order the candidates arrived in.
+export function selectCanonicalChain(candidates, config) {
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    throw new TypeError("CANONICAL_CANDIDATES_INVALID");
+  }
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i += 1) {
+    if (compareCanonicalChains(candidates[i], best, config) < 0) best = candidates[i];
+  }
+  return best;
+}

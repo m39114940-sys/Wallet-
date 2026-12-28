@@ -44,34 +44,47 @@ export class PhoneResourcePolicy {
 
   evaluate(resources, activeCount = 0, previousState = null) {
     if (!resources || typeof resources !== "object") phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Device resources are invalid.");
-    const availableMemoryBytes = Number.isSafeInteger(resources.availableMemoryBytes) ? resources.availableMemoryBytes
-      : (Number.isSafeInteger(resources.freeMemoryBytes) ? resources.freeMemoryBytes : null);
+    const rawAvailableMemory = resources.availableMemoryBytes;
+    const rawFreeMemory = resources.freeMemoryBytes;
+    if (rawAvailableMemory !== undefined && rawAvailableMemory !== null && (!Number.isSafeInteger(rawAvailableMemory) || rawAvailableMemory < 0)) {
+      phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Available memory reading is invalid.");
+    }
+    if (rawFreeMemory !== undefined && rawFreeMemory !== null && (!Number.isSafeInteger(rawFreeMemory) || rawFreeMemory < 0)) {
+      phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Free memory reading is invalid.");
+    }
+    const availableMemoryBytes = Number.isSafeInteger(rawAvailableMemory) ? rawAvailableMemory
+      : (Number.isSafeInteger(rawFreeMemory) ? rawFreeMemory : null);
     const cpuLoadRaw = resources.cpuLoad;
     const batteryLevelRaw = resources.batteryLevel;
     const thermalStateRaw = (typeof resources.thermalState === "string") ? resources.thermalState : "normal";
     const charging = Boolean(resources.charging);
-    const cpuCount = Number.isSafeInteger(resources.cpuCount) ? resources.cpuCount : null;
+    const cpuCountRaw = resources.cpuCount;
+    if (cpuCountRaw !== undefined && cpuCountRaw !== null && (!Number.isSafeInteger(cpuCountRaw) || cpuCountRaw < 0)) {
+      phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU count reading is invalid.");
+    }
+    const cpuCount = Number.isSafeInteger(cpuCountRaw) ? cpuCountRaw : null;
 
     // Unavailable signals fail safe: stop (pause) instead of throwing.
     if (availableMemoryBytes === null) {
       this.lastDecision = "pause";
       return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
+    const cpuMissing = cpuLoadRaw === null || cpuLoadRaw === undefined;
+    if (cpuMissing) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
+    }
     const cpuLoad = Number(cpuLoadRaw);
     if (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1) {
-      // treat missing cpu load as unavailable -> pause
-      if (cpuLoadRaw === null || cpuLoadRaw === undefined) {
-        this.lastDecision = "pause";
-        return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
-      }
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU load is invalid.");
+    }
+    const batteryMissing = batteryLevelRaw === null || batteryLevelRaw === undefined;
+    if (batteryMissing) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
     const batteryLevel = Number(batteryLevelRaw);
     if (!Number.isFinite(batteryLevel) || batteryLevel < 0 || batteryLevel > 1) {
-      if (batteryLevelRaw === null || batteryLevelRaw === undefined) {
-        this.lastDecision = "pause";
-        return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
-      }
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Battery level is invalid.");
     }
     const thermalState = thermalStateRaw;

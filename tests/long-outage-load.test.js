@@ -65,13 +65,19 @@ before(async () => {
 
 after(async () => {
   for (const p of procs) {
-    if (p.exitCode !== null || p.signalCode !== null) continue;
-    p.kill("SIGCONT");
-    const exited = new Promise((r) => p.once("exit", r));
-    p.kill("SIGTERM");
+    if (!p || p.exitCode !== null || p.signalCode !== null) continue;
+    try { p.kill("SIGCONT"); } catch {}
+    const exited = new Promise((r) => {
+      const timer = setTimeout(r, 5_000);
+      p.once("exit", () => { clearTimeout(timer); r(); });
+    });
+    try { p.kill("SIGTERM"); } catch {}
     await exited;
+    if (p.exitCode === null && p.signalCode === null) {
+      try { p.kill("SIGKILL"); } catch {}
+    }
   }
-  rmSync(dir, { recursive: true, force: true });
+  try { rmSync(dir, { recursive: true, force: true }); } catch {}
 });
 
 // SIGSTOP/SIGCONT are not available on Windows, so this test cannot run there.
@@ -123,6 +129,17 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 240_000);
   }
   await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 240_000);
+
+  // Wait until v1 has flushed the full burst to disk before replaying, so the
+  // canonical chain file cannot be read mid-write under CI load.
+  await waitFor(async () => {
+    try {
+      const c = JSON.parse(readFileSync(join(dir, "v1", "chain.json"), "utf8"));
+      return Array.isArray(c.blocks) && c.blocks.length >= frozenFrom + BURST + 1;
+    } catch {
+      return false;
+    }
+  }, "v1 chain flushed to disk", 120_000);
 
   // Independently replay the finalized canonical blocks through the protocol state transition.
   // This keeps the expected balances aligned with all consensus rules (including fee settlement)

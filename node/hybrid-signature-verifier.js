@@ -11,6 +11,13 @@ import {
   MLDSA65_SIGNATURE_BYTES,
 } from "./hybrid-signature-envelope.js";
 
+export const supportsNativeMlDsa = (() => {
+  const parts = String(process.versions.node || "").split(".").map(Number);
+  const major = Number.isFinite(parts[0]) ? parts[0] : 0;
+  const minor = Number.isFinite(parts[1]) ? parts[1] : 0;
+  return major > 24 || (major === 24 && minor >= 8);
+})();
+
 export const ED25519_PUBLIC_KEY_BYTES = 32;
 export const MLDSA65_PUBLIC_KEY_BYTES = 1952;
 export const HYBRID_MLDSA_CONTEXT = Buffer.from("SNN-CONSENSUS-HYBRID-v1", "ascii");

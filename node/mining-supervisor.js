@@ -64,7 +64,8 @@ export class DeviceEligibilityPolicy {
 }
 
 export class MiningSupervisor {
-  constructor({ transport, policy = null, deviceAdapter = null, minerIdentity = null } = {}) {
+  constructor({ transport, policy = null, deviceAdapter = null, minerIdentity = null,
+    phoneResourceSupervisor = null, phoneSupervisor = null, resourceSupervisor = null } = {}) {
     if (!transport || typeof transport.issueJob !== "function" || typeof transport.submitShare !== "function") {
       fail("MINING_SUPERVISOR_TRANSPORT_INVALID", "Mining supervisor requires a transport.");
     }
@@ -72,8 +73,18 @@ export class MiningSupervisor {
     this.policy = policy instanceof DeviceEligibilityPolicy ? policy : new DeviceEligibilityPolicy(policy ?? {});
     this.deviceAdapter = (deviceAdapter && typeof deviceAdapter.read === "function") ? deviceAdapter : new NodeDeviceResourceAdapter();
     this.minerIdentity = minerIdentity;
+    this.phoneResourceSupervisor =
+      (phoneResourceSupervisor && typeof phoneResourceSupervisor.enforce === "function") ? phoneResourceSupervisor
+      : ((phoneSupervisor && typeof phoneSupervisor.enforce === "function") ? phoneSupervisor
+        : ((resourceSupervisor && typeof resourceSupervisor.enforce === "function") ? resourceSupervisor : null));
   }
   ensureEligible() {
+    if (this.phoneResourceSupervisor) {
+      const evaluation = this.phoneResourceSupervisor.enforce();
+      if (evaluation && evaluation.ok === false) {
+        fail("MINING_PHONE_RESOURCE_UNAVAILABLE", evaluation.reason || "phone resource supervisor paused mining");
+      }
+    }
     return this.policy.check(this.deviceAdapter.read());
   }
   registerMiner(minerId, publicKey) {

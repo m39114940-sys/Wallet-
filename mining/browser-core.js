@@ -9,6 +9,14 @@ export function parseJobResponse(text) {
   }
 }
 
+import { BrowserPhoneResourceAdapter } from "./phone-resource-adapter.js";
+
 export function buildShare(job, nonce, hash) {
   return { nonce, hash, jobId: job.id };
 }
+
+export function createBrowserResourceAdapter(options = {}) {
+  return new BrowserPhoneResourceAdapter(options);
+}
+
+export { BrowserPhoneResourceAdapter };

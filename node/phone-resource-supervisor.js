@@ -70,12 +70,8 @@ export class PhoneResourcePolicy {
       return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
     const cpuMissing = cpuLoadRaw === null || cpuLoadRaw === undefined;
-    if (cpuMissing) {
-      this.lastDecision = "pause";
-      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
-    }
-    const cpuLoad = Number(cpuLoadRaw);
-    if (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1) {
+    const cpuLoad = cpuMissing ? 0 : Number(cpuLoadRaw);
+    if (!cpuMissing && (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1)) {
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU load is invalid.");
     }
     const batteryMissing = batteryLevelRaw === null || batteryLevelRaw === undefined;
@@ -97,7 +93,7 @@ export class PhoneResourcePolicy {
     const pauseTemp = this.#thermalRank(thermalState) >= this.#thermalRank(this.thermalStopState);
     const pauseBattery = batteryLevel < this.minBatteryLevel && !(this.chargingExemptsBattery && charging);
     const pauseMemory = availableMemoryBytes < this.minFreeMemoryBytes;
-    const pauseCpu = cpuLoad > this.maxCpuShare;
+    const pauseCpu = !cpuMissing && cpuLoad > this.maxCpuShare;
     const shouldPause = pauseTemp || pauseBattery || pauseMemory || pauseCpu;
     const pauseReason = pauseTemp ? "PHONE_RESOURCE_STOP_THERMAL"
       : (pauseBattery ? "PHONE_RESOURCE_STOP_BATTERY"
@@ -112,7 +108,7 @@ export class PhoneResourcePolicy {
       const recoveredTemp = this.#thermalRank(thermalState) < this.#thermalRank(this.thermalStopState);
       const recoveredBattery = charging || batteryLevel >= this.minBatteryLevel + 0.1;
       const recoveredMemory = availableMemoryBytes >= this.minFreeMemoryBytes;
-      const recoveredCpu = cpuLoad <= this.maxCpuShare;
+      const recoveredCpu = !cpuMissing && cpuLoad <= this.maxCpuShare;
       if (!(recoveredTemp && recoveredBattery && recoveredMemory && recoveredCpu)) {
         // stay paused
         this.lastDecision = "pause";

@@ -1,3 +1,7 @@
+## 0.18.0 (2026-12-28)
+- B56: browser phone resource adapter with async Battery API snapshot, strict validation, null CPU load; /submit-share requires full hybrid signature; added adapter, hybrid share e2e, and economics tests.
+- Not delivered in B56: real Android device verification (tests are simulated); economics code already implemented earlier, B56 adds boundary/concurrency tests only.
+
 ## 0.17.0 (2026-12-28)
 - B55: ML-DSA-65 hybrid signer/verifier fail-closed on Node <24.8; phone mining resource validation and supervisor binding; long-outage flake root-cause fix; HSM PKCS#11 fail-closed preserved.
 

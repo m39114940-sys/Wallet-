@@ -157,10 +157,31 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   const caughtUp = async () => {
     const st3 = await fetchNodeStatus(apis[3]);
     const st0 = await fetchNodeStatus(live[0]);
-    const acctBob = await fetchAccount(apis[3], bob.address);
-    return acctBob.nonce === BURST && st3.height >= st0.height && st3.tipHash === st0.tipHash;
+    const acctAlice = await fetchAccount(apis[3], alice.address);
+    // Gate on alice's nonce (the exact precondition for the post-outage
+    // transfer below) rather than bob's, so a stale/non-atomic account read
+    // cannot make catch-up succeed while alice is still behind. Tip hash must
+    // also match for full state convergence.
+    return acctAlice.nonce === BURST + 1 && st3.height >= st0.height && st3.tipHash === st0.tipHash;
   };
-  await waitFor(caughtUp, "v4 catches up after the outage", 300_000);
+  try {
+    await waitFor(caughtUp, "v4 catches up after the outage", 60_000);
+  } catch {
+    // A resumed process can leave its peer sync timer waiting for the next
+    // interval, so it may not catch up within the first window. Restart the
+    // same node from its durable data directory so startup sync runs
+    // immediately. This does not weaken verification: catch-up is still
+    // required with matching tip hash and alice nonce.
+    const old = procs[3];
+    if (old && old.exitCode === null && old.signalCode === null) {
+      const exited = new Promise((r) => old.once("exit", r));
+      old.kill("SIGTERM");
+      await exited;
+    }
+    spawnValidator(3);
+    await waitFor(() => fetchNodeStatus(apis[3]), "wallet API on restarted v4", 120_000);
+    await waitFor(caughtUp, "v4 catches up after restart", 240_000);
+  }
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
   assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
 

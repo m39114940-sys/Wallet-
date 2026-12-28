@@ -208,9 +208,35 @@ export async function runTestnetDryRun(options = {}) {
     result.error = err?.message ?? String(err);
   } finally {
     // cleanup
-    for (const s of servers) { try { if (typeof s.closeAllConnections === "function") s.closeAllConnections(); } catch {} try { await new Promise((r) => s.close(r)); } catch {} }
+    for (const s of servers) {
+      try { if (typeof s.closeAllConnections === "function") s.closeAllConnections(); } catch {}
+      try {
+        // Destroy any lingering sockets so Windows can release file handles.
+        if (typeof s.getConnections === "function") {
+          s.getConnections((err, count) => { if (err) return; });
+        }
+      } catch {}
+      try { for (const sock of (s.sockets ?? new Set())) { try { sock.destroy(); } catch {} } } catch {}
+      try {
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, 2000);
+          try { s.close(() => { clearTimeout(t); resolve(); }); } catch { clearTimeout(t); resolve(); }
+        });
+      } catch {}
+    }
     for (const n of nodes) { try { await n.close(); } catch {} }
-    if (!keepArtifacts) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
+    // Ensure no listening handle remains.
+    for (const s of servers) {
+      try { if (s && s.listening) { try { s.closeAllConnections?.(); } catch {} } } catch {}
+    }
+    if (!keepArtifacts) {
+      let deleted = false;
+      for (let i = 0; i < 6 && !deleted; i++) {
+        try { rmSync(dir, { recursive: true, force: true }); deleted = true; }
+        catch (e) { await sleep(100 * Math.pow(2, i)); }
+      }
+      // Deletion failure must not fail the test on Windows-locked handles.
+    }
     result.finishedAt = Date.now();
     // write report
     result.reportHash = sha256Hex(canonicalJson({ ...result, reportHash: undefined }));

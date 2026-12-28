@@ -108,7 +108,7 @@ export class PhoneResourcePolicy {
       const recoveredTemp = this.#thermalRank(thermalState) < this.#thermalRank(this.thermalStopState);
       const recoveredBattery = charging || batteryLevel >= this.minBatteryLevel + 0.1;
       const recoveredMemory = availableMemoryBytes >= this.minFreeMemoryBytes;
-      const recoveredCpu = !cpuMissing && cpuLoad <= this.maxCpuShare;
+      const recoveredCpu = cpuMissing || cpuLoad <= this.maxCpuShare;
       if (!(recoveredTemp && recoveredBattery && recoveredMemory && recoveredCpu)) {
         // stay paused
         this.lastDecision = "pause";

@@ -93,14 +93,64 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     for (const p of urls.filter((_, j) => j !== i)) args.push("--peer", p);
     validatorArgs.push(args);
   }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const spawnValidator = (i) => {
     const child = spawn(process.execPath, validatorArgs[i], {
       stdio: ["ignore", "ignore", "pipe"],
       env: { ...process.env, SNN_VALIDATOR_PASSPHRASE: KEY_PASSPHRASE, SNN_ALLOW_TEST_FAULTS: "1" },
     });
-    child.stderr.on("data", (d) => process.env.SNN_TEST_DEBUG && process.stderr.write(d));
+    child.stderrLines = [];
+    child.stderr.on("data", (d) => {
+      const text = d.toString();
+      for (const line of text.split(/\n/)) {
+        if (line.length === 0) continue;
+        child.stderrLines.push(line);
+        if (child.stderrLines.length > 40) child.stderrLines.shift();
+      }
+      if (process.env.SNN_TEST_DEBUG) process.stderr.write(d);
+    });
     procs[i] = child;
     return child;
+  };
+  const terminateProcess = async (child, timeoutMs = 10_000) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), timeoutMs);
+      child.once("exit", () => { clearTimeout(timer); resolve(true); });
+    });
+    try { child.kill("SIGTERM"); } catch {}
+    const ok = await exited;
+    if (!ok && child.exitCode === null && child.signalCode === null) {
+      try { child.kill("SIGKILL"); } catch {}
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 5_000);
+        child.once("exit", () => { clearTimeout(timer); resolve(); });
+      });
+    }
+  };
+  const waitForWalletApi = async (child, api, label, timeoutMs) => {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`v4 exited before ${label}: code=${child.exitCode} signal=${child.signalCode}\n${child.stderrLines.slice(-20).join("\n")}`);
+      }
+      try {
+        const v = await fetchNodeStatus(api);
+        if (v) return v;
+      } catch {
+        /* node not ready yet */
+      }
+      await sleep(250);
+    }
+    throw new Error(`timed out waiting for ${label}`);
+  };
+  const waitForPortRelease = async (api, timeoutMs = 10_000) => {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      try { await fetchNodeStatus(api); } catch { return; }
+      await sleep(250);
+    }
+    throw new Error("timed out waiting for wallet API port release");
   };
   for (let i = 0; i < 4; i++) spawnValidator(i);
   const apis = wallets.map(walletFetch);
@@ -197,13 +247,10 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
     // immediately. This does not weaken verification: catch-up is still
     // required with matching tip hash and alice nonce.
     const old = procs[3];
-    if (old && old.exitCode === null && old.signalCode === null) {
-      const exited = new Promise((r) => old.once("exit", r));
-      old.kill("SIGTERM");
-      await exited;
-    }
+    await terminateProcess(old, 10_000);
+    await waitForPortRelease(apis[3], 10_000);
     spawnValidator(3);
-    await waitFor(() => fetchNodeStatus(apis[3]), "wallet API on restarted v4", 120_000);
+    await waitForWalletApi(procs[3], apis[3], "wallet API on restarted v4", 120_000);
     await waitFor(caughtUp, "v4 catches up after restart", 240_000);
   }
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);

@@ -420,6 +420,7 @@ function closeServer() {
     }
     for (const listener of [walletApi, server]) {
       if (!listener?.listening) continue;
+      try { listener.closeAllConnections?.(); } catch {}
       await new Promise((resolve, reject) => {
         listener.close((error) => error ? reject(error) : resolve());
       });

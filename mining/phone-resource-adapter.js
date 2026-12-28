@@ -43,6 +43,12 @@ export class BrowserPhoneResourceAdapter {
     return Number.isFinite(n) ? n : null;
   }
 
+  #throwInvalid(name) {
+    const err = new Error(`PHONE_RESOURCE_RESOURCE_INVALID: ${name} reading is invalid.`);
+    err.code = "PHONE_RESOURCE_RESOURCE_INVALID";
+    throw err;
+  }
+
   #readBattery() {
     if (this.batteryOverride && typeof this.batteryOverride === "object") {
       return this.batteryOverride;
@@ -72,8 +78,15 @@ export class BrowserPhoneResourceAdapter {
     }
 
     const battery = this.#readBattery();
-    const batteryLevelRaw = this.#safeNumber(battery?.level ?? battery?.batteryLevel);
-    const batteryLevel = batteryLevelRaw === null ? null : Math.max(0, Math.min(1, batteryLevelRaw));
+    let batteryLevel = null;
+    if (battery && typeof battery === "object") {
+      const raw = battery.level ?? battery.batteryLevel;
+      if (raw !== undefined && raw !== null) {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n > 1) this.#throwInvalid("Battery level");
+        batteryLevel = n;
+      }
+    }
     const charging = Boolean(battery?.charging ?? battery?.isCharging);
 
     const pressure = this.#pressureState();
@@ -88,13 +101,22 @@ export class BrowserPhoneResourceAdapter {
     if (visibilityState === "hidden" && thermalState === "normal") thermalState = "warm";
 
     const nav = this.navigator;
-    const cpuCountRaw = (nav && Number.isSafeInteger(nav.hardwareConcurrency)) ? nav.hardwareConcurrency : null;
-    const cpuCount = (cpuCountRaw !== null && cpuCountRaw > 0) ? cpuCountRaw : null;
+    let cpuCount = null;
+    if (nav && nav.hardwareConcurrency !== undefined && nav.hardwareConcurrency !== null) {
+      const n = nav.hardwareConcurrency;
+      if (!Number.isSafeInteger(n) || n < 0) this.#throwInvalid("CPU count");
+      cpuCount = n > 0 ? n : 0;
+    }
 
     // Browser does not expose a reliable CPU load or free memory; report best-effort
     // hints without fabricating precision. Null means "unavailable" to the policy.
-    const memory = (nav && nav.deviceMemory) ? nav.deviceMemory * 1024 * 1024 * 1024 : null;
-    const availableMemoryBytes = Number.isFinite(memory) ? Math.max(0, Math.floor(memory)) : 0;
+    let availableMemoryBytes = 0;
+    if (nav && nav.deviceMemory !== undefined && nav.deviceMemory !== null) {
+      const dm = Number(nav.deviceMemory);
+      if (!Number.isFinite(dm) || dm < 0) this.#throwInvalid("Device memory");
+      const memory = dm * 1024 * 1024 * 1024;
+      availableMemoryBytes = Number.isFinite(memory) ? Math.max(0, Math.floor(memory)) : 0;
+    }
 
     const result = Object.freeze({
       availableMemoryBytes,

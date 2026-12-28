@@ -1,3 +1,6 @@
+## 0.18.0 (2026-12-28)
+- B56: browser phone resource adapter (Battery/Compute Pressure/Visibility); strict phone policy integration; /submit-share requires full hybrid signature; economics verification (100 SNN/block, halving 300,000, ECON_MAX_SUPPLY cap).
+
 ## 0.17.0 (2026-12-28)
 - B55: ML-DSA-65 hybrid signer/verifier fail-closed on Node <24.8; phone mining resource validation and supervisor binding; long-outage flake root-cause fix; HSM PKCS#11 fail-closed preserved.
 

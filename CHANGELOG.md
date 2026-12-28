@@ -1,3 +1,6 @@
+## 0.17.0 (2026-12-28)
+- B55: ML-DSA-65 hybrid signer/verifier fail-closed on Node <24.8; phone mining resource validation and supervisor binding; long-outage flake root-cause fix; HSM PKCS#11 fail-closed preserved.
+
 ## 0.16.0 (2026-12-27)
 - B50 P0 closure: reward-claim signature gate no longer accepts constant-true verifier; supply cap enforcement; adversarial security tests; audit doc.
 

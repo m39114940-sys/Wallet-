@@ -17,6 +17,19 @@ import { verifyHybridSignatureEnvelope } from "./hybrid-signature-verifier.js";
 import { HYBRID_MLDSA_CONTEXT } from "./hybrid-signature-verifier.js";
 import { createMlDsa65Provider } from "../chain/pqc/provider.js";
 
+export const supportsNativeMlDsa = (() => {
+  const parts = String(process.versions.node || "").split(".").map(Number);
+  const major = Number.isFinite(parts[0]) ? parts[0] : 0;
+  const minor = Number.isFinite(parts[1]) ? parts[1] : 0;
+  return major > 24 || (major === 24 && minor >= 8);
+})();
+
+function requireNativeMlDsa() {
+  if (!supportsNativeMlDsa) {
+    throw new HybridSignerError("HYBRID_SIGNER_NODE_VERSION", "ML-DSA-65 hybrid signing requires Node.js >= 24.8.0");
+  }
+}
+
 export class HybridSignerError extends Error {
   constructor(code, message) {
     super(message);
@@ -88,6 +101,7 @@ export class HybridSigner {
       throw new HybridSignerError("HYBRID_SIGNER_BAD_KEY", "an Ed25519 key provider or seed is required");
     }
 
+    requireNativeMlDsa();
     // ML-DSA-65 key material.
     const mlProvider = createMlDsa65Provider();
     let mlSeed = normalizeSeed(opts.mldsaSeed ?? opts.mlDsaSeed ?? opts.pqcSeed);

@@ -212,6 +212,7 @@
 
 - [mining/external-provider.md](mining/external-provider.md)
 - [mining/p2p-mining-live.md](mining/p2p-mining-live.md)
+- [p2p-mining-distribution.md](p2p-mining-distribution.md)
 - [mining/mobile-miner.md](mining/mobile-miner.md)
 - [mining/mobile-resource-guard.md](mining/mobile-resource-guard.md)
 - [mining/standalone-miner-loop.md](mining/standalone-miner-loop.md)

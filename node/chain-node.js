@@ -2885,6 +2885,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     try { log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
   };
   const allow = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPeerRatePerSec, burst: limits.maxPerPeerBurst });
+  const allowPubkey = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPubkeyRatePerSec, burst: limits.maxPerPubkeyBurst });
   const allowConnection = createConnectionRateLimiter({ ratePerSec: limits.maxPerConnectionRatePerSec, burst: limits.maxPerConnectionBurst });
   const connections = new P2PConnectionLimiter({ maxPerPeer: limits.maxConnectionsPerPeer, maxGlobal: limits.maxConnectionsGlobal });
   const outstanding = new P2POutstandingLimiter({ maxPerPeer: limits.maxOutstandingRequestsPerPeer, maxTotal: limits.maxOutstandingRequestsTotal });
@@ -3307,7 +3308,16 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     }
     if (!allow(remote)) {
       logReject("RATE_LIMITED", peer);
+      res.setHeader("Retry-After", "1");
       return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+    }
+    const pubkey = req.headers["x-miner-pubkey"] ?? req.headers["x-pubkey"];
+    if (typeof pubkey === "string" && pubkey.length > 0) {
+      if (!allowPubkey(pubkey)) {
+        logReject("P2P_PUBKEY_RATE_LIMITED", peer);
+        res.setHeader("Retry-After", "1");
+        return sendJson(res, 429, { error: "pubkey rate limited", code: "P2P_PUBKEY_RATE_LIMITED" });
+      }
     }
     if (!allowConnection(req.socket)) {
       logReject("P2P_CONNECTION_RATE_LIMITED", peer);

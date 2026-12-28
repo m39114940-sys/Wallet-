@@ -152,17 +152,24 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   const liveHeight = (await fetchNodeStatus(live[0])).height;
   assert.ok(liveHeight >= frozenFrom + BURST, `live validators advanced from ${frozenFrom} to ${liveHeight} during the outage`);
 
-  // 4. Resume v4: it must catch up to the exact balances and the shared tip.
+  // 4. Resume v4: it must catch up to the exact balances and the shared chain. Compare against a
+  //    fixed target snapshot instead of the live tip, which keeps advancing while v4 syncs; the
+  //    latter races with block production and can miss forever under CI load.
+  const target = await fetchNodeStatus(live[0]);
   procs[3].kill("SIGCONT");
   const caughtUp = async () => {
     const st3 = await fetchNodeStatus(apis[3]);
-    const st0 = await fetchNodeStatus(live[0]);
     const acctAlice = await fetchAccount(apis[3], alice.address);
+    const acctBob = await fetchAccount(apis[3], bob.address);
     // Gate on alice's nonce (the exact precondition for the post-outage
-    // transfer below) rather than bob's, so a stale/non-atomic account read
-    // cannot make catch-up succeed while alice is still behind. Tip hash must
-    // also match for full state convergence.
-    return acctAlice.nonce === BURST + 1 && st3.height >= st0.height && st3.tipHash === st0.tipHash;
+    // transfer below) plus bob's settled nonce, so a stale/non-atomic account
+    // read cannot make catch-up succeed while either account is still behind.
+    if (acctAlice.nonce !== BURST + 1 || acctBob.nonce !== BURST || st3.height < target.height) return false;
+    if (st3.tipHash === target.tipHash) return true;
+    if (st3.height === target.height) return false;
+    const v4Chain = JSON.parse(readFileSync(join(dir, "v4", "chain.json"), "utf8"));
+    const targetBlock = v4Chain.blocks?.[target.height];
+    return targetBlock?.height === target.height && targetBlock.hash === target.tipHash;
   };
   try {
     await waitFor(caughtUp, "v4 catches up after the outage", 60_000);

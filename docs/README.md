@@ -260,6 +260,7 @@
 - [known-gaps.md](known-gaps.md)
 
 - [consensus/flake-elimination.md](consensus/flake-elimination.md)
+- [consensus/self-halt-invariants.md](consensus/self-halt-invariants.md)
 - [Mobile resource guard](mining/mobile-resource-guard.md)
 - [Mobile resource guard](mining/mobile-resource-guard.md))
 

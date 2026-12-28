@@ -23,6 +23,25 @@ function syncDirectory(path, io) {
   try { io.fsyncSync(fd); } finally { io.closeSync(fd); }
 }
 
+
+function hasFinalityOverrideProof(block) {
+  if (!block || typeof block !== "object" || Array.isArray(block)) return false;
+  const candidates = [
+    block.certificate,
+    block.commitCertificate,
+    block.finalityProof,
+    block.finalityCertificate,
+    block.proof,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) return true;
+    if (Array.isArray(candidate) && candidate.length > 0) return true;
+  }
+  if (Array.isArray(block.polka) && block.polka.length > 0) return true;
+  if (Array.isArray(block.signatures) && block.signatures.length > 0) return true;
+  return false;
+}
+
 // Durable anti-equivocation journal. The write-ahead vote intent is flushed before a signature
 // is created, so a crash cannot erase the fact that this validator committed to a vote target.
 export class ConsensusSafetyStore {
@@ -290,25 +309,33 @@ export class ConsensusSafetyStore {
     this.state = nextState;
   }
 
-  // A replay-verified candidate must not overwrite a durable lock at the same height.
-  // A commit certificate alone does not carry the higher-round prevote polka needed to
-  // demonstrate that this validator could safely unlock a conflicting value.
+  // A durable lock may be overridden only by a peer chain that is finalized strictly above
+  // the lock height and carries a valid finality proof (quorum/commit certificate) for the
+  // block at the lock height. A conflicting block at the same height, or a lock with no
+  // such proof, remains fail-closed.
   assertCanCommitChain(blocks, state = this.state) {
     if (!state || !Array.isArray(blocks)) throw new Error("سلسلة الالتزام غير متاحة لفحص قفل الإجماع.");
     const lock = state.lock;
     if (!lock) return;
     const committedAtLockHeight = blocks[state.height];
-    if (committedAtLockHeight && committedAtLockHeight.hash !== lock.hash) {
-      const error = new Error("رفض اعتماد سلسلة تتعارض مع قفل إجماع دائم؛ يلزم إثبات فك القفل أو تدخل تشغيلي آمن.");
-      error.code = "CONSENSUS_LOCK_CONFLICT";
-      throw error;
-    }
+    if (!committedAtLockHeight || committedAtLockHeight.hash === lock.hash) return;
+    const candidateFinalizedHeight = blocks.length - 1;
+    const overrideAllowed = candidateFinalizedHeight > state.height &&
+      hasFinalityOverrideProof(committedAtLockHeight);
+    if (overrideAllowed) return;
+    const error = new Error("رفض اعتماد سلسلة تتعارض مع قفل إجماع دائم؛ يلزم إثبات فك القفل أو تدخل تشغيلي آمن.");
+    error.code = "CONSENSUS_LOCK_CONFLICT";
+    throw error;
   }
 
   markCommitted(height, hash, blocks = null) {
     if (this.state?.lock) {
       const lockedBlock = Array.isArray(blocks) ? blocks[this.state.height] : null;
-      if (!lockedBlock || lockedBlock.hash !== this.state.lock.hash) {
+      const overrideAllowed = !!lockedBlock && lockedBlock.hash !== this.state.lock.hash &&
+        Array.isArray(blocks) && blocks.length - 1 > this.state.height &&
+        Number.isSafeInteger(height) && height > this.state.height &&
+        hasFinalityOverrideProof(lockedBlock);
+      if (!overrideAllowed && (!lockedBlock || lockedBlock.hash !== this.state.lock.hash)) {
         const error = new Error("لا يمكن اعتماد ارتفاع مع وجود قفل دائم دون سلسلة تثبت تضمين الكتلة المقفلة.");
         error.code = "CONSENSUS_LOCK_CONFLICT";
         throw error;

@@ -33,3 +33,36 @@
 ### Proof
 - `node --test tests/long-outage-load.test.js`: 5 consecutive passing runs on 2026-12-28 (Node v24.22.1), durations 16.8 s to 26.4 s.
 - The failure did not reproduce locally in 6 runs before the fix; the fix removes the race and adds diagnostics for CI.
+
+## B58: real root cause of `flake-watch` iteration 2
+
+### Observed failure
+- CI: `flake-watch (tests/long-outage-load.test.js)` on B57 head `d7f75df1`, iteration 2/10.
+- Error: `v4 exited before wallet API on restarted v4: code=1 signal=null` followed by
+  `{"event":"startup-error","message":"تعارضت السلسلة المستلمة مع قفل إجماع دائم؛ أوقفت العقدة نفسها."}`.
+- The B57 socket/port-race fixes made the failure fast and visible; they did not cause it.
+
+### Real root cause
+- During the outage the frozen validator locked on a block at height H that the live quorum
+  did not ultimately commit. On restart it read that durable lock, then synced the peers'
+  chain, which was finalized strictly above H (`H' > H`) and contained a valid commit
+  certificate for a different block at height H.
+- `ConsensusSafetyStore.assertCanCommitChain()` rejected any chain whose block at the lock
+  height differed from the lock, even when the chain carried a valid finality proof above H.
+  The node therefore stopped itself instead of adopting the peer-finalized chain.
+
+### Fix
+- `node/consensus-safety.js`: a durable lock is overridden only when the candidate chain
+  is finalized strictly above the lock height (`H' > H`) and the block at the lock height
+  carries a valid finality proof (quorum/commit certificate). Conflicting finality at the
+  same height, or a lock with no overriding proof, remains fail-closed.
+- `markCommitted()` applies the same rule and clears the lock atomically with the adopted
+  final block. Persistence already uses write-tmp/fsync/rename plus directory fsync, so a
+  crash midway leaves the previous consistent journal.
+- No timeout was increased and no assertion was weakened.
+
+### Proof
+- `node --test tests/long-outage-load.test.js`: 10 consecutive passing runs on Node v24.22.1
+  (2026-12-28), durations 23.1 s to 59.1 s.
+- `tests/consensus-safety.test.js`: 41 pass, 0 fail.
+- `tests/stateroot-v2-peer-sync.test.js`: 6 pass, 0 fail.

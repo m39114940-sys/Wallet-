@@ -839,7 +839,7 @@ test("durable signer journal implements the Consensus sign(message) interface", 
       { message: "SIGNER_MESSAGE_INVALID" },
     );
   } finally {
-    signer?.close();
+    await (signer?.closeAsync?.() ?? Promise.resolve());
     rmSync(dataDir, { recursive: true, force: true });
   }
 });

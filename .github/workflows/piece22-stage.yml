@@ -1,5 +1,8 @@
 name: piece22-stage
 on:
+  push:
+    branches:
+      - security/piece22-fault-stability
   workflow_dispatch:
 permissions:
   contents: write

@@ -3047,6 +3047,11 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           const blockHash = job.parentHash ?? job.merkleRoot ?? "";
           const shareSignature = share.signature ?? share.sig ?? share.s ?? null;
           const signMessage = `${job.chainId}:${job.height}:${share.jobId}:${job.parentHash}:${share.nonce}:${(share.hash ?? "").toLowerCase()}:${peerId}`;
+          // Full hybrid signature is mandatory: Ed25519 + ML-DSA-65, no fallback.
+          if (!shareSignature || !publicKey || !mlPublicKey) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_HYBRID_SIGNATURE_REQUIRED" });
+          }
           try {
             await node.rewardClaims.recordClaim({
               identity,

@@ -12,18 +12,24 @@ import { join } from "node:path";
 const TESTS_DIR = "tests";
 const SUFFIX = ".test.js";
 
-let entries;
-try {
-  entries = readdirSync(TESTS_DIR, { withFileTypes: true });
-} catch (error) {
-  console.error(`cannot read ${TESTS_DIR}/: ${error.message}`);
-  process.exit(1);
+function collect(directory) {
+  const found = [];
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch (error) {
+    console.error(`cannot read ${directory}/: ${error.message}`);
+    process.exit(1);
+  }
+  for (const entry of entries) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...collect(path));
+    else if (entry.isFile() && entry.name.endsWith(SUFFIX)) found.push(path);
+  }
+  return found;
 }
 
-const files = entries
-  .filter((entry) => entry.isFile() && entry.name.endsWith(SUFFIX))
-  .map((entry) => join(TESTS_DIR, entry.name))
-  .sort();
+const files = collect(TESTS_DIR).sort();
 
 if (files.length === 0) {
   console.error(`no ${SUFFIX} files found in ${TESTS_DIR}/`);

@@ -1,0 +1,289 @@
+// Owner-key consensus authorization.
+//
+// A single "owner" key must never be able to sign a block, checkpoint, or
+// consensus change by itself. These helpers require a threshold of independent
+// owner keys, with a distinct signature domain for every operation type, replay
+// protection across height/chain/hash, and explicit key validity windows plus
+// revocation and rotation that preserves historical verification.
+//
+// This module is pure verification/state tracking. It performs no I/O and does
+// not change consensus rules or activate any feature.
+
+import { sha256Hex, canonicalJson } from "../chain/crypto.js";
+import { verifyText } from "../chain/crypto.js";
+
+export const OWNER_CONSENSUS_PROTOCOL = "SNN-OWNER-CONSENSUS-V1";
+
+export const OWNER_OPERATION_TYPES = Object.freeze({
+  BLOCK: "BLOCK",
+  CHECKPOINT: "CHECKPOINT",
+  CONSENSUS_CHANGE: "CONSENSUS_CHANGE",
+});
+
+export const OWNER_DOMAIN_SEPARATORS = Object.freeze({
+  BLOCK: "SNN-OWNER-CONSENSUS-V1:BLOCK",
+  CHECKPOINT: "SNN-OWNER-CONSENSUS-V1:CHECKPOINT",
+  CONSENSUS_CHANGE: "SNN-OWNER-CONSENSUS-V1:CONSENSUS_CHANGE",
+});
+
+export class OwnerKeyConsensusError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "OwnerKeyConsensusError";
+    this.code = code;
+  }
+}
+
+const fail = (code, message = code) => {
+  throw new OwnerKeyConsensusError(code, message);
+};
+
+function isHex(value, length) {
+  return typeof value === "string" && new RegExp(`^[0-9a-fA-F]{${length}}$`).test(value);
+}
+
+function normalizeNow(value) {
+  if (value === undefined || value === null) return Date.now();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) fail("OWNER_INVALID_NOW");
+    return value;
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value)) {
+    const number = Number(value);
+    if (!Number.isSafeInteger(number)) fail("OWNER_INVALID_NOW");
+    return number;
+  }
+  fail("OWNER_INVALID_NOW");
+}
+
+function normalizeOperationType(value) {
+  const upper = String(value ?? "").trim().toUpperCase();
+  if (!Object.prototype.hasOwnProperty.call(OWNER_OPERATION_TYPES, upper)) {
+    fail("OWNER_OPERATION_TYPE_INVALID");
+  }
+  return upper;
+}
+
+function normalizeKeyRecord(record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    fail("OWNER_KEY_INVALID");
+  }
+  const publicKey = record.publicKey ?? record.publicKeyHex ?? record.key;
+  if (!isHex(publicKey, 64)) fail("OWNER_KEY_INVALID");
+  const id = record.id ?? record.keyId ?? publicKey;
+  if (typeof id !== "string" || id.length === 0) fail("OWNER_KEY_INVALID");
+  const validFrom = record.validFrom === undefined ? 0 : normalizeNow(record.validFrom);
+  const validUntil = record.validUntil === undefined || record.validUntil === null
+    ? Number.MAX_SAFE_INTEGER
+    : normalizeNow(record.validUntil);
+  if (validUntil < validFrom) fail("OWNER_KEY_VALIDITY_INVALID");
+  return Object.freeze({
+    id,
+    publicKey: publicKey.toLowerCase(),
+    validFrom,
+    validUntil,
+    revoked: Boolean(record.revoked),
+    revokedAt: record.revokedAt === undefined || record.revokedAt === null ? null : normalizeNow(record.revokedAt),
+    predecessor: record.predecessor ?? null,
+    successor: record.successor ?? null,
+    epoch: Number.isSafeInteger(record.epoch) && record.epoch >= 1 ? record.epoch : 1,
+  });
+}
+
+export function ownerConsensusMessage(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    fail("OWNER_INPUT_INVALID");
+  }
+  const operationType = normalizeOperationType(input.operationType ?? input.type ?? input.operation);
+  const chainId = input.chainId;
+  if (typeof chainId !== "string" || chainId.length === 0) fail("OWNER_CHAIN_ID_INVALID");
+  const height = input.height;
+  if (!Number.isSafeInteger(height) || height < 0) fail("OWNER_HEIGHT_INVALID");
+  const blockHash = input.blockHash ?? input.hash ?? input.subjectHash;
+  if (!isHex(blockHash, 64)) fail("OWNER_HASH_INVALID");
+  const domain = OWNER_DOMAIN_SEPARATORS[operationType];
+  const payload = {
+    protocol: OWNER_CONSENSUS_PROTOCOL,
+    domain,
+    operationType,
+    chainId,
+    height,
+    blockHash: blockHash.toLowerCase(),
+    round: Number.isSafeInteger(input.round) ? input.round : 0,
+    counter: Number.isSafeInteger(input.counter) ? input.counter : 0,
+    previousHash: isHex(input.previousHash ?? input.previousCheckpointHash, 64)
+      ? String(input.previousHash ?? input.previousCheckpointHash).toLowerCase()
+      : null,
+    operationId: typeof input.operationId === "string" && input.operationId.length > 0 ? input.operationId : null,
+    expiresAt: Number.isSafeInteger(input.expiresAt) ? input.expiresAt : null,
+  };
+  return `${domain}:${canonicalJson(payload)}`;
+}
+
+export function ownerSignatureId(input) {
+  return sha256Hex(ownerConsensusMessage(input));
+}
+
+export class OwnerKeyRegistry {
+  constructor(options = {}) {
+    this.threshold = Number.isSafeInteger(options.threshold) && options.threshold >= 2
+      ? options.threshold
+      : 2;
+    this.now = typeof options.now === "function" ? options.now : () => Date.now();
+    this.keys = new Map();
+    if (Array.isArray(options.keys)) {
+      for (const key of options.keys) this.addKey(key);
+    }
+  }
+
+  addKey(record) {
+    const key = normalizeKeyRecord(record);
+    if (this.keys.has(key.id)) fail("OWNER_KEY_DUPLICATE");
+    // Preserve historical verification chains: a rotated key keeps its predecessor.
+    this.keys.set(key.id, key);
+    return key;
+  }
+
+  revokeKey(id, revokedAt = null) {
+    const key = this.keys.get(id);
+    if (!key) fail("OWNER_KEY_NOT_FOUND");
+    const at = revokedAt === null ? this.now() : normalizeNow(revokedAt);
+    const updated = Object.freeze({ ...key, revoked: true, revokedAt: at });
+    this.keys.set(id, updated);
+    return updated;
+  }
+
+  rotateKey(oldId, newRecord) {
+    const oldKey = this.keys.get(oldId);
+    if (!oldKey) fail("OWNER_KEY_NOT_FOUND");
+    const newKey = normalizeKeyRecord({ ...newRecord, predecessor: oldId, epoch: oldKey.epoch + 1 });
+    if (this.keys.has(newKey.id)) fail("OWNER_KEY_DUPLICATE");
+    this.keys.set(oldId, Object.freeze({ ...oldKey, successor: newKey.id }));
+    this.keys.set(newKey.id, newKey);
+    return newKey;
+  }
+
+  getKey(id) {
+    return this.keys.get(id) ?? null;
+  }
+
+  listKeys() {
+    return [...this.keys.values()];
+  }
+
+  isKeyActive(id, at = this.now()) {
+    const key = this.keys.get(id);
+    if (!key) return false;
+    if (key.revoked) {
+      // A revoked key remains usable only for signatures made before revocation.
+      if (key.revokedAt !== null && at >= key.revokedAt) return false;
+    }
+    const time = normalizeNow(at);
+    return time >= key.validFrom && time <= key.validUntil;
+  }
+
+  async verifySignature(input, signature, keyId) {
+    const key = this.keys.get(keyId);
+    if (!key) return false;
+    const signedAt = Number.isSafeInteger(input.signedAt) ? input.signedAt : this.now();
+    if (!this.isKeyActive(key.id, signedAt)) return false;
+    const message = ownerConsensusMessage(input);
+    if (typeof signature !== "string" || !/^[0-9a-f]{128}$/i.test(signature)) return false;
+    return verifyText(key.publicKey, message, signature);
+  }
+}
+
+export class OwnerReplayGuard {
+  constructor() {
+    this.seen = new Set();
+    this.lastHeightBySigner = new Map();
+  }
+
+  check(input, signature) {
+    const id = `${ownerSignatureId(input)}:${signature}`;
+    if (this.seen.has(id)) return { replay: true, duplicate: true };
+    const signerKey = `${input.signerId ?? input.keyId ?? "unknown"}`;
+    const last = this.lastHeightBySigner.get(signerKey);
+    if (last !== undefined && Number.isSafeInteger(input.height) && input.height < last) {
+      return { replay: true, staleHeight: true };
+    }
+    this.seen.add(id);
+    if (Number.isSafeInteger(input.height)) {
+      this.lastHeightBySigner.set(signerKey, Math.max(last ?? 0, input.height));
+    }
+    return { replay: false };
+  }
+
+  reset() {
+    this.seen.clear();
+    this.lastHeightBySigner.clear();
+  }
+}
+
+export async function verifyOwnerThreshold(input, signatures, registry, options = {}) {
+  if (!(registry instanceof OwnerKeyRegistry)) fail("OWNER_REGISTRY_INVALID");
+  const threshold = Number.isSafeInteger(options.threshold) && options.threshold >= 2
+    ? options.threshold
+    : registry.threshold;
+  const replayGuard = options.replayGuard instanceof OwnerReplayGuard ? options.replayGuard : null;
+  const now = registry.now();
+  const seenSigners = new Set();
+  let validCount = 0;
+  const validSigners = [];
+  const rejected = [];
+  for (const entry of Array.isArray(signatures) ? signatures : []) {
+    const keyId = entry?.keyId ?? entry?.signerId ?? entry?.id;
+    const signature = entry?.signature ?? entry?.sig;
+    const signerId = entry?.signerId ?? keyId;
+    if (seenSigners.has(signerId)) {
+      rejected.push({ keyId, reason: "DUPLICATE_SIGNER" });
+      continue;
+    }
+    seenSigners.add(signerId);
+    if (replayGuard) {
+      const replay = replayGuard.check({ ...input, signerId, keyId }, signature);
+      if (replay.replay) {
+        rejected.push({ keyId, reason: replay.duplicate ? "REPLAY_DUPLICATE" : "REPLAY_STALE_HEIGHT" });
+        continue;
+      }
+    }
+    const ok = await registry.verifySignature({ ...input, signedAt: entry?.signedAt }, signature, keyId);
+    if (ok) {
+      validCount += 1;
+      validSigners.push(keyId);
+    } else {
+      rejected.push({ keyId, reason: "INVALID_SIGNATURE_OR_KEY" });
+    }
+  }
+  const quorum = validCount >= threshold;
+  if (!quorum) {
+    fail("OWNER_THRESHOLD_NOT_MET");
+  }
+  return Object.freeze({
+    ok: true,
+    validCount,
+    threshold,
+    validSigners: Object.freeze(validSigners),
+    rejected: Object.freeze(rejected),
+  });
+}
+
+// Convenience alias used by tests and callers that prefer a single function.
+export function createOwnerKeyRegistry(options) {
+  return new OwnerKeyRegistry(options);
+}
+
+export default {
+  OWNER_CONSENSUS_PROTOCOL,
+  OWNER_OPERATION_TYPES,
+  OWNER_DOMAIN_SEPARATORS,
+  OwnerKeyConsensusError,
+  OwnerKeyRegistry,
+  OwnerReplayGuard,
+  ownerConsensusMessage,
+  ownerSignatureId,
+  verifyOwnerThreshold,
+  createOwnerKeyRegistry,
+};

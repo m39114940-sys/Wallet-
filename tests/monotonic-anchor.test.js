@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   MemoryMonotonicAnchor,
   FileMonotonicAnchor,
@@ -11,7 +13,7 @@ import {
 } from "../node/monotonic-anchor.js";
 
 const hex = (c) => c.repeat(64);
-const tmp = "/tmp/scratchpad/ma-test.json";
+const tmp = join(tmpdir(), "snn-monotonic-anchor-ma-test.json");
 
 test("memory anchor reads/writes and detects rollback", async () => {
   const a = new MemoryMonotonicAnchor();
@@ -33,7 +35,7 @@ test("file anchor persists and detects rollback", async () => {
 });
 
 test("atomic anchor CAS", async () => {
-  const p = "/tmp/scratchpad/ama-test.json";
+  const p = join(tmpdir(), "snn-monotonic-anchor-ama-test.json");
   try { fs.unlinkSync(p); } catch {}
   const a = new AtomicFileMonotonicAnchor(p);
   assert.equal(await a.compareAndSet(null, { counter: 0, fingerprint: hex("f") }), true);
@@ -45,7 +47,7 @@ test("atomic anchor CAS", async () => {
 test("createMonotonicAnchor factory", () => {
   const m = createMonotonicAnchor({ type: "memory" });
   assert.ok(m instanceof MemoryMonotonicAnchor);
-  const f = createMonotonicAnchor("/tmp/scratchpad/x.json");
+  const f = createMonotonicAnchor(join(tmpdir(), "snn-monotonic-anchor-x.json"));
   assert.ok(f instanceof FileMonotonicAnchor);
 });
 

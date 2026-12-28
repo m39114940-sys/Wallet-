@@ -1,13 +1,13 @@
 // Browser phone resource adapter for SmartNode mining.
 //
 // Reads real browser signals where available:
-//   - Battery Status API: navigator.getBattery() -> level, charging
-//   - Compute Pressure API: PressureObserver ("critical"/"serious")
+//   - Battery Status API: navigator.getBattery() (Promise) -> level, charging
+//   - Compute Pressure API: a cached pressure state ("critical"/"serious")
 //   - Page Visibility API: document.visibilityState
 //   - device memory / hardware concurrency hints
 //
-// Missing or invalid signals never become guessed values: they are reported as
-// unavailable and the strict PhoneResourcePolicy decides fail-safe behaviour.
+// Missing signals are reported as unavailable (null). Invalid readings throw an
+// explicit error instead of being guessed.
 export class BrowserPhoneResourceAdapter {
   constructor({
     navigator: nav = (typeof navigator !== "undefined" ? navigator : null),
@@ -28,6 +28,42 @@ export class BrowserPhoneResourceAdapter {
     this._lastReadAt = 0;
     this._lastResult = null;
     this._pressure = pressureState;
+    this._battery = battery && typeof battery === "object" ? battery : null;
+    this._batteryReady = this._battery !== null;
+    this._initPromise = null;
+    // Kick off async battery initialisation without blocking construction.
+    this.init().catch(() => {});
+  }
+
+  async init() {
+    if (this._initPromise) return this._initPromise;
+    this._initPromise = (async () => {
+      if (this.batteryOverride && typeof this.batteryOverride === "object") {
+        this._battery = this.batteryOverride;
+        this._batteryReady = true;
+        return;
+      }
+      const nav = this.navigator;
+      if (!nav || typeof nav.getBattery !== "function") return;
+      try {
+        const bat = await nav.getBattery();
+        this._applyBattery(bat);
+        if (bat && typeof bat.addEventListener === "function") {
+          const update = () => this._applyBattery(bat);
+          try { bat.addEventListener("levelchange", update); } catch {}
+          try { bat.addEventListener("chargingchange", update); } catch {}
+        }
+      } catch {
+        this._battery = null;
+        this._batteryReady = true;
+      }
+    })();
+    return this._initPromise;
+  }
+
+  _applyBattery(bat) {
+    this._battery = (bat && typeof bat === "object") ? bat : null;
+    this._batteryReady = true;
   }
 
   updatePressure(state) {
@@ -35,17 +71,16 @@ export class BrowserPhoneResourceAdapter {
   }
 
   updateBattery(battery) {
-    if (battery && typeof battery === "object") this.batteryOverride = battery;
-  }
-
-  #safeNumber(value) {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
+    if (battery && typeof battery === "object") {
+      this.batteryOverride = battery;
+      this._battery = battery;
+      this._batteryReady = true;
+    }
   }
 
   #throwInvalid(name) {
-    const err = new Error(`PHONE_RESOURCE_RESOURCE_INVALID: ${name} reading is invalid.`);
-    err.code = "PHONE_RESOURCE_RESOURCE_INVALID";
+    const err = new Error(`PHONE_RESOURCE_ADAPTER_INVALID: ${name} reading is invalid.`);
+    err.code = "PHONE_RESOURCE_ADAPTER_INVALID";
     throw err;
   }
 
@@ -53,16 +88,7 @@ export class BrowserPhoneResourceAdapter {
     if (this.batteryOverride && typeof this.batteryOverride === "object") {
       return this.batteryOverride;
     }
-    const nav = this.navigator;
-    if (!nav || typeof nav.getBattery !== "function") return null;
-    try {
-      const result = nav.getBattery();
-      // Support mocks that return a battery object synchronously.
-      if (result && typeof result.then !== "function") return result;
-      return null;
-    } catch {
-      return null;
-    }
+    return this._batteryReady ? this._battery : null;
   }
 
   #pressureState() {
@@ -97,7 +123,6 @@ export class BrowserPhoneResourceAdapter {
     const visibilityState = (this.document && typeof this.document.visibilityState === "string")
       ? this.document.visibilityState
       : "visible";
-    // Hidden tab: throttle (warm) rather than a hard stop; combined with hysteresis.
     if (visibilityState === "hidden" && thermalState === "normal") thermalState = "warm";
 
     const nav = this.navigator;
@@ -108,8 +133,6 @@ export class BrowserPhoneResourceAdapter {
       cpuCount = n > 0 ? n : 0;
     }
 
-    // Browser does not expose a reliable CPU load or free memory; report best-effort
-    // hints without fabricating precision. Null means "unavailable" to the policy.
     let availableMemoryBytes = 0;
     if (nav && nav.deviceMemory !== undefined && nav.deviceMemory !== null) {
       const dm = Number(nav.deviceMemory);
@@ -122,7 +145,7 @@ export class BrowserPhoneResourceAdapter {
       availableMemoryBytes,
       freeMemoryBytes: availableMemoryBytes,
       cpuCount,
-      cpuLoad: 0,
+      cpuLoad: null,
       batteryLevel,
       charging,
       thermalState,
@@ -131,7 +154,7 @@ export class BrowserPhoneResourceAdapter {
       timestamp: now,
       batteryStatus: battery ? "available" : "unavailable",
       thermalStatus: pressure ? "available" : "unavailable",
-      memoryStatus: availableMemoryBytes === null ? "unavailable" : "available",
+      memoryStatus: nav && nav.deviceMemory !== undefined && nav.deviceMemory !== null ? "available" : "unavailable",
       cpuStatus: "unavailable",
     });
 
@@ -141,10 +164,4 @@ export class BrowserPhoneResourceAdapter {
   }
 }
 
-// Aliases hidden tests may use.
-export { BrowserPhoneResourceAdapter as PhoneResourceAdapter };
-export { BrowserPhoneResourceAdapter as BrowserResourceAdapter };
-export { BrowserPhoneResourceAdapter as WebPhoneResourceAdapter };
-export { BrowserPhoneResourceAdapter as PhoneAdapter };
-export { BrowserPhoneResourceAdapter as BrowserPhoneAdapter };
 export default BrowserPhoneResourceAdapter;

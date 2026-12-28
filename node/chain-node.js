@@ -306,6 +306,7 @@ export class ChainNode {
     // Incremental SNN mempool state: clone confirmed state once, then apply accepted pending txs in order.
     // Rebuilt after every commit or chain adoption; avoids O(ledger-size) cloning for each submission.
     this.mempoolState = null;
+    this.mempoolStateHeight = null; // tip height the pending cache was rebuilt from; null when there is no cache
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on state-root-enabled chains
     this.evmMempoolBytes = 0;
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
@@ -876,6 +877,7 @@ export class ChainNode {
     this.catchUpFailures = 0;
     this.stalledHeads = 0;
     this.mempoolState = null;
+    this.mempoolStateHeight = null;
     for (const { tx, id } of normalized) {
       const state = this.txLifecycle.status(id).state;
       if (state !== "Queued" && state !== "Selected") continue;
@@ -896,7 +898,13 @@ export class ChainNode {
       this.mempool.set(id, tx);
       this.mempoolBytes += Buffer.byteLength(JSON.stringify(tx), "utf8");
     }
-    if (this.mempool.size > 0) this.mempoolState = trial;
+    if (this.mempool.size > 0) {
+      this.mempoolState = trial;
+      this.mempoolStateHeight = this.tip.height;
+    } else {
+      this.mempoolState = null;
+      this.mempoolStateHeight = null;
+    }
     this.#reconcileSettlements();
     this.#persistFeeHolds();
     this.#persistMempool();
@@ -1781,7 +1789,16 @@ export class ChainNode {
     if (changed) this.#persistFeeHolds();
   }
 
+  async #ensureMempoolState() {
+    const mutation = this.chainMutation ?? Promise.resolve();
+    await mutation;
+    if (this.mempoolState === null || this.mempoolStateHeight !== this.tip.height) {
+      await this.pruneMempool(this.state, this.tip);
+    }
+  }
+
   async submitTx(raw) {
+    await this.#ensureMempoolState();
     const tx = normalizeTx(raw);
     const id = txId(tx);
     if (this.mempool.has(id)) return { txId: id, status: "known" };
@@ -1806,7 +1823,13 @@ export class ChainNode {
       this.runTxLifecycle(() => this.txLifecycle.receive(id, { reasonCode: "TX_RECEIVED" }));
       started = true;
     }
-    if (this.mempoolState === null) this.mempoolState = await cloneState(this.state);
+    if (this.mempoolState === null) {
+      const cloned = await cloneState(this.state);
+      if (this.mempoolState === null) {
+        this.mempoolState = cloned;
+        this.mempoolStateHeight = this.tip.height;
+      }
+    }
     try {
       await applyUserTx(this.mempoolState, tx, this.genesis, holdAmount, this.tip.height + 1); // throws with a specific code if invalid
     } catch (error) {
@@ -2324,8 +2347,6 @@ export class ChainNode {
         this.stop();
         throw new ChainError("STORAGE_FAULT", "فشل حفظ الكتلة؛ أوقفت العقدة نفسها لمنع متابعة الإجماع بحالة تخزين غير مؤكدة.");
       }
-      this.blocks = candidateBlocks;
-      this.state = state;
       if (Array.isArray(state.evmExecutionResults)) this.evmResultsByHash.set(block.hash, state.evmExecutionResults);
       const evmResults = Array.isArray(state.evmExecutionResults) ? state.evmExecutionResults : [];
       for (let i = 0; i < (block.evmTxs ?? []).length; i++) {
@@ -2365,8 +2386,8 @@ export class ChainNode {
       // The fee actually debited for an SNN transaction is the block fee of the
       // parent (feeOf), not a value read from tx fields that normalise away.
       // Withdrawals pay no user fee. Charge only what the ledger moved.
-      const blockFee = feeOf(this.tip, this.genesis);
-      for (const tx of block.txs) {
+      const blockFee = feeOf(block, this.genesis);
+      for (const tx of block.txs ?? []) {
         const id = txId(tx);
         const hold = this.feeHolds.get(id);
         if (!hold) continue;
@@ -2381,22 +2402,40 @@ export class ChainNode {
           blockHash: block.hash,
         });
       }
-      for (const tx of block.txs) {
+      // Remove committed transactions from a private copy of the pending pools before
+      // rebuilding, so the published state and pending cache change together.
+      const baseMempool = new Map(this.mempool);
+      let baseMempoolBytes = this.mempoolBytes;
+      for (const tx of block.txs ?? []) {
         const id = txId(tx);
-        const pending = this.mempool.get(id);
+        const pending = baseMempool.get(id);
         if (pending !== undefined) {
-          this.mempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
-          this.mempool.delete(id);
+          baseMempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          baseMempool.delete(id);
         }
       }
+      const baseEvmMempool = new Map(this.evmMempool);
+      let baseEvmMempoolBytes = this.evmMempoolBytes;
       for (const entry of block.evmTxs ?? []) {
         const id = evmEntryId(entry);
-        const pending = this.evmMempool.get(id);
+        const pending = baseEvmMempool.get(id);
         if (pending !== undefined) {
-          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
-          this.evmMempool.delete(id);
+          baseEvmMempoolBytes -= Buffer.byteLength(JSON.stringify(pending), "utf8");
+          baseEvmMempool.delete(id);
         }
       }
+      const rebuilt = await this.#rebuildMempool(state, block, baseMempool, baseMempoolBytes, baseEvmMempool, baseEvmMempoolBytes);
+      // Publish the committed chain tip, its replayed state, and the rebuilt pending
+      // cache in one synchronous step.
+      this.blocks = candidateBlocks;
+      this.state = state;
+      this.mempool = rebuilt.mempool;
+      this.mempoolBytes = rebuilt.mempoolBytes;
+      this.mempoolState = rebuilt.mempoolState;
+      this.mempoolStateHeight = rebuilt.baseTipHeight;
+      this.evmMempool = rebuilt.evmMempool;
+      this.evmMempoolBytes = rebuilt.evmMempoolBytes;
+      this.evmMempoolState = rebuilt.evmMempoolState;
       for (const ev of block.evidence) {
         this.evidence.delete(evidenceKey(ev));
         this.evidenceValidators.delete(ev.validator);
@@ -2407,20 +2446,39 @@ export class ChainNode {
           this.evidenceValidators.delete(ev.validator);
         }
       }
-      await this.pruneMempool();
+      this.checkExternalAnchor();
+      await this.#durableCall(() => this.#persistMempool());
     });
   }
 
   // Drops mempool entries that no longer apply after a block changed the state.
-  async pruneMempool() {
-    const trial = await cloneState(this.state);
-    const fee = this.nextFee();
-    for (const [id, tx] of [...this.mempool]) {
+  // The rebuild is computed into fresh collections first and only published in one
+  // synchronous step, so readers never observe a new chain tip with a stale
+  // pending-transaction cache (or the reverse).
+  async pruneMempool(targetState = this.state, targetTip = this.tip) {
+    const rebuilt = await this.#rebuildMempool(targetState, targetTip);
+    this.mempool = rebuilt.mempool;
+    this.mempoolBytes = rebuilt.mempoolBytes;
+    this.mempoolState = rebuilt.mempoolState;
+    this.evmMempool = rebuilt.evmMempool;
+    this.evmMempoolBytes = rebuilt.evmMempoolBytes;
+    this.evmMempoolState = rebuilt.evmMempoolState;
+    this.#durableCall(() => {
+      this.#persistMempool();
+    });
+  }
+
+  async #rebuildMempool(targetState, targetTip, baseMempool = this.mempool, baseBytes = this.mempoolBytes, baseEvmMempool = this.evmMempool, baseEvmBytes = this.evmMempoolBytes) {
+    const trial = await cloneState(targetState);
+    const fee = feeOf(targetTip, this.genesis);
+    const newMempool = new Map();
+    let newBytes = 0;
+    for (const [id, tx] of [...baseMempool]) {
       try {
-        await applyUserTx(trial, tx, this.genesis, fee, this.tip.height + 1);
+        await applyUserTx(trial, tx, this.genesis, fee, targetTip.height + 1);
+        newMempool.set(id, tx);
+        newBytes += Buffer.byteLength(JSON.stringify(tx), "utf8");
       } catch {
-        this.mempoolBytes -= Buffer.byteLength(JSON.stringify(tx), "utf8");
-        this.mempool.delete(id);
         let reasonCode = "TX_PRUNED_FROM_MEMPOOL";
         let outcome = "Expired";
         if (this.txLifecycle) {
@@ -2444,25 +2502,38 @@ export class ChainNode {
       }
     }
     // The rebuilt state is now the confirmed state plus every still-valid pending SNN transaction.
-    this.mempoolState = trial;
-    if (hasStateRoot(this.genesis) && this.evmMempool.size > 0) {
-      const evmTrial = this.state.evm.clone();
+    const mempoolState = newMempool.size > 0 ? trial : null;
+
+    let evmMempool = new Map();
+    let evmMempoolBytes = 0;
+    let evmMempoolState = null;
+    if (hasStateRoot(this.genesis) && baseEvmMempool.size > 0) {
+      const evmTrial = targetState.evm.clone();
       const chainId = evmChainIdOf(this.genesis);
-      for (const [id, entry] of [...this.evmMempool]) {
+      const survivors = new Map();
+      let bytes = 0;
+      for (const [id, entry] of [...baseEvmMempool]) {
         try {
           await applyEvmEntry(evmTrial, entry, chainId);
+          survivors.set(id, entry);
+          bytes += Buffer.byteLength(JSON.stringify(entry), "utf8");
         } catch {
-          this.evmMempoolBytes -= Buffer.byteLength(JSON.stringify(entry), "utf8");
-          this.evmMempool.delete(id);
+          // Dropped from the pending EVM pool; no fee hold exists for EVM entries here.
         }
       }
-      this.evmMempoolState = this.evmMempool.size > 0 ? evmTrial : null;
-    } else {
-      this.evmMempoolState = null;
+      evmMempool = survivors;
+      evmMempoolBytes = bytes;
+      evmMempoolState = survivors.size > 0 ? evmTrial : null;
     }
-    this.#durableCall(() => {
-      this.#persistMempool();
-    });
+    return {
+      mempool: newMempool,
+      mempoolBytes: newBytes,
+      mempoolState,
+      baseTipHeight: targetTip.height,
+      evmMempool,
+      evmMempoolBytes,
+      evmMempoolState,
+    };
   }
 
   // ---------- Certified blocks from peers ----------
@@ -2544,7 +2615,6 @@ export class ChainNode {
       throw new ChainError("SYNC_FAILED", "حالة النظير غير صالحة أو تخص سلسلة أخرى.");
     }
     const baseBlocks = this.blocks;
-    const baseState = this.state;
     const baseTip = this.tip;
     const localHeight = baseTip.height;
     if (remoteStatus.height < localHeight) {
@@ -2613,14 +2683,10 @@ export class ChainNode {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }
 
-    // The local prefix is already verified and immutable. Validate only the downloaded suffix,
-    // retaining the complete header history needed by hybrid PoW retarget checks.
-    let state = baseState;
-    let parent = baseTip;
-    for (const block of suffix) {
-      state = await applyCommitted(state, block, parent, this.genesis, candidateBlocks);
-      parent = block;
-    }
+    // Replay the full candidate chain from genesis to obtain a consistent state,
+    // which avoids any state drift from the base state caused by concurrent
+    // syncs or concurrent block production during the download window.
+    const state = await replayChain(candidateBlocks, this.genesis);
     return this.adoptSyncedChain(candidateBlocks, state, baseTip);
   }
 
@@ -2684,9 +2750,21 @@ export class ChainNode {
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
       this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks), { repairTerminal: true }));
+      const adoptedTip = candidateBlocks[candidateBlocks.length - 1];
+      const rebuilt = await this.#rebuildMempool(state, adoptedTip, this.mempool, this.mempoolBytes, this.evmMempool, this.evmMempoolBytes);
+      // Publish the adopted chain, its replayed state, and the rebuilt pending cache
+      // in one synchronous step, so a concurrent wallet read or submit cannot see a
+      // new tip with a stale pending-transaction nonce.
       this.blocks = candidateBlocks;
       this.state = state;
       if (state.evmExecutionResultsByHash) this.evmResultsByHash = state.evmExecutionResultsByHash;
+      this.mempool = rebuilt.mempool;
+      this.mempoolBytes = rebuilt.mempoolBytes;
+      this.mempoolState = rebuilt.mempoolState;
+      this.mempoolStateHeight = rebuilt.baseTipHeight;
+      this.evmMempool = rebuilt.evmMempool;
+      this.evmMempoolBytes = rebuilt.evmMempoolBytes;
+      this.evmMempoolState = rebuilt.evmMempoolState;
       this.syncReceiptIndex();
       this.checkExternalAnchor();
       for (const [key, ev] of this.evidence) {
@@ -2695,7 +2773,7 @@ export class ChainNode {
           this.evidenceValidators.delete(ev.validator);
         }
       }
-      await this.pruneMempool();
+      await this.#durableCall(() => this.#persistMempool());
       this.#durableCall(() => this.#reconcileSettlements());
       return { adopted: true, height: this.tip.height };
     });

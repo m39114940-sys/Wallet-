@@ -245,11 +245,7 @@ export class TxSettlementLog {
       for (const raw of document.entries) {
         validateEntry(raw, { corrupt: true });
         if (raw.seq > sequence) throw fail("SETTLEMENT_LOG_CORRUPT_SEQUENCE");
-        if (previousSeq === null) {
-          if (sealed.segments.length === 0 && raw.seq !== 1) throw fail("SETTLEMENT_LOG_CORRUPT_SEQUENCE");
-        } else if (sealed.segments.length === 0 ? raw.seq !== previousSeq + 1 : raw.seq <= previousSeq) {
-          throw fail("SETTLEMENT_LOG_CORRUPT_SEQUENCE");
-        }
+        if (previousSeq !== null && raw.seq <= previousSeq) throw fail("SETTLEMENT_LOG_CORRUPT_SEQUENCE");
         if (liveTx.has(raw.txId)) throw fail("FEE_DOUBLE_DEBIT");
         liveTx.add(raw.txId);
         previousSeq = raw.seq;

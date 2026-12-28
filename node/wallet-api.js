@@ -121,7 +121,10 @@ export function walletStatus(node) {
 
 export function walletAccount(node, address) {
   const confirmed = node.balance(address);
-  const pendingNonce = node.mempoolState ? node.mempoolState.ledger.nextNonce(address) : confirmed.nonce;
+  // A pending cache can be transiently absent or stale while a chain mutation is being
+  // published. Never report a pending nonce below the confirmed nonce in that case.
+  const cacheCurrent = node.mempoolState !== null && node.mempoolStateHeight === node.tip.height;
+  const pendingNonce = cacheCurrent ? node.mempoolState.ledger.nextNonce(address) : confirmed.nonce;
   return { address, units: confirmed.units, nonce: confirmed.nonce, pendingNonce: Math.max(pendingNonce, confirmed.nonce) };
 }
 

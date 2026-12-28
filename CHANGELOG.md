@@ -1,3 +1,15 @@
+## 0.20.2 (2026-12-28)
+- B60: fixed the remaining long-outage `NONCE_MISMATCH` flake. The adopted chain state and pending-transaction cache are now published atomically, `submitTx` waits for in-flight mutations and rebuilds a stale pending cache, and `walletAccount` ignores a stale pending nonce. Added regression assertions for account reads and immediate correct-nonce acceptance after catch-up.
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).
+
+## 0.20.1 (2026-12-28)
+- B59: fixed two real recovery bugs behind long-outage iteration 2. (1) `TxSettlementLog.load()` no longer rejects a live seq sequence with holes created by `replace()`; it now requires only strictly increasing seqs within range, while tampered/out-of-range sequences still fail closed. (2) `syncFromKnownPrefix()` now derives the adopted state via `replayChain()` over the full candidate chain instead of applying only the suffix to a possibly stale base state, fixing v4 ending one transfer short after catch-up.
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).
+
+## 0.20.0 (2026-12-28)
+- B58: root cause of long-outage restart self-halt fixed in consensus recovery. A node with a durable finality lock at height H now accepts a peer chain finalized strictly above H when the block at H carries a valid finality proof (quorum/commit certificate); conflicting finality at the same height and a lock without an overriding proof remain fail-closed. Stored lock updates atomically with the adopted final block; a crash midway leaves a consistent journal. Added self-halt invariants inventory. Long-outage test passed 10 consecutive runs (Node v24.22.1).
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain.
+
 ## 0.19.0 (2026-12-28)
 - B57: fixed long-outage restart race in node/cli.js (closeAllConnections) and tests/long-outage-load.test.js (fail-fast stderr, port release wait, SIGTERM timeout/SIGKILL fallback); economics test now uses real Ed25519 + ML-DSA-65 hybrid verification; browser adapter integrated with MiningSupervisor; added b57 integration test; updated flake-elimination doc.
 - Not delivered: real Android device verification, real HSM verification, Windows environment.

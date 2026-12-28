@@ -208,9 +208,9 @@ export async function runTestnetDryRun(options = {}) {
     result.error = err?.message ?? String(err);
   } finally {
     // cleanup
-    for (const s of servers) { try { await new Promise((r) => s.close(r)); } catch {} }
+    for (const s of servers) { try { if (typeof s.closeAllConnections === "function") s.closeAllConnections(); } catch {} try { await new Promise((r) => s.close(r)); } catch {} }
     for (const n of nodes) { try { await n.close(); } catch {} }
-    if (!keepArtifacts) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
+    if (!keepArtifacts) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
     result.finishedAt = Date.now();
     // write report
     result.reportHash = sha256Hex(canonicalJson({ ...result, reportHash: undefined }));

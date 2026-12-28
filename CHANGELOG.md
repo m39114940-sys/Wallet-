@@ -1,3 +1,7 @@
+## 0.19.0 (2026-12-28)
+- B57: fixed long-outage restart race in node/cli.js (closeAllConnections) and tests/long-outage-load.test.js (fail-fast stderr, port release wait, SIGTERM timeout/SIGKILL fallback); economics test now uses real Ed25519 + ML-DSA-65 hybrid verification; browser adapter integrated with MiningSupervisor; added b57 integration test; updated flake-elimination doc.
+- Not delivered: real Android device verification, real HSM verification, Windows environment.
+
 ## 0.18.0 (2026-12-28)
 - B56: browser phone resource adapter with async Battery API snapshot, strict validation, null CPU load; /submit-share requires full hybrid signature; added adapter, hybrid share e2e, and economics tests.
 - Not delivered in B56: real Android device verification (tests are simulated); economics code already implemented earlier, B56 adds boundary/concurrency tests only.

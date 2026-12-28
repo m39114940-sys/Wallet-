@@ -1,3 +1,7 @@
+## 0.20.1 (2026-12-28)
+- B59: fixed two real recovery bugs behind long-outage iteration 2. (1) `TxSettlementLog.load()` no longer rejects a live seq sequence with holes created by `replace()`; it now requires only strictly increasing seqs within range, while tampered/out-of-range sequences still fail closed. (2) `syncFromKnownPrefix()` now derives the adopted state via `replayChain()` over the full candidate chain instead of applying only the suffix to a possibly stale base state, fixing v4 ending one transfer short after catch-up.
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).
+
 ## 0.20.0 (2026-12-28)
 - B58: root cause of long-outage restart self-halt fixed in consensus recovery. A node with a durable finality lock at height H now accepts a peer chain finalized strictly above H when the block at H carries a valid finality proof (quorum/commit certificate); conflicting finality at the same height and a lock without an overriding proof remain fail-closed. Stored lock updates atomically with the adopted final block; a crash midway leaves a consistent journal. Added self-halt invariants inventory. Long-outage test passed 10 consecutive runs (Node v24.22.1).
 - Not delivered: real Android device, real HSM, Windows environment, Go toolchain.

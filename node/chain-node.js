@@ -2544,7 +2544,6 @@ export class ChainNode {
       throw new ChainError("SYNC_FAILED", "حالة النظير غير صالحة أو تخص سلسلة أخرى.");
     }
     const baseBlocks = this.blocks;
-    const baseState = this.state;
     const baseTip = this.tip;
     const localHeight = baseTip.height;
     if (remoteStatus.height < localHeight) {
@@ -2613,14 +2612,10 @@ export class ChainNode {
       throw new ChainError("REORG_BELOW_COMMITTED", "السلسلة المعروضة تعيد كتابة كتل معتمدة عندنا.");
     }
 
-    // The local prefix is already verified and immutable. Validate only the downloaded suffix,
-    // retaining the complete header history needed by hybrid PoW retarget checks.
-    let state = baseState;
-    let parent = baseTip;
-    for (const block of suffix) {
-      state = await applyCommitted(state, block, parent, this.genesis, candidateBlocks);
-      parent = block;
-    }
+    // Replay the full candidate chain from genesis to obtain a consistent state,
+    // which avoids any state drift from the base state caused by concurrent
+    // syncs or concurrent block production during the download window.
+    const state = await replayChain(candidateBlocks, this.genesis);
     return this.adoptSyncedChain(candidateBlocks, state, baseTip);
   }
 

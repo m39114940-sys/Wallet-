@@ -66,3 +66,38 @@
   (2026-12-28), durations 23.1 s to 59.1 s.
 - `tests/consensus-safety.test.js`: 41 pass, 0 fail.
 - `tests/stateroot-v2-peer-sync.test.js`: 6 pass, 0 fail.
+
+## B59: real root causes of `flake-watch` iteration 2 after B58
+
+### Observed failures (CI, Node v22.24.0, ubuntu-26.04)
+- RUN A (push, run 52329009374): restarted v4 refused its own `tx-settlement-log` with
+  `SETTLEMENT_LOG_CORRUPT_SEQUENCE` and halted at startup (`v4 exited before wallet API on
+  restarted v4`).
+- RUN B (PR 52329104077): after v4 caught up (correct nonce, height and tip), alice balance was
+  `110000000n` instead of the replayed canonical `111000000n` (one transfer amount short).
+
+### Root cause 1 — `SETTLEMENT_LOG_CORRUPT_SEQUENCE` on restart
+- `TxSettlementLog.replace()` removes the stale terminal record from the live document and appends
+  a corrected record with a new monotonic seq. This leaves a hole in the live seq sequence.
+- On reload, `load()` required live seqs to be contiguous (`raw.seq === previousSeq + 1` when no
+  sealed segments, and `raw.seq !== 1` for the first entry). Any hole from `replace()` therefore
+  failed startup with `SETTLEMENT_LOG_CORRUPT_SEQUENCE`.
+- Fix: `load()` now requires only strictly increasing seqs within `[1, sequence]`; contiguity is no
+  longer required. Tampered or out-of-range sequences still fail closed, and the high-water anchor
+  hash still detects any state-file change.
+- File: `node/tx-settlement-log.js`.
+
+### Root cause 2 — v4 balance one transfer short after catch-up
+- `syncFromKnownPrefix()` computed the adopted state by applying only the downloaded suffix to the
+  captured base state. Under concurrent syncs or block production during the download window the
+  captured base state could be stale relative to the adopted chain, leaving the final state one
+  transaction short even though height, nonce and tip hash matched.
+- Fix: compute the adopted state with `replayChain(candidateBlocks, genesis)` so it is derived from
+  the full adopted chain instead of a possibly stale base state.
+- File: `node/chain-node.js` (`syncFromKnownPrefix`).
+
+### Proof
+- `node --test tests/long-outage-load.test.js`: 4 consecutive passing runs on Node v24.22.1 after
+  the fix (durations ~22 s to ~25 s).
+- `tests/piece19-durable-store-lifecycle.test.js`: 9 pass, 0 fail.
+- Node v22.24.0 is not available in this sandbox; CI (Node v22.24.0) is the verification target.

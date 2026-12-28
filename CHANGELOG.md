@@ -1,3 +1,7 @@
+## 0.20.2 (2026-12-28)
+- B60: fixed the remaining long-outage `NONCE_MISMATCH` flake. The adopted chain state and pending-transaction cache are now published atomically, `submitTx` waits for in-flight mutations and rebuilds a stale pending cache, and `walletAccount` ignores a stale pending nonce. Added regression assertions for account reads and immediate correct-nonce acceptance after catch-up.
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).
+
 ## 0.20.1 (2026-12-28)
 - B59: fixed two real recovery bugs behind long-outage iteration 2. (1) `TxSettlementLog.load()` no longer rejects a live seq sequence with holes created by `replace()`; it now requires only strictly increasing seqs within range, while tampered/out-of-range sequences still fail closed. (2) `syncFromKnownPrefix()` now derives the adopted state via `replayChain()` over the full candidate chain instead of applying only the suffix to a possibly stale base state, fixing v4 ending one transfer short after catch-up.
 - Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).

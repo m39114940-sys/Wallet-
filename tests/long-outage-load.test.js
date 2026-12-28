@@ -256,9 +256,24 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   assert.equal((await fetchAccount(apis[3], alice.address)).units, expectAlice);
   assert.equal((await fetchAccount(apis[3], bob.address)).units, expectBob);
 
+  // Regression: after catch-up, account reads and submission use the adopted state
+  // atomically. A too-high nonce is rejected, while the exact next nonce is accepted
+  // without waiting for another sync round.
+  const healthyAlice = await fetchAccount(live[0], alice.address);
+  const healthyBob = await fetchAccount(live[0], bob.address);
+  const recoveredAlice = await fetchAccount(apis[3], alice.address);
+  const recoveredBob = await fetchAccount(apis[3], bob.address);
+  assert.equal(recoveredAlice.nonce, healthyAlice.nonce);
+  assert.equal(recoveredAlice.pendingNonce, healthyAlice.pendingNonce);
+  assert.equal(recoveredBob.nonce, healthyBob.nonce);
+  assert.equal(recoveredBob.pendingNonce, healthyBob.pendingNonce);
+  const futureTx = await signedTransfer(alice, bob.address, "1", BURST + 2);
+  await assert.rejects(submitTransfer(apis[3], futureTx), { code: "NONCE_MISMATCH" });
+  const postTx = await submitTransfer(apis[3], await signedTransfer(alice, bob.address, "1", BURST + 1));
+  assert.equal(postTx.status, "accepted");
+
   // 5. v4 takes part again: one more transfer submitted only to it becomes final everywhere,
   //    and all four nodes settle on one tip.
-  await submitTransfer(apis[3], await signedTransfer(alice, bob.address, "1", BURST + 1));
   for (const [i, api] of apis.entries()) {
     await waitFor(async () => (await fetchAccount(api, alice.address)).nonce === BURST + 2, `post-outage transfer on v${i + 1}`, 240_000);
   }

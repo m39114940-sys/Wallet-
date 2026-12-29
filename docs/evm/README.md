@@ -30,7 +30,9 @@
 
 **تحديث Piece 24 (الجزء A):** أُضيفت قراءات `eth_getBlockByHash` و`eth_getTransactionByBlockHashAndIndex` و`eth_getTransactionByBlockNumberAndIndex` و`eth_feeHistory` و`eth_maxPriorityFeePerGas`، وأصبح `eth_getBlockByNumber(..., true)` يعيد كائنات المعاملات الكاملة. `blockHash` في المعاملات والإيصالات والسجلات أصبح بادئة `0x`. كل الأخطاء الجديدة تحمل `error.data.reason` ثابتاً، والطرق ترفض على السلاسل غير المفعّلة لـEVM. التفاصيل في [../security/piece24-evm-completion.md](../security/piece24-evm-completion.md).
 
-**ما بقي من Piece 24:** الجزء B (استمرارية mempool EVM بعد restart)، الجزء C (اختبار حتمي لعقدتين بلا مؤقتات أو عشوائية)، والجزء D (فحوصات برمجية وجدول توافق المحافظ).
+**تحديث Piece 24 (الجزء B):** معاملات EVM المعلقة (legacy وEIP-1559 وEIP-2930) تُحفظ الآن داخل لقطة `mempool.json` الدائمة الموجودة مع sidecar الارتفاع العالي، وتُستعاد بعد restart العادي أو crash قوي. تُرفض الملفات التالفة أو المقتطعة أو المرجعة بأكواد `MEMPOOL_*` ثابتة، وفشل الكتابة يوقف العقدة ولا يقبل المعاملة. لا توجد mempool ثانية ولا تخزين ثانٍ ولا رفع لحدود. التفاصيل في [../security/piece24-evm-completion.md](../security/piece24-evm-completion.md).
+
+**ما بقي من Piece 24:** الجزء C (اختبار حتمي لعقدتين بلا مؤقتات أو عشوائية)، والجزء D (فحوصات برمجية وجدول توافق المحافظ).
 
 ## ما يمنع الإكمال الآن
 

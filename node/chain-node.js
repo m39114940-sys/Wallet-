@@ -114,6 +114,8 @@ const P2P_PRE_READ_RAW_BODY = Symbol("p2pPreReadRawBody");
 const P2P_ADMISSION_SESSION = Symbol("p2pAdmissionSession");
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
+const EVM_MEMPOOL_RECORD_KIND = "evm-entry";
+const EVM_MEMPOOL_RECORD_KEYS = "entry|kind";
 const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
 const MAX_MEMPOOL_BYTES_HARD_LIMIT = 64 * 1024 * 1024;
 const TICK_MS = 50;
@@ -862,7 +864,31 @@ export class ChainNode {
     for (const item of this.chainTransactions(blocks)) chain.set(item.txId, item);
     const normalized = [];
     const seen = new Set();
+    const storedEvm = [];
+    const seenEvm = new Set();
     for (const raw of this.mempoolStore.entries) {
+      if (raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
+          raw.kind === EVM_MEMPOOL_RECORD_KIND) {
+        if (Object.keys(raw).sort().join("|") !== EVM_MEMPOOL_RECORD_KEYS ||
+            raw.entry === null || typeof raw.entry !== "object" || Array.isArray(raw.entry)) {
+          throw new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على سجل EVM تالف.");
+        }
+        const entry = structuredClone(raw.entry);
+        try {
+          checkEvmEntryShape(entry);
+        } catch (error) {
+          const corrupt = new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملة EVM غير صالحة.");
+          corrupt.cause = error;
+          throw corrupt;
+        }
+        const id = evmEntryId(entry);
+        if (seenEvm.has(id)) {
+          throw new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملة EVM مكررة.");
+        }
+        seenEvm.add(id);
+        storedEvm.push({ entry, id });
+        continue;
+      }
       let tx;
       try {
         tx = normalizeTx(raw);
@@ -922,9 +948,44 @@ export class ChainNode {
       this.mempoolState = null;
       this.mempoolStateHeight = null;
     }
+    await this.#recoverEvmMempool(storedEvm);
     this.#reconcileSettlements();
     this.#persistFeeHolds();
     this.#persistMempool();
+  }
+
+  // Rebuilds pending EVM entries from the durable snapshot against the replayed confirmed
+  // state. Entries already settled by a committed block or invalidated by a new block are
+  // dropped; missing/foreign/corrupt entries refuse startup instead of re-executing.
+  async #recoverEvmMempool(storedEntries) {
+    this.evmMempool = new Map();
+    this.evmMempoolBytes = 0;
+    this.evmMempoolState = null;
+    if (storedEntries.length === 0) return;
+    if (!hasStateRoot(this.genesis)) {
+      throw new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملات EVM على سلسلة غير مفعّلة لـEVM.");
+    }
+    const trial = this.state.evm.clone();
+    const chainId = evmChainIdOf(this.genesis);
+    const staleCodes = new Set(["NONCE_TOO_LOW", "NONCE_TOO_HIGH", "INSUFFICIENT_BALANCE"]);
+    for (const { entry, id } of storedEntries) {
+      try {
+        await applyEvmEntry(trial, entry, chainId);
+      } catch (error) {
+        if (error instanceof EvmError && staleCodes.has(error.code)) continue;
+        const corrupt = new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يحتوي على معاملة EVM غير صالحة.");
+        corrupt.cause = error;
+        throw corrupt;
+      }
+      const entryBytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
+      if (this.evmMempool.size >= MAX_MEMPOOL || entryBytes > this.maxMempoolBytes ||
+          this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
+        throw new ChainError("MEMPOOL_CORRUPT", "ملف قائمة الانتظار الدائم يتجاوز حدود mempool الحالية.");
+      }
+      this.evmMempool.set(id, entry);
+      this.evmMempoolBytes += entryBytes;
+    }
+    if (this.evmMempool.size > 0) this.evmMempoolState = trial;
   }
 
   runTxLifecycle(fn) {
@@ -1620,9 +1681,19 @@ export class ChainNode {
     }
   }
 
+  #mempoolRecords({ tx = null, evmEntry = null } = {}) {
+    const records = [...this.mempool.values()];
+    if (tx !== null) records.push(tx);
+    for (const entry of this.evmMempool.values()) {
+      records.push({ kind: EVM_MEMPOOL_RECORD_KIND, entry });
+    }
+    if (evmEntry !== null) records.push({ kind: EVM_MEMPOOL_RECORD_KIND, entry: evmEntry });
+    return records;
+  }
+
   #persistMempool() {
     if (!this.mempoolStore) return;
-    this.mempoolStore.save([...this.mempool.values()]);
+    this.mempoolStore.save(this.#mempoolRecords());
   }
 
   #feeHoldAmount(tx, raw = tx) {
@@ -1878,6 +1949,7 @@ export class ChainNode {
     if (txBytes > this.maxMempoolBytes || this.mempoolBytes + txBytes > this.maxMempoolBytes) {
       throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات SNN ميزانية البيانات المعلقة لهذه العقدة.");
     }
+    if (this.mempoolStore) this.mempoolStore.assertCapacity(this.#mempoolRecords({ tx }));
 
     const lifecycleState = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
     const sendFee = this.nextFee();
@@ -2123,6 +2195,7 @@ export class ChainNode {
     if (entryBytes > this.maxMempoolBytes || this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
       throw new ChainError("MEMPOOL_BYTES_FULL", "تجاوزت قائمة معاملات EVM ميزانية البيانات المعلقة لهذه العقدة.");
     }
+    if (this.mempoolStore) this.mempoolStore.assertCapacity(this.#mempoolRecords({ evmEntry: entry }));
     // Clone the full EVM account set only once per mempool epoch. Applying each new entry
     // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
     // entries from consuming repeated O(ledger-size) clone work.
@@ -2140,6 +2213,14 @@ export class ChainNode {
   #acceptEvmEntry(prepared) {
     this.evmMempool.set(prepared.id, prepared.entry);
     this.evmMempoolBytes += prepared.entryBytes;
+    try {
+      this.#durableCall(() => this.#persistMempool());
+    } catch (error) {
+      this.evmMempool.delete(prepared.id);
+      this.evmMempoolBytes -= prepared.entryBytes;
+      this.evmMempoolState = null;
+      throw error;
+    }
     this.gossip("/evm-tx", prepared.entry);
     return { evmTxId: prepared.id, status: "accepted" };
   }

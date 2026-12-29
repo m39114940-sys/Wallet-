@@ -2297,10 +2297,10 @@ export class ChainNode {
     const state = this.txLifecycle ? this.txLifecycle.status(id).state : undefined;
     const lifecycle = state === undefined ? {} : { state };
     const committed = this.snnTransactions.get(id);
-    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", ...committed, ...lifecycle };
-    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", durable: false, finality: false, ...lifecycle };
+    if (committed !== undefined) return { txId: id, status: "COMMITTED", scope: "local-chain", included: true, finalized: false, finality: false, ...committed, ...lifecycle };
+    if (this.mempool.has(id)) return { txId: id, status: "PENDING_LOCAL", scope: "local-node", included: false, finalized: false, durable: false, finality: false, ...lifecycle };
     // NOT_FOUND is local and non-conclusive: the tx may be known to peers or previously evicted.
-    return { txId: id, status: "NOT_FOUND", scope: "local-node", finality: false, ...lifecycle };
+    return { txId: id, status: "NOT_FOUND", scope: "local-node", included: false, finalized: false, finality: false, ...lifecycle };
   }
 
   // Receipt for an EVM transaction hash that is in a committed block, or null.
@@ -3020,13 +3020,38 @@ export async function readRawBody(req) {
   return Buffer.concat(chunks);
 }
 
+const MAX_JSON_NESTING_DEPTH = 32;
+
+function jsonNestingDepth(text) {
+  let depth = 0, max = 0, inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) { esc = false; continue; }
+      if (c === "\\") { esc = true; continue; }
+      if (c === "\"") inStr = false;
+      continue;
+    }
+    if (c === "\"") { inStr = true; continue; }
+    if (c === "{" || c === "[") { depth++; if (depth > max) max = depth; }
+    else if (c === "}" || c === "]") { depth--; if (depth < 0) return Infinity; }
+  }
+  if (inStr) return Infinity;
+  if (depth < 0) return Infinity;
+  return max;
+}
+
 function parseJsonBody(rawBody) {
   try {
     // Fatal UTF-8 decoding prevents replacement-character normalization from
     // silently changing the bytes that an admission digest is meant to bind.
     const text = new TextDecoder("utf-8", { fatal: true }).decode(rawBody);
+    if (text.length > 0 && jsonNestingDepth(text) > MAX_JSON_NESTING_DEPTH) {
+      throw new ChainError("RPC_JSON_TOO_DEEP", "JSON nesting exceeds the allowed depth.");
+    }
     return JSON.parse(text || "null");
-  } catch {
+  } catch (err) {
+    if (err && err.code === "RPC_JSON_TOO_DEEP") throw err;
     throw new ChainError("BAD_JSON", "الطلب ليس JSON صالحاً أو ترميزه UTF-8 غير صالح.");
   }
 }
@@ -3112,7 +3137,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     if (known && !abuse && !storageFault && fingerprint !== null) guard.recordBad(fingerprint, err.code);
     const status = abuse
       ? (err.code === "P2P_MESSAGE_TOO_LARGE" ? 413 : (err.code === "P2P_QUEUE_FULL" ? 503 : 429))
-      : storageFault ? 503 : known ? 400 : 500;
+      : storageFault ? 503 : (err?.code === "TOO_LARGE" ? 413 : known ? 400 : 500);
     return sendJson(res, status, {
       error: known ? err.message : "internal error",
       code: known ? err.code : "INTERNAL",
@@ -3445,7 +3470,18 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         const body = await readJson(req);
         // JSON-RPC includes eth_sendRawTransaction and receipt-index reads; serialize the
         // entire dispatch with block commits, sync adoption, and the native transaction routes.
-        return sendJson(res, 200, await node.run(() => handleRpc(node, body)));
+        const RPC_TIMEOUT_MS = 60_000;
+        let timer;
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new ChainError("RPC_TIMEOUT", "JSON-RPC request timed out.")), RPC_TIMEOUT_MS);
+        });
+        try {
+          const result = await Promise.race([node.run(() => handleRpc(node, body)), timeoutPromise]);
+          return sendJson(res, 200, result);
+        } catch (err) {
+          if (err && err.code === "RPC_TIMEOUT") return sendJson(res, 504, { error: err.message, code: err.code });
+          throw err;
+        } finally { if (timer) clearTimeout(timer); }
       }
       if (req.method === "GET" && pathname === "/tx-status") {
         const id = url.searchParams.get("txId");

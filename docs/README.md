@@ -14,6 +14,7 @@
 - [Mining devices test plan](mining-devices-test-plan.md)
 - [جاهزية ما بعد الكم](security/post-quantum-readiness.md)
 - [VRF validator selection](security/vrf-validator-selection.md)
+- [Owner-key consensus authorization](security/owner-key-consensus.md)
 - [Update security (TUF)](security/update-security.md)
 - [Testnet drill Stage 9](security/testnet-drill-stage9.md)
 - [Audit readiness Stage 9](security/audit-readiness-stage9.md)

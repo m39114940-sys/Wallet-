@@ -295,6 +295,42 @@ export class TxLifecycle {
     return entry !== undefined && TERMINAL_STATES.has(entry.state);
   }
 
+  // Explicit, auditable override used only after a quorum-certified block commits
+  // a transaction that expired locally. Writes one transition row to the durable
+  // log and makes the final state Committed. It never performs a partial write.
+  forceCommitted(txId, options = {}) {
+    assertTxId(txId);
+    const current = this.#entries.get(txId);
+    if (current === undefined) {
+      const error = new Error("unknown transaction");
+      error.code = "TX_UNKNOWN";
+      throw error;
+    }
+    if (current.state === "Committed") {
+      return this.status(txId);
+    }
+    const preview = new Map(this.#entries);
+    const entry = this.#makeEntry(txId, "Committed", {
+      reasonCode: options.reasonCode ?? "TX_COMMITTED_AFTER_LOCAL_EXPIRY",
+      height: options.height ?? null,
+      blockHash: options.blockHash ?? null,
+      updatedAt: options.at,
+    });
+    const logEntry = this.#logEntry({
+      txId,
+      from: current.state,
+      to: "Committed",
+      reasonCode: options.reasonCode ?? "TX_COMMITTED_AFTER_LOCAL_EXPIRY",
+      height: options.height ?? null,
+      blockHash: options.blockHash ?? null,
+      at: entry.updatedAt,
+    });
+    if (this.#log !== null) this.#log.append(logEntry);
+    preview.set(txId, entry);
+    this.#entries = preview;
+    return this.#publicStatus(entry);
+  }
+
   // Move a transaction along allowed forward steps until it reaches target.
   advanceTo(txId, target, options = {}) {
     assertTxId(txId);

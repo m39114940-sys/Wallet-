@@ -351,7 +351,7 @@ export class Pkcs11KeyProvider {
     return this.publicKey;
   }
 
-  async sign(data) {
+  async sign(data, options = {}) {
     await this._initialize();
     if (this._closed) fail("HSM_SESSION_CLOSED", "pkcs11 session is closed");
     if (!this._available || this._session === null || this._keyHandle === null) {
@@ -406,10 +406,17 @@ export class Pkcs11KeyProvider {
       }
       return sigBytes;
     } catch (err) {
-      if (String(err?.message || err).toLowerCase().includes("session")) {
+      const sessionLost = String(err?.message || err).toLowerCase().includes("session");
+      if (sessionLost) {
         this._closeSession();
         this._available = false;
         this._detail = "pkcs11 session lost";
+      }
+      if (sessionLost && !options?._retry) {
+        try { await this._initialize(); } catch { /* fail below */ }
+        if (this._available) {
+          return this.sign(data, { _retry: true });
+        }
       }
       if (err instanceof Pkcs11KeyProviderError) throw err;
       throw new Pkcs11KeyProviderError("SIGN_FAILED", err?.message || "pkcs11 sign failed");

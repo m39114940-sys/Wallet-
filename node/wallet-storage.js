@@ -72,7 +72,26 @@ export function atomicWrite(filePath, data) {
     writeFileSync(tmp, data, { mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, filePath);
+    // Windows can briefly lock the destination (EPERM/EBUSY). Retry without
+    // removing the existing file, so the previous good file survives a failed
+    // rename and atomicity is preserved.
+    let lastRenameError;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        renameSync(tmp, filePath);
+        lastRenameError = null;
+        break;
+      } catch (err) {
+        lastRenameError = err;
+        if (attempt < 4 && (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EACCES")) {
+          const sab = new SharedArrayBuffer(4);
+          Atomics.wait(new Int32Array(sab), 0, 0, (attempt + 1) * 10);
+          continue;
+        }
+        break;
+      }
+    }
+    if (lastRenameError) throw lastRenameError;
   } catch {
     try { unlinkSync(tmp); } catch { /* best effort */ }
     fail("WALLET_WRITE_FAILED", "Atomic write failed.");

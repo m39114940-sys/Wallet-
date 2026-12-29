@@ -59,6 +59,8 @@ import {
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
+import { OwnerKeyRegistry, OwnerReplayGuard } from "./owner-key-consensus.js";
+import { ConsensusEconomicsIntegration } from "./stage5-integration.js";
 import { attachFeeModel } from "./fee-model-unified.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
@@ -159,7 +161,7 @@ export class ChainNode {
   #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -334,6 +336,7 @@ export class ChainNode {
     this.chainMutation = Promise.resolve(); // serialize durable chain-tip changes with sync adoption
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
+    this.mempoolGossipTimer = null;
     this.lastError = null;
     // A persistence error is fail-stop: never continue consensus with uncertain disk state.
     this.storageFault = null;
@@ -356,6 +359,11 @@ export class ChainNode {
     this.authorityRosterValidated = null;
     this.authorityKeys = null;
     this.keystoreProvider = keystoreProvider ?? keystore ?? keyProvider ?? null;
+    this.ownerKeys = Array.isArray(ownerKeys) ? ownerKeys : [];
+    this.ownerThreshold = Number.isSafeInteger(ownerThreshold) && ownerThreshold >= 2 ? ownerThreshold : 2;
+    this.ownerRegistry = new OwnerKeyRegistry({ threshold: this.ownerThreshold, keys: this.ownerKeys });
+    this.ownerReplayGuard = new OwnerReplayGuard();
+    this.stage5 = new ConsensusEconomicsIntegration({ enabled: ownerEnabled !== false, featureFlags: { consensusFinality: ownerEnabled !== false }, dataDir });
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
     this.economicsEnabled = economicsEnabled || enabled || false;
@@ -488,6 +496,10 @@ export class ChainNode {
     if (this.timer || this.dialTimer || this.syncTimer) return;
     if (this.miningAbortController.signal.aborted) this.miningAbortController = new AbortController();
     this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
+    this.mempoolGossipTimer = setInterval(() => {
+      if (this.closing || this.closed) return;
+      try { for (const tx of this.mempool.values()) this.gossip("/tx", tx); } catch {}
+    }, 2000);
     this.syncTimer = setInterval(() => {
       if (this.syncRunning || this.closing || this.closed) return;
       this.syncRunning = true;
@@ -527,6 +539,8 @@ export class ChainNode {
     this.miningP2PService?.close();
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
+    if (this.mempoolGossipTimer) clearInterval(this.mempoolGossipTimer);
+    this.mempoolGossipTimer = null;
     if (this.syncTimer) clearInterval(this.syncTimer);
     this.syncTimer = null;
     if (this.timer) clearInterval(this.timer);
@@ -1312,6 +1326,48 @@ export class ChainNode {
   activationLevelValue() { return this.activation ? this.activation.currentLevel() : 0; }
   hasCapability(cap) { return this.activation ? this.activation.hasCapability(cap) : false; }
   lifecycleState() { return this.lifecycle ? this.lifecycle.state : null; }
+
+  async recordOwnerCheckpoint(body = {}) {
+    const block = body?.block ?? body;
+    const auth = body?.ownerAuthorization ?? body ?? {};
+    return await this.stage5.finality.recordOwnerAuthorizedCheckpoint({
+      ...block,
+      ownerOperationType: auth.ownerOperationType ?? "CHECKPOINT",
+      ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
+      ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
+      ownerRegistry: this.ownerRegistry,
+      ownerReplayGuard: this.ownerReplayGuard,
+      ownerThreshold: auth.ownerThreshold ?? body?.ownerThreshold ?? this.ownerThreshold,
+    });
+  }
+
+  async recordOwnerCommitment(body = {}) {
+    const block = body?.block ?? body;
+    const auth = body?.ownerAuthorization ?? body ?? {};
+    return await this.stage5.finality.recordOwnerAuthorizedCommitment({
+      ...block,
+      ownerOperationType: auth.ownerOperationType ?? "COMMITMENT",
+      ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
+      ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
+      ownerRegistry: this.ownerRegistry,
+      ownerReplayGuard: this.ownerReplayGuard,
+      ownerThreshold: auth.ownerThreshold ?? body?.ownerThreshold ?? this.ownerThreshold,
+    });
+  }
+
+  async recordOwnerConsensusChange(body = {}) {
+    const block = body?.block ?? body;
+    const auth = body?.ownerAuthorization ?? body ?? {};
+    return await this.stage5.finality.authorizeOwnerConsensus({
+      ...block,
+      ownerOperationType: "CONSENSUS_CHANGE",
+      ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
+      ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
+      ownerRegistry: this.ownerRegistry,
+      ownerReplayGuard: this.ownerReplayGuard,
+      ownerThreshold: auth.ownerThreshold ?? body?.ownerThreshold ?? this.ownerThreshold,
+    });
+  }
 
   validatorsInfo() {
     this.assertStorageHealthy();
@@ -2424,11 +2480,23 @@ export class ChainNode {
       // The block is committed with a quorum, and this chain finalizes at depth one.
       for (const tx of block.txs ?? []) {
         const id = txId(tx);
-        this.runTxLifecycle(() => this.txLifecycle.advanceTo(id, "Committed", {
-          reasonCode: "TX_COMMITTED",
-          height: block.height,
-          blockHash: block.hash,
-        }));
+        try {
+          this.runTxLifecycle(() => this.txLifecycle.advanceTo(id, "Committed", {
+            reasonCode: "TX_COMMITTED",
+            height: block.height,
+            blockHash: block.hash,
+          }));
+        } catch (e) {
+          if (e?.code !== "TX_TRANSITION_TERMINAL") throw e;
+          // A transaction may expire locally while the block is still committed by quorum.
+          // Record an explicit, auditable transition to Committed instead of leaving
+          // the stale terminal state in the local log or /tx-status.
+          this.runTxLifecycle(() => this.txLifecycle.forceCommitted(id, {
+            reasonCode: "TX_COMMITTED_AFTER_LOCAL_EXPIRY",
+            height: block.height,
+            blockHash: block.hash,
+          }));
+        }
       }
       // The fee actually debited for an SNN transaction is the block fee of the
       // parent (feeOf), not a value read from tx fields that normalise away.
@@ -2441,13 +2509,19 @@ export class ChainNode {
         const admission = isWithdrawal(tx) ? 0n : (blockFee > hold.amount ? hold.amount : blockFee);
         // Consensus currently debits only the admission fee for an SNN transfer.
         // The execution hold is therefore refunded in full; execution cost is real (zero here).
-        this.#settleHold(id, "Committed", {
-          admissionFee: admission,
-          executionFee: 0n,
-          reasonCode: "TX_COMMITTED",
-          height: block.height,
-          blockHash: block.hash,
-        });
+        try {
+          this.#settleHold(id, "Committed", {
+            admissionFee: admission,
+            executionFee: 0n,
+            reasonCode: "TX_COMMITTED",
+            height: block.height,
+            blockHash: block.hash,
+          });
+        } catch (e) {
+          if (e?.code !== "FEE_DOUBLE_DEBIT") throw e;
+          // A retried commit must not fail forever because the fee hold was already settled.
+          this.log("fee settle skipped: " + (e?.message ?? String(e)));
+        }
       }
       // Remove committed transactions from a private copy of the pending pools before
       // rebuilding, so the published state and pending cache change together.
@@ -3371,6 +3445,18 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       if (req.method === "POST" && pathname === "/evm-tx") {
         const body = await readJson(req);
         return sendJson(res, 200, await node.run(() => node.submitEvmTx(body)));
+      }
+      if (req.method === "POST" && pathname === "/owner/checkpoint") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.recordOwnerCheckpoint(body)));
+      }
+      if (req.method === "POST" && pathname === "/owner/commitment") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.recordOwnerCommitment(body)));
+      }
+      if (req.method === "POST" && pathname === "/owner/consensus-change") {
+        const body = await readJson(req);
+        return sendJson(res, 200, await node.run(() => node.recordOwnerConsensusChange(body)));
       }
       if (req.method === "POST" && pathname === "/block") {
         const body = await readJson(req);

@@ -1,3 +1,7 @@
+## 0.21.0 (2026-12-28)
+- B61: added owner-key consensus authorization module (`node/owner-key-consensus.js`) requiring a threshold of independent owner keys, domain separation per operation type (block/checkpoint/consensus change), replay protection, and key validity/revocation/rotation with preserved verification chains. Added offensive tests under `tests/security/`. Hardened HSM PKCS#11 session reconnect on sign failure. Fixed POSIX `/tmp` paths in tests and added owner-key docs.
+- Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v20/v22 verification (not available in sandbox; CI target).
+
 ## 0.20.2 (2026-12-28)
 - B60: fixed the remaining long-outage `NONCE_MISMATCH` flake. The adopted chain state and pending-transaction cache are now published atomically, `submitTx` waits for in-flight mutations and rebuilds a stale pending cache, and `walletAccount` ignores a stale pending nonce. Added regression assertions for account reads and immediate correct-nonce acceptance after catch-up.
 - Not delivered: real Android device, real HSM, Windows environment, Go toolchain, Node v22.24.0 verification (not available in sandbox; CI target).

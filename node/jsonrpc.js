@@ -2,10 +2,8 @@ import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js
 // Ethereum-style JSON-RPC. It reads node.genesis, node.tip, node.state and node.evmMempool.
 // The only write is eth_sendRawTransaction, which adds a checked entry to the EVM mempool through node.addEvmEntry.
 // EVM methods answer only on chains with an explicitly selected state-root version.
-// Receipts are derived from committed blocks. eth_call and eth_estimateGas cover plain transfers only.
-// Wallets also need a block header and an answer for code, accounts and sync before they sign; those are
-// header-only views, never fabricated values.
-// Not yet here: contract calls and creation, logs.
+// Receipts are derived from committed blocks. eth_call and eth_estimateGas simulate plain transfers
+// and contract calls/creation on a read-only clone. eth_getLogs reads logs from derived receipts.
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { decodeTypedTx } from "../evm/typed-tx.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
@@ -13,8 +11,11 @@ import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
 import { createTestnetCommon } from "../evm/engine.js";
+import { EvmError } from "../evm/errors.js";
+import { simulateEvmCall } from "../evm/execute.js";
+import { checkGasLimit } from "../evm/gas.js";
 import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY } from "../chain/core.js";
-import { receiptsOfBlock } from "../chain/receipts.js";
+import { receiptsOfBlock, receiptsRootOf, logsBloomOfReceipts, transactionsOfBlock } from "../chain/receipts.js";
 
 import { estimateFee } from "./fee-market.js";
 
@@ -28,14 +29,29 @@ export const RPC_ERRORS = Object.freeze({
 });
 
 // Bad parameters: answered with INVALID_PARAMS.
-class RpcParamError extends Error {}
+class RpcParamError extends Error {
+  constructor(message, reason = null) { super(message); this.reason = reason; }
+}
 // A well-formed transaction the node refuses: answered with TX_REJECTED and the reason.
-class RpcTxError extends Error {}
+class RpcTxError extends Error {
+  constructor(message, reason = null) { super(message); this.reason = reason; }
+}
 
 const toHex = (n) => "0x" + BigInt(n).toString(16);
-const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message } });
+const rpcError = (id, code, message, reason = null) => ({
+  jsonrpc: "2.0",
+  id: id ?? null,
+  error: { code, message, ...(reason === null ? {} : { data: { reason } }) },
+});
 const evmEnabled = (node) => hasStateRoot(node.genesis);
 const chainIdOf = (node) => evmChainIdOf(node.genesis);
+const MAYBE_ASYNC_METHODS = new Set(["eth_sendRawTransaction", "eth_call", "eth_estimateGas"]);
+const MAX_GETLOGS_RESULTS = 1000;
+const MAX_GETLOGS_RANGE = 10_000;
+const MAX_FILTER_ADDRESSES = 10;
+const MAX_TOPIC_OPTIONS = 10;
+const HEX_DATA = /^0x([0-9a-fA-F]{2})*$/;
+const ZERO_ADDRESS = "0x" + "00".repeat(20);
 
 // "latest" is the confirmed state. "pending" also counts the EVM entries waiting in the mempool.
 // Other block numbers would need history, which the node does not keep as state.
@@ -75,33 +91,186 @@ const addressParam = (params) => addressOf(params?.[0]);
 
 const HEX_QUANTITY = /^0x[0-9a-fA-F]+$/;
 const quantityOf = (raw) => {
-  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw)) throw new RpcParamError("value must be a 0x-prefixed hex quantity");
+  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw)) throw new RpcParamError("value must be a 0x-prefixed hex quantity", "INVALID_HEX_QUANTITY");
   return BigInt(raw);
 };
 
-// Checks a plain value transfer for eth_estimateGas and eth_call. Only transfers are accepted: no calldata and no
-// contract creation. With a sender given, the sender's confirmed balance must cover the value plus the fee.
-function checkPlainTransfer(node, params) {
-  const call = params?.[0];
-  if (call === null || typeof call !== "object" || Array.isArray(call)) throw new RpcParamError("transaction object expected");
-  if (call.to === undefined) throw new RpcParamError("contract creation is not supported");
-  addressOf(call.to);
-  if (call.data !== undefined && call.data !== "0x" && call.data !== "") {
-    throw new RpcParamError("only plain value transfers are supported");
+function dataOf(raw) {
+  if (raw === undefined || raw === null || raw === "") return "0x";
+  if (typeof raw !== "string" || !HEX_DATA.test(raw)) throw new RpcParamError("data must be 0x-prefixed even-length hex", "BAD_CALL_DATA");
+  return raw.toLowerCase();
+}
+
+// Parses the call object shared by eth_call and eth_estimateGas. Creation is `to` missing/null.
+function parseCallParams(params, { requireLatestTag }) {
+  const tag = params?.[1];
+  if (requireLatestTag && tag !== undefined && tag !== "latest") {
+    throw new RpcParamError("only the latest block tag is supported", "BAD_BLOCK_TAG");
   }
+  if (!requireLatestTag && tag !== undefined && tag !== "latest" && tag !== "pending") {
+    throw new RpcParamError("only the latest or pending block tag is supported", "BAD_BLOCK_TAG");
+  }
+  const call = params?.[0];
+  if (call === null || typeof call !== "object" || Array.isArray(call)) throw new RpcParamError("transaction object expected", "BAD_CALL_OBJECT");
+  const to = call.to === undefined || call.to === null ? null : addressOf(call.to);
+  const from = call.from === undefined ? null : addressOf(call.from);
   const value = call.value === undefined ? 0n : quantityOf(call.value);
-  if (call.from !== undefined) {
-    const from = addressOf(call.from);
-    const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
-    if (node.state.evm.get(from).balance < value + fee) throw new RpcTxError("insufficient funds for value plus fee");
+  if (call.data !== undefined && call.input !== undefined && dataOf(call.data) !== dataOf(call.input)) {
+    throw new RpcParamError("data and input must match when both are given", "BAD_CALL_DATA");
+  }
+  const data = dataOf(call.data ?? call.input);
+  if (call.accessList !== undefined && (!Array.isArray(call.accessList) || call.accessList.length > 0)) {
+    throw new RpcParamError("accessList is not supported in eth_call or eth_estimateGas", "BAD_ACCESS_LIST");
+  }
+  if (call.gas !== undefined && call.gasLimit !== undefined) throw new RpcParamError("give gas or gasLimit, not both", "BAD_CALL_GAS");
+  const rawGas = call.gas ?? call.gasLimit;
+  let gas = TESTNET_GAS_POLICY.maxGasLimitPerTx;
+  if (rawGas !== undefined) {
+    gas = quantityOf(rawGas);
+    if (gas <= 0n) throw new RpcParamError("gas must be a positive quantity", "BAD_CALL_GAS");
+    try {
+      checkGasLimit(gas, TESTNET_GAS_POLICY);
+    } catch (err) {
+      if (err instanceof EvmError) throw new RpcParamError(err.message, err.code);
+      throw err;
+    }
+  }
+  return { from, to, value, data, gas };
+}
+
+// A plain value transfer stays on the exact synchronous path (21,000 gas, no calldata, no contract code).
+const isPlainCall = (node, call) => call.to !== null && call.data === "0x" && node.state.evm.codeOf(call.to) === "0x";
+
+// With a sender given, the confirmed balance must cover value plus the fixed fee.
+function checkPlainCallBalance(node, call) {
+  if (call.from === null) return;
+  const fee = INTRINSIC_GAS * TESTNET_GAS_POLICY.gasPriceBase;
+  if (node.state.evm.get(call.from).balance < call.value + fee) {
+    throw new RpcTxError("insufficient funds for value plus fee", "INSUFFICIENT_BALANCE");
   }
 }
 
-// Gas for a plain value transfer: always the intrinsic 21,000.
-const estimateTransferGas = (node, params) => {
-  checkPlainTransfer(node, params);
-  return toHex(INTRINSIC_GAS);
-};
+// Read-only simulation on a clone of the confirmed EVM state. Never changes nonce or balance.
+async function simulateCall(node, call) {
+  if (call.from === null && call.value > 0n) {
+    throw new RpcParamError("from is required when value is non-zero", "FROM_REQUIRED");
+  }
+  const from = call.from ?? ZERO_ADDRESS;
+  if (node.state.evm.get(from).balance < call.value) {
+    throw new RpcTxError("insufficient funds for value", "INSUFFICIENT_BALANCE");
+  }
+  let result;
+  try {
+    result = await simulateEvmCall(node.state.evm, {
+      from,
+      to: call.to,
+      value: call.value,
+      data: call.data,
+      gasLimit: call.gas,
+      chainId: chainIdOf(node),
+    });
+  } catch (err) {
+    if (err instanceof EvmError) throw new RpcTxError(err.message, err.code);
+    throw new RpcTxError(err?.message ?? "simulation failed", "EVM_SIMULATION_FAILED");
+  }
+  if (!result.success) {
+    const error = result.error ?? "execution failed";
+    const reason = error === "revert" ? "EVM_REVERT" : error === "out of gas" ? "EVM_OUT_OF_GAS" : "EVM_EXECUTION_FAILED";
+    throw new RpcTxError(`execution failed: ${error}`, reason);
+  }
+  return result;
+}
+
+function topicOf(raw) {
+  if (typeof raw !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+    throw new RpcParamError("topic must be a 32-byte 0x-prefixed hex string", "BAD_FILTER_TOPIC");
+  }
+  return raw.toLowerCase();
+}
+
+// Reads event logs from receipts derived from committed blocks.
+function logsForFilter(node, params) {
+  const filter = params?.[0];
+  if (filter === undefined || filter === null || typeof filter !== "object" || Array.isArray(filter)) {
+    throw new RpcParamError("filter object expected", "BAD_FILTER");
+  }
+  const allowed = new Set(["fromBlock", "toBlock", "address", "topics"]);
+  for (const key of Object.keys(filter)) {
+    if (!allowed.has(key)) throw new RpcParamError(`unsupported filter field: ${key}`, "BAD_FILTER_FIELD");
+  }
+  if (!Array.isArray(node.blocks) || node.blocks.length === 0) return [];
+  const tipHeight = node.tip?.height ?? node.blocks.length - 1;
+  const bound = (raw, fallback) => {
+    if (raw === undefined || raw === null) return fallback;
+    if (raw === "latest" || raw === "pending") return tipHeight;
+    if (raw === "earliest") return 0;
+    if (typeof raw === "string" && HEX_QUANTITY.test(raw)) {
+      const value = BigInt(raw);
+      if (value >= 0n && value <= BigInt(tipHeight)) return Number(value);
+    }
+    throw new RpcParamError("block bound must be earliest, latest, pending or a retained block number", "BAD_FILTER_BLOCK");
+  };
+  const from = bound(filter.fromBlock, tipHeight);
+  const to = bound(filter.toBlock, tipHeight);
+  if (from > to) return [];
+  if (to - from + 1 > MAX_GETLOGS_RANGE) {
+    throw new RpcParamError("block range exceeds the log query limit", "FILTER_RANGE_TOO_LARGE");
+  }
+  let addresses = null;
+  if (filter.address !== undefined) {
+    const raw = Array.isArray(filter.address) ? filter.address : [filter.address];
+    if (raw.length === 0 || raw.length > MAX_FILTER_ADDRESSES) {
+      throw new RpcParamError("address filter needs between 1 and 10 addresses", "BAD_FILTER_ADDRESS");
+    }
+    addresses = new Set(raw.map(addressOf));
+  }
+  let topics = null;
+  if (filter.topics !== undefined) {
+    if (!Array.isArray(filter.topics) || filter.topics.length > 4) {
+      throw new RpcParamError("topics filter must be an array of at most 4 positions", "BAD_FILTER_TOPICS");
+    }
+    topics = filter.topics.map((entry) => {
+      if (entry === null) return null;
+      if (Array.isArray(entry)) {
+        if (entry.length === 0 || entry.length > MAX_TOPIC_OPTIONS) {
+          throw new RpcParamError("topic option list needs between 1 and 10 topics", "BAD_FILTER_TOPICS");
+        }
+        return entry.map(topicOf);
+      }
+      return topicOf(entry);
+    });
+  }
+  if (typeof node.syncReceiptIndex === "function") node.syncReceiptIndex();
+  const out = [];
+  for (let height = from; height <= to; height++) {
+    const block = node.blocks[height];
+    if (!block) continue;
+    const results = node.evmResultsByHash?.get(block.hash) ?? null;
+    for (const { receipt } of receiptsOfBlock(block, results)) {
+      for (const log of receipt.logs ?? []) {
+        if (addresses !== null && !addresses.has(log.address.toLowerCase())) continue;
+        let match = true;
+        if (topics !== null) {
+          for (let i = 0; i < topics.length; i++) {
+            const want = topics[i];
+            if (want === null) continue;
+            const have = log.topics[i]?.toLowerCase();
+            if (have === undefined || (Array.isArray(want) ? !want.includes(have) : want !== have)) {
+              match = false;
+              break;
+            }
+          }
+        }
+        if (!match) continue;
+        out.push({ ...log });
+        if (out.length > MAX_GETLOGS_RESULTS) {
+          throw new RpcParamError("log query result exceeds the node limit; narrow the filter", "FILTER_RESULT_TOO_LARGE");
+        }
+      }
+    }
+  }
+  return out;
+}
 
 const RAW_HEX = /^0x([0-9a-fA-F]{2})+$/;
 
@@ -127,21 +296,21 @@ function entryFromRawTx(raw, chainId) {
   } catch {
     throw new RpcParamError("transaction cannot be decoded");
   }
-  if (tx.to === undefined) throw new RpcParamError("contract creation is not supported");
-  if (tx.data.length > 0) throw new RpcParamError("only plain value transfers are supported");
-  if (tx.gasPrice !== TESTNET_GAS_POLICY.gasPriceBase) throw new RpcParamError("gas price must equal the Testnet gas price");
-  if (tx.v === undefined || tx.r === undefined || tx.s === undefined) throw new RpcParamError("transaction is not signed");
+  if (tx.gasPrice !== TESTNET_GAS_POLICY.gasPriceBase) throw new RpcParamError("gas price must equal the Testnet gas price", "BAD_GAS_PRICE");
+  if (tx.v === undefined || tx.r === undefined || tx.s === undefined) throw new RpcParamError("transaction is not signed", "UNSIGNED_TX");
   // v = 27/28 is a pre-EIP-155 signature with no chain id: valid on every chain, so a
   // transaction signed for any other network by the same key could be replayed here.
-  if (tx.v === 27n || tx.v === 28n) throw new RpcParamError("transaction must be EIP-155 replay-protected");
+  if (tx.v === 27n || tx.v === 28n) throw new RpcParamError("transaction must be EIP-155 replay-protected", "UNPROTECTED_SIGNATURE");
+  const data = tx.data && tx.data.length > 0 ? "0x" + Buffer.from(tx.data).toString("hex") : "0x";
   const entry = {
     nonce: tx.nonce.toString(),
     gasLimit: tx.gasLimit.toString(),
-    to: tx.to.toString().toLowerCase(),
+    to: tx.to === undefined || tx.to === null ? null : tx.to.toString().toLowerCase(),
     value: tx.value.toString(),
     v: tx.v.toString(),
     r: tx.r.toString(),
     s: tx.s.toString(),
+    ...(data === "0x" ? {} : { data }),
   };
   return { entry, hash: "0x" + Buffer.from(keccak_256(bytes)).toString("hex") };
 }
@@ -192,24 +361,30 @@ function baseFeeOf(block) {
 
 function blockView(block, node = null) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
+  const results = node?.evmResultsByHash?.get(block.hash) ?? null;
+  const receiptPairs = receiptsOfBlock(block, results);
+  const receipts = receiptPairs.map((item) => item.receipt);
+  let gasUsed = 0n;
+  for (const receipt of receipts) gasUsed += BigInt(receipt.gasUsed ?? 0);
+  const evmTransactions = transactionsOfBlock(block).map((item) => dataHex(item.hash));
   return {
     number: toHex(block.height),
     hash: dataHex(block.hash),
     parentHash: dataHex(block.prevHash),
     nonce: block.work ? toHex(block.work.nonce) : "0x0",
     sha3Uncles: ZERO32,
-    logsBloom: ZERO32,
+    logsBloom: logsBloomOfReceipts(receipts),
     transactionsRoot: dataHex(block.merkleRoot),
     stateRoot: block.stateRoot ? dataHex(block.stateRoot) : ZERO32,
-    receiptsRoot: ZERO32,
+    receiptsRoot: receiptsRootOf(receipts),
     miner: ZERO20,
     difficulty: target === null ? "0x0" : toHex(TWO_256 / target),
     extraData: "0x",
     gasLimit: toHex(TESTNET_GAS_POLICY.blockGasLimit),
-    gasUsed: toHex(gasUsedOf(block, node)),
+    gasUsed: toHex(gasUsed),
     baseFeePerGas: toHex(baseFeeOf(block)),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
-    transactions: block.txs.map((tx) => dataHex(txId(tx))),
+    transactions: [...block.txs.map((tx) => dataHex(txId(tx))), ...evmTransactions],
     uncles: [],
   };
 }
@@ -248,9 +423,9 @@ const METHODS = {
   eth_syncing: { needsEvm: false, run: () => false },
   eth_getCode: {
     needsEvm: true,
-    run: (_node, params) => {
-      addressOf(params?.[0]);
-      return "0x";
+    run: (node, params) => {
+      const address = addressParam(params);
+      return evmView(node, params, 1).codeOf(address);
     },
   },
   eth_getBlockByNumber: {
@@ -263,16 +438,30 @@ const METHODS = {
     },
   },
   eth_gasPrice: { needsEvm: true, run: (node) => toHex(baseFeeOf(node.tip)) },
-  eth_estimateGas: { needsEvm: true, run: (node, params) => estimateTransferGas(node, params) },
-  // Simulates a plain transfer: "0x" (no return data) when it would go through, a rejection with the reason otherwise.
+  eth_estimateGas: {
+    needsEvm: true,
+    run: (node, params) => {
+      const call = parseCallParams(params, { requireLatestTag: false });
+      if (isPlainCall(node, call)) {
+        checkPlainCallBalance(node, call);
+        return toHex(INTRINSIC_GAS);
+      }
+      return simulateCall(node, call).then((result) => toHex(result.gasRequired));
+    },
+  },
+  // Simulates a call or creation on a read-only clone. Plain transfer returns "0x"; contract calls return the return data.
   eth_call: {
     needsEvm: true,
     run: (node, params) => {
-      if (params?.[1] !== undefined && params[1] !== "latest") throw new RpcParamError("only the latest block tag is supported");
-      checkPlainTransfer(node, params);
-      return "0x";
+      const call = parseCallParams(params, { requireLatestTag: true });
+      if (isPlainCall(node, call)) {
+        checkPlainCallBalance(node, call);
+        return "0x";
+      }
+      return simulateCall(node, call).then((result) => result.returnValue ?? "0x");
     },
   },
+  eth_getLogs: { needsEvm: true, run: (node, params) => logsForFilter(node, params) },
   eth_getTransactionReceipt: {
     needsEvm: true,
     run: (node, params) => {
@@ -301,10 +490,12 @@ const METHODS = {
     needsEvm: true,
     run: (node, params) => {
       const { entry, hash } = entryFromRawTx(params?.[0], chainIdOf(node));
+      const reject = (err) => { throw new RpcTxError(err?.message ?? "transaction rejected", err?.code ?? null); };
       try {
-        node.addEvmEntry(entry);
+        const accepted = node.addEvmEntry(entry);
+        if (accepted && typeof accepted.then === "function") return accepted.then(() => hash, reject);
       } catch (err) {
-        throw new RpcTxError(err.message);
+        reject(err);
       }
       return hash;
     },
@@ -344,21 +535,36 @@ function handleOne(node, request) {
   if (entry.needsEvm && !evmEnabled(node)) {
     return rpcError(id, RPC_ERRORS.EVM_DISABLED, "EVM methods are not enabled on this chain");
   }
-  try {
-    return { jsonrpc: "2.0", id, result: entry.run(node, params) };
-  } catch (err) {
-    if (err instanceof RpcParamError) return rpcError(id, RPC_ERRORS.INVALID_PARAMS, err.message);
-    if (err instanceof RpcTxError) return rpcError(id, RPC_ERRORS.TX_REJECTED, err.message);
+  const toError = (err) => {
+    if (err instanceof RpcParamError) return rpcError(id, RPC_ERRORS.INVALID_PARAMS, err.message, err.reason);
+    if (err instanceof RpcTxError) return rpcError(id, RPC_ERRORS.TX_REJECTED, err.message, err.reason);
     return rpcError(id, RPC_ERRORS.INTERNAL, "Internal error");
+  };
+  try {
+    const result = entry.run(node, params);
+    if (result && typeof result.then === "function") {
+      return result.then((value) => ({ jsonrpc: "2.0", id, result: value }), toError);
+    }
+    return { jsonrpc: "2.0", id, result };
+  } catch (err) {
+    return toError(err);
   }
 }
 
 // Accepts one request object or a batch (array). A batch returns an array of responses in the same order.
+// A batch with a method that may execute a contract is handled sequentially so state reads stay ordered.
 export function handleRpc(node, body) {
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Empty batch");
     if (body.length > MAX_RPC_BATCH_SIZE) {
       return [rpcError(null, RPC_ERRORS.INVALID_REQUEST, "Batch size exceeds the node limit")];
+    }
+    if (body.some((request) => request && typeof request.method === "string" && MAYBE_ASYNC_METHODS.has(request.method))) {
+      return (async () => {
+        const responses = [];
+        for (const request of body) responses.push(await handleOne(node, request));
+        return responses;
+      })();
     }
     return body.map((request) => handleOne(node, request));
   }

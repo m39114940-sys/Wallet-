@@ -2,7 +2,7 @@
 
 Stage 11 adds acceptance of EIP-2718 typed transactions on the real EVM path:
 
-- Type `0x01` (EIP-2930 access list) and type `0x02` (EIP-1559 fee market) are decoded by `evm/typed-tx.js` and applied through the same `applyTransferEntry` path as legacy transfers.
+- Type `0x01` (EIP-2930 access list) and type `0x02` (EIP-1559 fee market) are decoded by `evm/typed-tx.js`. Plain transfers use `applyTransferEntry`; typed calls and creation with calldata use `applyEvmEntry` through the same block and mempool paths as legacy contract transactions.
 - The sender is recovered from the signature; no base-fee market and no burn are introduced.
 - Fees for type 1 follow the legacy fixed gas price. Type 2 (EIP-1559) uses the dynamic base fee of the block: `effectiveGasPrice = min(maxFeePerGas, baseFeePerGas + maxPriorityFeePerGas)`, with `baseFeePerGas` derived from the parent block's gas usage. See `docs/protocols/dynamic-fee-market.md`.
 - Strict validation: unknown type, extra fields, `maxPriorityFeePerGas > maxFeePerGas`, `maxFeePerGas < gasPriceBase`, invalid or oversized access list, bad signature, wrong chain id, and nonce mismatch are rejected.

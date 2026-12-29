@@ -1,6 +1,6 @@
 # Ethereum Wallet and Contract Compatibility
 
-**Enforced by:** `tests/wallet-compat.test.js`. If you change the JSON-RPC surface, update this matrix and that test in the same change.
+**Enforced by:** `tests/wallet-compat.test.js` and `tests/piece23-evm-rpc-recovery.test.js`. If you change the JSON-RPC surface, update this matrix and those tests in the same change.
 **Scope:** the EVM JSON-RPC endpoint on chains with an explicit state-root version (Testnet). Native SNN wallet transactions (`/tx`) are covered by `wallet-api.test.js` and `wallet-network-integration.test.js`.
 
 ## Transactions
@@ -9,41 +9,40 @@
 |---|---|---|
 | Legacy EIP-155 value transfer, signed by an external library (`@ethereumjs/tx`) | ✅ accepted | The full wallet send flow is tested |
 | Legacy transfer signed for another chain (e.g. Ethereum mainnet) | ❌ rejected | Replay protection |
-| Pre-EIP-155 unprotected signature (`v` = 27/28) | ❌ rejected at RPC | Was **accepted** before this change. The block-level rule is tracked separately (see below) |
-| Call data (ERC-20 `transfer`, any contract call) | ❌ rejected | `only plain value transfers are supported` |
-| Contract creation | ❌ rejected | `contract creation is not supported` |
-| EIP-1559 / EIP-2930 typed transactions (plain transfer) | ✅ accepted | Signed by the wallet, fee fields checked against the fixed gas price. See [protocols/typed-transactions-v1.md](protocols/typed-transactions-v1.md) |
+| Pre-EIP-155 unprotected signature (`v` = 27/28) | ❌ rejected at RPC | Was accepted before B36. The block-level rule is tracked separately (see below) |
+| Legacy contract call with calldata | ✅ accepted | Accepted through RPC and mempool on state-root chains |
+| Legacy contract creation (`to` missing/null, initcode in `data`) | ✅ accepted | EIP-3860 limit and initcode word gas apply |
+| EIP-1559 / EIP-2930 typed transactions (plain transfer, call, or creation) | ✅ accepted | Signed by the wallet; fee fields checked against the fixed gas price or block base fee. See [protocols/typed-transactions-v1.md](protocols/typed-transactions-v1.md) |
 | Gas price different from the Testnet price | ❌ rejected | Fixed gas price policy |
 
 ## JSON-RPC methods
 
-| Method | Status |
-|---|---|
-| `eth_chainId`, `net_version`, `web3_clientVersion` | ✅ |
-| `eth_blockNumber`, `eth_gasPrice`, `eth_getBalance`, `eth_getTransactionCount` (`latest`/`pending`) | ✅ |
-| `eth_estimateGas`, `eth_call` | ✅ plain transfers only |
-| `eth_sendRawTransaction`, `eth_getTransactionReceipt` | ✅ |
-| `eth_getTransactionByHash` | ✅ | Committed transaction, or the mempool entry with `blockHash`/`blockNumber`/`transactionIndex` `null`; `null` for an unknown hash |
-| Batch requests (≤100), string or numeric ids | ✅ |
-| `eth_getBlockByNumber` (`latest`, `pending`, `earliest`, retained hex height) | ✅ header only | No `baseFeePerGas`, so wallets keep legacy pricing; full transaction objects are refused |
-| `eth_getBlockByHash` | ❌ `-32601` |
-| `eth_getCode` | ✅ always `0x` | Accurate while no contract code exists |
-| `eth_feeHistory`, `eth_maxPriorityFeePerGas` | ❌ `-32601` |
-| `eth_getLogs` | ❌ `-32601` |
+| Method | Status | Notes |
+|---|---|---|
+| `eth_chainId`, `net_version`, `web3_clientVersion` | ✅ | |
+| `eth_blockNumber`, `eth_gasPrice`, `eth_getBalance`, `eth_getTransactionCount` (`latest`/`pending`) | ✅ | |
+| `eth_estimateGas` | ✅ | Plain transfers keep 21,000 gas; contract calls and creation are simulated read-only and return gas sufficient for the same path |
+| `eth_call` | ✅ | Plain transfers keep the old path; contract calls return return data; reverts and out-of-gas return `TX_REJECTED` with `error.data.reason` |
+| `eth_sendRawTransaction` | ✅ | Legacy and typed transfers, calls, and creation. Returns a Promise for contract entries (the HTTP server awaits it) |
+| `eth_getTransactionReceipt` | ✅ | Derived from committed blocks; includes `status`, `gasUsed`, `cumulativeGasUsed`, `effectiveGasPrice`, `contractAddress`, `logs`, `logsBloom`, `type` |
+| `eth_getTransactionByHash` | ✅ | Committed transaction or mempool entry with mined fields `null` |
+| `eth_getLogs` | ✅ | Reads logs from derived receipts. Supports `fromBlock`, `toBlock`, `address`, `topics`; rejects unknown fields; limits: 10,000 blocks, 1,000 logs |
+| `eth_getCode` | ✅ | Real code for `latest` and `pending` |
+| Batch requests (≤100), string or numeric ids | ✅ | Batches containing `eth_sendRawTransaction`, `eth_call`, or `eth_estimateGas` run sequentially |
+| `eth_getBlockByNumber` (`latest`, `pending`, `earliest`, retained hex height) | ✅ header only | `logsBloom` and `receiptsRoot` are derived from receipts; `transactions` lists SNN ids then EVM transaction hashes; full transaction objects are refused |
+| `eth_getBlockByHash` | ❌ `-32601` | |
+| `eth_feeHistory`, `eth_maxPriorityFeePerGas` | ❌ `-32601` | |
 | `eth_accounts` | ✅ `[]` | The node holds no keys |
 | `eth_syncing` | ✅ `false` | Startup replays a bounded local history before serving |
 
 ## What this means for wallets and contracts
 
-- **Libraries (ethers.js, viem, web3.js) with a raw signed legacy transaction:** compatible for SNN transfers, provided they set `type: 0` and use the node's gas price.
-- **Browser wallets such as MetaMask:** **network setup and legacy sends are supported.** The four calls below now answer, so a wallet can add the network and sign a legacy transfer:
-  - `eth_getBlockByNumber` for `latest` (header carries `baseFeePerGas` equal to the fixed gas price, so a 1559 wallet charges exactly the node's price);
-  - `eth_getCode` returning `0x`, which is accurate while contracts do not exist;
-  - `eth_accounts` returning `[]`;
-  - `eth_syncing` returning `false`.
-  A wallet can now follow its own transaction to confirmation: `eth_getTransactionByHash` answers for a pending mempool entry (with the mined fields `null`) and for a committed block, and `eth_getTransactionReceipt` takes over once the block is committed. Typed transactions (0x01, 0x02) are accepted for plain transfers. Full transaction objects (`eth_getBlockByNumber` with `true`) are refused rather than approximated.
-- **Smart contracts (ERC-20, ERC-721, any Solidity):** **not supported.** The node executes plain transfers only; contract execution, logs and receipts with logs do not exist. This is a product decision, not a test gap.
+- **Libraries (ethers.js, viem, web3.js) with a raw signed legacy or typed transaction:** compatible for SNN transfers, contract calls, and creation on state-root chains, provided they use the node's gas price and chain ID.
+- **Browser wallets such as MetaMask:** network setup and legacy sends are supported. `eth_getBlockByNumber`, `eth_getCode`, `eth_accounts`, and `eth_syncing` answer so a wallet can add the network and sign a transaction. `eth_getTransactionByHash` and `eth_getTransactionReceipt` follow pending and committed transactions. Typed transactions (0x01, 0x02) are accepted for transfers, calls, and creation. Full transaction objects (`eth_getBlockByNumber` with `true`) are still refused rather than approximated.
+- **Smart contracts (ERC-20, ERC-721, and Shanghai Solidity):** **supported through RPC/mempool on chains with a state-root version** for Shanghai opcodes, storage, logs, receipts, revert, out-of-gas, `SELFDESTRUCT` (Shanghai rule), EIP-3860 limits, and CREATE2. Cancun features (MCOPY, TSTORE/TLOAD, EIP-6780, blobs) are not supported.
+- **Limits that stay explicit:** `transactionsRoot` in the RPC header is still the block's SNN Merkle root; fixing it would change the block format. `stateRoot` is the chain's composite state root. No eth tracing, historical state calls, or state proofs are offered. No SNN/EVM value bridge exists or is enabled.
 
-## Open item
+## Notes
 
-`applyTransferEntry` (block execution) still accepts an unprotected `v` = 27/28 entry if a proposer includes one directly. Rejecting it is a consensus-rule change, so it is tracked separately and should go together with a check that no committed Testnet block contains such an entry.
+- `applyTransferEntry` (block execution) still accepts an unprotected `v` = 27/28 entry if a proposer includes one directly. Rejecting it is a consensus-rule change, so it is tracked separately and should go together with a check that no committed Testnet block contains such an entry.
+- See [security/piece23-evm-hardening.md](security/piece23-evm-hardening.md) for the audit of what existed on main, what this change added, the stable RPC reason codes, and the remaining work.

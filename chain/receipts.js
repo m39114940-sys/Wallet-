@@ -7,11 +7,54 @@ import { createTestnetCommon } from "../evm/engine.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "../evm/params.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js";
+import { RLP } from "@ethereumjs/rlp";
+import { unhashedMptRoot, EMPTY_TRIE_ROOT } from "../evm/state.js";
 
 const hexOf = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const ZERO_BLOOM = "0x" + "00".repeat(256);
 const bytesOf = (hex) => (hex && hex !== "0x" ? Uint8Array.from(Buffer.from(hex.slice(2), "hex")) : new Uint8Array(0));
+
+function intToBytes(value) {
+  if (value === 0n) return new Uint8Array(0);
+  let hex = value.toString(16);
+  if (hex.length % 2 !== 0) hex = "0" + hex;
+  return Uint8Array.from(Buffer.from(hex, "hex"));
+}
+
+// Block-level bloom: bitwise OR of the receipt blooms, as Ethereum defines it.
+export function logsBloomOfReceipts(receipts) {
+  const bloom = new Uint8Array(256);
+  for (const receipt of receipts) {
+    const bytes = bytesOf(receipt.logsBloom);
+    for (let i = 0; i < 256; i++) bloom[i] |= bytes[i] ?? 0;
+  }
+  return hexOf(bloom);
+}
+
+// Ethereum receipts trie root over RLP-encoded receipts keyed by RLP(transaction index).
+// Typed receipts are encoded as type byte followed by the RLP list (EIP-2718).
+export function receiptsRootOf(receipts) {
+  if (!Array.isArray(receipts) || receipts.length === 0) return EMPTY_TRIE_ROOT;
+  const pairs = receipts.map((receipt, index) => {
+    const logs = (receipt.logs ?? []).map((log) => [
+      bytesOf(log.address),
+      (log.topics ?? []).map((topic) => bytesOf(topic)),
+      bytesOf(log.data),
+    ]);
+    const fields = [
+      intToBytes(receipt.status === "0x1" ? 1n : 0n),
+      intToBytes(BigInt(receipt.cumulativeGasUsed)),
+      bytesOf(receipt.logsBloom),
+      logs,
+    ];
+    const encoded = RLP.encode(fields);
+    const type = Number(BigInt(receipt.type ?? "0x0"));
+    const value = type === 0 ? encoded : Uint8Array.from([type, ...encoded]);
+    return { key: RLP.encode(intToBytes(BigInt(index))), value };
+  });
+  return unhashedMptRoot(pairs);
+}
 
 // Ethereum logs bloom: 256 bytes, three low bits of keccak(address/topic) per set bit.
 export function logsBloomOf(logs) {

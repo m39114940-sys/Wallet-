@@ -107,6 +107,10 @@
 - ما كاينش precompiles مضمونة/مختبرة ولا tracing/debug ولا state history للـ`eth_call`، ولا جسر قيمة بين SNN وEVM.
 - **تغيير مقصود فـB36:** جذر حسابات EVM غير الفارغ ولى MPT (Merkle Patricia Trie) بدل SHA-256 على JSON؛ هادشي مطلوب صراحة فالبند 4. السلاسل اللي ما فيها حتى حساب EVM كتبقى على الجذر القديم بلا تغيير. حقول البلوك، تنسيق المعاملات، Genesis، المعروض، الإجماع، قواعد الرسوم، والإصدار ما تبدلاتش؛ زيادة `data` اختيارية فإدخال EVM فقط.
 
+## تحديث Piece 23
+
+الفجوات المذكورة أعلاه فـJSON-RPC (استدعاء/إنشاء العقود عبر RPC، typed contract tx، `eth_getCode` الحقيقي، `eth_call`/`eth_estimateGas` للعقود، `eth_getLogs`، و`logsBloom`/`receiptsRoot` فالترويسة) تسدّت فـPiece 23. راجع [piece23-evm-hardening.md](piece23-evm-hardening.md). باقي بدون تغيير: لا Cancun، لا جسر قيمة، ولا تغيير فـGenesis/الإجماع/تنسيق البلوك.
+
 ## الاختبارات
 
 - `tests/b36-evm-contracts.test.js`: 15 اختبار.

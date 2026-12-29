@@ -245,6 +245,10 @@ export function validateGenesis(config) {
     throw bad("حد الحصة يجب أن يكون عدداً صحيحاً بين 1 و 10000 نقطة أساس.");
   }
   if (!Array.isArray(config.validators) || config.validators.length === 0) throw bad("لا يوجد مدققون في التأسيس.");
+  // SNN allocations use the snn1 address format only. An EVM 0x address here is refused before Genesis.
+  if (!Array.isArray(config.allocations) || config.allocations.some((address) => typeof address === "string" && !isValidAddress(address))) {
+    throw bad("عناوين تخصيصات SNN في التأسيس غير صالحة.");
+  }
   if (config.rules !== undefined && config.rules !== RULES_HYBRID) throw bad("قواعد الشبكة غير معروفة.");
   if (config.blockLimits !== undefined) {
     try {

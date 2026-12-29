@@ -102,11 +102,8 @@ test("transactions the node cannot execute are rejected with JSON-RPC errors and
         createLegacyTx(base, { common: new Common({ chain: Mainnet, hardfork: Hardfork.Shanghai }) }).sign(KEY),
       "pre-EIP-155 unprotected signature":
         createLegacyTx(base, { common: new Common({ chain: Mainnet, hardfork: Hardfork.TangerineWhistle }) }).sign(KEY),
-      "ERC-20 style call data": createLegacyTx({ ...base, data: hexToBytes("0xa9059cbb") }, { common }).sign(KEY),
-      "contract creation": createLegacyTx({ ...base, to: undefined, gasLimit: 100_000n }, { common }).sign(KEY),
-      "EIP-1559 typed call with calldata": createFeeMarket1559Tx(
-        { nonce: 0n, maxFeePerGas: gasPrice, maxPriorityFeePerGas: 0n, gasLimit: INTRINSIC_GAS, to: hexToBytes(RECIPIENT), value: 1n, data: hexToBytes("0xa9059cbb"), chainId: common.chainId() },
-        { common },
+      "legacy transaction with a different gas price": createLegacyTx(
+        { ...base, gasPrice: gasPrice + 1n }, { common },
       ).sign(KEY),
     };
     assert.equal(cases["pre-EIP-155 unprotected signature"].v, 27n, "fixture must really be unprotected");
@@ -164,7 +161,6 @@ const NOT_IMPLEMENTED = [
   ["eth_getBlockByHash", ["0x" + "0".repeat(64), false]],
   ["eth_feeHistory", ["0x1", "latest", []]],
   ["eth_maxPriorityFeePerGas", []],
-  ["eth_getLogs", [{}]],
 ];
 
 test("wallet methods that are not implemented answer METHOD_NOT_FOUND instead of a wrong value", async () => {

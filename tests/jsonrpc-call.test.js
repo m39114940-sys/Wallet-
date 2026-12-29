@@ -32,12 +32,22 @@ test("a sender who cannot pay value plus fee is refused with the reason", () => 
   assert.equal(res.error.code, RPC_ERRORS.TX_REJECTED);
 });
 
-test("calldata is refused as invalid params", () => {
-  assert.equal(call(fakeNode(), [{ to: TO, data: "0x1234" }]).error.code, RPC_ERRORS.INVALID_PARAMS);
+test("calldata to an account without code is simulated read-only and returns empty data", async () => {
+  const node = fakeNode();
+  const before = node.state.evm.root();
+  const res = await call(node, [{ from: FROM, to: TO, data: "0x1234" }]);
+  assert.equal(res.result, "0x");
+  assert.equal(node.state.evm.root(), before);
 });
 
-test("contract creation is refused as invalid params", () => {
-  assert.equal(call(fakeNode(), [{ value: "0x1" }]).error.code, RPC_ERRORS.INVALID_PARAMS);
+test("contract creation with a sender is simulated read-only", async () => {
+  const res = await call(fakeNode(), [{ from: FROM, data: "0x00" }]);
+  assert.equal(res.error, undefined);
+});
+
+test("contract creation with value and no sender is refused as invalid params", async () => {
+  const res = await call(fakeNode(), [{ value: "0x1" }]);
+  assert.equal(res.error.code, RPC_ERRORS.INVALID_PARAMS);
 });
 
 test("a block tag other than latest is refused as invalid params", () => {

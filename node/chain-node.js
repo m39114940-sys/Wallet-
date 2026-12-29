@@ -310,6 +310,8 @@ export class ChainNode {
     this.evmMempool = new Map(); // signed EVM transfers waiting for a block; only on state-root-enabled chains
     this.evmMempoolBytes = 0;
     this.evmMempoolState = null; // confirmed EVM state plus accepted pending transfers, rebuilt after commits/adoption
+    this.evmSubmissionQueue = Promise.resolve(); // serializes async contract admission into the shadow state
+    this.evmPendingSubmissions = 0;
     this.evmReceipts = new Map(); // transaction hash -> receipt, derived from the blocks (see syncReceiptIndex)
     this.evmTransactions = new Map(); // transaction hash -> transaction object, derived from the blocks
     this.evmResultsByHash = new Map(); // block hash -> EVM execution results used to build receipts
@@ -2040,12 +2042,13 @@ export class ChainNode {
     return this.addEvmEntry(raw);
   }
 
-  addEvmEntry(raw) {
+  // Checks that must run after any earlier queued contract admission has finished.
+  #prepareEvmAdmission(raw) {
     if (!hasStateRoot(this.genesis)) throw new ChainError("EVM_DISABLED", "معاملات EVM غير مفعّلة على هذه السلسلة.");
     checkEvmEntryShape(raw);
     const entry = { ...raw };
     const id = evmEntryId(entry);
-    if (this.evmMempool.has(id)) return { evmTxId: id, status: "known" };
+    if (this.evmMempool.has(id)) return { known: true, id };
     if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
     const entryBytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
     if (entryBytes > this.maxMempoolBytes || this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
@@ -2055,16 +2058,60 @@ export class ChainNode {
     // to the shadow state also enforces sequential sender nonces and prevents duplicate-nonce
     // entries from consuming repeated O(ledger-size) clone work.
     if (this.evmMempoolState === null) this.evmMempoolState = this.state.evm.clone();
+    return { known: false, entry, id, entryBytes };
+  }
+
+  #looksPlainEntry(entry) {
+    return entry.to !== null && entry.to !== undefined &&
+      (entry.data === undefined || entry.data === "0x") &&
+      (entry.accessList === undefined || entry.accessList.length === 0) &&
+      this.evmMempoolState.codeOf(entry.to) === "0x";
+  }
+
+  #acceptEvmEntry(prepared) {
+    this.evmMempool.set(prepared.id, prepared.entry);
+    this.evmMempoolBytes += prepared.entryBytes;
+    this.gossip("/evm-tx", prepared.entry);
+    return { evmTxId: prepared.id, status: "accepted" };
+  }
+
+  // Contract creation and calls need the asynchronous EVM. They are serialized in arrival order
+  // so the shared shadow state cannot interleave two executions.
+  #queueEvmAdmission(raw) {
+    const run = async () => {
+      const prepared = this.#prepareEvmAdmission(raw);
+      if (prepared.known) return { evmTxId: prepared.id, status: "known" };
+      try {
+        await applyEvmEntry(this.evmMempoolState, prepared.entry, evmChainIdOf(this.genesis));
+      } catch (err) {
+        if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", err.message);
+        throw err;
+      }
+      return this.#acceptEvmEntry(prepared);
+    };
+    this.evmPendingSubmissions += 1;
+    const next = this.evmSubmissionQueue.then(run, run).finally(() => { this.evmPendingSubmissions -= 1; });
+    this.evmSubmissionQueue = next.catch(() => {});
+    return next;
+  }
+
+  addEvmEntry(raw) {
+    // Plain transfers keep the synchronous path. If an async contract admission is already queued
+    // or the raw entry can be a contract tx, go through the ordered queue instead.
+    if (this.evmPendingSubmissions > 0 || typeof raw !== "object" || raw === null || raw.to === null || raw.to === undefined ||
+        (raw.data !== undefined && raw.data !== "0x") || (raw.accessList !== undefined && raw.accessList.length > 0)) {
+      return this.#queueEvmAdmission(raw);
+    }
+    const prepared = this.#prepareEvmAdmission(raw);
+    if (prepared.known) return { evmTxId: prepared.id, status: "known" };
+    if (!this.#looksPlainEntry(prepared.entry)) return this.#queueEvmAdmission(raw);
     try {
-      applyTransferEntry(this.evmMempoolState, entry, evmChainIdOf(this.genesis));
+      applyTransferEntry(this.evmMempoolState, prepared.entry, evmChainIdOf(this.genesis));
     } catch (err) {
       if (err instanceof EvmError) throw new ChainError("BAD_EVM_TX", err.message);
       throw err;
     }
-    this.evmMempool.set(id, entry);
-    this.evmMempoolBytes += entryBytes;
-    this.gossip("/evm-tx", entry);
-    return { evmTxId: id, status: "accepted" };
+    return this.#acceptEvmEntry(prepared);
   }
 
   // Trusted, already admitted peers that may receive mining work. Mining never adds a peer.

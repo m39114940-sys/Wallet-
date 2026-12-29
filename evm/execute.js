@@ -73,6 +73,72 @@ function selfdestructedKeys(execResult) {
   return keys.map((key) => (typeof key === "string" ? key : hexOf(key)).toLowerCase());
 }
 
+// Read-only simulation for eth_call and eth_estimateGas on contract calls and creation.
+// Runs on a clone of the accounts, never changes nonce or balance, and charges no fee.
+// Returns { success, gasUsed, gasRequired, returnValue, logs, contractAddress, error }.
+export async function simulateEvmCall(accounts, { from, to = null, value = 0n, data = "0x", gasLimit, chainId = EVM_CHAIN_IDS.testnet }) {
+  if (to !== null && (typeof to !== "string" || !/^0x[0-9a-f]{40}$/.test(to))) {
+    throw new EvmError("BAD_ADDRESS", "recipient must be a valid EVM address");
+  }
+  if (typeof from !== "string" || !/^0x[0-9a-f]{40}$/.test(from)) {
+    throw new EvmError("BAD_ADDRESS", "sender must be a valid EVM address");
+  }
+  if (typeof value !== "bigint" || value < 0n) throw new EvmError("BAD_VALUE", "value must be a non-negative BigInt");
+  if (typeof data !== "string" || !/^0x([0-9a-f]{2})*$/.test(data)) {
+    throw new EvmError("BAD_DATA", "data must be 0x-prefixed lowercase even-length hex");
+  }
+  if (to === null && (data.length - 2) / 2 > MAX_INITCODE_SIZE) {
+    throw new EvmError("INITCODE_TOO_LARGE", `initcode is larger than ${MAX_INITCODE_SIZE} bytes`);
+  }
+  const decoded = { to, data, accessList: [] };
+  const intrinsic = intrinsicGasOf(decoded);
+  if (gasLimit < intrinsic) throw new EvmError("GAS_TOO_LOW", `gas limit ${gasLimit} is below intrinsic gas ${intrinsic}`);
+  checkGasLimit(gasLimit, TESTNET_GAS_POLICY);
+  const work = accounts.clone();
+  if (value > work.get(from).balance) {
+    throw new EvmError("INSUFFICIENT_BALANCE", "balance is below the transferred value");
+  }
+  const adapter = createEvmAccountsStateManager(work);
+  const evm = await createEVM({ common: createTestnetCommon(chainId), stateManager: adapter });
+  const fromAddress = new Address(Buffer.from(from.slice(2), "hex"));
+  let result;
+  try {
+    result = await evm.runCall({
+      caller: fromAddress,
+      origin: fromAddress,
+      to: to === null ? undefined : new Address(Buffer.from(to.slice(2), "hex")),
+      value,
+      data: data === "0x" ? new Uint8Array(0) : Uint8Array.from(Buffer.from(data.slice(2), "hex")),
+      gasLimit: gasLimit - intrinsic,
+      gasPrice: TESTNET_GAS_POLICY.gasPriceBase,
+    });
+  } catch (error) {
+    if (error instanceof EvmError) throw error;
+    throw new EvmError("EVM_EXECUTION_FAILED", error?.message ?? "EVM execution failed");
+  }
+  const exec = result.execResult;
+  const succeeded = exec.exceptionError === undefined;
+  const refund = exec.gasRefund ?? 0n;
+  const gasBeforeRefund = intrinsic + exec.executionGasUsed;
+  let gasUsed = gasBeforeRefund;
+  if (refund > 0n) {
+    const cap = gasUsed / 5n;
+    gasUsed -= refund > cap ? cap : refund;
+  }
+  const selfdestructed = selfdestructedKeys(exec);
+  const logs = (exec.logs ?? []).map(normalizeLog);
+  return {
+    success: succeeded,
+    gasUsed,
+    gasRequired: gasBeforeRefund,
+    returnValue: exec.returnValue ? hexOf(exec.returnValue) : "0x",
+    logs,
+    contractAddress: result.createdAddress ? result.createdAddress.toString().toLowerCase() : null,
+    selfdestructed,
+    error: succeeded ? null : (exec.exceptionError?.error ?? "execution failed"),
+  };
+}
+
 // Applies one entry to `accounts`. On any validation error or EVM failure the original
 // accounts are unchanged except for a valid transaction that reverted: its nonce and fee
 // still apply, as on Ethereum. Returns a receipt-shaped execution result.

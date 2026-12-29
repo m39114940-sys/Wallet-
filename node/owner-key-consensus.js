@@ -324,7 +324,20 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
     ? options.threshold
     : registry.threshold;
   const replayGuard = options.replayGuard instanceof OwnerReplayGuard ? options.replayGuard : null;
-  const now = registry.now();
+  // Consensus time is mandatory and authoritative: a caller-supplied signedAt
+  // must never be trusted for key validity/revocation (backdating attack).
+  let consensusTime = options.consensusTime;
+  if (consensusTime === undefined) consensusTime = input?.consensusTime;
+  if (consensusTime === undefined) consensusTime = input?.blockTime;
+  if (consensusTime === undefined) consensusTime = input?.timestamp;
+  if (consensusTime === undefined) consensusTime = input?.now;
+  if (consensusTime === undefined || consensusTime === null) {
+    fail("OWNER_CONSENSUS_TIME_MISSING");
+  }
+  if (typeof consensusTime === "bigint") consensusTime = Number(consensusTime);
+  if (!Number.isSafeInteger(consensusTime)) {
+    fail("OWNER_CONSENSUS_TIME_INVALID");
+  }
   const seenSigners = new Set();
   let validCount = 0;
   const validSigners = [];
@@ -341,7 +354,7 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
     }
     seenSigners.add(signerId);
     if (replayGuard) {
-      const replay = replayGuard.inspect({ ...input, keyId }, signature);
+      const replay = replayGuard.inspect({ ...input, keyId, consensusTime }, signature);
       if (replay.replay) {
         rejected.push({ keyId, reason: replay.duplicate ? "REPLAY_DUPLICATE" : "REPLAY_STALE_HEIGHT" });
         fail("OWNER_REPLAY_DETECTED");
@@ -352,16 +365,15 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
       rejected.push({ keyId, reason: "UNKNOWN_KEY" });
       fail("OWNER_KEY_UNKNOWN");
     }
-    const signedAt = Number.isSafeInteger(entry?.signedAt) ? entry.signedAt : registry.now();
-    if (key.revoked) {
+    if (key.revoked && (key.revokedAt === null || consensusTime >= key.revokedAt)) {
       rejected.push({ keyId, reason: "REVOKED_KEY" });
       fail("OWNER_KEY_REVOKED");
     }
-    if (signedAt < key.validFrom || signedAt > key.validUntil) {
+    if (consensusTime < key.validFrom || consensusTime > key.validUntil) {
       rejected.push({ keyId, reason: "EXPIRED_KEY" });
       fail("OWNER_KEY_EXPIRED");
     }
-    const ok = await registry.verifySignature({ ...input, signedAt }, signature, keyId);
+    const ok = await registry.verifySignature({ ...input, signedAt: consensusTime, consensusTime }, signature, keyId);
     if (ok) {
       validCount += 1;
       validSigners.push(keyId);
@@ -380,8 +392,7 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
     for (const entry of Array.isArray(signatures) ? signatures : []) {
       const keyId = entry?.keyId ?? entry?.signerId ?? entry?.id;
       const signature = entry?.signature ?? entry?.sig;
-      const signerId = entry?.signerId ?? keyId;
-      replayGuard.check({ ...input, keyId }, signature);
+      replayGuard.check({ ...input, keyId, consensusTime }, signature);
     }
   }
   return Object.freeze({

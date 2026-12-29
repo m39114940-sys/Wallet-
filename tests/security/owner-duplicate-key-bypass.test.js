@@ -31,7 +31,7 @@ test("owner consensus: one key cannot fill a 2-of-3 threshold via signerId label
     { keyId: keys[0].id, signerId: "label-B", signature: sig },
   ];
   await assert.rejects(
-    verifyOwnerThreshold(input, forged, registry),
+    verifyOwnerThreshold(input, forged, registry, { consensusTime: Date.now() }),
     (e) => e.code === "OWNER_DUPLICATE_SIGNER",
   );
 });
@@ -48,11 +48,11 @@ test("owner consensus: replay guard is keyed by signing key, not signerId label"
   for (const k of keys) {
     sigs.push({ keyId: k.id, signerId: k.id, signature: await signText(k.privateKeyDer, ownerConsensusMessage(input)) });
   }
-  await verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard });
+  await verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard, consensusTime: Date.now() });
   // A replay that keeps the same keyId but changes the signerId label must still be caught.
   const replay = sigs.map((s) => ({ ...s, signerId: "relabeled" }));
   await assert.rejects(
-    verifyOwnerThreshold(input, replay, registry, { replayGuard: guard }),
+    verifyOwnerThreshold(input, replay, registry, { replayGuard: guard, consensusTime: Date.now() }),
     (e) => e.code === "OWNER_REPLAY_DETECTED",
   );
 });

@@ -121,11 +121,12 @@ export class FinalityTracker {
     const chainId = args.ownerChainId ?? args.chainId ?? "snn-testnet";
     const height = args.height;
     const hash = args.hash;
+    const consensusTime = args.consensusTime ?? args.blockTime ?? args.timestamp;
     await verifyOwnerThreshold(
-      { operationType, chainId, height, blockHash: hash },
+      { operationType, chainId, height, blockHash: hash, consensusTime },
       args.ownerSignatures,
       registry,
-      { replayGuard: args.ownerReplayGuard, threshold: args.ownerThreshold }
+      { replayGuard: args.ownerReplayGuard, threshold: args.ownerThreshold, consensusTime }
     );
     const {
       ownerSignatures, ownerRegistry, ownerReplayGuard, ownerThreshold,

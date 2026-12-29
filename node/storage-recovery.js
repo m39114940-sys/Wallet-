@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { join, resolve, basename, dirname } from "node:path";
+import { join, resolve, basename, dirname, isAbsolute, sep, posix } from "node:path";
 import { atomicWriteFile, sha256Hex } from "./atomic-store-file.js";
 
 const ENOSPC = "ENOSPC";
@@ -279,12 +279,42 @@ export function validateSnapshot(dir) {
     return true;
   }
   const manifest = readCrashSafeJson(manifestPath);
-  if (!manifest || !Array.isArray(manifest.files)) fail("BACKUP_MANIFEST_CORRUPT");
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) fail("BACKUP_MANIFEST_CORRUPT");
+  if (!Array.isArray(manifest.files)) fail("BACKUP_MANIFEST_CORRUPT");
+  const rootResolved = resolve(dir);
   for (const entry of manifest.files) {
-    const full = join(dir, entry.path);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("BACKUP_MANIFEST_CORRUPT");
+    if (typeof entry.path !== "string" || entry.path.length === 0) fail("BACKUP_MANIFEST_CORRUPT");
+    if (typeof entry.sha256 !== "string" || !/^[0-9a-fA-F]{64}$/.test(entry.sha256)) fail("BACKUP_MANIFEST_CORRUPT");
+    if (entry.size !== undefined && (!Number.isSafeInteger(entry.size) || entry.size < 0)) fail("BACKUP_MANIFEST_CORRUPT");
+    // Strict path validation: no absolute, no traversal, no separators abuse.
+    const rawPath = entry.path;
+    if (rawPath.includes("\0") || rawPath.includes("\\")) fail("BACKUP_UNSAFE_PATH");
+    if (isAbsolute(rawPath)) fail("BACKUP_UNSAFE_PATH");
+    const normalized = posix.normalize(rawPath);
+    if (normalized === "" || normalized === "." || normalized === "..") fail("BACKUP_UNSAFE_PATH");
+    if (normalized.startsWith("/") || normalized.startsWith("../") || normalized.includes("/../") || normalized.endsWith("/..")) {
+      fail("BACKUP_UNSAFE_PATH");
+    }
+    const parts = normalized.split("/");
+    if (parts.some((p) => p === "" || p === "." || p === "..")) fail("BACKUP_UNSAFE_PATH");
+    // Confinement: resolved target must stay inside root.
+    const full = resolve(rootResolved, ...parts);
+    if (full !== rootResolved && !full.startsWith(rootResolved + sep)) fail("BACKUP_UNSAFE_PATH");
+    // Reject symlinks anywhere along the path and require a regular file.
+    let cur = rootResolved;
+    for (const part of parts) {
+      cur = join(cur, part);
+      let st;
+      try { st = lstatSync(cur); } catch { st = null; }
+      if (st && st.isSymbolicLink()) fail("BACKUP_UNSAFE_PATH");
+    }
     if (!existsSync(full)) fail("BACKUP_MISSING_FILE");
+    let finalStat;
+    try { finalStat = lstatSync(full); } catch { finalStat = null; }
+    if (!finalStat || !finalStat.isFile() || finalStat.isSymbolicLink()) fail("BACKUP_UNSAFE_PATH");
     const hash = sha256File(full);
-    if (hash !== entry.sha256) fail("BACKUP_HASH_MISMATCH");
+    if (hash.toLowerCase() !== entry.sha256.toLowerCase()) fail("BACKUP_HASH_MISMATCH");
   }
   return true;
 }

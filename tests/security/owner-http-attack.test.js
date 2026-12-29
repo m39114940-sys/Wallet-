@@ -62,6 +62,7 @@ test("owner HTTP: no signature is rejected and changes nothing", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 1, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: [],
     });
@@ -93,6 +94,7 @@ test("owner HTTP: one of three signatures is below threshold", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 2, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: sigs,
     });
@@ -125,6 +127,7 @@ test("owner HTTP: two valid signatures are accepted", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 1, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: sigs,
     });
@@ -157,6 +160,7 @@ test("owner HTTP: replay is rejected and counter unchanged", async () => {
     const first = await post(url, "/owner/consensus-change", {
       height: 4, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerOperationType: "CONSENSUS_CHANGE",
       ownerSignatures: sigs,
@@ -167,6 +171,7 @@ test("owner HTTP: replay is rejected and counter unchanged", async () => {
     const replay = await post(url, "/owner/consensus-change", {
       height: 4, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerOperationType: "CONSENSUS_CHANGE",
       ownerSignatures: sigs,
@@ -203,6 +208,7 @@ test("owner HTTP: revoked key is rejected", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 5, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: sigs,
     });
@@ -240,6 +246,7 @@ test("owner HTTP: expired key is rejected", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 7, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: sigs,
     });
@@ -274,6 +281,7 @@ test("owner HTTP: wrong domain is rejected", async () => {
     const res = await post(url, "/owner/checkpoint", {
       height: 6, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: sigs,
     });
@@ -312,6 +320,7 @@ test("owner HTTP: malformed body and bad signature are rejected", async () => {
     const hash = "1".repeat(64);
     const missing = await post(url, "/owner/checkpoint", {
       chainId: "snn-owner-http",
+      timestamp: Date.now(),
       ownerSignatures: [{ keyId: keys[0].id, signerId: keys[0].id, signature: "0".repeat(128) }],
     });
     const missingBody = await json(missing);
@@ -320,6 +329,7 @@ test("owner HTTP: malformed body and bad signature are rejected", async () => {
     const badSig = await post(url, "/owner/checkpoint", {
       height: 8, hash, round: 0, power: 1, total: 1,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
       chainId: "snn-owner-http",
       ownerSignatures: [{ keyId: keys[0].id, signerId: keys[0].id, signature: "zz" + "0".repeat(126) }],
     });
@@ -348,6 +358,7 @@ test("owner HTTP: commitment and consensus-change endpoints reject no signature"
       const res = await post(url, path, {
         height: 9, hash: "2".repeat(64), round: 0, power: 1, total: 1,
         certificate: [{ validator: "v", signature: "0".repeat(128) }],
+      timestamp: Date.now(),
         chainId: "snn-owner-http",
         ownerSignatures: [],
       });

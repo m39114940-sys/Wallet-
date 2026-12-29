@@ -234,6 +234,8 @@
 - [perf/ledger-benchmark.md](perf/ledger-benchmark.md)
 - [perf/network-propagation-benchmark.md](perf/network-propagation-benchmark.md)
 - [performance-stage9.md](performance-stage9.md)
+- [soak-multi-node.md](soak-multi-node.md)
+- [stress-runner.md](stress-runner.md)
 
 ## العمليات (docs/operations)
 

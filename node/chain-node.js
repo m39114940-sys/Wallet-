@@ -332,6 +332,7 @@ export class ChainNode {
     this.chainMutation = Promise.resolve(); // serialize durable chain-tip changes with sync adoption
     this.consensus = new Consensus({ node: this, keys: validator, roundMs });
     this.timer = null;
+    this.mempoolGossipTimer = null;
     this.lastError = null;
     // A persistence error is fail-stop: never continue consensus with uncertain disk state.
     this.storageFault = null;
@@ -486,6 +487,10 @@ export class ChainNode {
     if (this.timer || this.dialTimer || this.syncTimer) return;
     if (this.miningAbortController.signal.aborted) this.miningAbortController = new AbortController();
     this.dialTimer = setInterval(() => this.maintainPeers().catch(() => {}), DIAL_INTERVAL_MS);
+    this.mempoolGossipTimer = setInterval(() => {
+      if (this.closing || this.closed) return;
+      try { for (const tx of this.mempool.values()) this.gossip("/tx", tx); } catch {}
+    }, 2000);
     this.syncTimer = setInterval(() => {
       if (this.syncRunning || this.closing || this.closed) return;
       this.syncRunning = true;
@@ -525,6 +530,8 @@ export class ChainNode {
     this.miningP2PService?.close();
     if (this.dialTimer) clearInterval(this.dialTimer);
     this.dialTimer = null;
+    if (this.mempoolGossipTimer) clearInterval(this.mempoolGossipTimer);
+    this.mempoolGossipTimer = null;
     if (this.syncTimer) clearInterval(this.syncTimer);
     this.syncTimer = null;
     if (this.timer) clearInterval(this.timer);
@@ -2377,11 +2384,18 @@ export class ChainNode {
       // The block is committed with a quorum, and this chain finalizes at depth one.
       for (const tx of block.txs ?? []) {
         const id = txId(tx);
-        this.runTxLifecycle(() => this.txLifecycle.advanceTo(id, "Committed", {
-          reasonCode: "TX_COMMITTED",
-          height: block.height,
-          blockHash: block.hash,
-        }));
+        try {
+          this.runTxLifecycle(() => this.txLifecycle.advanceTo(id, "Committed", {
+            reasonCode: "TX_COMMITTED",
+            height: block.height,
+            blockHash: block.hash,
+          }));
+        } catch (e) {
+          if (e?.code !== "TX_TRANSITION_TERMINAL") throw e;
+          // A transaction can expire locally while the block is still committed by quorum.
+          // Do not let a terminal lifecycle state abort commit of an already-certified block.
+          this.log("tx lifecycle advance skipped: " + (e?.message ?? String(e)));
+        }
       }
       // The fee actually debited for an SNN transaction is the block fee of the
       // parent (feeOf), not a value read from tx fields that normalise away.
@@ -2394,13 +2408,19 @@ export class ChainNode {
         const admission = isWithdrawal(tx) ? 0n : (blockFee > hold.amount ? hold.amount : blockFee);
         // Consensus currently debits only the admission fee for an SNN transfer.
         // The execution hold is therefore refunded in full; execution cost is real (zero here).
-        this.#settleHold(id, "Committed", {
-          admissionFee: admission,
-          executionFee: 0n,
-          reasonCode: "TX_COMMITTED",
-          height: block.height,
-          blockHash: block.hash,
-        });
+        try {
+          this.#settleHold(id, "Committed", {
+            admissionFee: admission,
+            executionFee: 0n,
+            reasonCode: "TX_COMMITTED",
+            height: block.height,
+            blockHash: block.hash,
+          });
+        } catch (e) {
+          if (e?.code !== "FEE_DOUBLE_DEBIT") throw e;
+          // A retried commit must not fail forever because the fee hold was already settled.
+          this.log("fee settle skipped: " + (e?.message ?? String(e)));
+        }
       }
       // Remove committed transactions from a private copy of the pending pools before
       // rebuilding, so the published state and pending cache change together.

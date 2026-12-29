@@ -52,8 +52,23 @@ function atomicWrite(filePath, value) {
     } finally {
       closeSync(fd);
     }
-    if (process.platform === "win32" && existsSync(filePath)) { try { unlinkSync(filePath); } catch { /* best effort */ } }
-    renameSync(tmp, filePath);
+    let lastRenameError;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        renameSync(tmp, filePath);
+        lastRenameError = null;
+        break;
+      } catch (err) {
+        lastRenameError = err;
+        if (attempt < 4 && (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EACCES")) {
+          const until = Date.now() + (attempt + 1) * 10;
+          while (Date.now() < until) { /* short backoff */ }
+          continue;
+        }
+        break;
+      }
+    }
+    if (lastRenameError) throw lastRenameError;
     syncDirectory(dir);
   } finally {
     try { unlinkSync(tmp); } catch { /* already renamed or gone */ }

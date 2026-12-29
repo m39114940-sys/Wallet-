@@ -25,6 +25,7 @@ This document is the review an auditor and the owner read before launch. It list
 | B65 | Owner-key threshold bypass (duplicate signer identity keyed on signerId label) | branch b65-existing-code-audit | merged (#723) | `tests/security/owner-duplicate-key-bypass.test.js` | `docs/AUDIT-2026-12-29-b65.md` |
 | B66 | Owner-key `signedAt` consensus time + backup manifest path traversal | branch b66-hardening-signedat-backup | pending PR | `tests/security/owner-signedat-consensus-time.test.js`, `tests/security/backup-manifest-path-traversal.test.js` | `docs/AUDIT-2026-12-29-b65.md` (B66 update) |
 | B67 | P0 remaining review (witness lifecycle, tx lifecycle, consensus/checkpoints, storage, jsonrpc/p2p) | branch b67-p0-witness-lifecycle-audit | pending PR | focused existing tests (no new regression tests; no confirmed P0/P1) | `docs/AUDIT-2026-12-29-b67.md` |
+| B68 | P0 crypto hardening first batch (inventory + threat model) | branch b68-crypto-p0-hardening | pending PR | full npm test (review-only, no new code fixes) | `docs/AUDIT-2026-12-29-b68.md`, `security/threat-model.md` |
 
 ## 2. Open risks
 

@@ -14,10 +14,12 @@ import { createTestnetCommon } from "../evm/engine.js";
 import { EvmError } from "../evm/errors.js";
 import { simulateEvmCall } from "../evm/execute.js";
 import { checkGasLimit } from "../evm/gas.js";
-import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY } from "../chain/core.js";
+import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY, BLOCK_GAS_LIMIT } from "../chain/core.js";
 import { receiptsOfBlock, receiptsRootOf, logsBloomOfReceipts, transactionsOfBlock } from "../chain/receipts.js";
 
 import { estimateFee } from "./fee-market.js";
+import { nextBaseFee } from "../chain/fees.js";
+import { parseAmount } from "../js/ledger.js";
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
@@ -326,17 +328,89 @@ const TWO_256 = 1n << 256n;
 function blockAt(node, tag) {
   if (tag === undefined || tag === "latest" || tag === "pending") return node.tip;
   if (!Array.isArray(node.blocks) || node.blocks.length === 0) {
-    throw new RpcParamError("block history is not available on this node");
+    throw new RpcParamError("block history is not available on this node", "BLOCK_NOT_FOUND");
   }
   if (tag === "earliest") return node.blocks[0];
   if (typeof tag !== "string" || !HEX_QUANTITY.test(tag)) {
-    throw new RpcParamError("only latest, pending, earliest or a retained block number is supported");
+    throw new RpcParamError("only latest, pending, earliest or a retained block number is supported", "BAD_BLOCK_TAG");
   }
   const requested = Number(BigInt(tag));
   if (!Number.isSafeInteger(requested) || requested < 0 || requested > node.tip.height || requested >= node.blocks.length) {
-    throw new RpcParamError("block not found");
+    throw new RpcParamError("block not found", "BLOCK_NOT_FOUND");
   }
   return node.blocks[requested];
+}
+
+function blockHashParam(raw) {
+  if (typeof raw !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+    throw new RpcParamError("block hash must be 32 bytes of 0x-prefixed hex", "BAD_BLOCK_HASH");
+  }
+  return raw.toLowerCase();
+}
+
+function fullTxFlag(raw) {
+  if (raw === undefined) return false;
+  if (typeof raw !== "boolean") {
+    throw new RpcParamError("full transaction flag must be a boolean", "BAD_BLOCK_FULL");
+  }
+  return raw;
+}
+
+function txIndexParam(raw) {
+  if (typeof raw !== "string" || !HEX_QUANTITY.test(raw)) {
+    throw new RpcParamError("transaction index must be a 0x-prefixed hex quantity", "INVALID_TX_INDEX");
+  }
+  const value = BigInt(raw);
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RpcParamError("transaction index is out of range", "INVALID_TX_INDEX");
+  }
+  return Number(value);
+}
+
+function blockByHash(node, hash) {
+  if (!Array.isArray(node.blocks)) return null;
+  for (const block of node.blocks) {
+    if (dataHex(block.hash).toLowerCase() === hash) return block;
+  }
+  return null;
+}
+
+// Native SNN transactions are not Ethereum transactions. They are returned in full block views
+// with their native SNN from/to values and kind marker, never with a fabricated 0x address.
+function nativeTransactionView(block, tx, index) {
+  let value = "0x0";
+  try {
+    value = toHex(parseAmount(tx.amount ?? tx.units ?? "0"));
+  } catch {
+    value = "0x0";
+  }
+  const view = {
+    hash: dataHex(txId(tx)),
+    blockHash: dataHex(block.hash),
+    blockNumber: toHex(block.height),
+    transactionIndex: toHex(index),
+    from: tx.from ?? null,
+    to: tx.to ?? null,
+    value,
+    nonce: Number.isSafeInteger(tx.nonce) ? toHex(tx.nonce) : "0x0",
+    gas: "0x0",
+    gasPrice: "0x0",
+    input: "0x",
+    type: "0x0",
+    kind: "snn-native",
+  };
+  if (tx.type !== undefined) view.nativeType = String(tx.type);
+  return view;
+}
+
+function blockTransactionAt(block, index) {
+  if (!Number.isSafeInteger(index) || index < 0) return null;
+  const nativeCount = Array.isArray(block.txs) ? block.txs.length : 0;
+  const evmPairs = transactionsOfBlock(block);
+  const total = nativeCount + evmPairs.length;
+  if (index >= total) return null;
+  if (index < nativeCount) return nativeTransactionView(block, block.txs[index], index);
+  return evmPairs[index - nativeCount].transaction;
 }
 
 // Gas the committed block actually used. Receipts are derived from the block and its execution
@@ -359,14 +433,23 @@ function baseFeeOf(block) {
   return block?.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
 }
 
-function blockView(block, node = null) {
+function blockView(block, node = null, fullTransactions = false) {
   const target = block.work ? BigInt("0x" + block.work.target) : null;
   const results = node?.evmResultsByHash?.get(block.hash) ?? null;
   const receiptPairs = receiptsOfBlock(block, results);
   const receipts = receiptPairs.map((item) => item.receipt);
   let gasUsed = 0n;
   for (const receipt of receipts) gasUsed += BigInt(receipt.gasUsed ?? 0);
-  const evmTransactions = transactionsOfBlock(block).map((item) => dataHex(item.hash));
+  const evmPairs = transactionsOfBlock(block);
+  const transactions = fullTransactions
+    ? [
+        ...block.txs.map((tx, index) => nativeTransactionView(block, tx, index)),
+        ...evmPairs.map((item) => item.transaction),
+      ]
+    : [
+        ...block.txs.map((tx) => dataHex(txId(tx))),
+        ...evmPairs.map((item) => dataHex(item.hash)),
+      ];
   return {
     number: toHex(block.height),
     hash: dataHex(block.hash),
@@ -384,9 +467,94 @@ function blockView(block, node = null) {
     gasUsed: toHex(gasUsed),
     baseFeePerGas: toHex(baseFeeOf(block)),
     timestamp: toHex(Math.floor(block.timestamp / 1000)),
-    transactions: [...block.txs.map((tx) => dataHex(txId(tx))), ...evmTransactions],
+    transactions,
     uncles: [],
   };
+}
+
+const MAX_FEE_HISTORY_BLOCKS = 1024;
+
+// Reward is the gas-weighted lowest effective priority fee needed for each requested percentile.
+function rewardForBlock(block, node, percentiles) {
+  const results = node?.evmResultsByHash?.get(block.hash) ?? null;
+  const pairs = receiptsOfBlock(block, results).map(({ receipt }) => {
+    const effective = BigInt(receipt.effectiveGasPrice);
+    const base = BigInt(receipt.baseFeePerGas);
+    return { gasUsed: BigInt(receipt.gasUsed), tip: effective > base ? effective - base : 0n };
+  });
+  pairs.sort((a, b) => (a.tip < b.tip ? -1 : a.tip > b.tip ? 1 : 0));
+  const totalGas = pairs.reduce((sum, item) => sum + item.gasUsed, 0n);
+  return percentiles.map((percentile) => {
+    if (totalGas === 0n) return "0x0";
+    const target = BigInt(Math.max(1, Math.ceil((percentile / 100) * Number(totalGas))));
+    let cumulative = 0n;
+    for (const item of pairs) {
+      cumulative += item.gasUsed;
+      if (cumulative >= target) return toHex(item.tip);
+    }
+    return toHex(pairs.length === 0 ? 0n : pairs[pairs.length - 1].tip);
+  });
+}
+
+function feeHistory(node, params) {
+  const rawCount = params?.[0];
+  if (typeof rawCount !== "string" || !HEX_QUANTITY.test(rawCount)) {
+    throw new RpcParamError("blockCount must be a 0x-prefixed hex quantity", "BAD_FEE_HISTORY_COUNT");
+  }
+  const countBig = BigInt(rawCount);
+  if (countBig < 1n) throw new RpcParamError("blockCount must be positive", "BAD_FEE_HISTORY_COUNT");
+  if (countBig > BigInt(MAX_FEE_HISTORY_BLOCKS)) {
+    throw new RpcParamError("blockCount exceeds the fee history limit", "FEE_HISTORY_RANGE_TOO_LARGE");
+  }
+  if (!Array.isArray(node.blocks) || node.blocks.length === 0) {
+    throw new RpcParamError("block history is not available on this node", "BAD_FEE_HISTORY_BLOCK");
+  }
+  const tipHeight = Math.min(node.tip?.height ?? node.blocks.length - 1, node.blocks.length - 1);
+  const rawNewest = params?.[1];
+  let newest;
+  if (rawNewest === "latest" || rawNewest === "pending") newest = tipHeight;
+  else if (rawNewest === "earliest") newest = 0;
+  else if (typeof rawNewest === "string" && HEX_QUANTITY.test(rawNewest)) {
+    const requested = BigInt(rawNewest);
+    if (requested > BigInt(tipHeight)) throw new RpcParamError("newest block is beyond the chain tip", "BAD_FEE_HISTORY_BLOCK");
+    newest = Number(requested);
+  } else {
+    throw new RpcParamError("newestBlock must be earliest, latest, pending or a retained block number", "BAD_FEE_HISTORY_BLOCK");
+  }
+  const rawPercentiles = params?.[2];
+  let percentiles = null;
+  if (rawPercentiles !== undefined) {
+    if (!Array.isArray(rawPercentiles)) {
+      throw new RpcParamError("rewardPercentiles must be an array", "BAD_FEE_HISTORY_PERCENTILE");
+    }
+    let previous = -Infinity;
+    for (const percentile of rawPercentiles) {
+      if (typeof percentile !== "number" || !Number.isFinite(percentile) || percentile < 0 || percentile > 100 || percentile < previous) {
+        throw new RpcParamError("rewardPercentiles must be increasing numbers between 0 and 100", "BAD_FEE_HISTORY_PERCENTILE");
+      }
+      previous = percentile;
+    }
+    percentiles = rawPercentiles;
+  }
+  const oldest = Math.max(0, newest - Number(countBig) + 1);
+  const baseFeePerGas = [];
+  const gasUsedRatio = [];
+  const reward = [];
+  for (let height = oldest; height <= newest; height++) {
+    const block = node.blocks[height];
+    const baseFee = baseFeeOf(block);
+    const gasUsed = gasUsedOf(block, node);
+    baseFeePerGas.push(toHex(baseFee));
+    gasUsedRatio.push(Number(gasUsed) / Number(TESTNET_GAS_POLICY.blockGasLimit));
+    if (percentiles !== null) reward.push(rewardForBlock(block, node, percentiles));
+    if (height === newest) {
+      const parentGasUsed = BigInt(block.evmTxs?.length ?? 0) * INTRINSIC_GAS;
+      baseFeePerGas.push(toHex(nextBaseFee({ parentBaseFee: baseFee, parentGasUsed, gasLimit: BLOCK_GAS_LIMIT })));
+    }
+  }
+  const out = { oldestBlock: toHex(oldest), baseFeePerGas, gasUsedRatio };
+  if (percentiles !== null) out.reward = reward;
+  return out;
 }
 
 const METHODS = {
@@ -430,11 +598,41 @@ const METHODS = {
   },
   eth_getBlockByNumber: {
     needsEvm: true,
+    run: (node, params) => blockView(blockAt(node, params?.[0]), node, fullTxFlag(params?.[1])),
+  },
+  eth_getBlockByHash: {
+    needsEvm: true,
     run: (node, params) => {
-      if (params?.[1] !== undefined && params[1] !== false) {
-        throw new RpcParamError("full transaction objects are not supported; pass false");
+      const hash = blockHashParam(params?.[0]);
+      const full = fullTxFlag(params?.[1]);
+      const block = blockByHash(node, hash);
+      return block === null ? null : blockView(block, node, full);
+    },
+  },
+  eth_getTransactionByBlockHashAndIndex: {
+    needsEvm: true,
+    run: (node, params) => {
+      const hash = blockHashParam(params?.[0]);
+      const index = txIndexParam(params?.[1]);
+      const block = blockByHash(node, hash);
+      return block === null ? null : blockTransactionAt(block, index);
+    },
+  },
+  eth_getTransactionByBlockNumberAndIndex: {
+    needsEvm: true,
+    run: (node, params) => blockTransactionAt(blockAt(node, params?.[0]), txIndexParam(params?.[1])),
+  },
+  eth_feeHistory: {
+    needsEvm: true,
+    run: (node, params) => feeHistory(node, params),
+  },
+  eth_maxPriorityFeePerGas: {
+    needsEvm: true,
+    run: (node, params) => {
+      if (params !== undefined && params.length > 0) {
+        throw new RpcParamError("eth_maxPriorityFeePerGas takes no parameters", "BAD_MAX_PRIORITY_PARAMS");
       }
-      return blockView(blockAt(node, params?.[0]), node);
+      return "0x0";
     },
   },
   eth_gasPrice: { needsEvm: true, run: (node) => toHex(baseFeeOf(node.tip)) },
@@ -467,7 +665,7 @@ const METHODS = {
     run: (node, params) => {
       const hash = params?.[0];
       if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
-        throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex");
+        throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex", "BAD_TX_HASH");
       }
       return node.evmReceipt(hash.toLowerCase());
     },
@@ -479,7 +677,7 @@ const METHODS = {
     run: (node, params) => {
       const hash = params?.[0];
       if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) {
-        throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex");
+        throw new RpcParamError("transaction hash must be 32 bytes of 0x-prefixed hex", "BAD_TX_HASH");
       }
       return node.evmTransaction(hash.toLowerCase());
     },
@@ -533,7 +731,7 @@ function handleOne(node, request) {
   const entry = Object.prototype.hasOwnProperty.call(METHODS, method) ? METHODS[method] : null;
   if (entry === null) return rpcError(id, RPC_ERRORS.METHOD_NOT_FOUND, "Method not found");
   if (entry.needsEvm && !evmEnabled(node)) {
-    return rpcError(id, RPC_ERRORS.EVM_DISABLED, "EVM methods are not enabled on this chain");
+    return rpcError(id, RPC_ERRORS.EVM_DISABLED, "EVM methods are not enabled on this chain", "EVM_DISABLED");
   }
   const toError = (err) => {
     if (err instanceof RpcParamError) return rpcError(id, RPC_ERRORS.INVALID_PARAMS, err.message, err.reason);

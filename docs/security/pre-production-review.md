@@ -22,7 +22,8 @@ This document is the review an auditor and the owner read before launch. It list
 | B28 | Reward security, mining quotas and crash-safe payout ledger | #530 | `277da66d` | `tests/b28-reward-security.test.js` | `docs/security/b28-reward-security.md` |
 | B29 | Graded stress and scale harness | #537 | `16e1d178` | `tests/b29-stress-scale.test.js` | `docs/security/b29-stress-scale.md` |
 | B31 | Hybrid Ed25519 + ML-DSA-65 signing and PKCS#11 key provider | #554 | in review | `tests/b31-pqc-signing-hsm.test.js` | `docs/security/b31-pqc-signing-hsm.md` |
-| B65 | Owner-key threshold bypass (duplicate signer identity keyed on signerId label) | branch b65-existing-code-audit | pending PR | `tests/security/owner-duplicate-key-bypass.test.js` | `docs/AUDIT-2026-12-29-b65.md` |
+| B65 | Owner-key threshold bypass (duplicate signer identity keyed on signerId label) | branch b65-existing-code-audit | merged (#723) | `tests/security/owner-duplicate-key-bypass.test.js` | `docs/AUDIT-2026-12-29-b65.md` |
+| B66 | Owner-key `signedAt` consensus time + backup manifest path traversal | branch b66-hardening-signedat-backup | pending PR | `tests/security/owner-signedat-consensus-time.test.js`, `tests/security/backup-manifest-path-traversal.test.js` | `docs/AUDIT-2026-12-29-b65.md` (B66 update) |
 
 ## 2. Open risks
 

@@ -21,7 +21,7 @@ test("owner consensus: single signature is rejected", async () => {
   const input = { operationType: OWNER_OPERATION_TYPES.CHECKPOINT, chainId: "c", height: 10, blockHash: "a".repeat(64) };
   const sig = await signText(keys[0].privateKeyDer, ownerConsensusMessage(input));
   await assert.rejects(
-    verifyOwnerThreshold(input, [{ keyId: keys[0].id, signature: sig }], registry),
+    verifyOwnerThreshold(input, [{ keyId: keys[0].id, signature: sig }], registry, { consensusTime: Date.now() }),
     (e) => e.code === "OWNER_THRESHOLD_NOT_MET"
   );
 });
@@ -35,7 +35,7 @@ test("owner consensus: insufficient threshold is rejected", async () => {
     sigs.push({ keyId: keys[i].id, signature: await signText(keys[i].privateKeyDer, ownerConsensusMessage(input)) });
   }
   await assert.rejects(
-    verifyOwnerThreshold(input, sigs, registry),
+    verifyOwnerThreshold(input, sigs, registry, { consensusTime: Date.now() }),
     (e) => e.code === "OWNER_THRESHOLD_NOT_MET"
   );
 });
@@ -49,9 +49,9 @@ test("owner consensus: replay is rejected", async () => {
   for (const k of keys) {
     sigs.push({ keyId: k.id, signerId: k.id, signature: await signText(k.privateKeyDer, ownerConsensusMessage(input)) });
   }
-  await verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard });
+  await verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard, consensusTime: Date.now() });
   await assert.rejects(
-    verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard }),
+    verifyOwnerThreshold(input, sigs, registry, { replayGuard: guard, consensusTime: Date.now() }),
     (e) => e.code === "OWNER_REPLAY_DETECTED"
   );
 });
@@ -66,7 +66,7 @@ test("owner consensus: old and revoked keys are rejected", async () => {
     sigs.push({ keyId: k.id, signature: await signText(k.privateKeyDer, ownerConsensusMessage(input)) });
   }
   await assert.rejects(
-    verifyOwnerThreshold(input, sigs, registry),
+    verifyOwnerThreshold(input, sigs, registry, { consensusTime: Date.now() }),
     (e) => e.code === "OWNER_KEY_EXPIRED" || e.code === "OWNER_KEY_REVOKED"
   );
 });
@@ -79,7 +79,7 @@ test("owner consensus: valid threshold succeeds", async () => {
   for (let i = 0; i < 2; i++) {
     sigs.push({ keyId: keys[i].id, signerId: keys[i].id, signature: await signText(keys[i].privateKeyDer, ownerConsensusMessage(input)) });
   }
-  const result = await verifyOwnerThreshold(input, sigs, registry);
+  const result = await verifyOwnerThreshold(input, sigs, registry, { consensusTime: Date.now() });
   assert.equal(result.ok, true);
   assert.equal(result.validCount, 2);
 });
@@ -103,6 +103,7 @@ test("owner consensus real path: valid quorum records commitment", async () => {
     power: 1n,
     total: 1n,
     certificate: [{ validator: "v", signature: "0".repeat(128) }],
+    timestamp: Date.now(),
     ownerOperationType: "CHECKPOINT",
     ownerChainId: "snn-testnet",
     ownerSignatures: sigs,
@@ -125,6 +126,7 @@ test("owner consensus real path: no quorum is rejected", async () => {
       power: 1n,
       total: 1n,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+    timestamp: Date.now(),
       ownerOperationType: "BLOCK",
       ownerChainId: "snn-testnet",
       ownerSignatures: sigs,
@@ -151,6 +153,7 @@ test("owner consensus real path: replay is rejected", async () => {
     power: 1n,
     total: 1n,
     certificate: [{ validator: "v", signature: "0".repeat(128) }],
+    timestamp: Date.now(),
     ownerOperationType: "CONSENSUS_CHANGE",
     ownerChainId: "snn-testnet",
     ownerSignatures: sigs,
@@ -165,6 +168,7 @@ test("owner consensus real path: replay is rejected", async () => {
       power: 1n,
       total: 1n,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+    timestamp: Date.now(),
       ownerOperationType: "CONSENSUS_CHANGE",
       ownerChainId: "snn-testnet",
       ownerSignatures: sigs,
@@ -193,6 +197,7 @@ test("owner consensus real path: revoked key is rejected", async () => {
       power: 1n,
       total: 1n,
       certificate: [{ validator: "v", signature: "0".repeat(128) }],
+    timestamp: Date.now(),
       ownerOperationType: "CHECKPOINT",
       ownerChainId: "snn-testnet",
       ownerSignatures: sigs,

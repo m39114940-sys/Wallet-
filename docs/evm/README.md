@@ -26,6 +26,12 @@
 - استدعاء العقود وإنشاؤها، وسجلات الأحداث (logs)، ومعاملات EIP-2718 من النوع المُكتوب.
 - قرار المالك بشأن نطاق استدعاء العقود، لأنه يحدد مدى توافق المحافظ.
 
+**تحديث Piece 23:** أُضيف مسار RPC للعقود (نشر واستدعاء legacy وtyped)، و`eth_getCode` يعيد الكود الحقيقي، و`eth_call`/`eth_estimateGas` يحاكيان العقود، و`eth_getLogs` يقرأ السجلات من الإيصالات، و`logsBloom`/`receiptsRoot` مشتقان في ترويسة JSON-RPC. التفاصيل في [../security/piece23-evm-hardening.md](../security/piece23-evm-hardening.md).
+
+**تحديث Piece 24 (الجزء A):** أُضيفت قراءات `eth_getBlockByHash` و`eth_getTransactionByBlockHashAndIndex` و`eth_getTransactionByBlockNumberAndIndex` و`eth_feeHistory` و`eth_maxPriorityFeePerGas`، وأصبح `eth_getBlockByNumber(..., true)` يعيد كائنات المعاملات الكاملة. `blockHash` في المعاملات والإيصالات والسجلات أصبح بادئة `0x`. كل الأخطاء الجديدة تحمل `error.data.reason` ثابتاً، والطرق ترفض على السلاسل غير المفعّلة لـEVM. التفاصيل في [../security/piece24-evm-completion.md](../security/piece24-evm-completion.md).
+
+**ما بقي من Piece 24:** الجزء B (استمرارية mempool EVM بعد restart)، الجزء C (اختبار حتمي لعقدتين بلا مؤقتات أو عشوائية)، والجزء D (فحوصات برمجية وجدول توافق المحافظ).
+
 ## ما يمنع الإكمال الآن
 
 1. **قرارات المالك:** الرسوم (توزيع 85/10 مع الحرق، وحدود متحكم الرسوم)، ونسبة PoW/PoS، وطول الحقبة، وتمويل العجز، وتأكيد جدول الهاردفورك (`shanghai` وكلها عند الكتلة صفر).

@@ -7,11 +7,55 @@ import { createTestnetCommon } from "../evm/engine.js";
 import { TESTNET_GAS_POLICY, EVM_CHAIN_IDS } from "../evm/params.js";
 import { INTRINSIC_GAS } from "../evm/transfer.js";
 import { effectiveGasPrice as computeEffectiveGasPrice } from "../chain/fees.js";
+import { RLP } from "@ethereumjs/rlp";
+import { unhashedMptRoot, EMPTY_TRIE_ROOT } from "../evm/state.js";
 
 const hexOf = (bytes) => "0x" + Buffer.from(bytes).toString("hex");
 const toHex = (n) => "0x" + BigInt(n).toString(16);
 const ZERO_BLOOM = "0x" + "00".repeat(256);
+const dataHex = (value) => (typeof value === "string" && value.startsWith("0x") ? value : "0x" + value);
 const bytesOf = (hex) => (hex && hex !== "0x" ? Uint8Array.from(Buffer.from(hex.slice(2), "hex")) : new Uint8Array(0));
+
+function intToBytes(value) {
+  if (value === 0n) return new Uint8Array(0);
+  let hex = value.toString(16);
+  if (hex.length % 2 !== 0) hex = "0" + hex;
+  return Uint8Array.from(Buffer.from(hex, "hex"));
+}
+
+// Block-level bloom: bitwise OR of the receipt blooms, as Ethereum defines it.
+export function logsBloomOfReceipts(receipts) {
+  const bloom = new Uint8Array(256);
+  for (const receipt of receipts) {
+    const bytes = bytesOf(receipt.logsBloom);
+    for (let i = 0; i < 256; i++) bloom[i] |= bytes[i] ?? 0;
+  }
+  return hexOf(bloom);
+}
+
+// Ethereum receipts trie root over RLP-encoded receipts keyed by RLP(transaction index).
+// Typed receipts are encoded as type byte followed by the RLP list (EIP-2718).
+export function receiptsRootOf(receipts) {
+  if (!Array.isArray(receipts) || receipts.length === 0) return EMPTY_TRIE_ROOT;
+  const pairs = receipts.map((receipt, index) => {
+    const logs = (receipt.logs ?? []).map((log) => [
+      bytesOf(log.address),
+      (log.topics ?? []).map((topic) => bytesOf(topic)),
+      bytesOf(log.data),
+    ]);
+    const fields = [
+      intToBytes(receipt.status === "0x1" ? 1n : 0n),
+      intToBytes(BigInt(receipt.cumulativeGasUsed)),
+      bytesOf(receipt.logsBloom),
+      logs,
+    ];
+    const encoded = RLP.encode(fields);
+    const type = Number(BigInt(receipt.type ?? "0x0"));
+    const value = type === 0 ? encoded : Uint8Array.from([type, ...encoded]);
+    return { key: RLP.encode(intToBytes(BigInt(index))), value };
+  });
+  return unhashedMptRoot(pairs);
+}
 
 // Ethereum logs bloom: 256 bytes, three low bits of keccak(address/topic) per set bit.
 export function logsBloomOf(logs) {
@@ -81,7 +125,7 @@ export function transactionHashOf(entry) {
 // Ethereum-shaped transaction object for one entry. Mined fields are null while the entry is still
 // in the mempool. No block timestamps or base fee exist here, so no maxFeePerGas fields are offered.
 function transactionView(entry, tx, hash, where) {
-  return {
+  const view = {
     hash,
     nonce: toHex(tx.nonce),
     blockHash: where.blockHash,
@@ -98,18 +142,37 @@ function transactionView(entry, tx, hash, where) {
     r: toHex(tx.r),
     s: toHex(tx.s),
   };
+  const type = tx.type ?? 0;
+  if (type === 1) {
+    view.chainId = toHex(tx.chainId);
+    view.accessList = (tx.accessList ?? []).map((item) => ({
+      address: "0x" + Buffer.from(item[0] ?? item.address ?? []).toString("hex"),
+      storageKeys: (item[1] ?? item.storageKeys ?? []).map((key) => (typeof key === "string" ? key : "0x" + Buffer.from(key).toString("hex"))),
+    }));
+  }
+  if (type === 2) {
+    view.chainId = toHex(tx.chainId);
+    view.maxFeePerGas = toHex(tx.maxFeePerGas);
+    view.maxPriorityFeePerGas = toHex(tx.maxPriorityFeePerGas);
+    view.accessList = (tx.accessList ?? []).map((item) => ({
+      address: "0x" + Buffer.from(item[0] ?? item.address ?? []).toString("hex"),
+      storageKeys: (item[1] ?? item.storageKeys ?? []).map((key) => (typeof key === "string" ? key : "0x" + Buffer.from(key).toString("hex"))),
+    }));
+  }
+  return view;
 }
 
 // Transactions of one block's EVM entries, in block order, as [{ hash, transaction }]. Empty when none.
 // Each object carries the same blockHash/blockNumber the receipt for that hash reports.
 export function transactionsOfBlock(block) {
   if (!Array.isArray(block.evmTxs) || block.evmTxs.length === 0) return [];
-  return block.evmTxs.map((entry, index) => {
+  const offset = Array.isArray(block.txs) ? block.txs.length : 0;
+  return block.evmTxs.map((entry, evmIndex) => {
     const tx = signedTxOf(entry);
     const hash = hexOf(keccak_256(tx.serialize()));
     return {
       hash,
-      transaction: transactionView(entry, tx, hash, { blockHash: block.hash, blockNumber: block.height, index }),
+      transaction: transactionView(entry, tx, hash, { blockHash: dataHex(block.hash), blockNumber: block.height, index: offset + evmIndex }),
     };
   });
 }
@@ -128,7 +191,9 @@ export function receiptsOfBlock(block, results = null) {
   const blockBaseFee = block.baseFeePerGas !== undefined ? BigInt(block.baseFeePerGas) : TESTNET_GAS_POLICY.gasPriceBase;
   let cumulative = 0n;
   let logIndex = 0;
-  return block.evmTxs.map((entry, index) => {
+  const offset = Array.isArray(block.txs) ? block.txs.length : 0;
+  return block.evmTxs.map((entry, evmIndex) => {
+    const index = offset + evmIndex;
     const tx = signedTxOf(entry);
     const entryType = entry.type === undefined ? 0 : Number(entry.type);
     let effectiveGasPrice = TESTNET_GAS_POLICY.gasPriceBase;
@@ -150,7 +215,7 @@ export function receiptsOfBlock(block, results = null) {
       topics: (log.topics ?? []).map((topic) => topic.toLowerCase()),
       data: log.data ?? "0x",
       blockNumber: toHex(block.height),
-      blockHash: block.hash,
+      blockHash: dataHex(block.hash),
       transactionHash: hash,
       transactionIndex: toHex(index),
       logIndex: toHex(logIndex++),
@@ -161,7 +226,7 @@ export function receiptsOfBlock(block, results = null) {
       receipt: {
         transactionHash: hash,
         transactionIndex: toHex(index),
-        blockHash: block.hash,
+        blockHash: dataHex(block.hash),
         blockNumber: toHex(block.height),
         from: tx.getSenderAddress().toString().toLowerCase(),
         to: entry.to ?? null,

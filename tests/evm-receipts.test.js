@@ -113,7 +113,7 @@ test("a committed transfer has a receipt that matches the hash the node reported
     assert.equal(receipt.transactionHash, hash);
     assert.equal(receipt.status, "0x1");
     assert.equal(receipt.blockNumber, "0x1");
-    assert.equal(receipt.blockHash, node.tip.hash);
+    assert.equal(receipt.blockHash, "0x" + node.tip.hash);
     assert.equal(receipt.transactionIndex, "0x0");
     assert.equal(receipt.gasUsed, GAS_HEX);
     assert.equal(receipt.cumulativeGasUsed, GAS_HEX);

@@ -147,6 +147,19 @@ function trieRoot(entries) {
   return hexOf(keccakBytes(RLP.encode(rootNode)));
 }
 
+// MPT root for raw byte keys (not hashed) and raw byte values, e.g. the Ethereum receipts trie.
+// Reuses the same trie builder as the account/storage roots, so there is one implementation.
+export function unhashedMptRoot(pairs) {
+  const entries = pairs.map(({ key, value }) => ({ nibbles: nibblesOf(key), value }));
+  entries.sort((a, b) => {
+    for (let i = 0; i < Math.min(a.nibbles.length, b.nibbles.length); i++) {
+      if (a.nibbles[i] !== b.nibbles[i]) return a.nibbles[i] - b.nibbles[i];
+    }
+    return a.nibbles.length - b.nibbles.length;
+  });
+  return trieRoot(entries);
+}
+
 export class EvmAccounts {
   #accounts = new Map(); // address -> { nonce: number, balance: bigint, code: string, storage: Map<slot, value> }
 

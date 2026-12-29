@@ -45,8 +45,6 @@ export function decodeTypedTx(raw,chainId){
   try{tx=createTxFromRLP(bytes,{common});}catch{throw new EvmError("BAD_DECODE","cannot decode");}
   const type=tx.type;
   if(type!==1&&type!==2)throw new EvmError("BAD_TYPE","unknown type");
-  if(tx.to===undefined||tx.to===null)throw new EvmError("NO_RECIPIENT","no recipient");
-  if(tx.data&&tx.data.length>0)throw new EvmError("CALLDATA","calldata not supported");
   if(Number(tx.chainId)!==Number(chainId))throw new EvmError("BAD_CHAIN","chain mismatch");
   if(type===1){if(tx.gasPrice!==TESTNET_GAS_POLICY.gasPriceBase)throw new EvmError("BAD_GAS_PRICE","gas price mismatch");}
   if(type===2){
@@ -56,7 +54,10 @@ export function decodeTypedTx(raw,chainId){
   const accessList=normalizeAccessList(tx.accessList);
   validateAccessList(accessList);
   if(tx.v===undefined||tx.r===undefined||tx.s===undefined)throw new EvmError("UNSIGNED","not signed");
-  const entry={type,chainId:Number(chainId),nonce:tx.nonce.toString(),gasLimit:tx.gasLimit.toString(),to:tx.to.toString().toLowerCase(),value:tx.value.toString(),v:String(Number(tx.v)),r:tx.r.toString(),s:tx.s.toString(),accessList};
+  const to=tx.to===undefined||tx.to===null?null:tx.to.toString().toLowerCase();
+  const dataHex=tx.data&&tx.data.length>0?hex(tx.data):"0x";
+  const entry={type,chainId:Number(chainId),nonce:tx.nonce.toString(),gasLimit:tx.gasLimit.toString(),to,value:tx.value.toString(),v:String(Number(tx.v)),r:tx.r.toString(),s:tx.s.toString(),accessList};
+  if(dataHex!=="0x")entry.data=dataHex;
   if(type===1)entry.gasPrice=tx.gasPrice.toString();
   if(type===2){entry.maxFeePerGas=tx.maxFeePerGas.toString();entry.maxPriorityFeePerGas=tx.maxPriorityFeePerGas.toString();}
   const hash="0x"+Buffer.from(keccak_256(bytes)).toString("hex");

@@ -141,7 +141,7 @@ test("a committed transfer answers with the block fields the receipt reports", a
     assert.equal(tx.blockNumber, "0x1");
     assert.equal(tx.transactionIndex, "0x0");
     // The same hash must not be reported as pending once it is committed.
-    assert.equal(rpc(node, "eth_getTransactionByHash", [hash]).result.blockHash, node.tip.hash);
+    assert.equal(rpc(node, "eth_getTransactionByHash", [hash]).result.blockHash, "0x" + node.tip.hash);
   });
 });
 

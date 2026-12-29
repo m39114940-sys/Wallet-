@@ -245,7 +245,7 @@ export class OwnerReplayGuard {
 
   inspect(input, signature) {
     if (this.corrupt) throw new OwnerKeyConsensusError("OWNER_REPLAY_STATE_CORRUPT", "Durable owner replay state is corrupt.");
-    const signerKey = String(input?.signerId ?? input?.keyId ?? "");
+    const signerKey = String(input?.keyId ?? input?.signerId ?? "");
     const id = typeof signature === "string" ? signature : JSON.stringify(signature ?? null);
     const composite = `${signerKey}:${id}:${input?.height ?? 0}`;
     if (this.seen.has(composite)) return { replay: true, duplicate: true };
@@ -258,7 +258,7 @@ export class OwnerReplayGuard {
 
   check(input, signature) {
     if (this.corrupt) throw new OwnerKeyConsensusError("OWNER_REPLAY_STATE_CORRUPT", "Durable owner replay state is corrupt.");
-    const signerKey = String(input?.signerId ?? input?.keyId ?? "");
+    const signerKey = String(input?.keyId ?? input?.signerId ?? "");
     const id = typeof signature === "string" ? signature : JSON.stringify(signature ?? null);
     const composite = `${signerKey}:${id}:${input?.height ?? 0}`;
     if (this.seen.has(composite)) return { replay: true, duplicate: true };
@@ -332,14 +332,16 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
   for (const entry of Array.isArray(signatures) ? signatures : []) {
     const keyId = entry?.keyId ?? entry?.signerId ?? entry?.id;
     const signature = entry?.signature ?? entry?.sig;
-    const signerId = entry?.signerId ?? keyId;
-    if (seenSigners.has(signerId)) {
+    // The signing key is the identity for threshold counting. A caller-supplied
+    // signerId label must never split one key into two counted signatures.
+    const signerId = keyId;
+    if (seenSigners.has(keyId)) {
       rejected.push({ keyId, reason: "DUPLICATE_SIGNER" });
       fail("OWNER_DUPLICATE_SIGNER");
     }
     seenSigners.add(signerId);
     if (replayGuard) {
-      const replay = replayGuard.inspect({ ...input, signerId, keyId }, signature);
+      const replay = replayGuard.inspect({ ...input, keyId }, signature);
       if (replay.replay) {
         rejected.push({ keyId, reason: replay.duplicate ? "REPLAY_DUPLICATE" : "REPLAY_STALE_HEIGHT" });
         fail("OWNER_REPLAY_DETECTED");
@@ -379,7 +381,7 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
       const keyId = entry?.keyId ?? entry?.signerId ?? entry?.id;
       const signature = entry?.signature ?? entry?.sig;
       const signerId = entry?.signerId ?? keyId;
-      replayGuard.check({ ...input, signerId, keyId }, signature);
+      replayGuard.check({ ...input, keyId }, signature);
     }
   }
   return Object.freeze({

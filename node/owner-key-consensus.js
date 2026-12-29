@@ -203,6 +203,7 @@ export class OwnerReplayGuard {
     this.seen = new Set();
     this.lastHeightBySigner = new Map();
     this.counter = 0;
+    this.corrupt = false;
     this.#load();
   }
 
@@ -219,7 +220,9 @@ export class OwnerReplayGuard {
       }
       if (Number.isSafeInteger(parsed?.counter)) this.counter = parsed.counter;
     } catch {
-      // Fail-closed on corrupt durable state: keep in-memory empty guard.
+      // Fail-closed on corrupt durable state: mark the guard unusable instead of
+      // silently resetting anti-rollback state.
+      this.corrupt = true;
     }
   }
 
@@ -240,7 +243,21 @@ export class OwnerReplayGuard {
     }
   }
 
+  inspect(input, signature) {
+    if (this.corrupt) throw new OwnerKeyConsensusError("OWNER_REPLAY_STATE_CORRUPT", "Durable owner replay state is corrupt.");
+    const signerKey = String(input?.signerId ?? input?.keyId ?? "");
+    const id = typeof signature === "string" ? signature : JSON.stringify(signature ?? null);
+    const composite = `${signerKey}:${id}:${input?.height ?? 0}`;
+    if (this.seen.has(composite)) return { replay: true, duplicate: true };
+    const last = this.lastHeightBySigner.get(signerKey);
+    if (last !== undefined && Number.isSafeInteger(input?.height) && input.height < last) {
+      return { replay: true, duplicate: false };
+    }
+    return { replay: false, duplicate: false };
+  }
+
   check(input, signature) {
+    if (this.corrupt) throw new OwnerKeyConsensusError("OWNER_REPLAY_STATE_CORRUPT", "Durable owner replay state is corrupt.");
     const signerKey = String(input?.signerId ?? input?.keyId ?? "");
     const id = typeof signature === "string" ? signature : JSON.stringify(signature ?? null);
     const composite = `${signerKey}:${id}:${input?.height ?? 0}`;
@@ -267,6 +284,7 @@ export class OwnerReplayGuard {
 
   // Monotonic anti-rollback counter: rejects equal or lower values across restarts.
   assertMonotonic(value) {
+    if (this.corrupt) throw new OwnerKeyConsensusError("OWNER_REPLAY_STATE_CORRUPT", "Durable owner replay state is corrupt.");
     if (!Number.isSafeInteger(value) || value < 0) throw new OwnerKeyConsensusError("OWNER_COUNTER_INVALID", "Counter must be a non-negative safe integer.");
     if (value <= this.counter) throw new OwnerKeyConsensusError("OWNER_ROLLBACK_DETECTED", "Anti-rollback counter rejected a stale or duplicate value.");
     this.counter = value;
@@ -321,7 +339,7 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
     }
     seenSigners.add(signerId);
     if (replayGuard) {
-      const replay = replayGuard.check({ ...input, signerId, keyId }, signature);
+      const replay = replayGuard.inspect({ ...input, signerId, keyId }, signature);
       if (replay.replay) {
         rejected.push({ keyId, reason: replay.duplicate ? "REPLAY_DUPLICATE" : "REPLAY_STALE_HEIGHT" });
         fail("OWNER_REPLAY_DETECTED");
@@ -353,6 +371,16 @@ export async function verifyOwnerThreshold(input, signatures, registry, options 
   const quorum = validCount >= threshold;
   if (!quorum) {
     fail("OWNER_THRESHOLD_NOT_MET");
+  }
+  // Mark replay state only after the full quorum has been verified, so a rejected
+  // request cannot consume the anti-replay counter or state.
+  if (replayGuard) {
+    for (const entry of Array.isArray(signatures) ? signatures : []) {
+      const keyId = entry?.keyId ?? entry?.signerId ?? entry?.id;
+      const signature = entry?.signature ?? entry?.sig;
+      const signerId = entry?.signerId ?? keyId;
+      replayGuard.check({ ...input, signerId, keyId }, signature);
+    }
   }
   return Object.freeze({
     ok: true,

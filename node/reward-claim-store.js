@@ -17,11 +17,12 @@ export function identityFromPublicKey(publicKey) {
 }
 
 export class RewardClaimStore {
-  constructor({ filePath = null, maxPerMinute = 60, now = Date.now, blockedPeers = new Set() } = {}) {
+  constructor({ filePath = null, maxPerMinute = 60, now = Date.now, blockedPeers = new Set(), fs: fsImpl = fs } = {}) {
     if (!Number.isSafeInteger(maxPerMinute) || maxPerMinute < 1) fail("REWARD_CLAIM_CONFIG_INVALID", "maxPerMinute must be positive");
     this.filePath = filePath;
     this.maxPerMinute = maxPerMinute;
     this.now = typeof now === "function" ? now : () => Date.now();
+    this.fs = fsImpl;
     this.claims = new Map();
     this.claimTimes = new Map();
     this.blockedPeers = blockedPeers instanceof Set ? blockedPeers : new Set(blockedPeers || []);
@@ -65,23 +66,28 @@ export class RewardClaimStore {
     const dir = path.dirname(this.filePath);
     const tmp = this.filePath + ".tmp-" + process.pid + "-" + Date.now();
     let existing = "";
-    try { existing = fs.readFileSync(this.filePath, "utf8"); } catch (err) {
+    try { existing = this.fs.readFileSync(this.filePath, "utf8"); } catch (err) {
       if (err && err.code !== "ENOENT") throw err;
     }
-    const fd = fs.openSync(tmp, "w", 0o600);
+    const fd = this.fs.openSync(tmp, "w", 0o600);
     try {
-      fs.writeSync(fd, existing + line);
-      fs.fsyncSync(fd);
+      this.fs.writeSync(fd, existing + line);
+      this.fs.fsyncSync(fd);
     } finally {
-      fs.closeSync(fd);
+      this.fs.closeSync(fd);
     }
-    fs.renameSync(tmp, this.filePath);
-    try { fs.fsyncSync(fs.openSync(dir, "r")); } catch {}
+    try {
+      this.fs.renameSync(tmp, this.filePath);
+    } catch (err) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      throw err;
+    }
+    try { this.fs.fsyncSync(this.fs.openSync(dir, "r")); } catch {}
   }
 
   load() {
-    if (!this.filePath || !fs.existsSync(this.filePath)) return;
-    const raw = fs.readFileSync(this.filePath, "utf8");
+    if (!this.filePath || !this.fs.existsSync(this.filePath)) return;
+    const raw = this.fs.readFileSync(this.filePath, "utf8");
     const lines = raw.split("\n");
     // Parse every line; a corrupt middle line is quarantined (recorded) but does
     // not discard the tail of the file.

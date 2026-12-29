@@ -59,8 +59,9 @@ import {
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
-import { OwnerKeyRegistry, OwnerReplayGuard } from "./owner-key-consensus.js";
-import { ConsensusEconomicsIntegration } from "./stage5-integration.js";
+import { OwnerKeyRegistry, OwnerReplayGuard, OwnerKeyConsensusError } from "./owner-key-consensus.js";
+import { ConsensusFinalityError } from "./consensus-finality.js";
+import { ConsensusEconomicsIntegration, Stage5IntegrationError } from "./stage5-integration.js";
 import { attachFeeModel } from "./fee-model-unified.js";
 
 const MAX_AUTHENTICATED_PEERS = 1000;
@@ -362,7 +363,7 @@ export class ChainNode {
     this.ownerKeys = Array.isArray(ownerKeys) ? ownerKeys : [];
     this.ownerThreshold = Number.isSafeInteger(ownerThreshold) && ownerThreshold >= 2 ? ownerThreshold : 2;
     this.ownerRegistry = new OwnerKeyRegistry({ threshold: this.ownerThreshold, keys: this.ownerKeys });
-    this.ownerReplayGuard = new OwnerReplayGuard();
+    this.ownerReplayGuard = new OwnerReplayGuard({ filePath: dataDir ? join(dataDir, "owner-replay-guard.json") : null });
     this.stage5 = new ConsensusEconomicsIntegration({ enabled: ownerEnabled !== false, featureFlags: { consensusFinality: ownerEnabled !== false }, dataDir });
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
@@ -1330,8 +1331,12 @@ export class ChainNode {
   async recordOwnerCheckpoint(body = {}) {
     const block = body?.block ?? body;
     const auth = body?.ownerAuthorization ?? body ?? {};
+    const power = typeof block?.power === "bigint" ? block.power : (block?.power === undefined || block?.power === null ? 0n : BigInt(block.power));
+    const total = typeof block?.total === "bigint" ? block.total : (block?.total === undefined || block?.total === null ? 0n : BigInt(block.total));
     return await this.stage5.finality.recordOwnerAuthorizedCheckpoint({
       ...block,
+      power,
+      total,
       ownerOperationType: auth.ownerOperationType ?? "CHECKPOINT",
       ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
       ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
@@ -1344,8 +1349,12 @@ export class ChainNode {
   async recordOwnerCommitment(body = {}) {
     const block = body?.block ?? body;
     const auth = body?.ownerAuthorization ?? body ?? {};
+    const power = typeof block?.power === "bigint" ? block.power : (block?.power === undefined || block?.power === null ? 0n : BigInt(block.power));
+    const total = typeof block?.total === "bigint" ? block.total : (block?.total === undefined || block?.total === null ? 0n : BigInt(block.total));
     return await this.stage5.finality.recordOwnerAuthorizedCommitment({
       ...block,
+      power,
+      total,
       ownerOperationType: auth.ownerOperationType ?? "COMMITMENT",
       ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
       ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
@@ -1358,8 +1367,12 @@ export class ChainNode {
   async recordOwnerConsensusChange(body = {}) {
     const block = body?.block ?? body;
     const auth = body?.ownerAuthorization ?? body ?? {};
+    const power = typeof block?.power === "bigint" ? block.power : (block?.power === undefined || block?.power === null ? 0n : BigInt(block.power));
+    const total = typeof block?.total === "bigint" ? block.total : (block?.total === undefined || block?.total === null ? 0n : BigInt(block.total));
     return await this.stage5.finality.authorizeOwnerConsensus({
       ...block,
+      power,
+      total,
       ownerOperationType: "CONSENSUS_CHANGE",
       ownerChainId: auth.ownerChainId ?? body?.ownerChainId ?? block?.chainId ?? this.genesis.chainId,
       ownerSignatures: auth.ownerSignatures ?? body?.ownerSignatures ?? [],
@@ -2980,7 +2993,7 @@ export class ChainNode {
 // ---------- HTTP interface ----------
 
 function sendJson(res, status, body, { close = false } = {}) {
-  const text = JSON.stringify(body);
+  const text = JSON.stringify(body, (key, value) => (typeof value === "bigint" ? value.toString() : value));
   const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(text) };
   if (close) {
     headers.connection = "close";
@@ -3092,7 +3105,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
   const guard = node.guard ?? (node.guard = new PeerGuard());
   const sendError = (res, err, peer, fingerprint) => {
     const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
-    const known = err instanceof LedgerError || err instanceof ChainError || abuse;
+    const known = err instanceof LedgerError || err instanceof ChainError || err instanceof OwnerKeyConsensusError || err instanceof Stage5IntegrationError || err instanceof ConsensusFinalityError || abuse;
     const storageFault = err?.code === "STORAGE_FAULT";
     if (abuse) logReject(err.code, peer);
     // A local disk failure is not evidence of peer misconduct; do not penalize its certificate.

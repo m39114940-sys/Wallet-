@@ -138,28 +138,95 @@ test("B50 security: tampered ledger line ignored on load (no crash)", async () =
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("B50 security: atomic write leaves file intact on rename failure", async () => {
-  const fsmod = await import("node:fs");
-  const osmod = await import("node:os");
-  const pathmod = await import("node:path");
-  const dir = fsmod.mkdtempSync(osmod.tmpdir() + "/b50crash-");
-  const file = pathmod.join(dir, "claims.jsonl");
+test("B50 security: atomic write leaves file intact on rename failure (cross-platform)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b50crash-"));
+  const file = path.join(dir, "claims.jsonl");
   const { RewardClaimStore: RCS } = await import("../../node/reward-claim-store.js");
   const { identityFromPublicKey } = await import("../../node/reward-claim-store.js");
-  const s = new RCS({ filePath: file });
+  const s1 = new RCS({ filePath: file });
   const pub = "pubkey-A";
   const identity = identityFromPublicKey(pub);
   const verify = (pk, msg, sig) => pk === pub && sig === "replaysig";
-  await s.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: "replaysig", chainId: null, verifyHybrid: verify });
-  // make directory read-only so rename fails
-  fsmod.chmodSync(dir, 0o555);
+  await s1.recordClaim({ identity, height: 1, blockHash: "h", publicKey: pub, signature: "replaysig", chainId: null, verifyHybrid: verify });
+  const before = fs.readFileSync(file);
+
+  const failingFs = new Proxy(fs, {
+    get(target, prop) {
+      if (prop === "renameSync") {
+        return () => {
+          const err = new Error("rename failed");
+          err.code = "EACCES";
+          throw err;
+        };
+      }
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  const s2 = new RCS({ filePath: file, fs: failingFs });
+  assert.equal(s2.stats().claims, 1);
+
   let threw = false;
   try {
-    await s.recordClaim({ identity, height: 2, blockHash: "h2", publicKey: pub, signature: "replaysig2", chainId: null, verifyHybrid: (pk, msg, sig) => pk === pub && sig === "replaysig2" });
-  } catch (e) { threw = true; }
-  fsmod.chmodSync(dir, 0o755);
+    await s2.recordClaim({
+      identity,
+      height: 2,
+      blockHash: "h2",
+      publicKey: pub,
+      signature: "replaysig2",
+      chainId: null,
+      verifyHybrid: (pk, msg, sig) => pk === pub && sig === "replaysig2",
+    });
+  } catch (e) {
+    threw = true;
+    assert.equal(e.code, "EACCES");
+  }
   assert.equal(threw, true);
-  const s2 = new RCS({ filePath: file });
+
+  const after = fs.readFileSync(file);
+  assert.equal(Buffer.isBuffer(before) && Buffer.isBuffer(after), true);
+  assert.equal(before.equals(after), true);
+
+  const s3 = new RCS({ filePath: file });
+  assert.equal(s3.stats().claims, 1);
+
+  const leftovers = fs.readdirSync(dir).filter((name) => name.includes(".tmp-"));
+  assert.deepEqual(leftovers, []);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("B50 security: injected fs supports successful atomic write and reload", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b50inj-"));
+  const file = path.join(dir, "claims.jsonl");
+  const { RewardClaimStore: RCS } = await import("../../node/reward-claim-store.js");
+  const { identityFromPublicKey } = await import("../../node/reward-claim-store.js");
+
+  const forwardingFs = new Proxy(fs, {
+    get(target, prop) {
+      const value = target[prop];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
+  const s1 = new RCS({ filePath: file, fs: forwardingFs });
+  const pub = "pubkey-A";
+  const identity = identityFromPublicKey(pub);
+  const verify = (pk, msg, sig) => pk === pub && sig === "replaysig";
+  const record = await s1.recordClaim({
+    identity,
+    height: 1,
+    blockHash: "h",
+    publicKey: pub,
+    signature: "replaysig",
+    chainId: null,
+    verifyHybrid: verify,
+  });
+  assert.equal(record.height, 1);
+
+  const s2 = new RCS({ filePath: file, fs: forwardingFs });
   assert.equal(s2.stats().claims, 1);
-  fsmod.rmSync(dir, { recursive: true, force: true });
+
+  fs.rmSync(dir, { recursive: true, force: true });
 });

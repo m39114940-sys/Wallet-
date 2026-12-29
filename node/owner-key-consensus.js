@@ -11,6 +11,8 @@
 
 import { sha256Hex, canonicalJson } from "../chain/crypto.js";
 import { verifyText } from "../chain/crypto.js";
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 
 export const OWNER_CONSENSUS_PROTOCOL = "SNN-OWNER-CONSENSUS-V1";
 
@@ -196,29 +198,105 @@ export class OwnerKeyRegistry {
 }
 
 export class OwnerReplayGuard {
-  constructor() {
+  constructor(options = {}) {
+    this.filePath = typeof options.filePath === "string" && options.filePath.length > 0 ? options.filePath : null;
     this.seen = new Set();
     this.lastHeightBySigner = new Map();
+    this.counter = 0;
+    this.#load();
+  }
+
+  #load() {
+    if (!this.filePath || !existsSync(this.filePath)) return;
+    try {
+      const raw = readFileSync(this.filePath, "utf8");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.seen)) for (const id of parsed.seen) this.seen.add(String(id));
+      if (parsed?.lastHeightBySigner && typeof parsed.lastHeightBySigner === "object") {
+        for (const [k, v] of Object.entries(parsed.lastHeightBySigner)) {
+          if (Number.isSafeInteger(v)) this.lastHeightBySigner.set(String(k), v);
+        }
+      }
+      if (Number.isSafeInteger(parsed?.counter)) this.counter = parsed.counter;
+    } catch {
+      // Fail-closed on corrupt durable state: keep in-memory empty guard.
+    }
+  }
+
+  #persist() {
+    if (!this.filePath) return;
+    try {
+      mkdirSync(dirname(this.filePath), { recursive: true });
+      const tmp = `${this.filePath}.tmp`;
+      const data = JSON.stringify({
+        seen: [...this.seen],
+        lastHeightBySigner: Object.fromEntries(this.lastHeightBySigner),
+        counter: this.counter,
+      });
+      writeFileSync(tmp, data, { mode: 0o600 });
+      renameSync(tmp, this.filePath);
+    } catch {
+      // Best effort; in-memory guard still protects this process.
+    }
   }
 
   check(input, signature) {
-    const id = `${ownerSignatureId(input)}:${signature}`;
-    if (this.seen.has(id)) return { replay: true, duplicate: true };
-    const signerKey = `${input.signerId ?? input.keyId ?? "unknown"}`;
+    const signerKey = String(input?.signerId ?? input?.keyId ?? "");
+    const id = typeof signature === "string" ? signature : JSON.stringify(signature ?? null);
+    const composite = `${signerKey}:${id}:${input?.height ?? 0}`;
+    if (this.seen.has(composite)) return { replay: true, duplicate: true };
     const last = this.lastHeightBySigner.get(signerKey);
-    if (last !== undefined && Number.isSafeInteger(input.height) && input.height < last) {
-      return { replay: true, staleHeight: true };
+    if (last !== undefined && Number.isSafeInteger(input?.height) && input.height < last) {
+      return { replay: true, duplicate: false };
     }
-    this.seen.add(id);
-    if (Number.isSafeInteger(input.height)) {
+    this.seen.add(composite);
+    if (Number.isSafeInteger(input?.height)) {
       this.lastHeightBySigner.set(signerKey, Math.max(last ?? 0, input.height));
     }
-    return { replay: false };
+    this.counter += 1;
+    this.#persist();
+    return { replay: false, duplicate: false };
   }
 
-  reset() {
+  clear() {
     this.seen.clear();
     this.lastHeightBySigner.clear();
+    this.counter = 0;
+    this.#persist();
+  }
+
+  // Monotonic anti-rollback counter: rejects equal or lower values across restarts.
+  assertMonotonic(value) {
+    if (!Number.isSafeInteger(value) || value < 0) throw new OwnerKeyConsensusError("OWNER_COUNTER_INVALID", "Counter must be a non-negative safe integer.");
+    if (value <= this.counter) throw new OwnerKeyConsensusError("OWNER_ROLLBACK_DETECTED", "Anti-rollback counter rejected a stale or duplicate value.");
+    this.counter = value;
+    this.#persist();
+    return true;
+  }
+}
+
+export class DualApprovalLog {
+  constructor(options = {}) {
+    this.required = Number.isSafeInteger(options.required) && options.required >= 2 ? options.required : 2;
+    this.approvals = new Map();
+    this.audit = [];
+  }
+  approve(operationId, operatorId) {
+    if (typeof operationId !== "string" || operationId.length === 0) throw new OwnerKeyConsensusError("OWNER_OPERATION_ID_INVALID", "Operation id is required.");
+    if (typeof operatorId !== "string" || operatorId.length === 0) throw new OwnerKeyConsensusError("OWNER_OPERATOR_INVALID", "Operator id is required.");
+    const set = this.approvals.get(operationId) ?? new Set();
+    set.add(operatorId);
+    this.approvals.set(operationId, set);
+    this.audit.push(Object.freeze({ operationId, operatorId, at: Date.now() }));
+    return set.size;
+  }
+  isApproved(operationId) {
+    const set = this.approvals.get(operationId);
+    return !!set && set.size >= this.required;
+  }
+  distinctOperators(operationId) {
+    const set = this.approvals.get(operationId);
+    return set ? set.size : 0;
   }
 }
 

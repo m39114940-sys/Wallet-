@@ -84,8 +84,8 @@ export function atomicWrite(filePath, data) {
       } catch (err) {
         lastRenameError = err;
         if (attempt < 4 && (err?.code === "EPERM" || err?.code === "EBUSY" || err?.code === "EACCES")) {
-          const until = Date.now() + (attempt + 1) * 10;
-          while (Date.now() < until) { /* short backoff */ }
+          const sab = new SharedArrayBuffer(4);
+          Atomics.wait(new Int32Array(sab), 0, 0, (attempt + 1) * 10);
           continue;
         }
         break;

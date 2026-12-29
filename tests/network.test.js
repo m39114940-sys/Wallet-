@@ -80,14 +80,16 @@ test("SNN transaction status distinguishes local pending, committed, and local n
 
   assert.deepEqual(node.transactionStatus(committedId), {
     txId: committedId, status: "COMMITTED", scope: "local-chain",
+    included: true, finalized: false, finality: false,
     height: 1, blockHash: "block-one",
   });
   assert.deepEqual(node.transactionStatus(pendingId), {
     txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
-    durable: false, finality: false,
+    included: false, finalized: false, durable: false, finality: false,
   });
   assert.deepEqual(node.transactionStatus(missingId), {
-    txId: missingId, status: "NOT_FOUND", scope: "local-node", finality: false,
+    txId: missingId, status: "NOT_FOUND", scope: "local-node",
+    included: false, finalized: false, finality: false,
   });
   assert.throws(() => node.transactionStatus("not-a-hash"), { code: "BAD_TX_ID" });
 });
@@ -117,10 +119,12 @@ test("SNN transaction status index drops transactions orphaned by a local reorg"
   ];
 
   assert.deepEqual(node.transactionStatus(orphanedId), {
-    txId: orphanedId, status: "NOT_FOUND", scope: "local-node", finality: false,
+    txId: orphanedId, status: "NOT_FOUND", scope: "local-node",
+    included: false, finalized: false, finality: false,
   });
   assert.deepEqual(node.transactionStatus(replacementId), {
     txId: replacementId, status: "COMMITTED", scope: "local-chain",
+    included: true, finalized: false, finality: false,
     height: 1, blockHash: "replacement-block",
   });
 });
@@ -151,13 +155,14 @@ test("HTTP transaction status route reports committed and pending local states a
     assert.equal(committed.status, 200);
     assert.deepEqual(await committed.json(), {
       txId: committedId, status: "COMMITTED", scope: "local-chain",
+      included: true, finalized: false, finality: false,
       height: 1, blockHash: "block-one",
     });
     const pending = await fetch(`${base}/tx-status?txId=${pendingId}`);
     assert.equal(pending.status, 200);
     assert.deepEqual(await pending.json(), {
       txId: pendingId, status: "PENDING_LOCAL", scope: "local-node",
-      durable: false, finality: false,
+      included: false, finalized: false, durable: false, finality: false,
     });
     const malformed = await fetch(`${base}/tx-status?txId=invalid`);
     assert.equal(malformed.status, 400);

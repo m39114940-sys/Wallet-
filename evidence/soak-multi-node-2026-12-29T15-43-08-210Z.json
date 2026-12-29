@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-12-29T15:43:08.210Z",
+  "commit": "6acdce766d7a0eaeab5e494288a0065afd8a8d7f",
+  "command": "node scripts/soak-multi-node.mjs",
+  "results": [
+    {
+      "nodeCount": 10,
+      "pass": true,
+      "transfers": 25,
+      "txPerSecond": 0.865,
+      "blocksPerSecond": 0.648,
+      "loadElapsedMs": 27760,
+      "initialHeight": 0,
+      "finalHeight": 19,
+      "catchUpMs": 2832,
+      "rssBeforeBytes": 180154368,
+      "rssAfterBytes": 188522496,
+      "rssDeltaBytes": 8368128,
+      "killSignal": "SIGKILL",
+      "recovered": true
+    }
+  ],
+  "pass": true
+}

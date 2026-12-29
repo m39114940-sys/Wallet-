@@ -259,7 +259,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        node: ["20", "22"]
+        node: ["20", "22", "24"]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -354,3 +354,64 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run limited testnet dry-run
         run: node scripts/testnet-launch.mjs --nodes 4 --chain-id snn-testnet --fast
+
+  go-witness:
+    name: Go witness build, vet, test, and JS cross-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.25.0"
+          cache-dependency-path: witness/go.mod
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build Go witness
+        working-directory: witness
+        run: go build ./...
+      - name: Vet Go witness
+        working-directory: witness
+        run: go vet ./...
+      - name: Test Go witness
+        working-directory: witness
+        run: go test -count=1 ./...
+      - name: Generate Go witness vector
+        working-directory: witness
+        env:
+          SNN_WITNESS_LIGHTBLOCK_FIXTURE: ${{ github.workspace }}/node/test/fixtures/generated-lightblock.json
+        run: go test -run '^TestFourNodeCometBFTNetworkConvergesAndToleratesOneUnavailableValidator$' -count=1 ./...
+      - name: Set up pinned Rust toolchain and WASM target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable at 2026-12-10
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --locked --version 0.13.1
+      - name: Build upstream CometBFT light-client WASM
+        run: npm run build:cometbft-light-client
+      - name: Cross-check Go witness vector with JavaScript verifier
+        run: node --test node/test/cometbft-light-client.test.js node/test/cometbft-light-client-generated.test.js
+
+  stress-runner:
+    name: Documented stress runner (reduced CI mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run reduced stress suite
+        run: node scripts/stress-runner.mjs --ci

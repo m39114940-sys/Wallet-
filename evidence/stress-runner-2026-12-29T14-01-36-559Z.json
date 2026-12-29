@@ -1,0 +1,67 @@
+{
+  "generatedAt": "2026-12-29T14:01:36.528Z",
+  "mode": "ci",
+  "totals": {
+    "runs": 4,
+    "pass": 4,
+    "fail": 0
+  },
+  "byFile": [
+    {
+      "file": "tests/long-outage-load.test.js",
+      "rounds": 2,
+      "pass": 2,
+      "fail": 0,
+      "avgDurationMs": 28096
+    },
+    {
+      "file": "tests/lossy.test.js",
+      "rounds": 1,
+      "pass": 1,
+      "fail": 0,
+      "avgDurationMs": 7951
+    },
+    {
+      "file": "tests/hybrid-network.test.js",
+      "rounds": 1,
+      "pass": 1,
+      "fail": 0,
+      "avgDurationMs": 10984
+    }
+  ],
+  "results": [
+    {
+      "file": "tests/long-outage-load.test.js",
+      "round": 1,
+      "pass": true,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 28216
+    },
+    {
+      "file": "tests/long-outage-load.test.js",
+      "round": 2,
+      "pass": true,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 27976
+    },
+    {
+      "file": "tests/lossy.test.js",
+      "round": 1,
+      "pass": true,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 7951
+    },
+    {
+      "file": "tests/hybrid-network.test.js",
+      "round": 1,
+      "pass": true,
+      "exitCode": 0,
+      "signal": null,
+      "durationMs": 10984
+    }
+  ],
+  "commit": "6acdce766d7a0eaeab5e494288a0065afd8a8d7f"
+}

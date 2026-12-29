@@ -72,6 +72,7 @@
 - [security/piece21-validators-anchors.md](security/piece21-validators-anchors.md)
 - [security/piece22-fault-stability.md](security/piece22-fault-stability.md)
 - [security/piece23-evm-hardening.md](security/piece23-evm-hardening.md)
+- [security/piece24-evm-completion.md](security/piece24-evm-completion.md)
 
 - [security/signer-startup-evidence-gate.md](security/signer-startup-evidence-gate.md)
 - [security/signer-evidence-file-store.md](security/signer-evidence-file-store.md)

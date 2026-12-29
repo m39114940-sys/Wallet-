@@ -147,7 +147,6 @@ test("the block, code, account and sync methods a wallet calls before a send ans
     for (const [method, params] of [
       ["eth_getBlockByNumber", ["0x" + (node.tip.height + 1).toString(16), false]],
       ["eth_getBlockByNumber", ["finalized", false]],
-      ["eth_getBlockByNumber", ["latest", true]],
       ["eth_getCode", ["0x1234", "latest"]],
     ]) {
       assert.equal(rpc(method, params).error?.code, RPC_ERRORS.INVALID_PARAMS, `${method} ${JSON.stringify(params)}`);
@@ -155,12 +154,10 @@ test("the block, code, account and sync methods a wallet calls before a send ans
   });
 });
 
-// Methods common wallets call that this node does not implement yet. Pinned so that
+// A method common wallets call that this node does not implement. Pinned so that
 // adding one is a deliberate change that also updates docs/wallet-compatibility.md.
 const NOT_IMPLEMENTED = [
-  ["eth_getBlockByHash", ["0x" + "0".repeat(64), false]],
-  ["eth_feeHistory", ["0x1", "latest", []]],
-  ["eth_maxPriorityFeePerGas", []],
+  ["eth_getProof", [ADDRESS, [], "latest"]],
 ];
 
 test("wallet methods that are not implemented answer METHOD_NOT_FOUND instead of a wrong value", async () => {

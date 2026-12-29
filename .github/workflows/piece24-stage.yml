@@ -15,7 +15,7 @@ jobs:
       - name: Apply payload, remove temp files, commit and push clean tree
         run: |
           set -euo pipefail
-          cat p24part* | base64 -d | xz -d > /tmp/p24.patch
+          cat p24part00 p24part01 p24part02 p24part03 | base64 -d | xz -d > /tmp/p24.patch
           git apply --whitespace=nowarn /tmp/p24.patch
           rm -f p24part* .github/workflows/piece24-stage.yml
           git -c user.name='Freebuff' -c user.email='noreply@freebuff.com' add -A

@@ -3,7 +3,7 @@
 // Bound to chain ID, Genesis hash, sender node identity, message ID, expiry,
 // sequence, and bounded hop count. Fail-closed. No network activation.
 
-import { sha256Hex } from "../chain/crypto.js";
+import { hashWithContext, HASH_CONTEXTS } from "../chain/pqc/hash-engine.js";
 
 export const MINING_PROTOCOL_VERSION = 1;
 export const MAX_HOP_COUNT = 4;
@@ -125,7 +125,7 @@ export function createWorkMessage(type, fields, { chainId, genesisHash, senderNo
   if (typeof chainId !== "string" || chainId.length < 1) fail("MINING_MSG_CHAIN_INVALID", "Invalid chain ID.");
   if (typeof genesisHash !== "string" || !HASH.test(genesisHash)) fail("MINING_MSG_GENESIS_INVALID", "Invalid genesis hash.");
   if (typeof senderNodeId !== "string" || !NODE_ID.test(senderNodeId)) fail("MINING_MSG_SENDER_INVALID", "Invalid sender.");
-  const messageId = sha256Hex(`snn-mining-msg-v1:${type}:${chainId}:${genesisHash}:${senderNodeId}:${sequence}:${now}`);
+  const messageId = hashWithContext(HASH_CONTEXTS.NETWORK_MESSAGE, { type, version: MINING_PROTOCOL_VERSION, chainId, genesisHash, senderNodeId, sequence, now });
   const expiresAt = now + ttlMs;
   const base = {
     type, version: MINING_PROTOCOL_VERSION, chainId, genesisHash, senderNodeId,

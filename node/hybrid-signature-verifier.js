@@ -5,6 +5,7 @@
 // This module is intentionally not imported by consensus or node runtime code.
 import { createHash, timingSafeEqual, webcrypto } from "node:crypto";
 import { Buffer } from "node:buffer";
+import { createCryptoAbstraction } from "../chain/pqc/crypto-abstraction.js";
 import {
   decodeHybridSignatureEnvelope,
   ED25519_SIGNATURE_BYTES,
@@ -56,21 +57,9 @@ export async function verifyHybridSignatureEnvelope(input) {
     if (!sameBytes(fingerprint(edPublicBytes), edKeyId) ||
         !sameBytes(fingerprint(mlPublicBytes), mlKeyId)) return false;
 
-    const subtle = webcrypto.subtle;
-    const [edKey, mlKey] = await Promise.all([
-      subtle.importKey("raw", edPublicBytes, { name: "Ed25519" }, false, ["verify"]),
-      subtle.importKey("raw-public", mlPublicBytes, { name: "ML-DSA-65" }, false, ["verify"]),
-    ]);
-
-    const [edValid, mlValid] = await Promise.all([
-      subtle.verify("Ed25519", edKey, decoded.ed25519Signature, decoded.payload),
-      subtle.verify(
-        { name: "ML-DSA-65", context: HYBRID_MLDSA_CONTEXT },
-        mlKey,
-        decoded.mldsa65Signature,
-        decoded.payload,
-      ),
-    ]);
+    const crypto = createCryptoAbstraction();
+    const edValid = crypto.verify("ed25519", edPublicBytes, decoded.payload, decoded.ed25519Signature);
+    const mlValid = crypto.verify("ml-dsa-65", mlPublicBytes, decoded.payload, decoded.mldsa65Signature, { context: HYBRID_MLDSA_CONTEXT });
     return edValid === true && mlValid === true;
   } catch {
     // Unsupported algorithm, malformed key, parser error, or verifier error

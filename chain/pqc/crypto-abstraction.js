@@ -31,24 +31,28 @@ export class CryptoAbstraction {
     this.mldsa = createMlDsa65Provider();
   }
 
-  sign(algorithm, privateKey, message) {
+  sign(algorithm, privateKey, message, options) {
     const alg = assertAlgorithmAllowed(algorithm, "signing");
     const msg = Buffer.from(toBytes(message));
+    const ctx = options?.context instanceof Uint8Array ? options.context : (options?.context ? new Uint8Array(options.context) : new Uint8Array(0));
     if (alg === "ed25519") {
       const key = edPrivateKey(privateKey);
       return new Uint8Array(cryptoSign(null, msg, key));
     }
     if (alg === "ml-dsa-65") {
       const sk = toBytes(privateKey);
-      return new Uint8Array(this.mldsa.sign(sk, msg, { context: new Uint8Array(0) }));
+      const signOptions = { context: ctx };
+      if (options?.randomness) signOptions.randomness = toBytes(options.randomness);
+      return new Uint8Array(this.mldsa.sign(sk, msg, signOptions));
     }
     throw new Error("CRYPTO_ABSTRACTION_UNSUPPORTED");
   }
 
-  verify(algorithm, publicKey, message, signature) {
+  verify(algorithm, publicKey, message, signature, options) {
     const alg = assertAlgorithmAllowed(algorithm, "signing");
     const msg = Buffer.from(toBytes(message));
     const sig = toBytes(signature);
+    const ctx = options?.context instanceof Uint8Array ? options.context : (options?.context ? new Uint8Array(options.context) : new Uint8Array(0));
     if (alg === "ed25519") {
       const pk = toBytes(publicKey);
       if (pk.length !== 32) return false;
@@ -57,7 +61,7 @@ export class CryptoAbstraction {
     }
     if (alg === "ml-dsa-65") {
       const pk = toBytes(publicKey);
-      return this.mldsa.verify(pk, msg, sig);
+      return this.mldsa.verify(pk, msg, sig, { context: ctx });
     }
     return false;
   }

@@ -41,11 +41,12 @@ const fail = (code, message) => { throw new DurableTransactionStoreError(code, m
 function now() { return Date.now(); }
 
 export class DurableTransactionStore {
-  constructor({ path, now: nowFn = now, backup = true } = {}) {
+  constructor({ path, now: nowFn = now, backup = true, fs = null } = {}) {
     if (typeof path !== "string" || path.length === 0) fail("TX_STORE_PATH_INVALID", "path required");
     this.path = path;
     this.now = typeof nowFn === "function" ? nowFn : now;
     this.backup = backup === true;
+    this.fs = fs;
     this.transactions = new Map();
     this.load();
   }
@@ -81,9 +82,9 @@ export class DurableTransactionStore {
 
   #persist() {
     const data = { version: 1, transactions: [...this.transactions.values()] };
-    writeCrashSafeJson(this.path, data, {});
+    writeCrashSafeJson(this.path, data, { fs: this.fs });
     if (this.backup) {
-      try { writeCrashSafeJson(this.#backupPath(), data, {}); } catch { /* best effort */ }
+      try { writeCrashSafeJson(this.#backupPath(), data, { fs: this.fs }); } catch { /* best effort */ }
     }
   }
 

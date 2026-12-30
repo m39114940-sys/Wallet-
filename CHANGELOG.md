@@ -1,3 +1,6 @@
+## 0.22.12 (2026-12-30)
+- B81: PQC cross-check gap closure with `tests/security/b81-kat-gaps.test.js`, `evidence/b81-mldsa65-kat-gaps.json`, and `evidence/b81-mlkem768-kat-gaps.json`; ML-DSA empty/max-context/deterministic/tampered cases and ML-KEM implicit-rejection/input-check cases. No behavior change.
+
 ## 0.22.10 (2026-12-30)
 - B79: comprehensive security review (docs/AUDIT-2026-12-30-b79.md, security/threat-model.md update, plans/b79-report.md); no code changes; verified `npm test` = 2544 tests, 2540 pass, 0 fail, 4 skip.
 

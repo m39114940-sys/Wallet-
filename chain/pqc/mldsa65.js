@@ -551,7 +551,10 @@ export function verify(publicKey, message, signature, options = {}) {
     for (let j = 0; j < N; j++) poly[j] = useHint(hints[i][j], modq(az[i][j] - ct1[i][j]));
     w1.push(poly);
   }
-  if (shake256(mu, packW1(w1), CTILDE_BYTES).some((byte, i) => byte !== cTilde[i])) return false;
+  const computedCTilde = shake256(mu, packW1(w1), CTILDE_BYTES);
+  let cTildeDiff = 0;
+  for (let i = 0; i < CTILDE_BYTES; i++) cTildeDiff |= computedCTilde[i] ^ cTilde[i];
+  if (cTildeDiff !== 0) return false;
   for (const poly of z) if (infinityNorm(poly) >= GAMMA1 - BETA) return false;
   return true;
 }

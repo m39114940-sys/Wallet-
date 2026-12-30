@@ -1,3 +1,6 @@
+## 0.22.11 (2026-12-30)
+- B80: side-channel assessment of pure-JS PQC and hybrid signing; added `scripts/bench-side-channel.mjs`, `evidence/b80-side-channel.json`, `docs/crypto/side-channel-assessment.md`, `plans/b80-report.md`; fixed one non-constant-time hash comparison in `chain/pqc/mldsa65.js` verify. No algorithm, key, signature, consensus, economics, Genesis, or hybrid activation change.
+
 ## 0.22.9 (2026-12-30)
 - B78: added verified node state snapshot export/import. `node/state-snapshot.js` writes a manifest plus hashed segments (version, height, Genesis hash, state root, timestamp, transaction count, segment SHA-256). Import validates schema, segment hashes/sizes/ranges, Genesis identity, height, transaction count, timestamp and recomputed state root before an atomic `chain.json` write. CLI adds `snapshot export` and `snapshot import`. `ChainNode` can start from an imported snapshot and verifies the replayed state root. `docs/snapshot-trust-and-recovery-design.md` updated. Tests `tests/security/b78-state-snapshot.test.js` (5). No Genesis/consensus/economics/hybrid activation change.
 - Verified: full `npm test` (Node 24, Linux): 2545 tests, 2541 pass, 0 fail, 4 skip, exit 0. Focused B78 tests (5) pass.

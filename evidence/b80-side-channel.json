@@ -1,0 +1,89 @@
+{
+  "generatedAt": "2026-12-30T07:09:44.380Z",
+  "nodeVersion": "v24.22.1",
+  "platform": "linux",
+  "arch": "x64",
+  "algorithm": "ml-dsa-65",
+  "iterations": 200,
+  "warmup": 20,
+  "method": "process.hrtime.bigint around createCryptoAbstraction sign/verify",
+  "results": [
+    {
+      "group": "message-zeros",
+      "messageByte": 0,
+      "keySeedByte": 1,
+      "sign": {
+        "iterations": 200,
+        "meanNs": 29443110.565,
+        "stddevNs": 7133433.677141999,
+        "minNs": 21024213,
+        "maxNs": 54210069
+      },
+      "verify": {
+        "iterations": 200,
+        "meanNs": 3494895.355,
+        "stddevNs": 788199.9976279049,
+        "minNs": 2574290,
+        "maxNs": 6174338
+      }
+    },
+    {
+      "group": "message-ones",
+      "messageByte": 255,
+      "keySeedByte": 1,
+      "sign": {
+        "iterations": 200,
+        "meanNs": 16283161.94,
+        "stddevNs": 3095872.213629184,
+        "minNs": 12956753,
+        "maxNs": 30017022
+      },
+      "verify": {
+        "iterations": 200,
+        "meanNs": 3425450.07,
+        "stddevNs": 854541.4915908503,
+        "minNs": 2554253,
+        "maxNs": 6304944
+      }
+    },
+    {
+      "group": "key-seed-a",
+      "messageByte": 90,
+      "keySeedByte": 1,
+      "sign": {
+        "iterations": 200,
+        "meanNs": 39744935.145,
+        "stddevNs": 5876842.723441451,
+        "minNs": 33268301,
+        "maxNs": 65946167
+      },
+      "verify": {
+        "iterations": 200,
+        "meanNs": 3231408.79,
+        "stddevNs": 685346.7269952678,
+        "minNs": 2546177,
+        "maxNs": 6823413
+      }
+    },
+    {
+      "group": "key-seed-b",
+      "messageByte": 90,
+      "keySeedByte": 2,
+      "sign": {
+        "iterations": 200,
+        "meanNs": 28453060.99,
+        "stddevNs": 2212509.123168712,
+        "minNs": 24561041,
+        "maxNs": 37768948
+      },
+      "verify": {
+        "iterations": 200,
+        "meanNs": 3266116.97,
+        "stddevNs": 549685.3953890891,
+        "minNs": 2555625,
+        "maxNs": 6396156
+      }
+    }
+  ],
+  "note": "Absence of a measured timing difference is not proof of absence of a side channel."
+}

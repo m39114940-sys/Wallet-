@@ -1,3 +1,7 @@
+## 0.22.27 (2026-12-30)
+- B96: HSP-C / HSP-Q research layer. Phase A math doc; Phase B BB84 simulator (QBER ~25% intercept-resend); Phase C HSP-C commitment/challenge/replay/rollback/downgrade handling with durable consumed store. No new crypto; no Genesis/economics/mainnet/consensus changes. Simulation labeled non-physical.
+- Verified: B96 targeted 10/10 pass; full suite 2673 tests, 2669 pass, 0 fail, 4 skip.
+
 ## 0.22.25 (2026-12-30)
 - B94: unified dynamic fee economics. Deterministic BigInt transaction fee from size/priority/load-adjusted min fee; bounds and maxFee validation; exact 90/5/5 split; load pricing within documented bounds; verify-fee-ops expanded to 1000 seeded cases. No Genesis/economics/mainnet; v1.1 numbers unchanged.
 - Verified: B94 targeted 8/8 pass; verify-fee-ops seed 0xB94, 1000 cases, 104 rejected, 0 errors, feeSum 7670876; full suite 2656 tests, 2652 pass, 0 fail, 4 skip.

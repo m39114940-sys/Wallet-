@@ -1,0 +1,10 @@
+{
+  "generatedAt": "2026-12-30T19:56:33.051Z",
+  "rounds": 200,
+  "accepted": 200,
+  "failed": 0,
+  "halvingSampleTotalMicro": "200000000",
+  "capMicro": "100000000000000",
+  "underCap": true,
+  "rssBytes": 163692544
+}

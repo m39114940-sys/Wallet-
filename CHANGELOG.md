@@ -1,3 +1,7 @@
+## 0.22.31 (2026-12-30)
+- B100: hybrid mining payloads + halving accounting. Verified hybrid AAD binding, plaintext/downgrade/version rejection; halving boundaries, 100M cap, fee split once, ledger invariants. Soak 200/200.
+- Verified: B100 targeted 9/9 pass; full suite 2701 tests, 2697 pass, 0 fail, 4 skip.
+
 ## 0.22.29 (2026-12-30)
 - B98: P2P mining distribution with miner identity. Signed shares (Ed25519) bound to jobId+height+nonce+minerId; fail-closed replay/untrusted/forged/expired/height; stress guard rate limit. No consensus/economics/mainnet changes.
 - Verified: B98 targeted 8/8 pass; full suite 2685 tests, 2681 pass, 0 fail, 4 skip.

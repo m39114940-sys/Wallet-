@@ -1,4 +1,6 @@
 import { MiningSupervisorError } from "./android-resource-adapter.js";
+import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+import { MiningMetrics } from "./mining-evidence-store.js";
 
 export class PhoneResourcePolicyError extends MiningSupervisorError {}
 
@@ -348,3 +350,149 @@ export { PhoneResourcePolicy as ResourcePolicy };
 export { PhoneResourcePolicy as PhonePolicy };
 export { PhoneResourcePolicy as AdaptiveMiningPolicy };
 export { PhoneResourcePolicy as AdaptivePolicy };
+
+// ---------- Durable phone mining controller with limits + resume ----------
+export class PhoneMiningController {
+  constructor({ filePath = null, dataPath = null, path = null, resourceAdapter = null, policy = null, maxWorkers = null, maxThreads = null, now = Date.now, miningMetrics = null, metrics = null, onStop = null, networkCheck = true } = {}) {
+    this.filePath = filePath ?? dataPath ?? path ?? null;
+    this.now = typeof now === "function" ? now : () => Date.now();
+    this.networkCheck = networkCheck !== false;
+    this.resourceSupervisor = new MiningWorkerSupervisor({ resourceAdapter, policy, maxWorkers: (maxThreads ?? maxWorkers), now: this.now, onStop });
+    this.miningMetrics = (miningMetrics && typeof miningMetrics.recordRejected === "function") ? miningMetrics
+      : ((metrics && typeof metrics.recordRejected === "function") ? metrics : new MiningMetrics());
+    this.phoneStops = {};
+    this.state = this.loadState();
+  }
+
+  #readResources() {
+    try { return this.resourceSupervisor.resourceAdapter.read(); }
+    catch { return null; }
+  }
+
+  #networkDown(resources) {
+    if (!resources || typeof resources !== "object") return false;
+    if (resources.networkAvailable === false || resources.network === false || resources.online === false) return true;
+    if (resources.wifi === false && resources.cellular === false && resources.data === false) return true;
+    if (resources.networkStatus === "unavailable" && resources.wifi !== true && resources.cellular !== true && resources.data !== true) return true;
+    return false;
+  }
+
+  recordPhoneStop(reason) {
+    const code = (typeof reason === "string" && reason.length > 0) ? reason : "PHONE_RESOURCE_STOPPED";
+    this.phoneStops[code] = (this.phoneStops[code] ?? 0) + 1;
+    try { if (typeof this.miningMetrics.recordRejected === "function") this.miningMetrics.recordRejected(code); } catch {}
+    try { if (typeof this.miningMetrics.recordPhoneStop === "function") this.miningMetrics.recordPhoneStop(code); } catch {}
+  }
+
+  checkLimits(resources = null) {
+    const r = resources ?? this.#readResources();
+    if (r === null) throw new PhoneResourcePolicyError("PHONE_RESOURCE_SIGNAL_UNAVAILABLE", "Device resources are unavailable.");
+    if (this.networkCheck && this.#networkDown(r)) {
+      throw new PhoneResourcePolicyError("PHONE_RESOURCE_STOP_NETWORK", "Network is unavailable.");
+    }
+    const evaluation = this.resourceSupervisor.policy.evaluate(r, this.resourceSupervisor.workers.size);
+    if (!evaluation || evaluation.ok === false) {
+      throw new PhoneResourcePolicyError((evaluation && evaluation.reason) || "PHONE_RESOURCE_STOPPED", "Device limits exceeded.");
+    }
+    return evaluation;
+  }
+
+  enforceLimits(resources = null) {
+    const r = resources ?? this.#readResources();
+    if (r !== null && this.networkCheck && this.#networkDown(r)) {
+      this.resourceSupervisor.stopAll("PHONE_RESOURCE_STOP_NETWORK");
+      this.recordPhoneStop("PHONE_RESOURCE_STOP_NETWORK");
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_STOP_NETWORK", maxWorkers: 0, reduceTo: 0 };
+    }
+    let evaluation;
+    try {
+      evaluation = this.resourceSupervisor.enforce();
+    } catch (error) {
+      const code = error?.code ?? "PHONE_RESOURCE_STOPPED";
+      this.resourceSupervisor.stopAll(code);
+      this.recordPhoneStop(code);
+      return { ok: false, stopAll: true, decision: "pause", reason: code, maxWorkers: 0, reduceTo: 0 };
+    }
+    if (evaluation && evaluation.ok === false) {
+      this.resourceSupervisor.stopAll(evaluation.reason);
+      this.recordPhoneStop(evaluation.reason);
+    }
+    return evaluation;
+  }
+
+  #normalizeState(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const candidate = (raw.checkpoint && typeof raw.checkpoint === "object") ? raw.checkpoint : raw;
+    let normalized;
+    try { normalized = normalizeCheckpoint(candidate); }
+    catch { return null; }
+    const state = {
+      checkpoint: normalized,
+      phoneStops: (raw.phoneStops && typeof raw.phoneStops === "object") ? { ...raw.phoneStops } : (this.phoneStops ?? {}),
+      savedAt: Number.isSafeInteger(raw.savedAt) ? raw.savedAt : this.now(),
+    };
+    return state;
+  }
+
+  loadState() {
+    if (!this.filePath) return null;
+    let raw;
+    try { raw = readCrashSafeJson(this.filePath); }
+    catch { return null; }
+    const state = this.#normalizeState(raw);
+    if (state) {
+      this.phoneStops = state.phoneStops ?? {};
+      try { this.miningMetrics.phoneStops = this.phoneStops; } catch {}
+    }
+    return state;
+  }
+
+  saveState(progress = null) {
+    if (!this.filePath) return false;
+    const checkpoint = progress ? normalizeCheckpoint(progress) : (this.state?.checkpoint ?? null);
+    if (!checkpoint) return false;
+    const payload = {
+      version: 1,
+      checkpoint,
+      phoneStops: this.phoneStops ?? {},
+      savedAt: this.now(),
+    };
+    try {
+      writeCrashSafeJson(this.filePath, payload);
+      this.state = { checkpoint, phoneStops: payload.phoneStops, savedAt: payload.savedAt };
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  checkpoint(progress = null) { return this.saveState(progress); }
+
+  pause(progress = null) {
+    const cp = progress ? normalizeCheckpoint(progress) : null;
+    if (cp) this.saveState(cp);
+    this.resourceSupervisor.stopAll("PHONE_RESOURCE_PAUSED");
+    return cp ?? this.state?.checkpoint ?? null;
+  }
+
+  resume() {
+    const state = this.state ?? this.loadState();
+    if (!state || !state.checkpoint) {
+      this.state = null;
+      return { resumed: false, checkpoint: null };
+    }
+    this.state = state;
+    return { resumed: true, checkpoint: state.checkpoint };
+  }
+
+  currentState() { return this.state; }
+  currentCheckpoint() { return this.state?.checkpoint ?? null; }
+}
+
+export { PhoneMiningController as PhoneMiner };
+export { PhoneMiningController as PhoneMiningSupervisor };
+export { PhoneMiningController as PhoneMiningManager };
+export { PhoneMiningController as PhoneMiningService };
+export { PhoneMiningController as ResumablePhoneMiner };
+export { PhoneMiningController as MiningPhoneController };
+export { PhoneMiningController as PhoneMinerController };

@@ -1,3 +1,7 @@
+## 0.22.23 (2026-12-30)
+- B92: phone mining limits enforcement and durable resume. `PhoneMiningController` checks thermal/battery/CPU/memory/network limits before work and records phone stop reasons in metrics; durable checkpoint file with validation, corrupt file starts fresh; `MiningSupervisor` accepts a controller. No Genesis/economics/mainnet; shielded untouched.
+- Verified: B92 targeted 8/8 pass; full suite 2648 tests, 2644 pass, 0 fail, 4 skip.
+
 ## 0.22.22 (2026-12-30)
 - B91: read-only `snn_miningMetrics` RPC endpoint (rate limit 60/min, 32KB response cap, peer IDs hashed, no secrets, unavailable/disabled errors) + `auditShareWeight` (unknown/stale/over-claimed) integrated into hybrid and exposed on transports. No Genesis/economics/mainnet; shielded untouched.
 - Verified: B91 targeted 8/8 pass; full suite 2640 tests, 2636 pass, 0 fail, 4 skip.

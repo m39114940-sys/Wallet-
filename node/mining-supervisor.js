@@ -65,7 +65,8 @@ export class DeviceEligibilityPolicy {
 
 export class MiningSupervisor {
   constructor({ transport, policy = null, deviceAdapter = null, minerIdentity = null,
-    phoneResourceSupervisor = null, phoneSupervisor = null, resourceSupervisor = null } = {}) {
+    phoneResourceSupervisor = null, phoneSupervisor = null, resourceSupervisor = null,
+    phoneMiningController = null, phoneMining = null, phoneMiner = null } = {}) {
     if (!transport || typeof transport.issueJob !== "function" || typeof transport.submitShare !== "function") {
       fail("MINING_SUPERVISOR_TRANSPORT_INVALID", "Mining supervisor requires a transport.");
     }
@@ -76,7 +77,9 @@ export class MiningSupervisor {
     this.phoneResourceSupervisor =
       (phoneResourceSupervisor && typeof phoneResourceSupervisor.enforce === "function") ? phoneResourceSupervisor
       : ((phoneSupervisor && typeof phoneSupervisor.enforce === "function") ? phoneSupervisor
-        : ((resourceSupervisor && typeof resourceSupervisor.enforce === "function") ? resourceSupervisor : null));
+        : ((resourceSupervisor && typeof resourceSupervisor.enforce === "function") ? resourceSupervisor
+          : ((phoneMiningController && typeof phoneMiningController.enforceLimits === "function") ? { enforce: () => phoneMiningController.enforceLimits() } : null)));
+    this.phoneMiningController = phoneMiningController ?? phoneMining ?? phoneMiner ?? null;
   }
   ensureEligible() {
     if (this.phoneResourceSupervisor) {

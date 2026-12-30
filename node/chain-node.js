@@ -18,6 +18,7 @@ import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTarget
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { FeeMarket } from "./fee-market.js";
+import { computeUnifiedFee } from "./dynamic-unified-fees.js";
 import { RewardClaimStore } from "./reward-claim-store.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
@@ -1724,12 +1725,10 @@ export class ChainNode {
   }
 
   #feeHoldAmount(tx, raw = tx) {
-    const sendFee = this.nextFee();
     const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ??
       raw?.gasLimit ?? raw?.limit ?? raw?.resourceUnits ?? 0;
-    let exec = 0n;
-    try { exec = executionFeeFor(typeof limit === "bigint" ? limit : Number(limit) || 0, DEFAULT_FEES_V11); } catch { exec = 0n; }
-    return sendFee + exec;
+    const fee = computeUnifiedFee({ utilisationBps: 0n, resourceUnits: typeof limit === "bigint" ? limit : (Number(limit) || 0) });
+    return fee.totalFee;
   }
 
   #settlementHoldId(txId) {
@@ -1988,7 +1987,7 @@ export class ChainNode {
     if (this.mempoolStore) this.mempoolStore.assertCapacity(this.#mempoolRecords({ tx }));
 
     const lifecycleState = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
-    const sendFee = this.nextFee();
+    const sendFee = computeUnifiedFee({ utilisationBps: 0n, resourceUnits: 0n }).sendFee;
     const holdAmount = this.#feeHoldAmount(tx, raw);
     // A terminal transaction can never re-enter. Still validate it against a shadow copy first
     // so a replay or a second spend with the same nonce reports the stable ledger reason code.

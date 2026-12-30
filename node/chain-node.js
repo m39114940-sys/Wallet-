@@ -91,6 +91,7 @@ import {
   MAX_CLOCK_DRIFT_MS,
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
+import { validateChainId as validateTxChainId } from "./tx-security.js";
 import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { applyEvmEntry } from "../evm/execute.js";
@@ -1871,6 +1872,7 @@ export class ChainNode {
   async submitTx(raw) {
     await this.#ensureMempoolState();
     const tx = normalizeTx(raw);
+    try { validateTxChainId(tx, this.genesis.chainId); } catch (e) { throw new ChainError(e.code ?? "BAD_TX", e.message); }
     const id = txId(tx);
     if (this.mempool.has(id)) return { txId: id, status: "known" };
     if (this.mempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");

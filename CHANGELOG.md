@@ -1,3 +1,7 @@
+## 0.22.32 (2026-12-30)
+- B101: hybrid transport rotation on real P2P path. Handshake key exchange/confirmation, reject downgrade/unknown version; rotation without dropping in-flight shares; replay after restart rejected; metrics without leaks; memory caps and backoff.
+- Verified: B101 targeted 7/7 pass; full suite 2704 tests, 2700 pass, 0 fail, 4 skip.
+
 ## 0.22.30 (2026-12-30)
 - B99: phone mining resource management and resume. Supervisor with lifecycle, pause reasons, auto-resume backoff, durable checkpoint, no duplicate shares, stale job invalidation. Proposed defaults (owner decision).
 - Verified: B99 targeted 5/5 pass; full suite 2689 tests, 2685 pass, 0 fail, 4 skip.

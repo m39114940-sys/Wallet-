@@ -1,3 +1,7 @@
+## 0.22.37 (2026-12-30)
+- B106: EVM fee block path integration service + soak.
+- Verified: B106 targeted 5/5 pass; full suite 2748 tests, 2744 pass, 0 fail, 4 skip.
+
 ## 0.22.35 (2026-12-30)
 - B104: dynamic unified fees + send/execution separation + refund + burn once + fair ordering.
 - Verified: B104 targeted 7/7 pass; full suite 2720 tests, 2716 pass, 0 fail, 4 skip.

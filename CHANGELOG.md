@@ -1,3 +1,6 @@
+## 0.22.13 (2026-12-30)
+- B82: version transition testing for hybrid/PQC layer. Added `tests/security/b82-version-transition.test.js` (10) covering supported envelope version acceptance, newer-version rejection, truncated/missing version rejection, byte-identical round trip, versioned signature dispatcher rejection of unknown/non-integer/null versions, keyfile/keystore supported-version read plus newer-version rejection, wallet supported-version read plus newer-version rejection, state snapshot newer-version rejection, and hybrid key vault supported-version read plus newer-version rejection. Added `evidence/b82-version-transition.json` and `plans/b82-report.md`. No code, format, Genesis, economics, Mainnet, or hybrid default activation change; all inspected version parsers already fail closed with named errors.
+
 ## 0.22.11 (2026-12-30)
 - B80: side-channel assessment of pure-JS PQC and hybrid signing; added `scripts/bench-side-channel.mjs`, `evidence/b80-side-channel.json`, `docs/crypto/side-channel-assessment.md`, `plans/b80-report.md`; fixed one non-constant-time hash comparison in `chain/pqc/mldsa65.js` verify with regression test `tests/security/b80-mldsa-verify-ct.test.js` (4). No algorithm, key, signature, consensus, economics, Genesis, or hybrid activation change.
 

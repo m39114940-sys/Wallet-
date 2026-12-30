@@ -27,7 +27,7 @@ import { addressFromPublicKey, fromHex } from "../js/signing.js";
 import { validateTreasuryConfig, verifyWithdrawalBundle, applyWithdrawal, TreasuryError } from "../econ/treasury.js";
 import { isValidAddress } from "../js/ledger.js";
 import { checkBlockLimits, validateBlockLimits, BlockLimitError } from "./blocklimits.js";
-import { assertTransactionInBlock, assertLedgerBatchInvariants } from "./ledger-invariants.js";
+import { assertTransactionInBlock, assertLedgerBatchInvariants, assertEconomyInvariants } from "./ledger-invariants.js";
 
 export const GENESIS_PREV_HASH = "0".repeat(64);
 export const SLASH_PERCENT = 5n; // double signing burns 5% of the stake and jails the validator
@@ -362,8 +362,12 @@ export const ECON_MAX_SUPPLY = 100_000_000n * 1_000_000n;
 export function assertSupplyInvariants(state, config) {
   if (config?.economics === undefined) return;
   const total = state.ledger.totalBalance([]);
-  if (total > ECON_MAX_SUPPLY) throw new Error("supply exceeds ECON_MAX_SUPPLY");
-  if (total < 0n) throw new Error("supply negative");
+  if (total > ECON_MAX_SUPPLY) throw new ChainError("ECON_SUPPLY_EXCEEDED", "total supply exceeds 100,000,000 SNN");
+  if (total < 0n) throw new ChainError("ECON_SUPPLY_EXCEEDED", "total supply is negative");
+  try { assertEconomyInvariants({ state, config }); } catch (err) {
+    if (err instanceof ChainError) throw err;
+    throw new ChainError("ECON_INVARIANT_VIOLATED", err?.message ?? "economy invariant violated");
+  }
 }
 
 

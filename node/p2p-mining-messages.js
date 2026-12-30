@@ -142,6 +142,14 @@ export function createWorkMessage(type, fields, { chainId, genesisHash, senderNo
   return Object.freeze(msg);
 }
 
+export function verifyMinerIdentity(senderNodeId, expectedMinerId) {
+  if (typeof senderNodeId !== "string" || !NODE_ID.test(senderNodeId)) fail("MINING_MSG_SENDER_INVALID", "Invalid sender node ID.");
+  if (expectedMinerId !== undefined && expectedMinerId !== null && String(expectedMinerId) !== senderNodeId) {
+    fail("MINING_MSG_MINER_MISMATCH", "Miner identity does not match the work message sender.");
+  }
+  return true;
+}
+
 export function isExpired(msg, now = Date.now()) {
   return !msg || typeof msg.expiresAt !== "number" || msg.expiresAt <= now;
 }

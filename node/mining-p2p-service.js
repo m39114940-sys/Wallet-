@@ -839,3 +839,5 @@ export class MiningP2PService {
 }
 
 export { MINING_BROKER_LIMITS };
+
+export * from "./p2p/mining-share-protocol.js";

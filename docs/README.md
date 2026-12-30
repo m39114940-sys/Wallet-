@@ -52,6 +52,7 @@
 - [AUDIT-2026-12-30-b90.md](AUDIT-2026-12-30-b90.md)
 - [AUDIT-2026-12-30-b91.md](AUDIT-2026-12-30-b91.md)
 - [AUDIT-2026-12-30-b92.md](AUDIT-2026-12-30-b92.md)
+- [AUDIT-2026-12-30-b93.md](AUDIT-2026-12-30-b93.md)
 - [AUDIT-2026-12-30-b94.md](AUDIT-2026-12-30-b94.md)
 - [AUDIT.md](AUDIT.md)
 - [consensus-design.md](consensus-design.md)

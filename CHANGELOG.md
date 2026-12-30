@@ -1,6 +1,10 @@
-## 0.22.24 (2026-12-30)
+## 0.22.25 (2026-12-30)
 - B94: unified dynamic fee economics. Deterministic BigInt transaction fee from size/priority/load-adjusted min fee; bounds and maxFee validation; exact 90/5/5 split; load pricing within documented bounds; verify-fee-ops expanded to 1000 seeded cases. No Genesis/economics/mainnet; v1.1 numbers unchanged.
 - Verified: B94 targeted 8/8 pass; verify-fee-ops seed 0xB94, 1000 cases, 104 rejected, 0 errors, feeSum 7670876; full suite 2656 tests, 2652 pass, 0 fail, 4 skip.
+
+## 0.22.24 (2026-12-30)
+- B93: mining load/flood resistance. P2P service gains per-peer quota, global message budget, and bounded share queue; HTTP external transport returns 429/503 with Retry-After; payload size limits preserved; load harness `scripts/bench-mining-load.mjs`. No Genesis/economics/mainnet; shielded untouched.
+- Verified: B93 targeted 7/7 pass; full suite 2655 tests, 2651 pass, 0 fail, 4 skip.
 
 ## 0.22.23 (2026-12-30)
 - B92: phone mining limits enforcement and durable resume. `PhoneMiningController` checks thermal/battery/CPU/memory/network limits before work and records phone stop reasons in metrics; durable checkpoint file with validation, corrupt file starts fresh; `MiningSupervisor` accepts a controller. No Genesis/economics/mainnet; shielded untouched.

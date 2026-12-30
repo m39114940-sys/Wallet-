@@ -2,6 +2,10 @@
 - B103: consensus adversarial tests + B102 completion (SIGKILL, ENOSPC/EACCES). Conflicting commitments, tamper, duplicate votes, quorum, persistence, roster validation.
 - Verified: B103 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.
 
+## 0.22.33 (2026-12-30)
+- B102: storage crash recovery + unified transaction lifecycle. Atomic durable store, lifecycle states, double-payment guard, idempotent recovery, partial-write detection.
+- Verified: B102 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.
+
 ## 0.22.32 (2026-12-30)
 - B101: hybrid transport rotation on real P2P path. Handshake key exchange/confirmation, reject downgrade/unknown version; rotation without dropping in-flight shares; replay after restart rejected; metrics without leaks; memory caps and backoff.
 - Verified: B101 targeted 7/7 pass; full suite 2704 tests, 2700 pass, 0 fail, 4 skip.

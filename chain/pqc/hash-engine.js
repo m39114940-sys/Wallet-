@@ -3,7 +3,8 @@
 // One canonical encoding + one entry point. A hash without a named context is
 // not available: callers must choose a context from HASH_CONTEXTS.
 
-import { createHash } from "node:crypto";
+import { createHash as nodeCreateHash } from "node:crypto";
+export { createHash } from "node:crypto";
 
 export const HASH_CONTEXTS = Object.freeze({
   TX: "tx",
@@ -51,10 +52,17 @@ export function hashWithContext(context, data) {
     throw new Error("HASH_CONTEXT_REQUIRED");
   }
   const preimage = context + "\u0000" + canonicalEncode(data);
-  return createHash("sha256").update(preimage, "utf8").digest("hex");
+  return nodeCreateHash("sha256").update(preimage, "utf8").digest("hex");
 }
 
 // Convenience for tests; not a context-free hash.
+export function sha256Hex(value) {
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+    return nodeCreateHash("sha256").update(value).digest("hex");
+  }
+  return nodeCreateHash("sha256").update(String(value), "utf8").digest("hex");
+}
+
 export function hashTx(data) { return hashWithContext(HASH_CONTEXTS.TX, data); }
 export function hashBlock(data) { return hashWithContext(HASH_CONTEXTS.BLOCK, data); }
 export function hashAccountState(data) { return hashWithContext(HASH_CONTEXTS.ACCOUNT_STATE, data); }

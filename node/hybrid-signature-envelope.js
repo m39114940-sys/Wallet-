@@ -1,7 +1,7 @@
 // Structural container for an Ed25519 + ML-DSA-65 signature pair.
 // This module validates lengths, key fingerprints, canonical payload bytes and payload hash only.
 // It DOES NOT cryptographically verify either signature and is not wired into consensus/runtime.
-import { createHash } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
 import { Buffer } from "node:buffer";
 import { decodeHybridConsensusPayload } from "./hybrid-validator-envelope.js";
 

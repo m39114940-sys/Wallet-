@@ -1,6 +1,6 @@
 // Hashing and Ed25519 helpers shared by the chain, consensus and node code.
 
-import { createHash } from "node:crypto";
+import { createHash } from "./pqc/hash-engine.js";
 import { importSigningKey, fromHex } from "../js/signing.js";
 
 const subtle = globalThis.crypto.subtle;

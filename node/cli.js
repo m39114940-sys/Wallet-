@@ -15,6 +15,7 @@
 
 import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
+import { TxReplayGuard } from "./tx-security.js";
 import { createWalletApiServer } from "./wallet-api.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";

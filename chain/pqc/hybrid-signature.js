@@ -12,7 +12,6 @@
 // Verification is AND-only: both halves must be valid over the same domain-separated
 // payload. There is no fallback from a failed hybrid check to Ed25519.
 import {
-  createHash,
   createPrivateKey,
   createPublicKey,
   randomBytes,
@@ -22,6 +21,7 @@ import {
 } from "node:crypto";
 import { createMlDsa65Provider } from "./provider.js";
 import { createCryptoAbstraction } from "./crypto-abstraction.js";
+import { createHash } from "./hash-engine.js";
 
 export const HYBRID_SIGNATURE_VERSION = 2;
 export const LEGACY_ED25519_VERSION = 1;

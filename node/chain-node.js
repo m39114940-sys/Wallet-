@@ -33,7 +33,8 @@ import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./auth
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 import { join, dirname, resolve, basename } from "node:path";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
 import { verifyHybridSignature, decodeHybridSignatureEnvelope } from "../chain/pqc/hybrid-signature.js";
 import { channelPacketFromBase64 } from "./hybrid-message-channel.js";
 import { workHash } from "../chain/pow.js";
@@ -91,7 +92,7 @@ import {
   MAX_CLOCK_DRIFT_MS,
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
-import { validateChainId as validateTxChainId } from "./tx-security.js";
+import { validateChainId as validateTxChainId, TxReplayGuard } from "./tx-security.js";
 import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 import { applyTransferEntry } from "../evm/transfer.js";
 import { applyEvmEntry } from "../evm/execute.js";
@@ -367,6 +368,7 @@ export class ChainNode {
     this.ownerThreshold = Number.isSafeInteger(ownerThreshold) && ownerThreshold >= 2 ? ownerThreshold : 2;
     this.ownerRegistry = new OwnerKeyRegistry({ threshold: this.ownerThreshold, keys: this.ownerKeys });
     this.ownerReplayGuard = new OwnerReplayGuard({ filePath: dataDir ? join(dataDir, "owner-replay-guard.json") : null });
+    this.txReplayGuard = new TxReplayGuard();
     this.stage5 = new ConsensusEconomicsIntegration({ enabled: ownerEnabled !== false, featureFlags: { consensusFinality: ownerEnabled !== false }, dataDir });
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
@@ -1946,6 +1948,14 @@ export class ChainNode {
     try { validateTxChainId(tx, this.genesis.chainId); } catch (e) { throw new ChainError(e.code ?? "BAD_TX", e.message); }
     const id = txId(tx);
     if (this.mempool.has(id)) return { txId: id, status: "known" };
+    const __ls = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
+    // Defense in depth: shared replay guard across all entry paths (HTTP/P2P/CLI).
+    // Only consulted for in-flight (non-committed, non-terminal) transactions so that
+    // committed/reorged transactions keep their existing, more specific rejection codes.
+    if (this.txReplayGuard && __ls !== "Committed" && !(this.txLifecycle && this.txLifecycle.isTerminal(id))) {
+      try { this.txReplayGuard.check(this.genesis.chainId, id); }
+      catch (e) { throw new ChainError(e.code ?? "TX_REPLAY", e.message); }
+    }
     if (this.mempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
     const txBytes = Buffer.byteLength(JSON.stringify(tx), "utf8");
     if (txBytes > this.maxMempoolBytes || this.mempoolBytes + txBytes > this.maxMempoolBytes) {
@@ -2008,6 +2018,7 @@ export class ChainNode {
     }
 
     this.mempool.set(id, tx);
+    if (this.txReplayGuard) this.txReplayGuard.mark(this.genesis.chainId, id);
     this.mempoolBytes += txBytes;
     this.feeHolds.set(id, {
       txId: id,
@@ -2233,6 +2244,10 @@ export class ChainNode {
     const run = async () => {
       const prepared = this.#prepareEvmAdmission(raw);
       if (prepared.known) return { evmTxId: prepared.id, status: "known" };
+      if (this.txReplayGuard && !(this.evmTransactions && this.evmTransactions.has(prepared.id))) {
+        try { this.txReplayGuard.check(this.genesis.chainId, prepared.id); }
+        catch (e) { throw new ChainError(e.code ?? "TX_REPLAY", e.message); }
+      }
       try {
         await applyEvmEntry(this.evmMempoolState, prepared.entry, evmChainIdOf(this.genesis));
       } catch (err) {
@@ -2256,6 +2271,10 @@ export class ChainNode {
     }
     const prepared = this.#prepareEvmAdmission(raw);
     if (prepared.known) return { evmTxId: prepared.id, status: "known" };
+    if (this.txReplayGuard && !(this.evmTransactions && this.evmTransactions.has(prepared.id))) {
+      try { this.txReplayGuard.check(this.genesis.chainId, prepared.id); }
+      catch (e) { throw new ChainError(e.code ?? "TX_REPLAY", e.message); }
+    }
     if (!this.#looksPlainEntry(prepared.entry)) return this.#queueEvmAdmission(raw);
     try {
       applyTransferEntry(this.evmMempoolState, prepared.entry, evmChainIdOf(this.genesis));
@@ -2410,6 +2429,8 @@ export class ChainNode {
   // The index follows the chain: new blocks are added, and it is rebuilt when a block it indexed is no longer on the chain.
   syncReceiptIndex() {
     let { height, hash } = this.receiptIndex;
+    const oldEvm = new Set(this.evmTransactions.keys());
+    const oldSnn = new Set(this.snnTransactions.keys());
     if (height >= 0 && (height >= this.blocks.length || this.blocks[height].hash !== hash)) {
       this.evmReceipts = new Map();
       this.evmTransactions = new Map();
@@ -2424,6 +2445,10 @@ export class ChainNode {
       for (const { hash: txHash, transaction } of transactionsOfBlock(block)) this.evmTransactions.set(txHash, transaction);
       height = h;
       hash = block.hash;
+    }
+    if (this.txReplayGuard) {
+      for (const h of oldEvm) if (!this.evmTransactions.has(h)) this.txReplayGuard.unmark(this.genesis.chainId, h);
+      for (const t of oldSnn) if (!this.snnTransactions.has(t)) this.txReplayGuard.unmark(this.genesis.chainId, t);
     }
     this.receiptIndex = { height, hash };
   }

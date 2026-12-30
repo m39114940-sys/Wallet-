@@ -3,7 +3,8 @@
 // It verifies signatures against caller-supplied public keys; validator-set authorization
 // must be performed by a separate trusted registry before this result is accepted.
 // This module is intentionally not imported by consensus or node runtime code.
-import { createHash, timingSafeEqual, webcrypto } from "node:crypto";
+import { timingSafeEqual, webcrypto } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
 import { Buffer } from "node:buffer";
 import { createCryptoAbstraction } from "../chain/pqc/crypto-abstraction.js";
 import {

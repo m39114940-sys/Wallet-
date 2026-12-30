@@ -15,6 +15,7 @@ import { EvmError } from "../evm/errors.js";
 import { simulateEvmCall } from "../evm/execute.js";
 import { checkGasLimit } from "../evm/gas.js";
 import { evmChainIdOf, hasStateRoot, txId, ECON_MAX_SUPPLY, BLOCK_GAS_LIMIT } from "../chain/core.js";
+import { TxReplayGuard } from "./tx-security.js";
 import { receiptsOfBlock, receiptsRootOf, logsBloomOfReceipts, transactionsOfBlock } from "../chain/receipts.js";
 
 import { estimateFee } from "./fee-market.js";

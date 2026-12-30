@@ -19,13 +19,14 @@ const MAX_LEASE_NONCE_COUNT = 1_000_000;
 const LEASE_REQUEST_DOMAIN = "SNN-MINING-LEASE-REQUEST-V1|";
 const TLS_OPTIONS = Object.freeze({ minVersion: "TLSv1.3", maxVersion: "TLSv1.3" });
 
-function send(res, status, body) {
+function send(res, status, body, headers = {}) {
   const payload = body === null ? "" : JSON.stringify(body);
   res.writeHead(status, {
     "cache-control": "no-store",
     "content-type": "application/json",
     "content-length": Buffer.byteLength(payload),
     "x-content-type-options": "nosniff",
+    ...headers,
   });
   res.end(payload);
 }
@@ -344,7 +345,7 @@ export class ExternalMinerHttpsTransport {
     const remote = req.socket.remoteAddress ?? "unknown";
     if (!this.allow(remote)) {
       this.logReject("RATE_LIMITED", remote);
-      return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+      return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" }, { "retry-after": "1" });
     }
     const declaredHeader = req.headers?.["content-length"];
     if (declaredHeader !== undefined) {
@@ -361,7 +362,7 @@ export class ExternalMinerHttpsTransport {
     const admitted = this.outstanding.admit(remote);
     if (!admitted.ok) {
       this.logReject(admitted.code, remote);
-      return send(res, 429, { error: "too many outstanding requests", code: admitted.code });
+      return send(res, 429, { error: "too many outstanding requests", code: admitted.code }, { "retry-after": "1" });
     }
     let released = false;
     const release = () => {
@@ -379,7 +380,7 @@ export class ExternalMinerHttpsTransport {
     } catch (error) {
       release();
       this.logReject("P2P_QUEUE_FULL", remote);
-      return send(res, 503, { error: "request queue is full", code: "P2P_QUEUE_FULL" });
+      return send(res, 503, { error: "request queue is full", code: "P2P_QUEUE_FULL" }, { "retry-after": "1" });
     }
   };
 

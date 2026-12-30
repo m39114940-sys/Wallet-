@@ -21,7 +21,7 @@ import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
 import { sha256Hex } from "../chain/crypto.js";
 import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
-import { auditShareWeight } from "./reward-security.js";
+import { auditShareWeight, MiningPeerQuota, MiningShareQueue } from "./reward-security.js";
 import { randomUUID } from "node:crypto";
 import {
   MiningProtocolError,
@@ -145,7 +145,12 @@ export class MiningP2PService {
     this.leases = new Map(); // jobId -> { next, allocated, byPeer: Map<peerId, count> }
     this.leaseStore = null;
     this.proposerEpoch = 0;
-    this.counters = { announced: 0, accepted: 0, rejected: 0 };
+    this.counters = { announced: 0, accepted: 0, rejected: 0, backpressure: 0 };
+    // B93: per-peer quota, global message budget, and bounded queue for load/flood resistance.
+    this.peerQuota = new MiningPeerQuota({ messagesPerSec: 500, jobsPerPeer: 10000, sharesPerJob: 10000, cooldownMs: 5000, now: this.now });
+    this.globalMessageBudget = { perSec: 5000, timestamps: [], head: 0, now: this.now };
+    this.shareQueue = new MiningShareQueue({ capacity: 1000, now: this.now });
+    this.queueFullCount = 0;
     this.rotation = 0;
     this.closed = false;
   }
@@ -341,7 +346,36 @@ export class MiningP2PService {
   // A peer submits a solution for a job this node announced. The broker enforces that the
   // job belongs to that peer and that the peer is under its submission quota; the registry
   // then enforces proof of work, the locally derived target, the current tip and single use.
+  #backpressure(peerId) {
+    const pq = this.peerQuota.checkMessage(String(peerId ?? "unknown"));
+    if (!pq.ok) return pq;
+    if (!this.#globalBudgetOk()) return { ok: false, code: "MINING_GLOBAL_RATE_LIMITED" };
+    if (this.shareQueue.stats().queued >= this.shareQueue.capacity) return { ok: false, code: "P2P_QUEUE_FULL" };
+    return { ok: true };
+  }
+
+  #globalBudgetOk() {
+    const now = this.now();
+    const st = this.globalMessageBudget;
+    const windowStart = now - 1000;
+    while (st.head < st.timestamps.length && st.timestamps[st.head] <= windowStart) st.head += 1;
+    if (st.head > 64 && st.head * 2 > st.timestamps.length) {
+      st.timestamps = st.timestamps.slice(st.head);
+      st.head = 0;
+    }
+    if (st.timestamps.length - st.head >= st.perSec) return false;
+    st.timestamps.push(now);
+    return true;
+  }
+
   handleSolution({ peerId, raw, config, currentTip, expectedTarget: target } = {}) {
+    const bp = this.#backpressure(peerId);
+    if (!bp.ok) {
+      this.counters.rejected += 1;
+      this.counters.backpressure += 1;
+      try { this.miningMetricsState.recordRejected(bp.code); } catch {}
+      return { accepted: false, response: this.rejectMessage(raw?.jobId, new MiningJobError(bp.code, "Mining request is throttled.")) };
+    }
     const now = this.now();
     let message;
     try {

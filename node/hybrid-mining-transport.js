@@ -3,7 +3,7 @@
 import { sealChannelMessage, openChannelMessage, channelPacketToBase64, channelPacketFromBase64, HYBRID_CHANNEL_SUITE, HYBRID_CHANNEL_VERSION } from "./hybrid-message-channel.js";
 import { HybridChannelError } from "./hybrid-message-channel.js";
 import { consumeToken } from "./p2p-abuse-limits.js";
-import { createPublicKey, verify as verifyEd25519, createHash } from "node:crypto";
+import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue } from "./reward-security.js";
@@ -628,7 +628,7 @@ export class HybridPeerTransport {
     if (genesisHash && headHash) {
       jobId = sha256Hex(`snn-hybrid-mining-job-v1:${chainId ?? ""}:${genesisHash}:${headHash}:${workerKey}`);
     }
-    if (!jobId) jobId = Math.random().toString(16).slice(2) + Date.now().toString(16);
+    if (!jobId) jobId = randomBytes(32).toString("hex");
     if (this.jobs.has(jobId)) {
       this.counters.sharesRejected += 0;
       throw new HybridTransportError("HYBRID_TRANSPORT_DUPLICATE_JOB", "duplicate job id");

@@ -160,14 +160,15 @@ export class MiningWorkerSupervisor {
     // Separate test mode from production mode. Production mining must never
     // start on default device values; only an injected, trusted resourceAdapter
     // counts as evidence that a device is fit.
+    const envProduction = process.env.NODE_ENV === "production" || process.env.SNN_PRODUCTION === "1";
     const explicitProduction = production === true || productionMode === true ||
-      mode === "production" || mode === "prod";
+      mode === "production" || mode === "prod" || envProduction;
     const explicitTest = testMode === true || mode === "test" || mode === "testing" ||
-      mode === "dev" || mode === "development";
+      mode === "dev" || mode === "development" || production === false || productionMode === false;
     let isTestMode;
     if (explicitProduction) isTestMode = false;
     else if (explicitTest) isTestMode = true;
-    else if (testMode === false || production === false || productionMode === false) isTestMode = false;
+    else if (testMode === false) isTestMode = false;
     else isTestMode = true; // backward compatible default: tests may omit an adapter
     this.testMode = isTestMode;
     this.productionMode = !isTestMode;

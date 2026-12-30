@@ -1,3 +1,6 @@
+## 0.22.10 (2026-12-30)
+- B79: comprehensive security review (docs/AUDIT-2026-12-30-b79.md, security/threat-model.md update, plans/b79-report.md); no code changes; verified `npm test` = 2544 tests, 2540 pass, 0 fail, 4 skip.
+
 ## 0.22.8 (2026-12-30)
 - B77: added safe passphrase/key rotation (rekey). `js/keystore.js`: `changeKeystorePassphrase` (old passphrase must decrypt; new salt/IV; same address/public key; rejects short or identical passphrase). `node/keyfile.js`: `rekeyKeyfile` and `rekeySealedSecret` (decrypt, verify, re-encrypt, backup `.bak`, fsync, verify read, atomic rename, 0600, temp cleanup). `node/wallet-storage.js`: `rekeyWallet`. Browser UI section "تبديل كلمة المرور" with old/new/confirm, lock-state respect, no passphrase logging. CLI `--rekey-keyfile` command without printing keys. Docs `docs/security/rekey.md` and report `plans/b77-report.md`. No Genesis/economics/mainnet/hybrid activation change.
 - Verified: full `npm test` = 2539 tests, 2534 pass, 1 fail (flaky network timing test `long-outage-load` under full load; passes in isolation), 4 skip, exit 1 due to that flaky test; focused B77 rekey tests 4/4 pass.

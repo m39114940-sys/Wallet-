@@ -1,3 +1,6 @@
+## 0.22.13 (2026-12-30)
+- B83: parser fuzzing and AI-assisted audit. Added `scripts/fuzz-parsers.mjs` (deterministic seed and iterations, no new dependencies) and `tests/security/b83-parser-fuzz.test.js` (3). Added `docs/AUDIT-2026-12-30-b83.md` and `plans/b83-report.md`. Fuzzer covers hybrid envelope, key vault, keyfile, keystore, wallet, state snapshot, and settlement log recovery; 700 calls with 0 unnamed or unexpected returns. No confirmed vulnerability; no source behavior change.
+
 ## 0.22.12 (2026-12-30)
 - B81: PQC cross-check gap closure with `tests/security/b81-kat-gaps.test.js`, `evidence/b81-mldsa65-kat-gaps.json`, and `evidence/b81-mlkem768-kat-gaps.json`; ML-DSA empty/max-context/deterministic/tampered cases and ML-KEM implicit-rejection/input-check cases. No behavior change.
 - `docs/crypto/side-channel-assessment.md` cross-check section updated to record the closed gaps.

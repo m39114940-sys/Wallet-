@@ -1,3 +1,7 @@
+## 0.22.24 (2026-12-30)
+- B93: mining load/flood resistance. P2P service gains per-peer quota, global message budget, and bounded share queue; HTTP external transport returns 429/503 with Retry-After; payload size limits preserved; load harness `scripts/bench-mining-load.mjs`. No Genesis/economics/mainnet; shielded untouched.
+- Verified: B93 targeted 7/7 pass; full suite 2655 tests, 2651 pass, 0 fail, 4 skip.
+
 ## 0.22.23 (2026-12-30)
 - B92: phone mining limits enforcement and durable resume. `PhoneMiningController` checks thermal/battery/CPU/memory/network limits before work and records phone stop reasons in metrics; durable checkpoint file with validation, corrupt file starts fresh; `MiningSupervisor` accepts a controller. No Genesis/economics/mainnet; shielded untouched.
 - Verified: B92 targeted 8/8 pass; full suite 2648 tests, 2644 pass, 0 fail, 4 skip.

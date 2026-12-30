@@ -206,7 +206,10 @@ export class MiningP2PService {
     const solution = this.#awaitSolution({ job, peer, target, timeoutMs, signal });
     // A rejection can arrive while the announce is still being delivered; mark it handled
     // so it reaches the caller's await instead of surfacing as an unhandled rejection.
-    solution.catch(() => {});
+    // Delivery errors are never swallowed: they are logged and re-thrown to the caller.
+    solution.catch((error) => {
+      try { this.log(`mining solution failed: ${error?.code ?? error?.message ?? String(error)}`); } catch {}
+    });
     const announce = this.#message("WORK_ANNOUNCE", {
       jobId: job.jobId,
       height: job.height,
@@ -224,10 +227,16 @@ export class MiningP2PService {
     }
 
     let response = null;
+    let deliveryError = null;
     try {
       response = await this.send(peer.url, "/mining/work", { message: announce });
-    } catch {
+    } catch (error) {
+      deliveryError = error;
       response = null;
+      try { this.log(`mining work delivery failed: ${error?.code ?? error?.message ?? String(error)}`); } catch {}
+    }
+    if (deliveryError && !response) {
+      this.#settle(job.jobId, new MiningP2PServiceError("MINING_P2P_DELIVERY_FAILED", `Mining work could not be delivered to the peer: ${deliveryError?.code ?? deliveryError?.message ?? String(deliveryError)}`));
     }
     if (response && typeof response === "object" && response.message !== undefined) {
       // A peer may solve the job inline and return the solution as the HTTP response.

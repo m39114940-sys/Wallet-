@@ -53,6 +53,32 @@ test("B81 KAT gaps: ML-KEM-768 input check rejects corrupted secret-key hash", (
   });
 });
 
+test("B81 KAT gaps: ML-KEM-768 implicit rejection is deterministic and unique per ciphertext", () => {
+  const fx = JSON.parse(readFileSync(join(ROOT, "evidence", "b81-mlkem768-kat-gaps.json"), "utf8"));
+  const ir = fx.implicitRejection;
+  const dk = hex(ir.dk);
+  const ct = hex(ir.corruptedCiphertext);
+  const first = Buffer.from(c.kemDecaps("ml-kem-768", ct, dk)).toString("hex");
+  const again = Buffer.from(c.kemDecaps("ml-kem-768", ct, dk)).toString("hex");
+  assert.equal(again, first, "same corrupted ciphertext must give the same key");
+  assert.notEqual(first, ir.originalSharedSecret.toLowerCase(), "must not reveal the valid key");
+  const other = Uint8Array.from(ct);
+  other[other.length - 1] ^= 0xff;
+  const second = Buffer.from(c.kemDecaps("ml-kem-768", other, dk)).toString("hex");
+  assert.notEqual(second, first, "a different corruption must give a different key");
+  assert.notEqual(second, ir.originalSharedSecret.toLowerCase(), "must not reveal the valid key");
+});
+
+test("B81 KAT gaps: ML-KEM-768 input check fails closed with a named reason", () => {
+  const fx = JSON.parse(readFileSync(join(ROOT, "evidence", "b81-mlkem768-kat-gaps.json"), "utf8"));
+  const ic = fx.inputCheck;
+  assert.throws(
+    () => c.kemDecaps("ml-kem-768", hex(ic.ciphertext), hex(ic.corruptedDk)),
+    /hash check failed/,
+    "error must name the failed input check"
+  );
+});
+
 test("B81 KAT gaps: ML-KEM-768 base vector still decapsulates", () => {
   const fx = JSON.parse(readFileSync(join(ROOT, "evidence", "b81-mlkem768-kat-gaps.json"), "utf8"));
   const ir = fx.implicitRejection;

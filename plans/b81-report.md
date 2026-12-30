@@ -15,7 +15,7 @@
 - Read the listed files directly.
 - Checked existing KAT coverage and identified missing cases from B80 section 3.
 - Added behavioral and official-vector-based gap tests.
-- Ran `tests/security/b81-kat-gaps.test.js` (5 pass).
+- Ran `tests/security/b81-kat-gaps.test.js` (5 pass, extended to 7 during merge review).
 - Ran `npm test` (full).
 
 ## 3. Confirmed vulnerabilities
@@ -36,7 +36,7 @@
 
 ## 6. Related tests and regression prevention
 
-- `tests/security/b81-kat-gaps.test.js` (5 tests, 0 fail).
+- `tests/security/b81-kat-gaps.test.js` (7 tests, 0 fail).
 - `tests/security/b74-kat.test.js` unchanged (12 tests pass).
 - No tests skipped, deleted, or weakened.
 
@@ -63,7 +63,11 @@
 - ML-DSA-65 tampered signature rejection.
 - ML-KEM-768 implicit rejection on a corrupted ciphertext.
 - ML-KEM-768 input-check rejection on a corrupted secret-key hash.
+- ML-KEM-768 implicit rejection is deterministic and unique per corrupted ciphertext (added in merge review).
+- ML-KEM-768 input check fails closed with a named reason (`hash check failed`), so a bad secret key cannot silently produce a key (added in merge review).
 
 ## npm test result
 
-- Full `npm test`: 2554 tests, 2550 pass, 0 fail, 4 skip, exit 0.
+- Full `npm test` on the B81 branch: 2554 tests, 2550 pass, 0 fail, 4 skip, exit 0.
+- Focused `tests/security/b81-kat-gaps.test.js` after the two merge-review tests: 7 pass, 0 fail.
+- The full suite runs again in CI on the merge commit.

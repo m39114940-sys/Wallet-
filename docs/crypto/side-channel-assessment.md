@@ -41,7 +41,7 @@ Existing coverage:
 
 B74 already covers ML-DSA-65 keyGen, sigGen, sigVer and ML-KEM-768 keyGen, encaps, decaps against NIST ACVP vectors.
 
-Coverage added in B81:
+Coverage gaps closed in B81:
 
 - `tests/security/b81-kat-gaps.test.js`
 - `evidence/b81-mldsa65-kat-gaps.json`
@@ -58,6 +58,7 @@ Cases now covered:
 
 No official vector was found for the ML-DSA-65 cases; they are behavioral round-trip tests and are not called KAT. The ML-KEM-768 cases are behavioral and reuse base key material from `evidence/b74-mlkem768-kat.json`.
 
+No KAT data was changed in B80 or B81.
 
 ## 4. Timing measurement
 
@@ -80,7 +81,7 @@ Observed: sign timing varies by input group. The variation is consistent with ML
 ## 5. Fix applied
 
 - `chain/pqc/mldsa65.js`: replaced `shake256(...).some(...)` in `verify` with a full 48-byte XOR loop. This removes an early-exit comparison in the verification path.
-- Added regression coverage is not included in B80; existing ML-DSA tests still exercise verify.
+- Regression test `tests/security/b80-mldsa-verify-ct.test.js` pins the fixed behaviour: a valid signature verifies, and a signature tampered at any cTilde byte (all 48 positions, plus the final byte) is rejected. Existing ML-DSA ACVP tests still exercise verify.
 
 ## 6. Limits of this assessment
 

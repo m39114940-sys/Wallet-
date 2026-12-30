@@ -1,3 +1,6 @@
+## 0.22.11 (2026-12-30)
+- B80: side-channel assessment of pure-JS PQC and hybrid signing; added `scripts/bench-side-channel.mjs`, `evidence/b80-side-channel.json`, `docs/crypto/side-channel-assessment.md`, `plans/b80-report.md`; fixed one non-constant-time hash comparison in `chain/pqc/mldsa65.js` verify with regression test `tests/security/b80-mldsa-verify-ct.test.js` (4). No algorithm, key, signature, consensus, economics, Genesis, or hybrid activation change.
+
 ## 0.22.10 (2026-12-30)
 - B79: comprehensive security review (docs/AUDIT-2026-12-30-b79.md, security/threat-model.md update, plans/b79-report.md); no code changes; verified `npm test` = 2544 tests, 2540 pass, 0 fail, 4 skip.
 

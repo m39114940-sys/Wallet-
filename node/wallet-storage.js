@@ -3,7 +3,7 @@
 // Fail-closed. No secret material crosses the wallet boundary.
 
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, unlinkSync, fsyncSync, openSync, closeSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, copyFileSync, existsSync, unlinkSync, fsyncSync, openSync, closeSync, chmodSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 
 export class WalletStorageError extends Error {
@@ -220,4 +220,37 @@ export class ExternalWalletAdapter {
     if (typeof payload.domain !== "string") fail("WALLET_ADAPTER_DOMAIN_INVALID", "signing domain required.");
     return { requested: true, origin: this.origin };
   }
+}
+export function rekeyWallet(filePath, oldPassword, newPassword) {
+  if (typeof filePath !== "string" || filePath.length === 0) fail("WALLET_PATH_INVALID", "Invalid file path.");
+  if (typeof oldPassword !== "string" || oldPassword.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
+  if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
+  if (oldPassword === newPassword) fail("WALLET_PASSWORD_INVALID", "New password must differ from old password.");
+
+  const blob = readWalletFile(filePath);
+  const wallet = decryptWallet(blob, oldPassword);
+  const rekeyed = encryptWallet(wallet, newPassword);
+
+  // Backup before replacement.
+  const bak = join(dirname(filePath), `${basename(filePath)}.bak`);
+  if (existsSync(filePath)) {
+    try { copyFileSync(filePath, bak); } catch { fail("WALLET_BACKUP_FAILED", "Failed to create backup."); }
+  }
+  const tmp = join(dirname(filePath), `.${basename(filePath)}.tmp-${process.pid}`);
+  let renamed = false;
+  try {
+    writeFileSync(tmp, JSON.stringify(rekeyed), { mode: 0o600 });
+    const fd = openSync(tmp, "r+");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    // Verify before replacement.
+    const readBack = JSON.parse(readFileSync(tmp, "utf8"));
+    decryptWallet(readBack, newPassword);
+    renameSync(tmp, filePath);
+    renamed = true;
+    try { chmodSync(filePath, 0o600); } catch { /* best effort */ }
+  } catch {
+    if (!renamed) { try { unlinkSync(tmp); } catch { /* best effort */ } }
+    fail("WALLET_WRITE_FAILED", "Atomic write failed.");
+  }
+  return rekeyed;
 }

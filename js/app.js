@@ -1,5 +1,5 @@
 import { Ledger, LedgerError, TESTNET_FAUCET_UNITS, formatAmount, parseAmount, isValidAddress } from "./ledger.js";
-import { createKeystore, unlockKeystore, parseKeystoreFile, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
+import { createKeystore, unlockKeystore, parseKeystoreFile, changeKeystorePassphrase, MAX_PASSPHRASE_LENGTH } from "./keystore.js";
 import { assertEd25519Support, toHex } from "./signing.js";
 import { buildTransferSummary } from "./txsummary.js";
 import { deriveLedgerKey, SEALED_LEDGER_FORMAT } from "./ledger-seal.js";
@@ -587,6 +587,46 @@ $("#unlock-form").addEventListener("submit", async (event) => {
   } catch (err) {
     walletSession.lock("failed");
     setMessage(form, err.message || "تعذّر فتح المحفظة.");
+  } finally {
+    setBusy(form, false);
+  }
+});
+
+$("#rekey-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (walletSession.locked) return setMessage(form, "المحفظة مقفلة. افتح المحفظة للمتابعة.");
+  await detection;
+  const oldPassphrase = form.old.value;
+  const newPassphrase = form.new.value;
+  const confirm = form.confirm.value;
+  if (newPassphrase !== confirm) {
+    setMessage(form, "كلمتا المرور الجديدتان غير متطابقتين.");
+    return;
+  }
+  if (oldPassphrase === newPassphrase) {
+    setMessage(form, "كلمة المرور الجديدة يجب أن تختلف عن القديمة.");
+    return;
+  }
+  if (newPassphrase.length < MIN_PASSPHRASE_LENGTH || newPassphrase.length > MAX_PASSPHRASE_LENGTH) {
+    setMessage(form, `كلمة المرور يجب أن تكون بين ${MIN_PASSPHRASE_LENGTH} و ${MAX_PASSPHRASE_LENGTH} حرفاً.`);
+    return;
+  }
+
+  setBusy(form, true);
+  try {
+    await assertEd25519Support();
+    const keystore = parseKeystoreFile(readStorage(KEYSTORE_KEY) ?? "");
+    const newKeystore = await changeKeystorePassphrase(keystore, oldPassphrase, newPassphrase);
+    const newLedgerKey = await deriveLedgerKey(newPassphrase, newKeystore.kdf.salt, newKeystore.kdf.iterations);
+    if (!writeStorage(KEYSTORE_KEY, JSON.stringify(newKeystore))) throw new Error("storage");
+    if (walletSession.state) walletSession.state.ledgerKey = newLedgerKey;
+    form.reset();
+    setMessage(form, "تم تبديل كلمة المرور بنجاح.");
+    toast("تم تبديل كلمة المرور", "ok");
+  } catch (err) {
+    console.error(err);
+    setMessage(form, err.message || "تعذّر تبديل كلمة المرور.");
   } finally {
     setBusy(form, false);
   }

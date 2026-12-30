@@ -17,6 +17,7 @@
 - [Owner-key consensus authorization](security/owner-key-consensus.md)
 - [Update security (TUF)](security/update-security.md)
 - [Testnet drill Stage 9](security/testnet-drill-stage9.md)
+- [Secure rekey](security/rekey.md)
 - [Audit readiness Stage 9](security/audit-readiness-stage9.md)
 - [Testnet Runbook](testnet-runbook.md)
 - [استجابة للحوادث (Stage 10)](operations/incident-response.md)

@@ -41,6 +41,7 @@
 - [AUDIT-2026-12-29-b65.md](AUDIT-2026-12-29-b65.md)
 - [AUDIT-2026-12-29-b67.md](AUDIT-2026-12-29-b67.md)
 - [AUDIT-2026-12-29-b68.md](AUDIT-2026-12-29-b68.md)
+- [AUDIT-2026-12-30-b79.md](AUDIT-2026-12-30-b79.md)
 - [AUDIT.md](AUDIT.md)
 - [consensus-design.md](consensus-design.md)
 - [economics/tokenomics-v1.md](economics/tokenomics-v1.md)

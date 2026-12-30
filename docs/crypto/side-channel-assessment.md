@@ -78,7 +78,7 @@ Observed: sign timing varies by input group. The variation is consistent with ML
 ## 5. Fix applied
 
 - `chain/pqc/mldsa65.js`: replaced `shake256(...).some(...)` in `verify` with a full 48-byte XOR loop. This removes an early-exit comparison in the verification path.
-- Added regression coverage is not included in B80; existing ML-DSA tests still exercise verify.
+- Regression test `tests/security/b80-mldsa-verify-ct.test.js` pins the fixed behaviour: a valid signature verifies, and a signature tampered at any cTilde byte (all 48 positions, plus the final byte) is rejected. Existing ML-DSA ACVP tests still exercise verify.
 
 ## 6. Limits of this assessment
 

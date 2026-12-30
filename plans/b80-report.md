@@ -40,6 +40,7 @@
 ## 6. Related tests and regression prevention
 
 - `tests/security/b74-kat.test.js` and `tests/pqc-mldsa65.test.js` passed (12 tests).
+- Regression test `tests/security/b80-mldsa-verify-ct.test.js` added for the verify comparison fix: valid signature accepts, tampered cTilde bytes (all 48 positions and the last byte) reject, wrong length rejects. 4/4 pass.
 - Existing PQC and hybrid tests were not skipped or weakened.
 
 ## 7. Security review and feature safety

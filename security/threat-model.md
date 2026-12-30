@@ -1,6 +1,6 @@
 # Threat Model (built from real code, not assumptions)
 
-Project: SmartNode (SNN) wallet/node. Status: testnet/development, Mainnet unauthorized. Basis: code in `chain/`, `node/`, `js/`, `econ/` as of B68 (base `a02ac9c8`).
+Project: SmartNode (SNN) wallet/node. Status: testnet/development, Mainnet unauthorized. Basis: code in `chain/`, `node/`, `js/`, `econ/`, `evm/`, `witness/`, `tools/` as of B77 (base `95d8239c`).
 
 ## 1. Assets
 
@@ -35,6 +35,7 @@ Project: SmartNode (SNN) wallet/node. Status: testnet/development, Mainnet unaut
 | Transaction replay | `node/tx-lifecycle.js`, durable replay ledgers | canonical tx id from signed data, durable ledger | None confirmed |
 | Nonce reuse | tx nonce handling, p2p nonce range checks | per-account nonce, out-of-range rejection | None confirmed |
 | Key theft at rest | `js/keystore.js`, `node/keyfile.js`, `node/wallet-storage.js`, `chain/pqc/hybrid-key-vault.js` | AES-256-GCM + KDF, mode 0600, no plaintext secrets | Passphrase quality is operator responsibility |
+| Passphrase rotation (rekey) | `js/keystore.js` (`changeKeystorePassphrase`), `node/keyfile.js` (`rekeyKeyfile`, `rekeySealedSecret`), `node/wallet-storage.js` (`rekeyWallet`) | old passphrase must decrypt first; new salt/IV; atomic temp+fsync+verify+rename; `.bak`; 0600; temp cleanup; new passphrase differs | Browser UI depends on operator lock state; no central audit of passphrase strength |
 | Log/secret leak | `node/health-status.js` redaction | redacts token= in messages | No central scrubber; review each new log site |
 | AES-GCM nonce reuse | all call sites | fresh random IV/nonce per encryption | None confirmed |
 | Tampering before tag verify | all AES-GCM open paths | tag verified via final() before plaintext use | None confirmed |

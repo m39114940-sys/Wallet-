@@ -6,7 +6,7 @@ import { consumeToken } from "./p2p-abuse-limits.js";
 import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
-import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue, MiningEvidenceStore, MiningMetrics } from "./reward-security.js";
+import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue, MiningEvidenceStore, MiningMetrics, auditShareWeight } from "./reward-security.js";
 import { join, resolve, dirname } from "node:path";
 import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -829,12 +829,19 @@ export class HybridPeerTransport {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_EXPIRED_LEASE", "expired lease");
     }
+    // B91: audit declared share weight before accepting.
+    const weightAudit = auditShareWeight({ job: { height: job.height ?? null, stale: job.stale === true }, claimedWeight: claimedUnits, nonceCount: 1, currentTip: null });
+    if (!weightAudit.ok) {
+      this.counters.sharesRejected += 1;
+      this.miningMetricsState.recordRejected(weightAudit.code);
+      throw new HybridTransportError(weightAudit.code, "share weight audit failed");
+    }
     // B28: fair work validation before marking used (only for jobs with a registered nonce range).
     try {
       if (this.fairWork.jobs && this.fairWork.jobs.has(jobId)) {
         this.fairWork.validateShare(jobId, minerId, { start: nonce, count: 1 }, claimedUnits);
       }
-    } catch (e) { this.counters.sharesRejected += 1; throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
+    } catch (e) { this.counters.sharesRejected += 1; this.miningMetricsState.recordRejected(e.code ?? "FAIR_WORK_INVALID"); throw new HybridTransportError(e.code ?? "FAIR_WORK_INVALID", e.message); }
     job.used = true;
     job.settled = true;
     if (this.submissionStore && typeof this.submissionStore.add === "function") this.submissionStore.add(dedupKey);
@@ -874,6 +881,7 @@ export class HybridPeerTransport {
     return this.miningMetricsState.snapshot();
   }
   metrics() { return this.miningMetrics(); }
+  auditShareWeight(args) { return auditShareWeight(args); }
 }
 
 // Alias name for peer transport

@@ -7,6 +7,7 @@ import { feeGetOps, feeGetSummary, attachFeeModel } from "./fee-model-unified.js
 import { createLegacyTxFromRLP } from "@ethereumjs/tx";
 import { decodeTypedTx } from "../evm/typed-tx.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
+import { createHash } from "node:crypto";
 import { TESTNET_GAS_POLICY } from "../evm/params.js";
 import { isEvmAddress } from "../evm/accounts.js";
 import { applyTransferEntry, INTRINSIC_GAS } from "../evm/transfer.js";
@@ -21,6 +22,10 @@ import { receiptsOfBlock, receiptsRootOf, logsBloomOfReceipts, transactionsOfBlo
 import { estimateFee } from "./fee-market.js";
 import { nextBaseFee } from "../chain/fees.js";
 import { parseAmount } from "../js/ledger.js";
+
+const MINING_METRICS_RATE_LIMIT = 60;
+const MINING_METRICS_WINDOW_MS = 60_000;
+const MINING_METRICS_RATE = new WeakMap();
 
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
@@ -715,6 +720,71 @@ const METHODS = {
   "tx.estimateFee": {
     needsEvm: false,
     run: (node, params) => estimateFee(Array.from(node.mempool?.values?.() ?? []), params?.[0] ?? {}),
+  },
+  "snn_miningMetrics": {
+    needsEvm: false,
+    run: (node, params) => {
+      if (Array.isArray(params) && params.length > 0) {
+        throw new RpcParamError("snn_miningMetrics is read-only and takes no parameters", "READ_ONLY");
+      }
+      const closed = node?.closed === true || node?.lifecycleState === "STOPPED" || (typeof node?.lifecycleState === "function" && node.lifecycleState() === "STOPPED");
+      if (closed) throw new RpcParamError("mining metrics are unavailable on a closed node", "MINING_METRICS_UNAVAILABLE");
+      const ht = node?.hybridTransport ?? node?.hybridPeerTransport ?? null;
+      const p2p = node?.miningP2PService ?? null;
+      if (!ht && !p2p) throw new RpcParamError("mining metrics are not enabled on this node", "MINING_METRICS_DISABLED");
+      // Per-node rate limit (read-only endpoint).
+      const now = Date.now();
+      const bucket = MINING_METRICS_RATE.get(node) ?? [];
+      const live = bucket.filter((t) => now - t < MINING_METRICS_WINDOW_MS);
+      if (live.length >= MINING_METRICS_RATE_LIMIT) {
+        MINING_METRICS_RATE.set(node, live);
+        throw new RpcParamError("mining metrics rate limit exceeded", "MINING_METRICS_RATE_LIMITED");
+      }
+      live.push(now);
+      MINING_METRICS_RATE.set(node, live);
+      const fp = (value) => createHash("sha256").update(String(value), "utf8").digest("hex").slice(0, 12);
+      const sanitizeMetrics = (m) => {
+        if (!m || typeof m !== "object") return null;
+        const peerCounts = {};
+        for (const [peer, count] of Object.entries(m.peerIdentities ?? {})) {
+          peerCounts[fp(peer)] = Number(count);
+        }
+        // Cap peer list to keep response bounded.
+        const entries = Object.entries(peerCounts).sort((a, b) => b[1] - a[1]).slice(0, 50);
+        const capped = Object.fromEntries(entries);
+        return {
+          acceptedShares: Number(m.acceptedShares ?? 0),
+          rejectedShares: Number(m.rejectedShares ?? 0),
+          rejectedByReason: m.rejectedByReason && typeof m.rejectedByReason === "object" ? m.rejectedByReason : {},
+          duplicates: Number(m.duplicates ?? 0),
+          peerIdentityCounts: capped,
+          topPeerWeight: Number(m.topPeerWeight ?? 0),
+        };
+      };
+      const hybridRaw = (ht && typeof ht.miningMetrics === "function") ? ht.miningMetrics() : ((ht && typeof ht.metrics === "function") ? ht.metrics() : null);
+      const p2pRaw = (p2p && typeof p2p.miningMetrics === "function") ? p2p.miningMetrics() : ((p2p && typeof p2p.metrics === "function") ? p2p.metrics() : null);
+      const evidenceStore = ht?.evidenceStore ?? p2p?.evidenceStore ?? null;
+      const storeStats = (evidenceStore && typeof evidenceStore.stats === "function") ? evidenceStore.stats() : null;
+      const oldestAgeMs = (evidenceStore && typeof evidenceStore.oldestAgeMs === "function") ? evidenceStore.oldestAgeMs() : null;
+      const result = {
+        hybrid: sanitizeMetrics(hybridRaw),
+        p2p: sanitizeMetrics(p2pRaw),
+        evidenceStore: storeStats ? {
+          size: Number(storeStats.size ?? 0),
+          capacity: Number(storeStats.capacity ?? 0),
+          evictions: Number(storeStats.evictions ?? 0),
+          additions: Number(storeStats.additions ?? 0),
+          duplicates: Number(storeStats.duplicates ?? 0),
+          evictionPolicy: storeStats.evictionPolicy ?? null,
+          oldestAgeMs: oldestAgeMs === null ? null : Number(oldestAgeMs),
+        } : null,
+      };
+      const serialized = JSON.stringify(result);
+      if (serialized.length > 32768) {
+        throw new RpcParamError("mining metrics response exceeds the size limit", "MINING_METRICS_RESPONSE_TOO_LARGE");
+      }
+      return result;
+    },
   },
 };
 

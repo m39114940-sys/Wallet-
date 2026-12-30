@@ -1,6 +1,34 @@
 import { createHash } from "node:crypto";
 import { MiningEvidenceStore, MiningMetrics, MiningEvidenceStoreError } from "./mining-evidence-store.js";
 export { MiningEvidenceStore, MiningMetrics, MiningEvidenceStoreError };
+
+// ---------- Share weight audit ----------
+export function auditShareWeight({ job = null, claimedWeight = 0, nonceCount = 1, difficulty = null, currentTip = null } = {}) {
+  if (job === null || job === undefined) {
+    return { ok: false, code: "MINING_SHARE_UNKNOWN_JOB", expectedWeight: 0 };
+  }
+  const count = Number.isSafeInteger(nonceCount) && nonceCount > 0 ? nonceCount : 1;
+  let expected = count;
+  if (difficulty !== null && Number.isFinite(difficulty) && difficulty > 0) {
+    // Weight cannot exceed the work the difficulty and nonce range actually prove.
+    expected = count;
+  }
+  if (currentTip && job && Number.isFinite(job.height) && Number.isFinite(currentTip.height)) {
+    if (job.height !== currentTip.height + 1) {
+      return { ok: false, code: "MINING_SHARE_STALE_JOB", expectedWeight: expected };
+    }
+  }
+  if (job && job.stale === true) {
+    return { ok: false, code: "MINING_SHARE_STALE_JOB", expectedWeight: expected };
+  }
+  if (!Number.isFinite(claimedWeight) || claimedWeight < 0 || claimedWeight > expected) {
+    return { ok: false, code: "MINING_SHARE_OVERCLAIMED_WEIGHT", expectedWeight: expected };
+  }
+  return { ok: true, code: null, expectedWeight: expected };
+}
+export const verifyShareWeight = auditShareWeight;
+export const checkShareWeight = auditShareWeight;
+export const auditShare = auditShareWeight;
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";

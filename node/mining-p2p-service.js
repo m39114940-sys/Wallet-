@@ -21,6 +21,7 @@ import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
 import { sha256Hex } from "../chain/crypto.js";
 import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
+import { auditShareWeight } from "./reward-security.js";
 import { randomUUID } from "node:crypto";
 import {
   MiningProtocolError,
@@ -792,6 +793,7 @@ export class MiningP2PService {
     return this.miningMetricsState.snapshot();
   }
   metrics() { return this.miningMetrics(); }
+  auditShareWeight(args) { return auditShareWeight(args); }
 
   close() {
     this.closed = true;

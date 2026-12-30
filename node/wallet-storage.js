@@ -162,6 +162,19 @@ export function encryptWallet(wallet, password) {
   };
 }
 
+// Decode base64 strictly: the input must be the canonical encoding of the
+// decoded bytes. Node accepts non-canonical padding and trailing characters,
+// which lets two different serialized blobs decode to the same salt/iv/tag/ct.
+// Only canonical text is accepted so a blob has exactly one byte form.
+function decodeCanonicalBase64(value, field) {
+  if (typeof value !== "string" || value.length === 0) fail("WALLET_BLOB_INVALID", "Invalid base64.");
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.toString("base64") !== value) {
+    fail("WALLET_BLOB_INVALID", "Non-canonical base64 in " + field + ".");
+  }
+  return bytes;
+}
+
 export function decryptWallet(blob, password) {
   if (!blob || typeof blob !== "object" || Array.isArray(blob)) fail("WALLET_BLOB_INVALID", "Invalid encrypted wallet.");
   if (blob.version !== WALLET_FORMAT_VERSION) fail("WALLET_VERSION_INVALID", "Unsupported wallet version.");
@@ -169,10 +182,10 @@ export function decryptWallet(blob, password) {
   if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
   let salt, iv, tag, ct;
   try {
-    salt = Buffer.from(blob.salt, "base64");
-    iv = Buffer.from(blob.iv, "base64");
-    tag = Buffer.from(blob.tag, "base64");
-    ct = Buffer.from(blob.ct, "base64");
+    salt = decodeCanonicalBase64(blob.salt, "salt");
+    iv = decodeCanonicalBase64(blob.iv, "iv");
+    tag = decodeCanonicalBase64(blob.tag, "tag");
+    ct = decodeCanonicalBase64(blob.ct, "ct");
   } catch { fail("WALLET_BLOB_INVALID", "Invalid base64."); }
   if (salt.length !== SALT_LENGTH || iv.length !== IV_LENGTH || tag.length !== TAG_LENGTH) {
     fail("WALLET_BLOB_INVALID", "Invalid salt/iv/tag length.");

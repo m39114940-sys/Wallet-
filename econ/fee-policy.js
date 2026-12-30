@@ -288,6 +288,99 @@ export function orderMempoolTxs(items, { txOf = (item) => item, idOf = () => "" 
   return decorated.map((entry) => entry.item);
 }
 
+// ---- Deterministic transaction fee (B94) ----
+// Single source of truth: fee from size + priority + load-adjusted minimum fee.
+// BigInt only. Same input always yields the same output, regardless of order.
+export function toFeeBigIntLocal(value, name = "fee") {
+  if (value === null || value === undefined) throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} is required`);
+  if (typeof value === "bigint") {
+    if (value < 0n) throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} must be non-negative`);
+    return value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || !Number.isSafeInteger(value) || value < 0) throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} must be a finite non-negative safe integer`);
+    return BigInt(value);
+  }
+  if (typeof value === "string") {
+    let parsed;
+    try { parsed = BigInt(value.trim()); } catch { throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} must be an integer`); }
+    if (parsed < 0n) throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} must be non-negative`);
+    return parsed;
+  }
+  throw new FeesV11Error("FEE_MAX_FEE_INVALID", `${name} must be a number, bigint or integer string`);
+}
+
+export function loadAdjustedMinFee(loadBps = 0, params = DEFAULT_FEES_V11) {
+  // Adjusts only the minimum send fee based on block/mempool utilisation.
+  return sendFeeFor(loadBps, params);
+}
+export const minFeeForLoad = loadAdjustedMinFee;
+export const dynamicMinFee = loadAdjustedMinFee;
+export const feeFloorForLoad = loadAdjustedMinFee;
+export const adjustedMinFee = loadAdjustedMinFee;
+
+export function validateMaxFee(maxFee, sendFee) {
+  const m = toFeeBigIntLocal(maxFee, "maxFee");
+  const s = typeof sendFee === "bigint" ? sendFee : toFeeBigIntLocal(sendFee, "sendFee");
+  if (m < s) throw new FeesV11Error("FEE_MAX_FEE_INVALID", "maxFee must be at least the send fee");
+  return m;
+}
+export const assertMaxFee = validateMaxFee;
+export const checkMaxFee = validateMaxFee;
+
+export function computeTransactionFee(input = {}) {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    fail("FEE_POLICY_INPUT_INVALID", "fee input must be an object");
+  }
+  const params = input.params ?? input.feeParams ?? DEFAULT_FEES_V11;
+  const p = validateParams(params);
+  const loadBps = input.utilisationBps ?? input.utilizationBps ?? input.loadBps ?? input.blockUtilisationBps ?? 0;
+  const sendFee = loadAdjustedMinFee(loadBps, p);
+  const size = input.size ?? input.sizeBytes ?? input.resourceUnits ?? input.gasUnits ?? input.bytes ?? 0;
+  const execFee = executionFeeFor(size, p);
+  const priorityRaw = input.priority ?? input.priorityFee ?? input.maxPriorityFeePerGas ?? input.tip ?? 0;
+  const priorityFee = typeof priorityRaw === "bigint" ? priorityRaw : toFeeBigIntLocal(priorityRaw, "priority");
+  if (priorityFee < 0n) fail("FEES_V11_RESOURCES_INVALID", "priority must be non-negative");
+  const total = sendFee + execFee + priorityFee;
+  if (input.maxFee !== undefined) {
+    validateMaxFee(input.maxFee, sendFee);
+  }
+  return total;
+}
+export const calculateTransactionFee = computeTransactionFee;
+export const calculateFee = computeTransactionFee;
+export const transactionFee = computeTransactionFee;
+export const computeFee = computeTransactionFee;
+export const feeForTransaction = computeTransactionFee;
+export const unifiedTransactionFee = computeTransactionFee;
+
+export function computeTransactionFeeBreakdown(input = {}) {
+  const params = input.params ?? input.feeParams ?? DEFAULT_FEES_V11;
+  const p = validateParams(params);
+  const loadBps = input.utilisationBps ?? input.utilizationBps ?? input.loadBps ?? input.blockUtilisationBps ?? 0;
+  const sendFee = loadAdjustedMinFee(loadBps, p);
+  const size = input.size ?? input.sizeBytes ?? input.resourceUnits ?? input.gasUnits ?? input.bytes ?? 0;
+  const execFee = executionFeeFor(size, p);
+  const priorityRaw = input.priority ?? input.priorityFee ?? input.maxPriorityFeePerGas ?? input.tip ?? 0;
+  const priorityFee = typeof priorityRaw === "bigint" ? priorityRaw : toFeeBigIntLocal(priorityRaw, "priority");
+  const total = sendFee + execFee + priorityFee;
+  const split = splitBaseFee(total, { validatorsBps: p.validatorsBps, treasuryBps: p.treasuryBps, burnBps: p.burnBps });
+  return Object.freeze({
+    sendFee,
+    executionFee: execFee,
+    priorityFee,
+    total,
+    minFee: p.sendFeeMicro,
+    maxFee: p.maxSendFeeMicro,
+    loadAdjustedMinFee: sendFee,
+    validators: split.validators,
+    treasury: split.treasury,
+    burn: split.burn,
+  });
+}
+export const feeBreakdown = computeTransactionFeeBreakdown;
+export const transactionFeeBreakdown = computeTransactionFeeBreakdown;
+
 // ---- Reward consistency helpers ----
 
 // Miner block reward: approved emission schedule, clamped to the mining pool so

@@ -1,0 +1,91 @@
+{
+  "generatedAt": "2026-12-30T18:19:12.141Z",
+  "seed": 12345,
+  "accepted": 101,
+  "rejected": 3374,
+  "dropped": 100,
+  "maxQueue": 8,
+  "peakRssBytes": 141795328,
+  "latencyMs": {
+    "p50": 0.000461,
+    "p95": 0.001192,
+    "p99": 0.006162
+  },
+  "scenarios": [
+    {
+      "scenario": "invalid-flood",
+      "sent": 1000,
+      "rejected": 950,
+      "guardDelta": {
+        "accepted": 50,
+        "rejected": 950,
+        "dropped": 0
+      }
+    },
+    {
+      "scenario": "connection-flood",
+      "sent": 200,
+      "accepted": 5,
+      "rejected": 195,
+      "guardDelta": {
+        "accepted": 0,
+        "rejected": 195,
+        "dropped": 0
+      }
+    },
+    {
+      "scenario": "large-message",
+      "sent": 100,
+      "rejected": 100,
+      "guardDelta": {
+        "accepted": 0,
+        "rejected": 100,
+        "dropped": 100
+      }
+    },
+    {
+      "scenario": "unlimited-peer",
+      "sent": 2000,
+      "accepted": 50,
+      "rejected": 1950,
+      "guardDelta": {
+        "accepted": 50,
+        "rejected": 1950,
+        "dropped": 0
+      }
+    },
+    {
+      "scenario": "churn",
+      "cycles": 50,
+      "accepted": 5,
+      "rejected": 45,
+      "guardDelta": {
+        "accepted": 0,
+        "rejected": 45,
+        "dropped": 0
+      }
+    },
+    {
+      "scenario": "eclipse",
+      "sent": 40,
+      "accepted": 5,
+      "rejected": 35,
+      "guardDelta": {
+        "accepted": 0,
+        "rejected": 35,
+        "dropped": 0
+      }
+    },
+    {
+      "scenario": "replay",
+      "sent": 100,
+      "accepted": 1,
+      "rejected": 99,
+      "guardDelta": {
+        "accepted": 1,
+        "rejected": 99,
+        "dropped": 0
+      }
+    }
+  ]
+}

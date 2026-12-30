@@ -6,7 +6,7 @@ import { consumeToken } from "./p2p-abuse-limits.js";
 import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
-import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue } from "./reward-security.js";
+import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue, MiningEvidenceStore, MiningMetrics } from "./reward-security.js";
 import { join, resolve, dirname } from "node:path";
 import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -281,8 +281,13 @@ export class HybridPeerTransport {
     const dataDir = o.dataDir ?? o.dataDirectory ?? o.storageDir ?? o.dir ?? derivedDataDir;
     const defaultLedgerPath = dataDir ? join(dataDir, "reward-ledger.json") : null;
     const defaultAuditPath = dataDir ? join(dataDir, "reward-audit.json") : null;
+    this.evidenceStore = (o.evidenceStore instanceof MiningEvidenceStore) ? o.evidenceStore : null;
+    if (this.evidenceStore === null && o.rewardLedger instanceof RewardLedger) this.evidenceStore = o.rewardLedger.evidenceStore ?? null;
+    if (this.evidenceStore === null) this.evidenceStore = new MiningEvidenceStore({ maxEntries: o.maxEvidenceEntries ?? 100_000, evictionPolicy: o.evidenceEvictionPolicy ?? "oldest-first", now: this.now });
     this.rewardLedger = (o.rewardLedger instanceof RewardLedger) ? o.rewardLedger
-      : new RewardLedger({ path: o.rewardLedgerPath ?? o.ledgerPath ?? defaultLedgerPath, now: this.now });
+      : new RewardLedger({ path: o.rewardLedgerPath ?? o.ledgerPath ?? defaultLedgerPath, now: this.now, evidenceStore: this.evidenceStore });
+    if (!(o.rewardLedger instanceof RewardLedger)) this.rewardLedger.evidenceStore = this.evidenceStore;
+    this.miningMetricsState = (o.miningMetrics instanceof MiningMetrics) ? o.miningMetrics : new MiningMetrics();
     this.rewardAuditTrail = (o.rewardAuditTrail instanceof RewardAuditTrail) ? o.rewardAuditTrail
       : new RewardAuditTrail({ path: o.rewardAuditPath ?? o.auditPath ?? defaultAuditPath, now: this.now });
     this.fairWork = (o.fairWork instanceof FairWorkAccountant) ? o.fairWork : new FairWorkAccountant();
@@ -505,6 +510,8 @@ export class HybridPeerTransport {
       }
       set.add(minerId);
       this.minerIdentitiesByPeer.set(peerId, set);
+      this.miningMetricsState.setPeerIdentities(peerId, set.size);
+      this.miningMetricsState.setPeerWeight(peerId, set.size);
     }
     // Identity binding: one public key may not appear as several independent miners.
     const existingOwner = this.identityByPublicKey.get(pk);
@@ -856,6 +863,17 @@ export class HybridPeerTransport {
   }
 
   stats() { return { peers: this.peers.size, jobs: this.jobs.size, counters: { ...this.counters } }; }
+  miningMetrics() {
+    this.miningMetricsState.acceptedShares = this.counters.sharesAccepted;
+    this.miningMetricsState.rejectedShares = this.counters.sharesRejected;
+    this.miningMetricsState.duplicates = this.counters.replayedShare;
+    for (const [peer, set] of this.minerIdentitiesByPeer) {
+      this.miningMetricsState.setPeerIdentities(peer, set.size);
+      this.miningMetricsState.setPeerWeight(peer, set.size);
+    }
+    return this.miningMetricsState.snapshot();
+  }
+  metrics() { return this.miningMetrics(); }
 }
 
 // Alias name for peer transport

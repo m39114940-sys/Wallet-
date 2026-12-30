@@ -1,3 +1,7 @@
+## 0.22.22 (2026-12-30)
+- B91: read-only `snn_miningMetrics` RPC endpoint (rate limit 60/min, 32KB response cap, peer IDs hashed, no secrets, unavailable/disabled errors) + `auditShareWeight` (unknown/stale/over-claimed) integrated into hybrid and exposed on transports. No Genesis/economics/mainnet; shielded untouched.
+- Verified: B91 targeted 8/8 pass; full suite 2640 tests, 2636 pass, 0 fail, 4 skip.
+
 ## 0.22.21 (2026-12-30)
 - B90: unified evidence store across mining paths with capacity/eviction policy and mining metrics. `MiningEvidenceStore` (default 100_000 entries, oldest-first eviction, fail-closed when full with policy none); `RewardLedger` accepts shared store; Hybrid/P2P/External transports use shared store and expose `miningMetrics()`/`metrics()` (accepted, rejected with reason, duplicates, identities per peer, top peer weight). No Genesis/economics/mainnet changes.
 - Verified: B90 targeted 7/7 pass; full suite 2632 tests, 2627 pass, 1 fail (flaky long-outage-load), 4 skip.

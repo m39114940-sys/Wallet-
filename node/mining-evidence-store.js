@@ -61,6 +61,15 @@ export class MiningEvidenceStore {
       evictionPolicy: this.evictionPolicy,
     };
   }
+  oldestEntry() {
+    const first = this.entries.values().next().value;
+    return first ?? null;
+  }
+  oldestAgeMs(now = this.now()) {
+    const first = this.oldestEntry();
+    if (!first) return null;
+    return Math.max(0, now - first.addedAt);
+  }
 }
 
 export class MiningMetrics {

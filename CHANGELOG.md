@@ -1,3 +1,7 @@
+## 0.22.20 (2026-12-30)
+- B89: mining reward accounting under adversarial shares. Evidence-based dedup key (SHA-256 of solution hash + job id + miner key) in `RewardLedger`; per-peer weight cap in `FairWorkAccountant` (default 5000 bps); `assertMiningRewardBlockInvariant` (and aliases) verifies block payout budget and duplicate claims; hybrid transport passes evidence. No Genesis, mainnet economics, Mainnet activation, new financial feature, hybrid default; shielded privacy untouched.
+- Verified: B89 targeted tests 6/6 pass.
+
 ## 0.22.19 (2026-12-30)
 - B88: remove node-local lease coordinator path from mining. Job selection is proof/solution based (`selectMiningJob` + aliases) and no longer depends on a single lease distributor; node-local coordinator can be disabled with fail-closed `MINING_NODE_LOCAL_LEASE_DISABLED`; duplicate broadcast jobs rejected (`MINING_JOB_DUPLICATE`) and duplicate solutions rejected (`MINING_SOLUTION_DUPLICATE`); per-peer miner identity limits (default 8, documented) in `HybridPeerTransport` and `MiningP2PService`; logged rejection attempts. No Genesis, mainnet economics, Mainnet activation, new financial feature, hybrid default, or behavior change; shielded/SRSS/SPRE/SNN privacy untouched.
 - Verified on the branch: B88 targeted tests 7/7 pass; full `npm test` = 2619 tests, 2615 pass, 0 fail, 4 skip, exit 0 (~936s).

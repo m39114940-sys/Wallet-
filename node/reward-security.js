@@ -37,6 +37,7 @@ export class RewardLedger {
     this.path = path ? resolve(path) : null;
     this.now = typeof now === "function" ? now : () => Date.now();
     this.credits = new Map();
+    this.evidenceCredits = new Map();
     const data = safeReadJson(this.path);
     if (data && Array.isArray(data.credits)) {
       for (const c of data.credits) {
@@ -50,6 +51,15 @@ export class RewardLedger {
     // Keyed by miner + nonce range so the same work is paid at most once
     // even across peers, job re-issues and restarts.
     return `${minerId}:${nonceStart}:${nonceCount}`;
+  }
+
+  evidenceKey({ solutionHash, jobId, minerKey, nonceStart, nonceCount }) {
+    if (typeof nonceStart !== "number" || nonceStart < 0) fail("REWARD_SECURITY_INVALID", "nonceStart must be safe integer");
+    if (!Number.isSafeInteger(nonceCount) || nonceCount <= 0) fail("REWARD_SECURITY_INVALID", "nonceCount must be positive safe integer");
+    if (typeof solutionHash !== "string" || solutionHash.length === 0) fail("REWARD_SECURITY_INVALID", "solutionHash is required");
+    if (typeof minerKey !== "string" || minerKey.length === 0) fail("REWARD_SECURITY_INVALID", "minerKey is required");
+    const base = `${solutionHash}:${jobId ?? ""}:${minerKey}:${nonceStart}:${nonceCount}`;
+    return createHash("sha256").update(base, "utf8").digest("hex");
   }
 
   has(key) { return this.credits.has(key); }
@@ -82,6 +92,21 @@ export class RewardLedger {
       }
     }
     this.credits.set(key, entry);
+    // Also track evidence key for cross‑path dedup.
+    if (record.solutionHash) {
+      const evKey = this.evidenceKey({
+        solutionHash: record.solutionHash,
+        jobId: record.jobId ?? null,
+        minerKey: record.minerKey ?? record.minerId ?? null,
+        nonceStart: record.nonceStart ?? 0,
+        nonceCount: record.nonceCount ?? 1,
+      });
+      if (this.evidenceCredits.has(evKey)) {
+        this.credits.delete(key);
+        fail("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded with same evidence");
+      }
+      this.evidenceCredits.set(evKey, entry);
+    }
     try {
       this.#persist();
     } catch (error) {
@@ -93,6 +118,11 @@ export class RewardLedger {
 
   creditOnce(key, record = {}) {
     if (this.credits.has(key)) return { credited: false, entry: this.credits.get(key) };
+    // also check evidence dedup before committing
+    if (record && record.solutionHash) {
+      const evKey = this.evidenceKey({ solutionHash: record.solutionHash, jobId: record.jobId ?? null, minerKey: record.minerKey ?? record.minerId ?? null, nonceStart: record.nonceStart ?? 0, nonceCount: record.nonceCount ?? 1 });
+      if (this.evidenceCredits.has(evKey)) return { credited: false, entry: this.evidenceCredits.get(evKey) };
+    }
     const entry = this.credit(key, record);
     return { credited: true, entry };
   }
@@ -102,6 +132,16 @@ export class RewardLedger {
 
   #persist() {
     safeWriteJson(this.path, { version: 1, credits: [...this.credits.values()] });
+  }
+
+  evidenceEntries() { return [...this.evidenceCredits.values()]; }
+  hasEvidence(evKey) { return this.evidenceCredits.has(evKey); }
+  creditEvidence(evidenceKey, record = {}) { return this.credit(evidenceKey, record); }
+  creditOnceEvidence(evidenceKey, record = {}) { return this.creditOnce(evidenceKey, record); }
+
+  #evidenceCreditMap() {
+    if (!this.evidenceCredits) this.evidenceCredits = new Map();
+    return this.evidenceCredits;
   }
 }
 
@@ -175,23 +215,33 @@ export class RewardAuditTrail {
 
 // ---------- Fair work accounting ----------
 export class FairWorkAccountant {
-  constructor({ epsilon = 1e-9 } = {}) {
+  constructor({ epsilon = 1e-9, maxPeerWeightBps = 5000 } = {}) {
     this.epsilon = Number.isFinite(epsilon) ? epsilon : 1e-9;
-    this.jobs = new Map(); // jobId -> { totalUnits, shares: Map(minerId -> registeredUnits), accepted: Map(minerId -> units), completed: boolean, covered: Set }
+    this.maxPeerWeightBps = Number.isSafeInteger(maxPeerWeightBps) && maxPeerWeightBps > 0 ? maxPeerWeightBps : 5000;
+    this.jobs = new Map(); // jobId -> { totalUnits, shares: Map(minerId -> registeredUnits), accepted: Map(minerId -> units), completed: boolean, covered: Set, peerByMiner, peerAccepted, peerCap }
   }
 
   registerJob(jobId, totalUnits, shares = {}) {
     if (typeof jobId !== "string" || jobId.length === 0) fail("FAIR_WORK_JOB_INVALID", "job id is required");
     if (!Number.isSafeInteger(totalUnits) || totalUnits < 1) fail("FAIR_WORK_JOB_INVALID", "total units must be a positive safe integer");
     const shareMap = new Map();
+    const peerByMiner = new Map();
     let sum = 0;
-    for (const [minerId, units] of (shares instanceof Map ? shares.entries() : Object.entries(shares))) {
+    for (const [minerId, value] of (shares instanceof Map ? shares.entries() : Object.entries(shares))) {
+      let units = value;
+      let peerId = minerId;
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        units = value.units ?? value.share ?? value.weight ?? 0;
+        peerId = value.peerId ?? value.peer ?? minerId;
+      }
       if (!Number.isFinite(units) || units < 0) fail("FAIR_WORK_SHARE_INVALID", "registered share is invalid");
       shareMap.set(minerId, units);
+      peerByMiner.set(minerId, String(peerId));
       sum += units;
     }
     if (sum > totalUnits + this.epsilon) fail("FAIR_WORK_SHARE_INVALID", "registered shares exceed job");
-    this.jobs.set(jobId, { totalUnits, shares: shareMap, accepted: new Map(), completed: false, coveredRanges: new Map() });
+    const peerCap = Math.max(1, Math.floor(totalUnits * this.maxPeerWeightBps / 10000));
+    this.jobs.set(jobId, { totalUnits, shares: shareMap, accepted: new Map(), completed: false, coveredRanges: new Map(), peerByMiner, peerAccepted: new Map(), peerCap });
     return this.jobs.get(jobId);
   }
 
@@ -202,7 +252,7 @@ export class FairWorkAccountant {
     return job.totalUnits > 0 ? s / job.totalUnits : 0;
   }
 
-  validateShare(jobId, minerId, range, claimedUnits) {
+  validateShare(jobId, minerId, range, claimedUnits, options = {}) {
     const job = this.jobs.get(jobId);
     if (!job) fail("FAIR_WORK_JOB_UNKNOWN", "unknown job");
     const start = Number.isSafeInteger(range?.start) ? range.start : (Number.isSafeInteger(range?.nonceStart) ? range.nonceStart : 0);
@@ -223,6 +273,12 @@ export class FairWorkAccountant {
     const minerFraction = totalAccepted > 0 ? newTotal / totalAccepted : 0;
     // registered share of job, not of accepted: miner cannot hold more than registered share of job units
     if (newTotal > maxAllowed + this.epsilon) fail("FAIR_WORK_OVER_SHARE", "miner exceeds registered share");
+    // B89: per-peer weight cap to prevent sybil inflation from one peer's many identities.
+    const peerId = (options && typeof options.peerId === "string") ? options.peerId
+      : (job.peerByMiner.get(minerId) ?? minerId);
+    const peerPrev = job.peerAccepted.get(peerId) ?? 0;
+    const peerNew = peerPrev + claimedUnits;
+    if (peerNew > job.peerCap + this.epsilon) fail("FAIR_WORK_PEER_WEIGHT_EXCEEDED", "peer exceeds per-peer weight cap");
     // B47.4: overlapping nonce ranges are refused even across different miners.
     for (const [m, set] of job.coveredRanges.entries()) {
       for (let i = start; i < start + count; i++) {
@@ -233,13 +289,16 @@ export class FairWorkAccountant {
     return true;
   }
 
-  recordShare(jobId, minerId, range, claimedUnits) {
-    this.validateShare(jobId, minerId, range, claimedUnits);
+  recordShare(jobId, minerId, range, claimedUnits, options = {}) {
+    this.validateShare(jobId, minerId, range, claimedUnits, options);
     const job = this.jobs.get(jobId);
     const start = Number.isSafeInteger(range?.start) ? range.start : (Number.isSafeInteger(range?.nonceStart) ? range.nonceStart : 0);
     const count = Number.isSafeInteger(range?.count) ? range.count : (Number.isSafeInteger(range?.nonceCount) ? range.nonceCount : 0);
     const prev = job.accepted.get(minerId) ?? 0;
     job.accepted.set(minerId, prev + claimedUnits);
+    const peerId = (options && typeof options.peerId === "string") ? options.peerId
+      : (job.peerByMiner.get(minerId) ?? minerId);
+    job.peerAccepted.set(peerId, (job.peerAccepted.get(peerId) ?? 0) + claimedUnits);
     const covered = job.coveredRanges.get(minerId) ?? new Set();
     for (let i = 0; i < count; i++) covered.add(start + i);
     job.coveredRanges.set(minerId, covered);

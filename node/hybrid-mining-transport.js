@@ -837,8 +837,9 @@ export class HybridPeerTransport {
     catch (e) { throw new HybridTransportError(e.code ?? "MINING_BACKPRESSURE_QUEUE_FULL", e.message); }
     const creditKey = this.rewardLedger.keyFor({ minerId, nonceStart: nonce, nonceCount: 1 });
     const minerKeyFingerprint = sha256Hex(String(this.minerKeys.get(minerId) ?? job.minerPublicKey ?? minerId));
+    const solutionHash = sha256Hex(`${jobId}:${nonce}`);
     this.shareQueue.drain((item) => {
-      const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits });
+      const creditResult = this.rewardLedger.creditOnce(creditKey, { minerId, jobId, nonceStart: nonce, nonceCount: 1, units: claimedUnits, credit: claimedUnits, solutionHash, minerKey: minerKeyFingerprint });
       if (!creditResult.credited) {
         this.counters.replayedShare += 1;
         this.counters.sharesRejected += 1;

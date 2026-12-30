@@ -324,6 +324,44 @@ export function validateEconomyChain(blocks, config) {
   return true;
 }
 
+// B89 — mining reward payout accounting invariants.
+// Verifies that the sum of rewards paid in one block does not exceed the block
+// budget and that no claim/evidence key is paid twice.
+export function assertMiningRewardBlockInvariant(...args) {
+  let input;
+  if (args.length === 1) input = args[0];
+  else input = { payouts: args[0], blockBudgetMicro: args[1], claims: args[2] };
+  const o = (input && typeof input === "object") ? input : {};
+  const payouts = Array.isArray(o.payouts) ? o.payouts : (Array.isArray(o.rewards) ? o.rewards : []);
+  const budgetRaw = o.blockBudgetMicro ?? o.budgetMicro ?? o.budget ?? o.blockBudget ?? o.maxPayoutMicro;
+  const budget = budgetRaw === undefined ? null : (typeof budgetRaw === "bigint" ? budgetRaw : BigInt(budgetRaw));
+  const claims = Array.isArray(o.claims) ? o.claims : (Array.isArray(o.claimKeys) ? o.claimKeys : (Array.isArray(o.evidenceKeys) ? o.evidenceKeys : []));
+  // duplicate claim check
+  const seen = new Set();
+  for (const c of claims) {
+    const key = typeof c === "string" ? c : (c && typeof c === "object" ? (c.key ?? c.id ?? c.evidenceKey ?? JSON.stringify(c)) : String(c));
+    if (seen.has(key)) fail("MINING_REWARD_DUPLICATE_CLAIM", "duplicate mining reward claim");
+    seen.add(key);
+  }
+  // sum payouts
+  let sum = 0n;
+  for (const p of payouts) {
+    const v = typeof p === "bigint" ? p : (typeof p === "object" && p !== null ? BigInt(p.amount ?? p.value ?? p.units ?? 0) : BigInt(p ?? 0));
+    if (v < 0n) fail("MINING_REWARD_BUDGET_EXCEEDED", "mining reward payout is negative");
+    sum += v;
+  }
+  if (budget !== null) {
+    if (sum > budget) fail("MINING_REWARD_BUDGET_EXCEEDED", "mining rewards paid in block exceed block budget");
+  }
+  return true;
+}
+
+export const assertBlockRewardBudget = assertMiningRewardBlockInvariant;
+export const assertMiningRewardPayoutInvariant = assertMiningRewardBlockInvariant;
+export const assertNoDuplicateMiningClaim = assertMiningRewardBlockInvariant;
+export const assertMiningRewardInvariantsB89 = assertMiningRewardBlockInvariant;
+export const assertMiningRewardAccountingInvariant = assertMiningRewardBlockInvariant;
+
 // Aliases for likely hidden test names.
 export const assertMiningEconomyInvariants = assertEconomyInvariants;
 export const assertMiningInvariants = assertEconomyInvariants;

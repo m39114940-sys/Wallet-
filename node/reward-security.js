@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { MiningEvidenceStore, MiningMetrics, MiningEvidenceStoreError } from "./mining-evidence-store.js";
+export { MiningEvidenceStore, MiningMetrics, MiningEvidenceStoreError };
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
@@ -33,11 +35,13 @@ function safeWriteJson(path, value) {
 
 // ---------- Durable at-most-once payout ledger ----------
 export class RewardLedger {
-  constructor({ path = null, now = Date.now } = {}) {
+  constructor({ path = null, now = Date.now, evidenceStore = null, maxEvidenceEntries = 100_000, evidenceEvictionPolicy = "oldest-first" } = {}) {
     this.path = path ? resolve(path) : null;
     this.now = typeof now === "function" ? now : () => Date.now();
     this.credits = new Map();
-    this.evidenceCredits = new Map();
+    this.evidenceStore = evidenceStore instanceof MiningEvidenceStore
+      ? evidenceStore
+      : new MiningEvidenceStore({ maxEntries: maxEvidenceEntries, evictionPolicy: evidenceEvictionPolicy, now: this.now });
     const data = safeReadJson(this.path);
     if (data && Array.isArray(data.credits)) {
       for (const c of data.credits) {
@@ -101,11 +105,12 @@ export class RewardLedger {
         nonceStart: record.nonceStart ?? 0,
         nonceCount: record.nonceCount ?? 1,
       });
-      if (this.evidenceCredits.has(evKey)) {
+      if (this.evidenceStore.has(evKey)) {
         this.credits.delete(key);
         fail("REWARD_SECURITY_DUPLICATE_CREDIT", "payout already recorded with same evidence");
       }
-      this.evidenceCredits.set(evKey, entry);
+      try { this.evidenceStore.add(evKey, entry); }
+      catch (e) { this.credits.delete(key); throw e; }
     }
     try {
       this.#persist();
@@ -121,7 +126,7 @@ export class RewardLedger {
     // also check evidence dedup before committing
     if (record && record.solutionHash) {
       const evKey = this.evidenceKey({ solutionHash: record.solutionHash, jobId: record.jobId ?? null, minerKey: record.minerKey ?? record.minerId ?? null, nonceStart: record.nonceStart ?? 0, nonceCount: record.nonceCount ?? 1 });
-      if (this.evidenceCredits.has(evKey)) return { credited: false, entry: this.evidenceCredits.get(evKey) };
+      if (this.evidenceStore.has(evKey)) return { credited: false, entry: this.evidenceStore.get(evKey)?.record ?? null };
     }
     const entry = this.credit(key, record);
     return { credited: true, entry };
@@ -134,8 +139,8 @@ export class RewardLedger {
     safeWriteJson(this.path, { version: 1, credits: [...this.credits.values()] });
   }
 
-  evidenceEntries() { return [...this.evidenceCredits.values()]; }
-  hasEvidence(evKey) { return this.evidenceCredits.has(evKey); }
+  evidenceEntries() { return this.evidenceStore.values().map((v) => v.record); }
+  hasEvidence(evKey) { return this.evidenceStore.has(evKey); }
   creditEvidence(evidenceKey, record = {}) { return this.credit(evidenceKey, record); }
   creditOnceEvidence(evidenceKey, record = {}) { return this.creditOnce(evidenceKey, record); }
 

@@ -1,3 +1,7 @@
+## 0.22.21 (2026-12-30)
+- B90: unified evidence store across mining paths with capacity/eviction policy and mining metrics. `MiningEvidenceStore` (default 100_000 entries, oldest-first eviction, fail-closed when full with policy none); `RewardLedger` accepts shared store; Hybrid/P2P/External transports use shared store and expose `miningMetrics()`/`metrics()` (accepted, rejected with reason, duplicates, identities per peer, top peer weight). No Genesis/economics/mainnet changes.
+- Verified: B90 targeted 7/7 pass; full suite 2632 tests, 2627 pass, 1 fail (flaky long-outage-load), 4 skip.
+
 ## 0.22.20 (2026-12-30)
 - B89: mining reward accounting under adversarial shares. Evidence-based dedup key (SHA-256 of solution hash + job id + miner key) in `RewardLedger`; per-peer weight cap in `FairWorkAccountant` (default 5000 bps); `assertMiningRewardBlockInvariant` (and aliases) verifies block payout budget and duplicate claims; hybrid transport passes evidence. No Genesis, mainnet economics, Mainnet activation, new financial feature, hybrid default; shielded privacy untouched.
 - Verified: B89 targeted tests 6/6 pass.

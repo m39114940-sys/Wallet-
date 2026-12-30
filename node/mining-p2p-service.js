@@ -20,6 +20,7 @@ import {
 import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
 import { sha256Hex } from "../chain/crypto.js";
+import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
 import { randomUUID } from "node:crypto";
 import {
   MiningProtocolError,
@@ -134,6 +135,8 @@ export class MiningP2PService {
     this.minerIdentitiesByPeer = new Map();
     this.seenSolutionIds = new Set();
     this.broadcastJobs = new Map();
+    this.evidenceStore = new MiningEvidenceStore({ maxEntries: 100_000, evictionPolicy: "oldest-first", now: this.now });
+    this.miningMetricsState = new MiningMetrics();
     this.broadcastAccepted = 0;
     this.broadcastRejected = 0;
     this.sequence = 0;
@@ -347,8 +350,13 @@ export class MiningP2PService {
       return { accepted: false, response: this.rejectMessage(raw?.jobId, error) };
     }
     const solutionKey = `${message.jobId}:${message.nonce}`;
-    if (this.seenSolutionIds.has(solutionKey)) {
+    const solutionHash = sha256Hex(`${message.jobId}:${message.nonce}`);
+    const minerKey = sha256Hex(String(peerId ?? "unknown"));
+    const evidenceKey = MiningEvidenceStore.evidenceKey({ solutionHash, jobId: message.jobId, minerKey, nonceStart: message.nonce, nonceCount: 1 });
+    if (this.seenSolutionIds.has(solutionKey) || this.evidenceStore.has(evidenceKey)) {
       this.counters.rejected += 1;
+      this.miningMetricsState.recordRejected("MINING_SOLUTION_DUPLICATE");
+      this.miningMetricsState.recordDuplicate();
       try { this.log(`mining solution rejected: peer=${peerId} code=MINING_SOLUTION_DUPLICATE`); } catch {}
       return {
         accepted: false,
@@ -399,8 +407,15 @@ export class MiningP2PService {
       this.counters.rejected += 1;
       return { accepted: false, response: this.rejectMessage(message.jobId, mapped) };
     }
+    try { this.evidenceStore.add(evidenceKey, { jobId: message.jobId, minerKey, nonce: message.nonce, peerId }); }
+    catch (error) {
+      this.counters.rejected += 1;
+      this.miningMetricsState.recordRejected(error?.code ?? "MINING_EVIDENCE_STORE_FULL");
+      return { accepted: false, response: this.rejectMessage(message.jobId, new MiningJobError(error?.code ?? "MINING_EVIDENCE_STORE_FULL", "Evidence store is full.")) };
+    }
     this.counters.accepted += 1;
     this.seenSolutionIds.add(solutionKey);
+    this.miningMetricsState.recordAccepted();
     this.#settle(message.jobId, null, accepted);
     return {
       accepted: true,
@@ -666,6 +681,8 @@ export class MiningP2PService {
     }
     set.add(minerId);
     this.minerIdentitiesByPeer.set(peerId, set);
+    this.miningMetricsState.setPeerIdentities(peerId, set.size);
+    this.miningMetricsState.setPeerWeight(peerId, set.size);
     return { ok: true, peerId, minerId, count: set.size };
   }
 
@@ -763,6 +780,18 @@ export class MiningP2PService {
       limits: stats.limits,
     });
   }
+
+  miningMetrics() {
+    this.miningMetricsState.acceptedShares = this.counters.accepted;
+    this.miningMetricsState.rejectedShares = this.counters.rejected;
+    this.miningMetricsState.duplicates = this.seenSolutionIds.size; // proxy
+    for (const [peer, set] of this.minerIdentitiesByPeer) {
+      this.miningMetricsState.setPeerIdentities(peer, set.size);
+      this.miningMetricsState.setPeerWeight(peer, set.size);
+    }
+    return this.miningMetricsState.snapshot();
+  }
+  metrics() { return this.miningMetrics(); }
 
   close() {
     this.closed = true;

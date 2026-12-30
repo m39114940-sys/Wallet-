@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { validateWork, PowError } from "../chain/pow.js";
 import { P2PConnectionLimiter, P2POutstandingLimiter, BoundedQueue, normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
 import { MiningLeaseCoordinator, leaseSubmissionHash } from "./mining-lease-coordinator.js";
+import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
@@ -176,6 +177,8 @@ export class ExternalMinerHttpsTransport {
     nodeLocalLeaseCoordinator = true,
     disableNodeLocalLeaseCoordinator = false,
     allowNodeLocalLeaseCoordinator = null,
+    evidenceStore = null,
+    miningMetrics = null,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
         typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
@@ -291,6 +294,8 @@ export class ExternalMinerHttpsTransport {
       this.leaseCoordinator = null;
     }
     this.nodeLocalLeaseCoordinatorEnabled = allowLocal;
+    this.evidenceStore = (evidenceStore instanceof MiningEvidenceStore) ? evidenceStore : new MiningEvidenceStore({ maxEntries: 100_000, evictionPolicy: "oldest-first" });
+    this.miningMetricsState = (miningMetrics instanceof MiningMetrics) ? miningMetrics : new MiningMetrics();
     this.active = null;
     this.server = null;
     this.closed = false;

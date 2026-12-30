@@ -368,7 +368,11 @@ export class ChainNode {
     this.ownerThreshold = Number.isSafeInteger(ownerThreshold) && ownerThreshold >= 2 ? ownerThreshold : 2;
     this.ownerRegistry = new OwnerKeyRegistry({ threshold: this.ownerThreshold, keys: this.ownerKeys });
     this.ownerReplayGuard = new OwnerReplayGuard({ filePath: dataDir ? join(dataDir, "owner-replay-guard.json") : null });
-    this.txReplayGuard = new TxReplayGuard();
+    this.txReplayGuard = new TxReplayGuard({
+      maxEntries: 100000,
+      ttlMs: 0,
+      isDurable: (chainId, id) => this.#isDurableReplay(chainId, id),
+    });
     this.stage5 = new ConsensusEconomicsIntegration({ enabled: ownerEnabled !== false, featureFlags: { consensusFinality: ownerEnabled !== false }, dataDir });
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
@@ -943,6 +947,7 @@ export class ChainNode {
       }
       this.mempool.set(id, tx);
       this.mempoolBytes += Buffer.byteLength(JSON.stringify(tx), "utf8");
+      if (this.txReplayGuard) this.txReplayGuard.mark(this.genesis.chainId, id);
     }
     if (this.mempool.size > 0) {
       this.mempoolState = trial;
@@ -2203,6 +2208,7 @@ export class ChainNode {
     const entry = { ...raw };
     const id = evmEntryId(entry);
     if (this.evmMempool.has(id)) return { known: true, id };
+    if (this.evmTransactions && this.evmTransactions.has(id)) return { known: true, id };
     if (this.evmMempool.size >= MAX_MEMPOOL) throw new ChainError("MEMPOOL_FULL", "قائمة المعاملات المعلقة ممتلئة.");
     const entryBytes = Buffer.byteLength(JSON.stringify(entry), "utf8");
     if (entryBytes > this.maxMempoolBytes || this.evmMempoolBytes + entryBytes > this.maxMempoolBytes) {
@@ -2427,6 +2433,23 @@ export class ChainNode {
   }
 
   // The index follows the chain: new blocks are added, and it is rebuilt when a block it indexed is no longer on the chain.
+  #isDurableReplay(chainId, id) {
+    if (chainId !== this.genesis?.chainId) return false;
+    try {
+      if (this.txLifecycle) {
+        const state = this.txLifecycle.status(id)?.state;
+        if (state === "Committed" || (state && this.txLifecycle.isTerminal(id))) return true;
+      }
+    } catch {}
+    if (this.mempool?.has(id)) return true;
+    if (this.evmMempool?.has(id)) return true;
+    if (this.feeHolds?.has(id)) return true;
+    if (this.snnTransactions?.has(id)) return true;
+    if (this.evmTransactions?.has(id)) return true;
+    if (this.txSettlementLog?.has(id)) return true;
+    return false;
+  }
+
   syncReceiptIndex() {
     let { height, hash } = this.receiptIndex;
     const oldEvm = new Set(this.evmTransactions.keys());
@@ -2761,6 +2784,7 @@ export class ChainNode {
           bytes += Buffer.byteLength(JSON.stringify(entry), "utf8");
         } catch {
           // Dropped from the pending EVM pool; no fee hold exists for EVM entries here.
+          if (this.txReplayGuard) this.txReplayGuard.unmark(this.genesis.chainId, id);
         }
       }
       evmMempool = survivors;

@@ -32,16 +32,131 @@ export function validateNonce(expectedNonce, actualNonce) {
   }
 }
 
+function normalizeMaxEntries(value) {
+  if (!Number.isFinite(value) || value <= 0) return Infinity;
+  return Math.floor(value);
+}
+
+function normalizeTtl(value) {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return value;
+}
+
 export class TxReplayGuard {
-  constructor() { this.seen = new Set(); }
-  key(chainId, id) { return String(chainId) + ":" + String(id); }
-  has(chainId, id) { return this.seen.has(this.key(chainId, id)); }
-  check(chainId, id) {
-    if (this.has(chainId, id)) fail("TX_REPLAY", "transaction already processed");
+  constructor(options = {}) {
+    const opts = (options && typeof options === "object" && !Array.isArray(options)) ? options : {};
+    this.maxEntries = normalizeMaxEntries(opts.maxEntries ?? opts.maxSize ?? opts.capacity ?? opts.limit);
+    this.ttlMs = normalizeTtl(opts.ttlMs ?? opts.ttl ?? opts.ttlMilliseconds ?? opts.expiryMs);
+    // Durable ids survive cache eviction and TTL expiry. They are removed only by unmark/clear.
+    this.durable = new Set();
+    this.entries = new Map();
+    const resolver = opts.isDurable ?? opts.durableResolver ?? opts.resolveDurable ?? opts.resolver ?? null;
+    this.durableResolver = typeof resolver === "function" ? resolver : null;
   }
-  mark(chainId, id) { this.seen.add(this.key(chainId, id)); }
-  unmark(chainId, id) { this.seen.delete(this.key(chainId, id)); }
-  clear() { this.seen.clear(); }
+
+  key(chainId, id) { return String(chainId) + ":" + String(id); }
+
+  #now() { return Date.now(); }
+
+  #resolver(chainId, id, options = {}) {
+    const candidates = [];
+    if (typeof options.isDurable === "function") candidates.push(options.isDurable);
+    if (typeof options.durableResolver === "function") candidates.push(options.durableResolver);
+    if (typeof options.resolveDurable === "function") candidates.push(options.resolveDurable);
+    if (this.durableResolver) candidates.push(this.durableResolver);
+    for (const fn of candidates) {
+      try {
+        if (fn(chainId, id)) return true;
+      } catch {
+        // Fail closed: an unreadable durable state is treated as present.
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #expired(entry) {
+    return entry.expiresAt !== Infinity && entry.expiresAt <= this.#now();
+  }
+
+  #refresh(key, entry) {
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+  }
+
+  has(chainId, id, options = {}) {
+    const key = this.key(chainId, id);
+    const entry = this.entries.get(key);
+    if (entry) {
+      if (this.#expired(entry)) {
+        this.entries.delete(key);
+      } else {
+        this.#refresh(key, entry);
+        return true;
+      }
+    }
+    if (this.durable.has(key)) return true;
+    return this.#resolver(chainId, id, options);
+  }
+
+  check(chainId, id, options = {}) {
+    const key = this.key(chainId, id);
+    const entry = this.entries.get(key);
+    if (entry) {
+      if (this.#expired(entry)) {
+        this.entries.delete(key);
+      } else {
+        this.#refresh(key, entry);
+        fail("TX_REPLAY", "transaction already processed");
+      }
+    }
+    if (this.durable.has(key)) fail("TX_REPLAY", "transaction already processed");
+    if (this.#resolver(chainId, id, options)) fail("TX_REPLAY", "transaction already processed");
+  }
+
+  mark(chainId, id, options = {}) {
+    const key = this.key(chainId, id);
+    const ttl = Number.isFinite(options?.ttlMs) && options.ttlMs > 0 ? options.ttlMs : this.ttlMs;
+    const expiresAt = ttl > 0 ? this.#now() + ttl : Infinity;
+    const durableFlag = options?.durable === true || options?.persistent === true || options?.settled === true;
+    const existing = this.entries.get(key);
+    if (existing) {
+      existing.expiresAt = expiresAt;
+      existing.durable = existing.durable || durableFlag;
+      if (durableFlag) this.durable.add(key);
+      this.#refresh(key, existing);
+      return;
+    }
+    // Evict before inserting. Prefer non-durable entries so durable ids survive pressure.
+    if (Number.isFinite(this.maxEntries) && this.entries.size >= this.maxEntries) {
+      let victim = null;
+      for (const [candidate, value] of this.entries) {
+        if (!value?.durable) { victim = candidate; break; }
+      }
+      if (victim === null) {
+        const first = this.entries.keys().next();
+        victim = first.done ? null : first.value;
+      }
+      if (victim !== null) this.entries.delete(victim);
+    }
+    this.entries.set(key, { expiresAt, durable: durableFlag });
+    if (durableFlag) this.durable.add(key);
+  }
+
+  markDurable(chainId, id) { this.mark(chainId, id, { durable: true }); }
+
+  isDurable(chainId, id) { return this.durable.has(this.key(chainId, id)) || this.#resolver(chainId, id); }
+
+  unmark(chainId, id) {
+    const key = this.key(chainId, id);
+    this.entries.delete(key);
+    this.durable.delete(key);
+  }
+
+  clear() {
+    this.entries.clear();
+    this.durable.clear();
+  }
 }
 
 export async function acceptTransaction(options) {

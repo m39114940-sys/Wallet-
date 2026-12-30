@@ -9,6 +9,13 @@
 - Node-side verification helper: `node/hybrid-transfer-signing.js`.
 - Validator votes require hybrid signatures when the flag is on.
 
+## B76: replay guard hardening and admission review
+
+- `TxReplayGuard` now supports bounded capacity, TTL expiry, LRU eviction, and durable ids that survive eviction/TTL; paid/committed/terminal/settled transactions stay rejected after eviction.
+- Node admission uses one shared guard across SNN and EVM paths; EVM committed transactions return `known`, accepted EVM entries are marked, and dropped entries are unmarked.
+- Restart recovery re-marks recovered SNN transactions, so a submitted transaction is not accepted again after restart.
+- Security review covered JSON-RPC, P2P, CLI, and EVM admission paths; CLI has no direct submission path.
+
 ## B75: hash engine and replay guard
 
 - Remaining security-relevant SHA-256 sites route through `chain/pqc/hash-engine.js` (`createHash` re-export + `sha256Hex`); output byte-for-byte identical to `node:crypto` (verified in `tests/security/b75-hash-migration.test.js`).

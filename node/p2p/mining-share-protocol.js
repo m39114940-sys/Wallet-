@@ -1,0 +1,201 @@
+// P2P mining share protocol with miner identity (Ed25519) and fail-closed checks.
+// Research/runtime helper. No central coordinator. No new consensus/economics.
+
+import crypto from "node:crypto";
+import { StressGuard } from "./stress-guard.js";
+
+export class MiningShareError extends Error {
+  constructor(code, message) { super(message ?? code); this.name = "MiningShareError"; this.code = code; }
+}
+const fail = (code, message) => { throw new MiningShareError(code, message ?? code); };
+
+const HASH = /^[0-9a-f]{64}$/;
+
+function b64(buf) { return Buffer.from(buf).toString("base64"); }
+function fromB64(s) { return Buffer.from(String(s), "base64"); }
+
+export function generateMinerKeyPair() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const pubDer = publicKey.export({ type: "spki", format: "der" });
+  const privDer = privateKey.export({ type: "pkcs8", format: "der" });
+  const pubHex = pubDer.toString("hex");
+  const privHex = privDer.toString("hex");
+  const minerId = crypto.createHash("sha256").update(pubDer).digest("hex");
+  return { minerId, publicKey: pubHex, privateKey: privHex, publicKeyDer: pubDer, privateKeyDer: privDer };
+}
+
+export function signSharePayload(payload, privateKey) {
+  const key = toPrivateKey(privateKey);
+  return crypto.sign(null, Buffer.from(payload, "utf8"), key).toString("hex");
+}
+
+export function verifyShareSignature(payload, signature, publicKey) {
+  try {
+    const key = toPublicKey(publicKey);
+    return crypto.verify(null, Buffer.from(payload, "utf8"), key, Buffer.from(String(signature), "hex"));
+  } catch {
+    return false;
+  }
+}
+
+function toPrivateKey(privateKey) {
+  if (privateKey && typeof privateKey.sign === "function") return privateKey;
+  const buf = Buffer.isBuffer(privateKey) ? privateKey : Buffer.from(String(privateKey), "hex");
+  // accept seed (32 bytes) or PKCS8 der
+  if (buf.length === 32) {
+    const der = Buffer.from("302e020100300506032b657004220420" + buf.toString("hex"), "hex");
+    return crypto.createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+  }
+  return crypto.createPrivateKey({ key: buf, format: "der", type: "pkcs8" });
+}
+
+function toPublicKey(publicKey) {
+  if (publicKey && typeof publicKey.verify === "function") return publicKey;
+  const buf = Buffer.isBuffer(publicKey) ? publicKey : Buffer.from(String(publicKey), "hex");
+  // accept spki der (length 44) or raw 32 bytes
+  if (buf.length === 32) {
+    // wrap raw ed25519 public key into spki
+    const prefix = Buffer.from("302a300506032b6570032100", "hex");
+    const der = Buffer.concat([prefix, buf]);
+    return crypto.createPublicKey({ key: der, format: "der", type: "spki" });
+  }
+  return crypto.createPublicKey({ key: buf, format: "der", type: "spki" });
+}
+
+export class MiningShareService {
+  constructor(options = {}) {
+    this.chainId = options.chainId ?? "chain";
+    this.genesisHash = options.genesisHash ?? "0".repeat(64);
+    this.selfNodeId = options.selfNodeId ?? "node";
+    this.now = typeof options.now === "function" ? options.now : () => Date.now();
+    this.trustedPeers = new Set(options.trustedPeers ?? []);
+    this.minerKeys = new Map(); // minerId -> publicKey
+    this.peerMiners = new Map(); // peerId -> Set minerId
+    this.jobs = new Map(); // jobId -> job
+    this.seenShares = new Set();
+    this.shares = new Map();
+    this.stressGuard = options.stressGuard instanceof StressGuard ? options.stressGuard : new StressGuard(options.stressGuardOptions ?? {});
+    this.acks = new Map();
+  }
+
+  addTrustedPeer(peerId) { this.trustedPeers.add(String(peerId)); return true; }
+  removeTrustedPeer(peerId) { this.trustedPeers.delete(String(peerId)); return true; }
+  isTrustedPeer(peerId) { return this.trustedPeers.has(String(peerId)); }
+
+  registerMiner(minerId, publicKey, peerId = null) {
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_SHARE_MINER_INVALID", "minerId required");
+    if (typeof publicKey !== "string" || publicKey.length === 0) fail("MINING_SHARE_KEY_INVALID", "publicKey required");
+    this.minerKeys.set(minerId, publicKey);
+    if (peerId !== null && peerId !== undefined) {
+      if (!this.peerMiners.has(peerId)) this.peerMiners.set(peerId, new Set());
+      this.peerMiners.get(peerId).add(minerId);
+    }
+    return { ok: true, minerId };
+  }
+
+  announceJob(job) {
+    if (!job || typeof job !== "object") fail("MINING_SHARE_JOB_INVALID", "job required");
+    if (typeof job.jobId !== "string" || !HASH.test(job.jobId)) fail("MINING_SHARE_JOB_INVALID", "jobId invalid");
+    if (!Number.isSafeInteger(job.height) || job.height < 1) fail("MINING_SHARE_JOB_INVALID", "height invalid");
+    if (!Number.isSafeInteger(job.expiresAt) || job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
+    this.jobs.set(job.jobId, { ...job });
+    return { ok: true, job: this.jobs.get(job.jobId) };
+  }
+
+  requestJob(jobId = null) {
+    if (jobId !== null && jobId !== undefined) {
+      const job = this.jobs.get(jobId);
+      if (!job) fail("MINING_SHARE_JOB_UNKNOWN", "unknown job");
+      if (job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
+      return job;
+    }
+    // latest non-expired
+    const now = this.now();
+    const list = [...this.jobs.values()].filter((j) => j.expiresAt > now);
+    if (list.length === 0) return null;
+    list.sort((a, b) => b.height - a.height);
+    return list[0];
+  }
+
+  createShare({ jobId, height, nonce, minerId, privateKey, minerPublicKey = null }) {
+    const job = this.jobs.get(jobId);
+    if (!job) fail("MINING_SHARE_JOB_UNKNOWN", "unknown job");
+    if (job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
+    if (job.height !== height) fail("MINING_SHARE_HEIGHT_MISMATCH", "height mismatch");
+    if (!Number.isSafeInteger(nonce) || nonce < 0) fail("MINING_SHARE_NONCE_INVALID", "nonce invalid");
+    if (!this.minerKeys.has(minerId)) fail("MINING_SHARE_MINER_UNKNOWN", "miner unknown");
+    const pub = minerPublicKey ?? this.minerKeys.get(minerId);
+    const payload = `${jobId}:${height}:${nonce}:${minerId}`;
+    const signature = signSharePayload(payload, privateKey);
+    const shareId = crypto.createHash("sha256").update(payload).digest("hex");
+    const share = { jobId, height, nonce, minerId, minerPublicKey: pub, signature, shareId, createdAt: this.now() };
+    return share;
+  }
+
+  submitShare(peerId, share) {
+    return this.handleShare(share, peerId);
+  }
+
+  handleShare(share, peerId = null) {
+    const peer = peerId ?? share?.peerId ?? "unknown";
+    // basic shape
+    if (!share || typeof share !== "object") fail("MINING_SHARE_INVALID", "share invalid");
+    const { jobId, height, nonce, minerId, minerPublicKey, signature, shareId } = share;
+    if (typeof jobId !== "string" || !HASH.test(jobId)) fail("MINING_SHARE_JOB_INVALID", "jobId invalid");
+    if (!Number.isSafeInteger(height) || height < 1) fail("MINING_SHARE_HEIGHT_INVALID", "height invalid");
+    if (!Number.isSafeInteger(nonce) || nonce < 0) fail("MINING_SHARE_NONCE_INVALID", "nonce invalid");
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_SHARE_MINER_INVALID", "minerId invalid");
+    if (typeof minerPublicKey !== "string" || minerPublicKey.length === 0) fail("MINING_SHARE_KEY_INVALID", "minerPublicKey invalid");
+    if (typeof signature !== "string" || signature.length === 0) fail("MINING_SHARE_SIGNATURE_MISSING", "signature required");
+    if (typeof shareId !== "string" || !HASH.test(shareId)) fail("MINING_SHARE_ID_INVALID", "shareId invalid");
+
+    // trusted peer
+    if (!this.isTrustedPeer(peer)) fail("MINING_SHARE_PEER_UNTRUSTED", "peer not trusted");
+
+    // miner identity binding
+    const registeredKey = this.minerKeys.get(minerId);
+    if (!registeredKey) fail("MINING_SHARE_MINER_UNKNOWN", "miner not registered");
+    if (registeredKey !== minerPublicKey) fail("MINING_SHARE_MINER_KEY_MISMATCH", "miner public key mismatch");
+    const peerSet = this.peerMiners.get(peer);
+    if (peerSet && !peerSet.has(minerId)) fail("MINING_SHARE_MINER_NOT_BOUND_TO_PEER", "miner not bound to peer");
+
+    // signature
+    const payload = `${jobId}:${height}:${nonce}:${minerId}`;
+    if (!verifyShareSignature(payload, signature, minerPublicKey)) fail("MINING_SHARE_SIGNATURE_INVALID", "invalid signature");
+
+    // job exists and not expired / height window
+    const job = this.jobs.get(jobId);
+    if (!job) fail("MINING_SHARE_JOB_UNKNOWN", "unknown job");
+    if (job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
+    if (job.height !== height) fail("MINING_SHARE_HEIGHT_MISMATCH", "height mismatch");
+
+    // duplicate
+    if (this.seenShares.has(shareId)) fail("MINING_SHARE_DUPLICATE", "duplicate share");
+    const recomputed = crypto.createHash("sha256").update(payload).digest("hex");
+    if (recomputed !== shareId) fail("MINING_SHARE_ID_MISMATCH", "share id mismatch");
+
+    // stress guard rate limit
+    const gr = this.stressGuard.allowMessage(peer, 1, shareId);
+    if (!gr.ok) fail(gr.code ?? "MINING_SHARE_RATE_LIMITED", "rate limited");
+
+    // all-or-nothing accept
+    this.seenShares.add(shareId);
+    this.shares.set(shareId, { ...share, peerId: peer, acceptedAt: this.now() });
+    const ack = { status: "ACCEPTED", shareId, jobId, minerId };
+    this.acks.set(shareId, ack);
+    return { accepted: true, ack, reason: null };
+  }
+
+  ackShare(shareId) {
+    return this.acks.get(shareId) ?? null;
+  }
+
+  // aliases
+  announce(msgOrJob) { return this.announceJob(msgOrJob?.job ?? msgOrJob); }
+  request(jobId) { return this.requestJob(jobId); }
+  submit(peerId, share) { return this.submitShare(peerId, share); }
+  handleSignedShare(...a) { return this.handleShare(...a); }
+  submitSignedShare(...a) { return this.handleShare(...a); }
+}
+
+export default MiningShareService;

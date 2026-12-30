@@ -56,6 +56,8 @@
 - [AUDIT-2026-12-30-b94.md](AUDIT-2026-12-30-b94.md)
 - [AUDIT-2026-12-30-b96.md](AUDIT-2026-12-30-b96.md)
 - [AUDIT-2026-12-30-b95.md](AUDIT-2026-12-30-b95.md)
+- [mining-p2p-distribution.md](mining-p2p-distribution.md)
+- [AUDIT-2026-12-30-b98.md](AUDIT-2026-12-30-b98.md)
 - [AUDIT.md](AUDIT.md)
 - [consensus-design.md](consensus-design.md)
 - [economics/tokenomics-v1.md](economics/tokenomics-v1.md)

@@ -1,3 +1,7 @@
+## 0.22.35 (2026-12-30)
+- B104: dynamic unified fees + send/execution separation + refund + burn once + fair ordering.
+- Verified: B104 targeted 7/7 pass; full suite 2720 tests, 2716 pass, 0 fail, 4 skip.
+
 ## 0.22.32 (2026-12-30)
 - B101: hybrid transport rotation on real P2P path. Handshake key exchange/confirmation, reject downgrade/unknown version; rotation without dropping in-flight shares; replay after restart rejected; metrics without leaks; memory caps and backoff.
 - Verified: B101 targeted 7/7 pass; full suite 2704 tests, 2700 pass, 0 fail, 4 skip.

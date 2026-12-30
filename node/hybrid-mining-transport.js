@@ -299,6 +299,9 @@ export class HybridPeerTransport {
     this.strictIdentityBinding = o.strictIdentityBinding !== false;
     this.requireLeaseForWork = o.requireLeaseForWork === true;
     this.maxIdentityJobsInFlight = Number.isSafeInteger(o.maxIdentityJobsInFlight) && o.maxIdentityJobsInFlight > 0 ? o.maxIdentityJobsInFlight : this.maxConcurrentJobsPerMiner;
+    this.maxIdentitiesPerPeer = Number.isSafeInteger(o.maxIdentitiesPerPeer) && o.maxIdentitiesPerPeer > 0 ? o.maxIdentitiesPerPeer : (Number.isSafeInteger(o.maxMinersPerPeer) && o.maxMinersPerPeer > 0 ? o.maxMinersPerPeer : 8);
+    this.maxMinersPerPeer = this.maxIdentitiesPerPeer;
+    this.minerIdentitiesByPeer = new Map();
     this.identityRatePerSec = Number.isSafeInteger(o.identityRatePerSec) && o.identityRatePerSec > 0 ? o.identityRatePerSec : 100000;
     this.identityRateBurst = Number.isSafeInteger(o.identityRateBurst) && o.identityRateBurst > 0 ? o.identityRateBurst : 100000;
     this.identityBuckets = new Map();
@@ -490,7 +493,19 @@ export class HybridPeerTransport {
     if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
     const pk = publicKeyHexOf(publicKey);
     if (!pk) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_KEYS", "bad miner key");
+    const peerId = (typeof options?.peerId === "string" && options.peerId.length > 0) ? options.peerId
+      : (typeof options?.peer === "string" && options.peer.length > 0 ? options.peer
+        : (typeof options?.address === "string" && options.address.length > 0 ? options.address : null));
     const strict = options?.strict !== false && this.strictIdentityBinding;
+    if (peerId) {
+      const set = this.minerIdentitiesByPeer.get(peerId) ?? new Set();
+      if (!set.has(minerId) && set.size >= this.maxIdentitiesPerPeer) {
+        this.counters.sharesRejected += 0;
+        throw new HybridTransportError("HYBRID_TRANSPORT_SYBIL_IDENTITY", "too many miner identities for this peer");
+      }
+      set.add(minerId);
+      this.minerIdentitiesByPeer.set(peerId, set);
+    }
     // Identity binding: one public key may not appear as several independent miners.
     const existingOwner = this.identityByPublicKey.get(pk);
     if (existingOwner && existingOwner !== minerId) {

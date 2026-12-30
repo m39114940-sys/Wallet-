@@ -80,6 +80,8 @@ export class MiningP2PService {
     admissionConfig = {},
     jobMaxAgeMs = MAX_MINING_JOB_AGE_MS,
     jobHeightWindow = MAX_MINING_JOB_HEIGHT_WINDOW,
+    maxMinerIdentitiesPerPeer = 8,
+    maxIdentitiesPerPeer = null,
     log = () => {},
     maxMessageBytes = MAX_MESSAGE_BYTES,
     messageTtlMs = 30_000,
@@ -117,6 +119,8 @@ export class MiningP2PService {
     if (transport !== null && typeof transport !== "object") fail("MINING_P2P_TRANSPORT_INVALID", "Mining P2P transport must be an object or null.");
     if (!Number.isSafeInteger(jobMaxAgeMs) || jobMaxAgeMs < 1) fail("MINING_P2P_JOB_AGE_INVALID", "Mining job maximum age is invalid.");
     if (!Number.isSafeInteger(jobHeightWindow) || jobHeightWindow < 1) fail("MINING_P2P_JOB_WINDOW_INVALID", "Mining job height window is invalid.");
+    const identityLimit = maxIdentitiesPerPeer ?? maxMinerIdentitiesPerPeer;
+    if (!Number.isSafeInteger(identityLimit) || identityLimit < 1) fail("MINING_P2P_IDENTITY_LIMIT_INVALID", "Mining miner identity limit is invalid.");
     this.now = now;
     this.log = log;
     this.transport = transport;
@@ -125,6 +129,10 @@ export class MiningP2PService {
       : new MiningMessageAdmission({ ...admissionConfig, now: this.now });
     this.jobMaxAgeMs = jobMaxAgeMs;
     this.jobHeightWindow = jobHeightWindow;
+    this.maxMinerIdentitiesPerPeer = identityLimit;
+    this.maxIdentitiesPerPeer = identityLimit;
+    this.minerIdentitiesByPeer = new Map();
+    this.seenSolutionIds = new Set();
     this.broadcastJobs = new Map();
     this.broadcastAccepted = 0;
     this.broadcastRejected = 0;
@@ -338,6 +346,15 @@ export class MiningP2PService {
       this.counters.rejected += 1;
       return { accepted: false, response: this.rejectMessage(raw?.jobId, error) };
     }
+    const solutionKey = `${message.jobId}:${message.nonce}`;
+    if (this.seenSolutionIds.has(solutionKey)) {
+      this.counters.rejected += 1;
+      try { this.log(`mining solution rejected: peer=${peerId} code=MINING_SOLUTION_DUPLICATE`); } catch {}
+      return {
+        accepted: false,
+        response: this.rejectMessage(message.jobId, new MiningJobError("MINING_SOLUTION_DUPLICATE", "Mining solution has already been accepted.")),
+      };
+    }
     if (!this.pending.has(message.jobId)) {
       this.counters.rejected += 1;
       return {
@@ -383,6 +400,7 @@ export class MiningP2PService {
       return { accepted: false, response: this.rejectMessage(message.jobId, mapped) };
     }
     this.counters.accepted += 1;
+    this.seenSolutionIds.add(solutionKey);
     this.#settle(message.jobId, null, accepted);
     return {
       accepted: true,
@@ -611,7 +629,16 @@ export class MiningP2PService {
       return reject("MINING_JOB_STALE", "Broadcast mining job no longer extends the current tip.", message.jobId);
     }
     if (this.broadcastJobs.has(message.jobId)) {
-      return { accepted: true, ok: true, reason: null, code: null, duplicate: true, message };
+      this.broadcastRejected += 1;
+      try { this.log(`mining broadcast rejected: peer=${peerId} code=MINING_JOB_DUPLICATE`); } catch {}
+      return {
+        accepted: false,
+        ok: false,
+        reason: "MINING_JOB_DUPLICATE",
+        code: "MINING_JOB_DUPLICATE",
+        duplicate: true,
+        response: this.rejectMessage(message.jobId, new MiningJobError("MINING_JOB_DUPLICATE", "Mining job is already known to this node.")),
+      };
     }
     this.broadcastJobs.set(message.jobId, message);
     this.broadcastAccepted += 1;
@@ -627,7 +654,46 @@ export class MiningP2PService {
     };
   }
 
-  // Aliases and throwing variants.
+  // Register a miner identity for a peer without a node-local lease coordinator.
+  // The limit is per peer/address and fails closed when exceeded.
+  registerMinerIdentity(peerId, minerId) {
+    if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_P2P_PEER_INVALID", "Mining peer identity is invalid.");
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_P2P_MINER_INVALID", "Mining miner identity is invalid.");
+    const set = this.minerIdentitiesByPeer.get(peerId) ?? new Set();
+    if (!set.has(minerId) && set.size >= this.maxMinerIdentitiesPerPeer) {
+      try { this.log(`mining identity rejected: peer=${peerId} code=MINING_P2P_IDENTITY_LIMIT`); } catch {}
+      fail("MINING_P2P_IDENTITY_LIMIT", "Too many miner identities for this peer.");
+    }
+    set.add(minerId);
+    this.minerIdentitiesByPeer.set(peerId, set);
+    return { ok: true, peerId, minerId, count: set.size };
+  }
+
+  hasMinerIdentityForPeer(peerId, minerId) {
+    return (this.minerIdentitiesByPeer.get(peerId) ?? new Set()).has(minerId);
+  }
+
+  // Job selection is proof/solution based and does not depend on a single lease distributor.
+  selectMiningJob(candidates = [...this.broadcastJobs.values()]) {
+    const list = Array.isArray(candidates) ? candidates : [...this.broadcastJobs.values()];
+    const now = this.now();
+    const usable = list.filter((job) => !isStaleMiningJob(job, null, {
+      now,
+      maxAgeMs: this.jobMaxAgeMs,
+      heightWindow: this.jobHeightWindow,
+    }));
+    if (usable.length === 0) return null;
+    // Prefer jobs that already carry a valid solution marker; never rank by work height.
+    const withSolution = usable.filter((job) => typeof job?.solution === "string" || typeof job?.proof === "string");
+    const pool = withSolution.length > 0 ? withSolution : usable;
+    return pool[0] ?? null;
+  }
+
+  chooseMiningJob(...args) { return this.selectMiningJob(...args); }
+  selectJob(...args) { return this.selectMiningJob(...args); }
+  chooseJob(...args) { return this.selectMiningJob(...args); }
+  selectJobFromPeers(...args) { return this.selectMiningJob(...args); }
+
   handleBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
   acceptBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
   receiveJob(...args) { return this.receiveBroadcastJob(...args); }

@@ -511,6 +511,39 @@ export class HybridPeerTransport {
 
   bindMinerIdentity(minerId, publicKey, options = {}) { return this.registerMiner(minerId, publicKey, options); }
 
+  // B87: verify that a miner already has a checked identity in this transport.
+  // A missing or mismatched key, or one key reused by two miner ids, is rejected.
+  verifyMinerIdentity(minerId, publicKey = null, options = {}) {
+    if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
+    const strict = options?.strict !== false && this.strictIdentityBinding;
+    const registered = this.minerIdentities.get(minerId);
+    if (registered === undefined) {
+      if (strict) throw new HybridTransportError("HYBRID_TRANSPORT_MINER_UNVERIFIED", "miner identity is not verified in transport");
+      return { ok: false, code: "HYBRID_TRANSPORT_MINER_UNVERIFIED", minerId };
+    }
+    const pk = publicKey === null || publicKey === undefined ? null : publicKeyHexOf(publicKey);
+    if (pk && registered !== pk) {
+      this.counters.sharesRejected += 0;
+      if (strict) throw new HybridTransportError("HYBRID_TRANSPORT_IDENTITY_KEY_MISMATCH", "miner identity key mismatch");
+      return { ok: false, code: "HYBRID_TRANSPORT_IDENTITY_KEY_MISMATCH", minerId };
+    }
+    // Impersonation: the same public key may not name two different miners.
+    if (pk) {
+      const owner = this.identityByPublicKey.get(pk);
+      if (owner && owner !== minerId) {
+        if (strict) throw new HybridTransportError("HYBRID_TRANSPORT_SYBIL_IDENTITY", "miner identity already bound to another miner");
+        return { ok: false, code: "HYBRID_TRANSPORT_SYBIL_IDENTITY", minerId: owner };
+      }
+    }
+    return { ok: true, minerId, publicKey: registered };
+  }
+
+  hasMinerIdentity(minerId) { return this.minerIdentities.has(minerId); }
+  isMinerIdentityVerified(minerId, publicKey = null, options = {}) {
+    try { return this.verifyMinerIdentity(minerId, publicKey, options).ok === true; }
+    catch { return false; }
+  }
+
   registerLease(minerId, leaseId) {
     if (typeof minerId !== "string" || minerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_MINER", "bad miner");
     if (typeof leaseId !== "string" || leaseId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_LEASE", "bad lease");

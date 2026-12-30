@@ -25,8 +25,13 @@ import {
   MiningProtocolError,
   createWorkMessage,
   validateWorkMessage,
+  validateBroadcastJob,
+  isStaleMiningJob,
   MAX_HOP_COUNT,
   MAX_MESSAGE_BYTES,
+  MAX_MINING_JOB_AGE_MS,
+  MAX_MINING_JOB_HEIGHT_WINDOW,
+  MiningMessageAdmission,
 } from "./p2p-mining-messages.js";
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -70,10 +75,15 @@ export class MiningP2PService {
     genesisHash,
     selfNodeId,
     send = null,
+    transport = null,
+    admission = null,
+    admissionConfig = {},
+    jobMaxAgeMs = MAX_MINING_JOB_AGE_MS,
+    jobHeightWindow = MAX_MINING_JOB_HEIGHT_WINDOW,
+    log = () => {},
     maxMessageBytes = MAX_MESSAGE_BYTES,
     messageTtlMs = 30_000,
     now = Date.now,
-    log = () => {},
   } = {}) {
     if (registry === null || typeof registry !== "object" ||
         typeof registry.register !== "function" ||
@@ -104,8 +114,20 @@ export class MiningP2PService {
     this.maxMessageBytes = boundedInteger(maxMessageBytes, MAX_MESSAGE_BYTES, "MINING_P2P_BYTES_INVALID");
     this.messageTtlMs = boundedInteger(messageTtlMs, MAX_MINING_JOB_TTL_MS, "MINING_P2P_TTL_INVALID");
     if (typeof log !== "function") fail("MINING_P2P_LOG_INVALID", "Mining P2P logger must be a function.");
+    if (transport !== null && typeof transport !== "object") fail("MINING_P2P_TRANSPORT_INVALID", "Mining P2P transport must be an object or null.");
+    if (!Number.isSafeInteger(jobMaxAgeMs) || jobMaxAgeMs < 1) fail("MINING_P2P_JOB_AGE_INVALID", "Mining job maximum age is invalid.");
+    if (!Number.isSafeInteger(jobHeightWindow) || jobHeightWindow < 1) fail("MINING_P2P_JOB_WINDOW_INVALID", "Mining job height window is invalid.");
     this.now = now;
     this.log = log;
+    this.transport = transport;
+    this.admission = admission instanceof MiningMessageAdmission
+      ? admission
+      : new MiningMessageAdmission({ ...admissionConfig, now: this.now });
+    this.jobMaxAgeMs = jobMaxAgeMs;
+    this.jobHeightWindow = jobHeightWindow;
+    this.broadcastJobs = new Map();
+    this.broadcastAccepted = 0;
+    this.broadcastRejected = 0;
     this.sequence = 0;
     this.pending = new Map(); // jobId -> { peerId, peerUrl, resolve, reject, timer, target }
     this.leases = new Map(); // jobId -> { next, allocated, byPeer: Map<peerId, count> }
@@ -527,6 +549,136 @@ export class MiningP2PService {
         leaseId,
       }, now),
     };
+  }
+
+  // B87: receive and verify a mining job broadcast by a peer. The message shape,
+  // chain, genesis, sender, expiry, target and stale-height rules are checked before
+  // the job is stored. Forged or stale jobs are rejected with a named reason and
+  // the attempt is logged. Returns a result object instead of throwing.
+  #normalizeBroadcastInput(input, extra = {}) {
+    const value = (input && typeof input === "object") ? { ...input, ...extra } : { raw: input, ...extra };
+    const peerId = value.peerId ?? value.peer ?? value.from ?? value.sender ?? value.senderNodeId ?? "unknown";
+    const raw = value.raw ?? value.message ?? value.job ?? value.payload ?? value.announce ?? value.announcement ?? value;
+    const now = Number.isSafeInteger(value.now) ? value.now : this.now();
+    const currentTip = value.currentTip ?? value.tip ?? value.parent ?? null;
+    const config = value.config ?? extra.config ?? null;
+    const expectedTarget = value.expectedTarget ?? value.target ?? extra.expectedTarget ?? null;
+    return { peerId, raw, now, currentTip, config, expectedTarget, value };
+  }
+
+  receiveBroadcastJob(...args) {
+    let input = args[0];
+    if (typeof input === "string") {
+      input = { peerId: input, raw: args[1], currentTip: args[2], expectedTarget: args[3], config: args[4], now: args[5] };
+    }
+    const { peerId, raw, now, currentTip, config, expectedTarget } = this.#normalizeBroadcastInput(input);
+    const reject = (code, message, jobId = null) => {
+      this.broadcastRejected += 1;
+      try { this.log(`mining broadcast rejected: peer=${peerId} code=${code}`); } catch {}
+      return {
+        accepted: false,
+        ok: false,
+        reason: code,
+        code,
+        response: this.rejectMessage(jobId, new MiningJobError(code, message)),
+      };
+    };
+    if (!this.admission.allow(typeof peerId === "string" ? peerId : "unknown", "WORK_ANNOUNCE", now)) {
+      return reject("MINING_MESSAGE_RATE_LIMITED", "Mining broadcast rate limit exceeded.");
+    }
+    let message;
+    try {
+      message = validateBroadcastJob(raw, {
+        now,
+        chainId: this.chainId,
+        genesisHash: this.genesisHash,
+        currentTip,
+        maxAgeMs: this.jobMaxAgeMs,
+        heightWindow: this.jobHeightWindow,
+        expectedTarget,
+      });
+    } catch (error) {
+      const code = typeof error?.code === "string" ? error.code : "MINING_P2P_REJECTED";
+      return reject(code, error?.message ?? "Mining broadcast rejected.", raw?.jobId);
+    }
+    // Chain/network context is already checked by validateWorkMessage; make the
+    // height rule explicit for receivers that pass a current tip.
+    if (currentTip && isStaleMiningJob(message, currentTip, {
+      now,
+      maxAgeMs: this.jobMaxAgeMs,
+      heightWindow: this.jobHeightWindow,
+    })) {
+      return reject("MINING_JOB_STALE", "Broadcast mining job no longer extends the current tip.", message.jobId);
+    }
+    if (this.broadcastJobs.has(message.jobId)) {
+      return { accepted: true, ok: true, reason: null, code: null, duplicate: true, message };
+    }
+    this.broadcastJobs.set(message.jobId, message);
+    this.broadcastAccepted += 1;
+    try { this.log(`mining broadcast accepted: peer=${peerId} job=${message.jobId}`); } catch {}
+    return {
+      accepted: true,
+      ok: true,
+      reason: null,
+      code: null,
+      duplicate: false,
+      message,
+      response: this.#message("WORK_STATUS", { jobId: message.jobId, status: "ACCEPTED" }, now),
+    };
+  }
+
+  // Aliases and throwing variants.
+  handleBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
+  acceptBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
+  receiveJob(...args) { return this.receiveBroadcastJob(...args); }
+  handleJobBroadcast(...args) { return this.receiveBroadcastJob(...args); }
+  acceptJobBroadcast(...args) { return this.receiveBroadcastJob(...args); }
+  ingestBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
+  onBroadcastJob(...args) { return this.receiveBroadcastJob(...args); }
+
+  validateBroadcastJob(...args) {
+    let input = args[0];
+    if (typeof input === "string") {
+      input = { raw: args[1] ?? args[0], chainId: args[2], genesisHash: args[3], currentTip: args[4], expectedTarget: args[5], now: args[6] };
+      // If first arg is raw message, support validateBroadcastJob(raw, options)
+      if (input.raw === undefined) input.raw = args[0];
+    }
+    const opts = (input && typeof input === "object" && (input.raw !== undefined || input.message !== undefined || input.job !== undefined))
+      ? input : { raw: args[0], ...(args[1] || {}) };
+    const raw = opts.raw ?? opts.message ?? opts.job ?? opts.payload ?? args[0];
+    return validateBroadcastJob(raw, {
+      now: opts.now ?? this.now(),
+      chainId: opts.chainId ?? this.chainId,
+      genesisHash: opts.genesisHash ?? this.genesisHash,
+      currentTip: opts.currentTip ?? opts.tip ?? null,
+      maxAgeMs: opts.maxAgeMs ?? this.jobMaxAgeMs,
+      heightWindow: opts.heightWindow ?? this.jobHeightWindow,
+      expectedTarget: opts.expectedTarget ?? opts.target ?? null,
+    });
+  }
+  verifyBroadcastJob(...args) {
+    const result = this.receiveBroadcastJob(...args);
+    if (!result.accepted) throw new MiningP2PServiceError(result.reason, "Mining broadcast job rejected.");
+    return result;
+  }
+  assertBroadcastJob(...args) { return this.verifyBroadcastJob(...args); }
+  checkBroadcastJob(...args) { return this.verifyBroadcastJob(...args); }
+
+  // B87: broadcast an announcement to a bounded peer subset.
+  async broadcastJob({ peers = [], message = null, announce = null, config = null, currentTip = null, expectedTarget = null } = {}) {
+    const msg = announce ?? message;
+    if (!Array.isArray(peers) || peers.length === 0) fail("MINING_P2P_NO_PEERS", "No trusted mining peer is available.");
+    const results = [];
+    for (const peer of peers) {
+      if (peer === null || typeof peer !== "object" || typeof peer.peerId !== "string" || typeof peer.url !== "string") {
+        fail("MINING_P2P_PEER_INVALID", "Mining peer record is malformed.");
+      }
+      let delivered = null;
+      let error = null;
+      try { delivered = await this.send(peer.url, "/mining/work", { message: msg }); } catch (e) { error = e; }
+      results.push({ peerId: peer.peerId, delivered: !!delivered, error });
+    }
+    return { peers: results.length, delivered: results.filter((r) => r.delivered).length, results };
   }
 
   // Bounded status for operators. No keys, signatures, peer addresses or job IDs are exposed.

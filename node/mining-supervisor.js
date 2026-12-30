@@ -106,7 +106,15 @@ export class MiningSupervisor {
     if (expected !== undefined && expected !== null && String(expected) !== minerId) {
       fail("MINING_MINER_IDENTITY_MISMATCH", "miner identity does not match the expected winner");
     }
+    if (this.transport && typeof this.transport.verifyMinerIdentity === "function") {
+      try { this.transport.verifyMinerIdentity(minerId); }
+      catch (error) { fail(error?.code ?? "MINING_MINER_IDENTITY_UNVERIFIED", error?.message ?? "miner identity is not verified in transport"); }
+    }
     return true;
+  }
+  hasMinerIdentity(minerId) {
+    if (this.transport && typeof this.transport.hasMinerIdentity === "function") return this.transport.hasMinerIdentity(minerId);
+    return typeof minerId === "string" && minerId.length > 0;
   }
   assertBlockWinner(minerId, blockWinner) {
     if (typeof blockWinner !== "string" || blockWinner.length === 0) fail("MINING_BLOCK_WINNER_INVALID", "block winner is required");

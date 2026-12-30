@@ -16,6 +16,7 @@ import { encodeHybridSignatureEnvelope } from "./hybrid-signature-envelope.js";
 import { verifyHybridSignatureEnvelope } from "./hybrid-signature-verifier.js";
 import { HYBRID_MLDSA_CONTEXT } from "./hybrid-signature-verifier.js";
 import { createMlDsa65Provider } from "../chain/pqc/provider.js";
+import { createCryptoAbstraction } from "../chain/pqc/crypto-abstraction.js";
 
 export const supportsNativeMlDsa = (() => {
   const parts = String(process.versions.node || "").split(".").map(Number);
@@ -121,6 +122,7 @@ export class HybridSigner {
       throw new HybridSignerError("HYBRID_SIGNER_BAD_KEY", "an ML-DSA-65 key pair or seed is required");
     }
     this.mlDsaProvider = mlProvider;
+    this.cryptoAbstraction = createCryptoAbstraction();
     this.mldsaPublicKey = mlPair.publicKey instanceof Uint8Array ? mlPair.publicKey : Uint8Array.from(mlPair.publicKey);
     this.mldsaSecretKey = mlPair.secretKey instanceof Uint8Array ? mlPair.secretKey : Uint8Array.from(mlPair.secretKey);
     if (this.mldsaPublicKey.length !== 1952 || this.mldsaSecretKey.length !== 4032) {
@@ -180,7 +182,7 @@ export class HybridSigner {
     }
     const der = Buffer.from("302e020100300506032b657004220420" + Buffer.from(this.ed25519Seed).toString("hex"), "hex");
     const privateKey = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
-    const signature = cryptoSign(null, Buffer.from(payload), privateKey);
+    const signature = Buffer.from(this.cryptoAbstraction.sign("ed25519", this.ed25519Seed, payload));
     if (signature.length !== 64) {
       throw new HybridSignerError("HYBRID_SIGNER_BAD_SIGNATURE", "Ed25519 signature has an invalid length");
     }
@@ -252,7 +254,7 @@ export class HybridSigner {
     let mlSignature;
     try {
       edSignature = await this.signEd25519(payload);
-      mlSignature = this.mlDsaProvider.sign(this.mldsaSecretKey, payload, { context: this.context });
+      mlSignature = this.cryptoAbstraction.sign("ml-dsa-65", this.mldsaSecretKey, payload, { context: this.context });
     } catch (error) {
       if (tupleKeyString) {
         const record = this.records.get(tupleKeyString);

@@ -21,6 +21,7 @@ import {
   verify as cryptoVerify,
 } from "node:crypto";
 import { createMlDsa65Provider } from "./provider.js";
+import { createCryptoAbstraction } from "./crypto-abstraction.js";
 
 export const HYBRID_SIGNATURE_VERSION = 2;
 export const LEGACY_ED25519_VERSION = 1;
@@ -216,8 +217,8 @@ export function signHybrid(keyPair, message, options = {}) {
   const { edSeed, edPublic, mlSecret, mlPublic } = validateHybridKeyPair(keyPair);
   const payload = payloadBytes(message);
   const signedMessage = Buffer.concat([SIGNING_DOMAIN, Buffer.from(payload)]);
-  const edPrivateKey = edPrivateKeyFromSeed(edSeed);
-  const edSignature = cryptoSign(null, signedMessage, edPrivateKey);
+  const crypto = createCryptoAbstraction();
+  const edSignature = crypto.sign("ed25519", edSeed, signedMessage);
   if (edSignature.length !== ED25519_SIGNATURE_BYTES) {
     fail("HYBRID_ED25519_SIGNATURE_LENGTH", "Ed25519 signature has an invalid length");
   }
@@ -226,7 +227,7 @@ export function signHybrid(keyPair, message, options = {}) {
   if (options.randomness !== undefined) {
     signOptions.randomness = exactBytes(options.randomness, 32, "ML-DSA-65 randomness", "HYBRID_SIGNATURE_BAD_RANDOMNESS");
   }
-  const mlSignature = provider.sign(mlSecret, signedMessage, signOptions);
+  const mlSignature = crypto.sign("ml-dsa-65", mlSecret, signedMessage, signOptions);
   if (mlSignature.length !== MLDSA65_SIGNATURE_BYTES) {
     fail("HYBRID_MLDSA65_SIGNATURE_LENGTH", "ML-DSA-65 signature has an invalid length");
   }
@@ -244,8 +245,8 @@ export function verifyLegacyEd25519(publicKey, message, signature) {
     if (!(publicKey instanceof Uint8Array) || publicKey.length !== ED25519_PUBLIC_KEY_BYTES) return false;
     if (!(signature instanceof Uint8Array) || signature.length !== ED25519_SIGNATURE_BYTES) return false;
     const messageBytes = typeof message === "string" ? Buffer.from(message, "utf8") : Buffer.from(message);
-    const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicKey)]), format: "der", type: "spki" });
-    return cryptoVerify(null, messageBytes, key, Buffer.from(signature)) === true;
+    const crypto = createCryptoAbstraction();
+    return crypto.verify("ed25519", publicKey, messageBytes, signature) === true;
   } catch {
     return false;
   }
@@ -264,8 +265,8 @@ export function verifyHybridSignature(envelope, ed25519PublicKey, mldsa65PublicK
     const signedMessage = Buffer.concat([SIGNING_DOMAIN, Buffer.from(decoded.payload)]);
     const edValid = verifyLegacyEd25519(ed25519PublicKey, signedMessage, decoded.ed25519Signature);
     if (!edValid) return false;
-    const provider = createMlDsa65Provider();
-    const mlValid = provider.verify(mldsa65PublicKey, signedMessage, decoded.mldsa65Signature, { context: HYBRID_CONTEXT });
+    const crypto = createCryptoAbstraction();
+    const mlValid = crypto.verify("ml-dsa-65", mldsa65PublicKey, signedMessage, decoded.mldsa65Signature, { context: HYBRID_CONTEXT });
     return mlValid === true;
   } catch {
     return false;

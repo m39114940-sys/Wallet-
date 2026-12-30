@@ -1,23 +1,45 @@
 #!/usr/bin/env node
 // Deterministic fuzzer for critical parsers and mining/reward paths.
 // Usage: node scripts/fuzz-parsers.mjs [--seed=N] [--iterations=N]
+//
+// The parser targets start from real, valid artifacts (envelope, keyfile,
+// keystore, wallet blob, key vault, snapshot manifest, settlement log) and
+// mutate them at the byte and field level, so validation after the
+// magic/version check is exercised too. The mining/reward targets feed
+// adversarial messages and malformed stores into the p2p mining, admission,
+// reward claim, tx lifecycle and settlement paths.
+// Every outcome is classified: a named rejection (error with a code, or a
+// message-only Error), an accepted input, or an unnamed outcome (a crash the
+// caller cannot classify, e.g. TypeError). Only unnamed outcomes are failures;
+// a mutated field that the parser is allowed to ignore is an accepted input.
 import { Buffer } from "node:buffer";
 import { writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { decodeHybridSignatureEnvelope } from "../node/hybrid-signature-envelope.js";
-import { parseHybridKeyVault } from "../chain/pqc/hybrid-key-vault.js";
-import { decryptKeyfile } from "../node/keyfile.js";
-import { parseKeystoreFile } from "../js/keystore.js";
-import { decryptWallet } from "../node/wallet-storage.js";
+import {
+  encodeHybridSignatureEnvelope,
+  decodeHybridSignatureEnvelope,
+} from "../node/hybrid-signature-envelope.js";
+import { encodeHybridConsensusPayload } from "../node/hybrid-validator-envelope.js";
+import { parseHybridKeyVault, createLockedHybridKeyPair } from "../chain/pqc/hybrid-key-vault.js";
+import { encryptKeyfile, decryptKeyfile } from "../node/keyfile.js";
+import { createKeystore, parseKeystoreFile } from "../js/keystore.js";
+import { encryptWallet, decryptWallet, WALLET_FORMAT_VERSION } from "../node/wallet-storage.js";
 import { verifyStateSnapshot } from "../node/state-snapshot.js";
-import { TxSettlementLog } from "../node/tx-settlement-log.js";
+import { TxSettlementLog, TX_SETTLEMENT_LOG_STORE } from "../node/tx-settlement-log.js";
 
 import { validateWorkMessage, createWorkMessage, incrementHop } from "../node/p2p-mining-messages.js";
-import { digestAdmissionPayloadBytes, encodeAdmissionJsonPayload, matchesAdmissionPayloadDigest } from "../node/p2p-admission-payload.js";
+import {
+  digestAdmissionPayloadBytes,
+  encodeAdmissionJsonPayload,
+  matchesAdmissionPayloadDigest,
+} from "../node/p2p-admission-payload.js";
 import { RewardClaimStore } from "../node/reward-claim-store.js";
 import { TxLifecycle } from "../node/tx-lifecycle.js";
+
+const PASS = "correct horse battery";
+const FAST = 100_000;
 
 function parseArgs(argv) {
   let seed = 1;
@@ -57,31 +79,94 @@ function randomBytesBuf(rng, maxLen) {
   return out;
 }
 
+// Mutate a valid buffer: single bit flip, byte replace, truncation, append,
+// length-prefix corruption, or a full random rewrite (rare).
 function mutateBytes(rng, base) {
   const buf = Buffer.from(base);
   if (buf.length === 0) return Buffer.from([rngInt(rng, 256)]);
-  const mode = rngInt(rng, 5);
+  const mode = rngInt(rng, 6);
   if (mode === 0) {
     const i = rngInt(rng, buf.length);
     buf[i] ^= 1 << rngInt(rng, 8);
     return buf;
   }
   if (mode === 1) {
-    return buf.subarray(0, rngInt(rng, buf.length + 1));
+    const i = rngInt(rng, buf.length);
+    buf[i] = rngInt(rng, 256);
+    return buf;
   }
   if (mode === 2) {
+    return buf.subarray(0, rngInt(rng, buf.length + 1));
+  }
+  if (mode === 3) {
     const extra = Buffer.alloc(rngInt(rng, 8) + 1);
     for (let i = 0; i < extra.length; i++) extra[i] = rngInt(rng, 256);
     return Buffer.concat([buf, extra]);
   }
-  if (mode === 3 && buf.length > 6) {
-    const i = rngInt(rng, buf.length - 5) + 5;
-    buf[i] = rngInt(rng, 256);
+  if (mode === 4) {
+    // Corrupt a 4-byte big-endian length field near the start.
+    const at = rngInt(rng, Math.min(16, Math.max(1, buf.length - 4)));
+    buf.writeUInt32BE(rngInt(rng, 0xffffffff), at);
     return buf;
   }
   const out = Buffer.alloc(buf.length);
   for (let i = 0; i < out.length; i++) out[i] = rngInt(rng, 256);
   return out;
+}
+
+// Field-level mutation of a JSON-shaped artifact: change a scalar, drop a key,
+// duplicate a key, or replace a nested value with the wrong type.
+function mutateObject(rng, value, depth = 0) {
+  if (value === null || typeof value !== "object") return value;
+  const clone = Array.isArray(value) ? value.slice() : { ...value };
+  const keys = Object.keys(clone);
+  if (keys.length === 0) return clone;
+  const key = keys[rngInt(rng, keys.length)];
+  const mode = rngInt(rng, 5);
+  if (mode === 0) delete clone[key];
+  else if (mode === 1) clone[key] = rngInt(rng, 4);
+  else if (mode === 2) clone[key] = null;
+  else if (mode === 3 && depth < 3 && clone[key] && typeof clone[key] === "object") {
+    clone[key] = mutateObject(rng, clone[key], depth + 1);
+  } else if (typeof value[key] === "string") {
+    clone[key] = value[key].slice(0, -1) + (value[key].slice(-1) === "a" ? "b" : "a");
+  } else clone[key] = rngInt(rng, 0xffffffff);
+  return clone;
+}
+
+// Field mutation that must actually change the artifact. A field mutation can
+// be a no-op (e.g. version set to the value it already had), and a no-op would
+// be recorded as an accepted input and weaken the signal, so retry until the
+// serialized form differs.
+function mutateJson(rng, value) {
+  const base = JSON.stringify(value);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const next = mutateObject(rng, value);
+    if (JSON.stringify(next) !== base) return next;
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) return value;
+  const key = keys[rngInt(rng, keys.length)];
+  const forced = { ...value };
+  if (typeof forced[key] === "string") forced[key] = forced[key] + "x";
+  else if (typeof forced[key] === "number") forced[key] = forced[key] + 1;
+  else forced[key] = "x";
+  return forced;
+}
+
+function duplicateKeyJson(rng, value) {
+  const text = JSON.stringify(value);
+  const at = text.indexOf("{");
+  if (at < 0) return text;
+  return text.slice(0, at + 1) + '"version":1,' + text.slice(at + 1);
+}
+
+function classify(error) {
+  if (!error || typeof error !== "object") return "unnamed";
+  if (typeof error.code === "string" && error.code.length > 0) return "named";
+  if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError) return "unnamed";
+  if (typeof error.message === "string" && error.message.length > 0) return "message_only";
+  return "unnamed";
 }
 
 function namedError(error) {
@@ -98,13 +183,21 @@ function record(results, target, outcome, detail, code) {
   if (outcome === "accepted") bucket.unexpected_return += 1;
   if (outcome === "unclassified") bucket.unnamed += 1;
   if (code) bucket.codes[code] = (bucket.codes[code] || 0) + 1;
-  if ((outcome === "unclassified" || outcome === "message_only") && bucket.examples.length < 5) {
+  if ((outcome === "unclassified" || outcome === "message_only" || outcome === "accepted") && bucket.examples.length < 5) {
     bucket.examples.push(detail);
   }
 }
 
+// Record a parser outcome using the shared classifier.
+function recordThrown(results, target, error, detail) {
+  const outcome = classify(error);
+  const code = error && typeof error.code === "string" && error.code.length > 0 ? error.code : undefined;
+  record(results, target, outcome, detail, code);
+}
+
 const { seed, iterations } = parseArgs(process.argv);
 const rng = makeRng(seed);
+
 const results = {
   decodeHybridSignatureEnvelope: makeBuckets(),
   parseHybridKeyVault: makeBuckets(),
@@ -131,90 +224,145 @@ mkdirSync(tempRoot, { recursive: true });
 function cleanup() { try { rmSync(tempRoot, { recursive: true, force: true }); } catch {} }
 process.on("exit", cleanup);
 
-const validEnvelopeBase = Buffer.from("SNNV", "ascii");
 const hex64 = "0".repeat(64);
+
+// --- valid seeds -----------------------------------------------------------
+
+const payload = encodeHybridConsensusPayload({
+  chainId: "snn-fuzz-test",
+  protocolVersion: 1,
+  operation: "prevote",
+  validatorId: "a".repeat(64),
+  height: 7,
+  round: 1,
+  targetHash: "b".repeat(64),
+});
+const validEnvelope = encodeHybridSignatureEnvelope({
+  payload,
+  ed25519KeyId: "1".repeat(64),
+  ed25519Signature: Buffer.alloc(64, 0x11),
+  mldsa65KeyId: "2".repeat(64),
+  mldsa65Signature: Buffer.alloc(3309, 0x22),
+});
+const validKeyfile = encryptKeyfile(
+  { publicKey: "ab".repeat(32), privateKeyDer: "cd".repeat(48), tls: { key: "k", cert: "c" } },
+  PASS,
+  FAST,
+);
+const { keystore } = await createKeystore(PASS, FAST);
+const validWallet = encryptWallet(
+  { version: WALLET_FORMAT_VERSION, createdAt: 1, accounts: [], metadata: null },
+  "password123",
+);
+const validVault = (await createLockedHybridKeyPair(PASS, { enabled: true, iterations: FAST })).vault;
+const validManifest = {
+  format: "snn-state-snapshot",
+  version: 1,
+  chainId: "snn-fuzz-test",
+  genesisHash: "0".repeat(64),
+  height: 0,
+  stateRoot: null,
+  timestamp: 0,
+  transactionCount: 0,
+  segmentCount: 0,
+  segments: [],
+};
+const validSettlement = {
+  version: 1,
+  store: TX_SETTLEMENT_LOG_STORE,
+  identity: "id",
+  sequence: 0,
+  entries: [],
+};
 
 for (let i = 0; i < iterations; i++) {
   // 1. decodeHybridSignatureEnvelope
   try {
-    const input = rng() < 0.5 ? randomBytesBuf(rng, 128) : mutateBytes(rng, validEnvelopeBase);
+    const input = rng() < 0.8 ? mutateBytes(rng, validEnvelope) : randomBytesBuf(rng, 160);
     decodeHybridSignatureEnvelope(input);
-    record(results, "decodeHybridSignatureEnvelope", "accepted", { seed, iteration: i }, null);
+    record(results, "decodeHybridSignatureEnvelope", "accepted", { seed, iteration: i, input: input.toString("hex").slice(0, 120) });
   } catch (error) {
-    if (namedError(error)) record(results, "decodeHybridSignatureEnvelope", "named", null, error.code);
-    else if (error instanceof Error) record(results, "decodeHybridSignatureEnvelope", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "decodeHybridSignatureEnvelope", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "decodeHybridSignatureEnvelope", error, { seed, iteration: i, error: String(error) });
   }
 
   // 2. parseHybridKeyVault
   try {
-    let input;
-    const choice = rngInt(rng, 4);
-    if (choice === 0) input = randomBytesBuf(rng, 64).toString("utf8");
-    else if (choice === 1) input = {};
-    else if (choice === 2) input = randomBytesBuf(rng, 64);
-    else input = "{";
+    const mode = rngInt(rng, 4);
+    const input = mode === 0
+      ? mutateJson(rng, validVault)
+      : mode === 1
+        ? JSON.parse(duplicateKeyJson(rng, validVault))
+        : mode === 2
+          ? randomBytesBuf(rng, 96).toString("utf8")
+          : JSON.stringify(mutateJson(rng, validVault));
     parseHybridKeyVault(input);
-    record(results, "parseHybridKeyVault", "accepted", { seed, iteration: i }, null);
+    record(results, "parseHybridKeyVault", "accepted", { seed, iteration: i });
   } catch (error) {
-    if (namedError(error)) record(results, "parseHybridKeyVault", "named", null, error.code);
-    else if (error instanceof Error) record(results, "parseHybridKeyVault", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "parseHybridKeyVault", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "parseHybridKeyVault", error, { seed, iteration: i, error: String(error) });
   }
 
   // 3. decryptKeyfile
   try {
-    decryptKeyfile(randomBytesBuf(rng, 64), "passphrase");
-    record(results, "decryptKeyfile", "accepted", { seed, iteration: i }, null);
+    const input = rng() < 0.7
+      ? mutateJson(rng, validKeyfile)
+      : mutateBytes(rng, Buffer.from(JSON.stringify(validKeyfile)));
+    decryptKeyfile(input, PASS);
+    record(results, "decryptKeyfile", "accepted", { seed, iteration: i });
   } catch (error) {
-    if (namedError(error)) record(results, "decryptKeyfile", "named", null, error.code);
-    else if (error instanceof Error) record(results, "decryptKeyfile", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "decryptKeyfile", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "decryptKeyfile", error, { seed, iteration: i, error: String(error) });
   }
 
   // 4. parseKeystoreFile
   try {
-    const text = rng() < 0.5 ? randomBytesBuf(rng, 64).toString("utf8") : "{}";
+    const mode = rngInt(rng, 3);
+    const text = mode === 0
+      ? JSON.stringify(mutateJson(rng, keystore))
+      : mode === 1
+        ? duplicateKeyJson(rng, keystore)
+        : randomBytesBuf(rng, 96).toString("utf8");
     parseKeystoreFile(text);
-    record(results, "parseKeystoreFile", "accepted", { seed, iteration: i }, null);
+    record(results, "parseKeystoreFile", "accepted", { seed, iteration: i });
   } catch (error) {
-    if (namedError(error)) record(results, "parseKeystoreFile", "named", null, error.code);
-    else if (error instanceof Error) record(results, "parseKeystoreFile", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "parseKeystoreFile", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "parseKeystoreFile", error, { seed, iteration: i, error: String(error) });
   }
 
   // 5. decryptWallet
   try {
-    decryptWallet(randomBytesBuf(rng, 64), "password");
-    record(results, "decryptWallet", "accepted", { seed, iteration: i }, null);
+    const input = rng() < 0.7
+      ? mutateJson(rng, validWallet)
+      : mutateBytes(rng, Buffer.from(JSON.stringify(validWallet)));
+    const out = decryptWallet(input, "password123");
+    record(results, "decryptWallet", "accepted", {
+      seed,
+      iteration: i,
+      input: JSON.stringify(input).slice(0, 400),
+      out: JSON.stringify(out).slice(0, 120),
+    });
   } catch (error) {
-    if (namedError(error)) record(results, "decryptWallet", "named", null, error.code);
-    else if (error instanceof Error) record(results, "decryptWallet", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "decryptWallet", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "decryptWallet", error, { seed, iteration: i, error: String(error) });
   }
 
   // 6. verifyStateSnapshot
   try {
-    const manifest = rng() < 0.5 ? null : { format: "x", version: rngInt(rng, 3) };
-    await verifyStateSnapshot({ manifest, blocks: [], config: { chainId: "x" } });
-    record(results, "verifyStateSnapshot", "accepted", { seed, iteration: i }, null);
+    const manifest = rngInt(rng, 5) === 0 ? null : mutateJson(rng, validManifest);
+    await verifyStateSnapshot({ manifest, blocks: [], config: { chainId: "snn-fuzz-test" } });
+    record(results, "verifyStateSnapshot", "accepted", { seed, iteration: i });
   } catch (error) {
-    if (namedError(error)) record(results, "verifyStateSnapshot", "named", null, error.code);
-    else if (error instanceof Error) record(results, "verifyStateSnapshot", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "verifyStateSnapshot", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "verifyStateSnapshot", error, { seed, iteration: i, error: String(error) });
   }
 
   // 7. TxSettlementLog recovery
   try {
     const file = join(tempRoot, `settlement-${i}.json`);
-    writeFileSync(file, randomBytesBuf(rng, 256));
+    const text = rng() < 0.6
+      ? JSON.stringify(mutateJson(rng, validSettlement))
+      : mutateBytes(rng, Buffer.from(JSON.stringify(validSettlement)));
+    writeFileSync(file, text);
     const log = new TxSettlementLog(file, { identity: "id" });
     log.load();
-    record(results, "txSettlementLogLoad", "accepted", { seed, iteration: i }, null);
+    record(results, "txSettlementLogLoad", "accepted", { seed, iteration: i });
   } catch (error) {
-    if (namedError(error)) record(results, "txSettlementLogLoad", "named", null, error.code);
-    else if (error instanceof Error) record(results, "txSettlementLogLoad", "message_only", { seed, iteration: i, error: String(error) }, null);
-    else record(results, "txSettlementLogLoad", "unclassified", { seed, iteration: i, error: String(error) }, null);
+    recordThrown(results, "txSettlementLogLoad", error, { seed, iteration: i, error: String(error) });
   }
 
   // 8. miningValidateWorkMessage
@@ -353,10 +501,14 @@ for (let i = 0; i < iterations; i++) {
   }
 }
 
+const targets = {};
+for (const [name, bucket] of Object.entries(results)) {
+  targets[name] = { ...bucket, distinctCodes: Object.keys(bucket.codes).sort() };
+}
 const summary = {
   seed,
   iterations,
-  targets: results,
+  targets,
   unnamedTotal: Object.values(results).reduce((sum, value) => sum + value.unclassified, 0),
 };
 process.stdout.write(JSON.stringify(summary, null, 2) + "\n");

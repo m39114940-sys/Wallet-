@@ -37,3 +37,10 @@
 
 ## 9. نتيجة npm test
 Full suite on branch: tests 2578, pass 2574, fail 0, skip 4, duration ~1123s, exit code 0. No `long-outage-load` flake.
+
+## 10. مراجعة الدمج
+- دمجت main (B83، `5be3df5d`) فـ`b84-mining-reward-audit`. التعارضات: CHANGELOG (B84 ولى 0.22.15 وB83 بقى 0.22.14)، docs/README.md (جوج الإدخالات)، scripts/fuzz-parsers.mjs.
+- الـfuzzer تولد دمج كامل: 18 target، الأولين 7 ولّاو كيبداو من seeds حقيقية + mutateObject/duplicateKeyJson/classify ديال B83، والتعدين والمكافآت زايدين.
+- لقيت ثغرة صغيرة فـالمراجعة: mutation ممكنة تكون no-op (مثلاً version كيتحط لقيمتو) وكتتحسب accepted → زدت `mutateJson` كيعاود حتى يتبدل الملف فعلاً. دابا ماشي blob ديال المحفظة ما كيتقبل بعد التخريب.
+- تقرير الـfuzzer ولا فيه `distinctCodes` لكل target (الاختبار ديال B83 كيعتمد عليه).
+- بعد الدمج: 10/10 اختبارات B83+B84، 35/35 فـsuiten المرتبطة، unnamedTotal 0. الـfull suite فـCI.

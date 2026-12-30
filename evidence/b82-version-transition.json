@@ -1,0 +1,105 @@
+{
+  "suite": "b82-version-transition",
+  "branch": "b82-version-transition",
+  "base": "origin/main 2e13284e",
+  "cases": [
+    {
+      "tcId": "B82-ENV-01",
+      "input": "hybrid signature envelope encoded at HYBRID_SIGNATURE_ENVELOPE_VERSION",
+      "expected": "decodes with byte 4 equal to supported version and payload unchanged",
+      "message": "HYBRID_SIGNATURE_VERSION_OR_MAGIC_INVALID",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-ENV-02",
+      "input": "hybrid signature envelope with version byte incremented by one",
+      "expected": "rejected",
+      "message": "HYBRID_SIGNATURE_VERSION_OR_MAGIC_INVALID",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-ENV-03",
+      "input": "hybrid signature envelope truncated to magic bytes only",
+      "expected": "rejected",
+      "message": "HYBRID_SIGNATURE_ENCODING_LENGTH",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-ENV-04",
+      "input": "decode then re-encode hybrid signature envelope",
+      "expected": "byte-identical round trip",
+      "message": "none",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-VER-01",
+      "input": "verifyVersionedSignature with version 99, 1.5, or null",
+      "expected": "rejected",
+      "message": "UNSUPPORTED_SIGNATURE_VERSION",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-KEYFILE-01",
+      "input": "keyfile encrypted at KEYFILE_VERSION then decrypted",
+      "expected": "reads without change",
+      "message": "none",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-KEYFILE-02",
+      "input": "keyfile with version incremented by one",
+      "expected": "rejected",
+      "message": "BAD_KEYFILE",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-KEYSTORE-01",
+      "input": "keystore created at version 2 then parsed",
+      "expected": "reads without change",
+      "message": "none",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-KEYSTORE-02",
+      "input": "keystore with version 3",
+      "expected": "rejected",
+      "message": "keystore version must be 2",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-WALLET-01",
+      "input": "wallet encrypted at WALLET_FORMAT_VERSION then decrypted",
+      "expected": "reads without change",
+      "message": "none",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-WALLET-02",
+      "input": "wallet blob with version incremented by one",
+      "expected": "rejected",
+      "message": "WALLET_VERSION_INVALID",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-SNAPSHOT-01",
+      "input": "state snapshot manifest with version incremented by one",
+      "expected": "rejected",
+      "message": "SNAPSHOT_BAD_VERSION",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-VAULT-01",
+      "input": "hybrid key vault locked at version 1 then parsed",
+      "expected": "reads without change",
+      "message": "none",
+      "result": "pass"
+    },
+    {
+      "tcId": "B82-VAULT-02",
+      "input": "hybrid key vault with version 2",
+      "expected": "rejected",
+      "message": "HYBRID_KEY_VAULT_INVALID",
+      "result": "pass"
+    }
+  ]
+}

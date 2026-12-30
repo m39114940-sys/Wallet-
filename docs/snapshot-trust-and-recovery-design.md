@@ -1,6 +1,6 @@
 # Snapshot trust and recovery design
 
-Status: design only. No snapshot import, checkpoint acceptance, pruning, consensus change, or Genesis change is enabled by this document.
+Status: B78 implements local state snapshot export/import in `node/state-snapshot.js`. Snapshots are verified against Genesis identity and a recomputed state root before use; they are not a peer-authoritative checkpoint and do not change consensus rules or Genesis.
 
 ## 1. Current implementation: verified facts
 
@@ -277,3 +277,13 @@ The source audit confirms that the next safe engineering step is still a local-o
 6. Force the restored post-Genesis ledger into a sealed state, without making a peer snapshot authoritative.
 
 This step must not accept network-provided checkpoints, change the active Testnet/Mainnet Genesis, activate StateRoot V2, change consensus, or prune historical blocks. Any future network snapshot trust or pruning remains a separate, explicitly approved phase.
+
+
+## B78 implementation notes
+
+- `node/state-snapshot.js` exports `exportStateSnapshot` (alias `createSnapshot`) and `importStateSnapshot` (alias `loadSnapshot`).
+- A snapshot directory contains `manifest.json` plus `segments/segment-XXXX.json`.
+- The manifest binds format/version, chain ID, Genesis hash, height, state root, timestamp, transaction count, segment count and per-segment SHA-256/size/range.
+- Import validates the manifest schema, segment hashes/sizes/ranges, Genesis identity, height, transaction count, timestamp and recomputed state root. Import is atomic: it writes `chain.json` only after verification.
+- CLI: `node node/cli.js snapshot export --data <dir> --genesis <file> --out <dir>` and `node node/cli.js snapshot import --data <dir> --genesis <file> --snapshot <dir-or-manifest>`.
+- A node started from an imported snapshot verifies the replayed state root during `init()` before serving.

@@ -1109,3 +1109,27 @@ export async function replayChain(blocks, config) {
   state.evmExecutionResultsByHash = evmExecutionResultsByHash;
   return state;
 }
+
+// Like replayChain, but treats a missing certificate as "no certificate to verify" instead of
+// failing. Blocks that carry a certificate are still verified. Used for local snapshot restore.
+export async function replayChainAllowMissingCertificates(blocks, config) {
+  if (!Array.isArray(blocks) || blocks.length === 0) throw new ChainError("EMPTY_CHAIN", "السلسلة فارغة.");
+  const genesis = genesisBlock(config);
+  if (canonicalJson(blocks[0]) !== canonicalJson(genesis)) {
+    throw new ChainError("BAD_GENESIS", "الكتلة الأولى لا تطابق الكتلة التأسيسية.");
+  }
+  let state = genesisState(config);
+  let parent = genesis;
+  const evmExecutionResultsByHash = new Map();
+  for (const block of blocks.slice(1)) {
+    if (block?.certificate != null) {
+      state = await applyCommitted(state, block, parent, config, blocks);
+    } else {
+      state = await applyBlock(state, block, parent, config, blocks);
+    }
+    if (Array.isArray(state.evmExecutionResults)) evmExecutionResultsByHash.set(block.hash, state.evmExecutionResults);
+    parent = block;
+  }
+  state.evmExecutionResultsByHash = evmExecutionResultsByHash;
+  return state;
+}

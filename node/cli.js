@@ -23,6 +23,8 @@ import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
 import { isIP } from "node:net";
+import { existsSync, statSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { createRemoteValidatorSignerClient } from "./remote-validator-signer-client.js";
 import { runStartupRollbackGuard } from "./startup-rollback-guard.js";
 import { normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
@@ -31,6 +33,7 @@ import { genesisBlock } from "../chain/core.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { readBoundedFileDescriptor } from "./bounded-file.js";
 import { normalizeDurableStoreOptions } from "./durable-store-lifecycle.js";
+import { exportStateSnapshot, importStateSnapshot } from "./state-snapshot.js";
 import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 
 const MAX_GENESIS_FILE_BYTES = 16 * 1024 * 1024;
@@ -106,6 +109,70 @@ function parseArgs(argv) {
 function fail(message) {
   console.error(message);
   process.exit(2);
+}
+
+const MAX_CHAIN_FILE_BYTES = 64 * 1024 * 1024;
+
+async function runSnapshotCommand(argv) {
+  const sub = argv[0];
+  if (sub !== "export" && sub !== "import") throw new Error("usage: node node/cli.js snapshot export|import ...");
+  const opts = {};
+  const valueOpts = new Set(["--data", "--genesis", "--out", "--output", "--destination", "--snapshot", "--input", "--in", "--source", "--segment-size"]);
+  for (let i = 1; i < argv.length; i += 1) {
+    const key = argv[i];
+    if (!valueOpts.has(key)) throw new Error(`unknown option: ${key}`);
+    const value = argv[++i];
+    if (value === undefined || value.startsWith("--")) throw new Error(`missing value for ${key}`);
+    opts[key] = value;
+  }
+  const get = (...names) => {
+    for (const name of names) if (opts[name] !== undefined) return opts[name];
+    return undefined;
+  };
+
+  if (sub === "export") {
+    const dataDir = get("--data");
+    const genesisPath = get("--genesis");
+    const out = get("--out", "--output", "--destination");
+    if (!dataDir) throw new Error("--data is required");
+    if (!genesisPath) throw new Error("--genesis is required");
+    if (!out) throw new Error("--out is required");
+    const genesis = parseJsonWithoutDuplicateKeys(readStartupFile(genesisPath, MAX_GENESIS_FILE_BYTES, "Genesis file"));
+    const chainPath = join(dataDir, "chain.json");
+    let blocks;
+    if (existsSync(chainPath)) {
+      const stored = JSON.parse(readStartupFile(chainPath, MAX_CHAIN_FILE_BYTES, "chain file"));
+      blocks = Array.isArray(stored.blocks) ? stored.blocks : [genesisBlock(genesis)];
+    } else {
+      blocks = [genesisBlock(genesis)];
+    }
+    const segmentSize = get("--segment-size") === undefined ? 256 : Number(get("--segment-size"));
+    const result = await exportStateSnapshot({ blocks, config: genesis, outputDir: out, segmentSize });
+    console.log(JSON.stringify({ event: "snapshot-export", output: out, height: blocks[blocks.length - 1].height, segments: result.segmentCount }));
+    return;
+  }
+
+  const dataDir = get("--data");
+  const genesisPath = get("--genesis");
+  const snap = get("--snapshot", "--input", "--in", "--source");
+  if (!dataDir) throw new Error("--data is required");
+  if (!genesisPath) throw new Error("--genesis is required");
+  if (!snap) throw new Error("--snapshot is required");
+  const genesis = parseJsonWithoutDuplicateKeys(readStartupFile(genesisPath, MAX_GENESIS_FILE_BYTES, "Genesis file"));
+  let sourceDir;
+  let manifestPath;
+  const st = statSync(snap);
+  if (st.isFile()) manifestPath = snap;
+  else sourceDir = snap;
+  const result = await importStateSnapshot({ sourceDir, manifestPath, dataDir, config: genesis, overwrite: true });
+  console.log(JSON.stringify({ event: "snapshot-import", dataDir, height: result.height, stateRoot: result.stateRoot }));
+}
+
+
+const rawArgs = process.argv.slice(2);
+if (rawArgs[0] === "snapshot") {
+  try { await runSnapshotCommand(rawArgs.slice(1)); } catch (error) { fail(error?.message ?? String(error)); }
+  process.exit(0);
 }
 
 let args;

@@ -7,6 +7,11 @@ import {
   sendFeeFor,
   evmGasFee,
   splitBaseFee,
+  computeTransactionFee,
+  computeTransactionFeeBreakdown,
+  loadAdjustedMinFee,
+  validateMaxFee,
+  minFeeForLoad,
 } from "../econ/fee-policy.js";
 
 export const DEFAULT_SEND_FEE_MICRO = DEFAULT_FEES_V11.sendFeeMicro;
@@ -267,6 +272,17 @@ export function createUnifiedFeeModel(options = {}) { return new UnifiedFeeModel
 export function unifiedFeeQuote(input = {}) { return new UnifiedFeeModel(input).quote(input); }
 export function unifiedFeeCharge(input = {}) { return new UnifiedFeeModel(input).charge(input); }
 export function unifiedFeeEstimate(input = {}) { return estimateTotal(input); }
+export function unifiedTransactionFee(input = {}) { return computeTransactionFee(input); }
+export function unifiedComputeTransactionFee(input = {}) { return computeTransactionFee(input); }
+export { computeTransactionFee, computeTransactionFeeBreakdown, loadAdjustedMinFee, validateMaxFee, minFeeForLoad };
+export const computeFee = computeTransactionFee;
+export const calculateFee = computeTransactionFee;
+export const calculateTransactionFee = computeTransactionFee;
+export const transactionFee = computeTransactionFee;
+export const feeForTransaction = computeTransactionFee;
+export const computeTransactionFeeUnified = computeTransactionFee;
+export const loadAdjustedFee = loadAdjustedMinFee;
+export const dynamicMinFee = loadAdjustedMinFee;
 export function unifiedFeeSplit(total) { return splitFeeShares(total); }
 
 export function attachFeeModel(node, options = {}) {

@@ -159,3 +159,78 @@ export async function unlockKeystore(keystore, passphrase) {
     if (plain !== null) new Uint8Array(plain).fill(0);
   }
 }
+
+export async function changeKeystorePassphrase(keystore, oldPassphrase, newPassphrase, iterations = DEFAULT_ITERATIONS) {
+  if (typeof oldPassphrase !== "string" || oldPassphrase.length === 0 || oldPassphrase.length > MAX_PASSPHRASE_LENGTH) {
+    throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+  }
+  if (typeof newPassphrase !== "string" || newPassphrase.length === 0 || newPassphrase.length > MAX_PASSPHRASE_LENGTH) {
+    throw new Error("كلمة المرور قصيرة أو غير صالحة.");
+  }
+  if (newPassphrase === oldPassphrase) {
+    throw new Error("كلمة المرور الجديدة يجب أن تختلف عن القديمة.");
+  }
+  if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+    throw new Error("عدد التكرارات خارج الحدود المسموحة.");
+  }
+
+  const parsed = parseKeystoreFile(JSON.stringify(keystore));
+  const oldKey = await deriveWrappingKey(oldPassphrase, fromHex(parsed.kdf.salt), parsed.kdf.iterations);
+
+  let plain = null;
+  let privateKeyDer = null;
+  try {
+    try {
+      plain = await globalThis.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromHex(parsed.cipher.iv) },
+        oldKey,
+        fromHex(parsed.cipher.data),
+      );
+      privateKeyDer = new Uint8Array(plain);
+    } catch {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
+    if (privateKeyDer.length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
+    }
+
+    const publicKey = fromHex(parsed.publicKey);
+    if (publicKey.length !== PUBLIC_KEY_BYTES) throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    if ((await addressFromPublicKey(publicKey)) !== parsed.address) {
+      throw new Error("ملف المحفظة لا يطابق العنوان المسجل.");
+    }
+    const signingKey = await importSigningKey(privateKeyDer);
+    if (!(await keyMatchesPublicKey(signingKey, publicKey))) {
+      throw new Error("ملف المحفظة لا يطابق المفتاح العام.");
+    }
+
+    const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const newKey = await deriveWrappingKey(newPassphrase, salt, iterations);
+    const cipher = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, newKey, privateKeyDer),
+    );
+    const verifyKey = await deriveWrappingKey(newPassphrase, salt, iterations);
+    const verifyPlain = await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv }, verifyKey, cipher);
+    if (new Uint8Array(verifyPlain).length !== PKCS8_PRIVATE_KEY_BYTES) {
+      throw new Error("تعذر التحقق من المفتاح الخاص الجديد.");
+    }
+    const verifySigningKey = await importSigningKey(new Uint8Array(verifyPlain));
+    if (!(await keyMatchesPublicKey(verifySigningKey, publicKey))) {
+      throw new Error("تعذر التحقق من المفتاح الخاص الجديد.");
+    }
+    new Uint8Array(verifyPlain).fill(0);
+
+    return {
+      format: "snn-keystore",
+      version: 2,
+      address: parsed.address,
+      publicKey: parsed.publicKey,
+      kdf: { name: "PBKDF2", hash: "SHA-256", iterations, salt: toHex(salt) },
+      cipher: { name: "AES-256-GCM", iv: toHex(iv), data: toHex(cipher) },
+    };
+  } finally {
+    if (privateKeyDer !== null) privateKeyDer.fill(0);
+    if (plain !== null) new Uint8Array(plain).fill(0);
+  }
+}

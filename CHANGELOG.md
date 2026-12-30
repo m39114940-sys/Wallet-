@@ -1,3 +1,7 @@
+## 0.22.34 (2026-12-30)
+- B103: consensus adversarial tests + B102 completion (SIGKILL, ENOSPC/EACCES). Conflicting commitments, tamper, duplicate votes, quorum, persistence, roster validation.
+- Verified: B103 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.
+
 ## 0.22.31 (2026-12-30)
 - B100: hybrid mining payloads + halving accounting. Verified hybrid AAD binding, plaintext/downgrade/version rejection; halving boundaries, 100M cap, fee split once, ledger invariants. Soak 200/200.
 - Verified: B100 targeted 9/9 pass; full suite 2701 tests, 2697 pass, 0 fail, 4 skip.

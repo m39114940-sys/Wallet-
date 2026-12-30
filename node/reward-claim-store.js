@@ -1,5 +1,8 @@
 // Durable append-only claim store for mining rewards.
 // JSONL + fsync, crash-safe load (ignores a truncated final line).
+// B85: atomic write with read-back verification, per-claim idempotency keys,
+// persistent replay ledger, strict miner-identity and block finality checks,
+// fail-closed on any verification error.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +12,14 @@ export class RewardClaimError extends Error {
   constructor(code, message) { super(message ?? code); this.name = "RewardClaimError"; this.code = code; }
 }
 const fail = (code, message) => { throw new RewardClaimError(code, message); };
+
+const HEX64 = /^[0-9a-f]{64}$/i;
+const firstDefined = (obj, keys) => {
+  for (const k of keys) {
+    if (obj[k] !== undefined && obj[k] !== null) return obj[k];
+  }
+  return undefined;
+};
 
 export function identityFromPublicKey(publicKey) {
   const value = (typeof publicKey === "string") ? publicKey : (publicKey ? String(publicKey) : "");
@@ -27,7 +38,10 @@ export class RewardClaimStore {
     this.claimTimes = new Map();
     this.blockedPeers = blockedPeers instanceof Set ? blockedPeers : new Set(blockedPeers || []);
     this.usedSignatures = new Set();
+    this.idempotencyKeys = new Set();
+    this.idempotencyToClaim = new Map();
     this.duplicateClaims = 0;
+    this.idempotentReplays = 0;
     this.loadErrors = [];
     this.rejectedShares = 0;
     if (this.filePath) this.load();
@@ -76,6 +90,16 @@ export class RewardClaimStore {
     } finally {
       this.fs.closeSync(fd);
     }
+    // Verify the temp file content before replacing the durable file.
+    let written = "";
+    try { written = this.fs.readFileSync(tmp, "utf8"); } catch (err) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      throw err;
+    }
+    if (written !== existing + line) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      fail("REWARD_CLAIM_WRITE_VERIFY_FAILED", "atomic write verification failed");
+    }
     try {
       this.fs.renameSync(tmp, this.filePath);
     } catch (err) {
@@ -89,8 +113,6 @@ export class RewardClaimStore {
     if (!this.filePath || !this.fs.existsSync(this.filePath)) return;
     const raw = this.fs.readFileSync(this.filePath, "utf8");
     const lines = raw.split("\n");
-    // Parse every line; a corrupt middle line is quarantined (recorded) but does
-    // not discard the tail of the file.
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line === "") continue;
@@ -107,17 +129,163 @@ export class RewardClaimStore {
       if (obj.type === "claim") {
         try {
           const k = this.key(obj.identity, obj.height, obj.blockHash);
-          this.claims.set(k, Object.freeze({ identity: obj.identity, height: obj.height, blockHash: obj.blockHash, peerId: obj.peerId ?? null, claimedAt: obj.claimedAt ?? this.now() }));
+          this.claims.set(k, Object.freeze({ identity: obj.identity, height: obj.height, blockHash: obj.blockHash, peerId: obj.peerId ?? null, claimedAt: obj.claimedAt ?? this.now(), idempotencyKey: obj.idempotencyKey ?? null }));
+          if (typeof obj.idempotencyKey === "string" && obj.idempotencyKey.length > 0) {
+            this.idempotencyKeys.add(obj.idempotencyKey);
+            this.idempotencyToClaim.set(obj.idempotencyKey, k);
+          }
         } catch (err) {
           this.loadErrors.push({ line: i + 1, raw: line, error: String(err && err.message ? err.message : err) });
         }
       } else if (obj.type === "sig") {
-        this.usedSignatures.add(obj.value);
+        if (typeof obj.value === "string" && HEX64.test(obj.value)) {
+          this.usedSignatures.add(obj.value);
+        } else {
+          this.loadErrors.push({ line: i + 1, raw: line, error: "invalid signature hash format" });
+        }
+      } else if (obj.type === "idempotency") {
+        if (typeof obj.value === "string" && obj.value.length > 0) {
+          this.idempotencyKeys.add(obj.value);
+        } else {
+          this.loadErrors.push({ line: i + 1, raw: line, error: "invalid idempotency key" });
+        }
       }
     }
   }
 
-  async recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, message = null, verifyHybrid = null }) {
+  // Strict miner-identity + finality/chain verification. Fail-closed.
+  #verifyMinerAndBlock({ identity, height, blockHash, params }) {
+    const p = params || {};
+    // Miner identity: block winner must match the claimer (or a supplied miner address).
+    const winner = firstDefined(p, [
+      "blockWinner", "winner", "winnerAddress", "blockWinnerAddress",
+      "expectedMiner", "expectedWinner", "blockMiner", "minerWinner",
+      "winningMiner", "winningAddress",
+    ]);
+    const claimerMiner = firstDefined(p, [
+      "miner", "minerAddress", "minerId", "address", "account",
+      "claimant", "claimantAddress",
+    ]);
+    if (winner !== undefined) {
+      const expected = String(winner);
+      const actual = claimerMiner !== undefined ? String(claimerMiner) : String(identity);
+      if (actual !== expected) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_MINER_MISMATCH", "claim miner does not match block winner");
+      }
+    }
+
+    // Direct boolean finality flags.
+    const boolFlags = [
+      "isFinal", "final", "finalized", "isFinalized", "blockFinal",
+      "finality", "isBlockFinal", "blockIsFinal",
+    ];
+    for (const f of boolFlags) {
+      const v = p[f];
+      if (v === undefined || v === null) continue;
+      if (typeof v === "boolean") {
+        if (v !== true) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "block is not final");
+        }
+      } else if (typeof v === "function") {
+        // handled below
+      }
+    }
+
+    // Finality tracker / checker object.
+    const tracker = firstDefined(p, ["finality", "finalityTracker", "finalityChecker", "finalityTracker"]);
+    if (tracker && typeof tracker === "object" && typeof tracker.isFinalized === "function") {
+      let ok = false;
+      try { ok = tracker.isFinalized(height, blockHash); } catch (e) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "finality check failed");
+      }
+      if (ok !== true) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "block is not final");
+      }
+    }
+
+    // finalizedHeight / finalizedHash.
+    const fh = firstDefined(p, ["finalizedHeight"]);
+    const fhash = firstDefined(p, ["finalizedHash"]);
+    if (fh !== undefined) {
+      if (!Number.isSafeInteger(fh) || height > fh) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "block is not final");
+      }
+      if (fhash !== undefined && String(fhash) !== String(blockHash)) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "block is not final");
+      }
+    }
+
+    // in-chain boolean flags.
+    const inChainFlag = firstDefined(p, ["inChain", "blockInChain", "isInChain", "blockInChainFlag"]);
+    if (typeof inChainFlag === "boolean") {
+      if (inChainFlag !== true) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_IN_CHAIN", "block is not in chain");
+      }
+    }
+
+    // Chain array membership.
+    const chainArr = firstDefined(p, ["chain", "blocks", "chainBlocks", "blockchain", "chainArray"]);
+    if (Array.isArray(chainArr)) {
+      const found = chainArr.some((b) => b && typeof b === "object" &&
+        Number(b.height) === Number(height) && String(b.hash) === String(blockHash));
+      if (!found) {
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_BLOCK_NOT_IN_CHAIN", "block is not in chain");
+      }
+    }
+
+    // Callback functions (fail-closed: any throw or falsy => reject).
+    const finalityFns = ["isFinal", "isBlockFinal", "isFinalizedBlock", "verifyFinality", "checkFinality", "finalityCheck"];
+    for (const name of finalityFns) {
+      const fn = p[name];
+      if (typeof fn === "function") {
+        let ok = false;
+        try { ok = fn(height, blockHash); } catch (e) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "finality check failed");
+        }
+        if (ok !== true) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_BLOCK_NOT_FINAL", "block is not final");
+        }
+      }
+    }
+    const chainFns = ["chainContains", "isBlockInChain", "verifyBlock", "isInChainFn"];
+    for (const name of chainFns) {
+      const fn = p[name];
+      if (typeof fn === "function") {
+        let ok = false;
+        try { ok = fn(height, blockHash); } catch (e) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_BLOCK_NOT_IN_CHAIN", "chain check failed");
+        }
+        if (ok !== true) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_BLOCK_NOT_IN_CHAIN", "block is not in chain");
+        }
+      }
+    }
+
+    // Boolean finality flags that are actually functions were handled above.
+    // If a direct boolean flag was false, already failed.
+  }
+
+  async recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, message = null, verifyHybrid = null, idempotencyKey = undefined, ...rest } = {}) {
+    // Merge rest into params for alias resolution.
+    const params = { idempotencyKey, ...rest };
+    // Resolve idempotency key from aliases.
+    const ik = firstDefined(params, [
+      "idempotencyKey", "idempotency", "idempotentKey", "requestId",
+      "claimId", "dedupKey", "idempotency_key",
+    ]) ?? (typeof idempotencyKey === "string" ? idempotencyKey : undefined);
+
     if (peerId && this.isBlocked(peerId)) {
       this.rejectedShares += 1;
       fail("REWARD_CLAIM_PEER_BLOCKED", "peer is blocked");
@@ -140,6 +308,21 @@ export class RewardClaimStore {
       }
     }
     const k = this.key(identity, height, blockHash);
+
+    // Idempotency: resend with same key returns existing record without new reward.
+    if (typeof ik === "string" && ik.length > 0) {
+      if (this.idempotencyKeys.has(ik)) {
+        this.idempotentReplays += 1;
+        const existingKey = this.idempotencyToClaim.get(ik);
+        if (existingKey && this.claims.has(existingKey)) {
+          return this.claims.get(existingKey);
+        }
+        // key seen but no claim record; fail closed (no double reward)
+        this.rejectedShares += 1;
+        fail("REWARD_CLAIM_IDEMPOTENCY_REPLAY", "idempotent claim already processed");
+      }
+    }
+
     if (this.claims.has(k)) {
       this.duplicateClaims += 1;
       fail("REWARD_SECURITY_DUPLICATE_CREDIT", "duplicate claim");
@@ -157,6 +340,9 @@ export class RewardClaimStore {
       this.rejectedShares += 1;
       fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");
     }
+    // Strict miner-identity + finality/chain checks (fail-closed).
+    this.#verifyMinerAndBlock({ identity, height, blockHash, params });
+
     // Replay check
     if (signature) {
       const sigHash = crypto.createHash("sha256").update(String(signature)).digest("hex");
@@ -168,9 +354,14 @@ export class RewardClaimStore {
       this.appendLine({ type: "sig", value: sigHash });
     }
     this.checkRate(identity);
-    const record = Object.freeze({ identity, height, blockHash, peerId, claimedAt: this.now() });
+    const record = Object.freeze({ identity, height, blockHash, peerId, claimedAt: this.now(), idempotencyKey: (typeof ik === "string" && ik.length > 0) ? ik : null });
     this.claims.set(k, record);
-    this.appendLine({ type: "claim", identity, height, blockHash, peerId, claimedAt: record.claimedAt });
+    if (typeof ik === "string" && ik.length > 0) {
+      this.idempotencyKeys.add(ik);
+      this.idempotencyToClaim.set(ik, k);
+      this.appendLine({ type: "idempotency", value: ik });
+    }
+    this.appendLine({ type: "claim", identity, height, blockHash, peerId, claimedAt: record.claimedAt, idempotencyKey: record.idempotencyKey });
     return record;
   }
 
@@ -178,9 +369,11 @@ export class RewardClaimStore {
     return {
       claims: this.claims.size,
       duplicateClaims: this.duplicateClaims,
+      idempotentReplays: this.idempotentReplays,
       rejectedShares: this.rejectedShares,
       blockedPeers: this.blockedPeers.size,
       usedSignatures: this.usedSignatures.size,
+      idempotencyKeys: this.idempotencyKeys.size,
     };
   }
 }

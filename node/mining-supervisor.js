@@ -93,11 +93,25 @@ export class MiningSupervisor {
   }
   issueJob(minerId, jobSpec, minerKey) {
     this.ensureEligible();
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_MINER_IDENTITY_INVALID", "miner identity is required");
     return this.transport.issueJob(minerId, jobSpec, minerKey);
   }
   submitShare(minerId, jobId, nonce, signature, unitsOrOptions) {
     this.ensureEligible();
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_MINER_IDENTITY_INVALID", "miner identity is required");
     return this.transport.submitShare(minerId, jobId, nonce, signature, unitsOrOptions);
+  }
+  verifyMinerIdentity(minerId, expected) {
+    if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_MINER_IDENTITY_INVALID", "miner identity is required");
+    if (expected !== undefined && expected !== null && String(expected) !== minerId) {
+      fail("MINING_MINER_IDENTITY_MISMATCH", "miner identity does not match the expected winner");
+    }
+    return true;
+  }
+  assertBlockWinner(minerId, blockWinner) {
+    if (typeof blockWinner !== "string" || blockWinner.length === 0) fail("MINING_BLOCK_WINNER_INVALID", "block winner is required");
+    if (minerId !== blockWinner) fail("MINING_MINER_IDENTITY_MISMATCH", "miner does not match block winner");
+    return true;
   }
 }
 

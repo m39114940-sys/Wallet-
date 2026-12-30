@@ -12,7 +12,8 @@
     "test": "node scripts/run-tests.mjs",
     "signer": "node node/signer-cli.js",
     "dryrun:testnet": "node scripts/dryrun/testnet-dryrun.mjs",
-    "build:cometbft-light-client": "bash scripts/build-cometbft-light-client.sh"
+    "build:cometbft-light-client": "bash scripts/build-cometbft-light-client.sh",
+    "audit:hybrid-coverage": "node scripts/audit-hybrid-coverage.mjs"
   },
   "dependencies": {
     "@ethereumjs/common": "10.1.3",

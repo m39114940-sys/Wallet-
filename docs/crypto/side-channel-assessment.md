@@ -41,21 +41,24 @@ Existing coverage:
 
 B74 already covers ML-DSA-65 keyGen, sigGen, sigVer and ML-KEM-768 keyGen, encaps, decaps against NIST ACVP vectors.
 
-Missing or thin coverage to add later:
+Coverage gaps closed in B81:
 
-- ML-DSA-65 empty message and maximum context length (255 bytes).
+- `tests/security/b81-kat-gaps.test.js`
+- `evidence/b81-mldsa65-kat-gaps.json`
+- `evidence/b81-mlkem768-kat-gaps.json`
+
+Cases now covered:
+
+- ML-DSA-65 empty message round-trip.
+- ML-DSA-65 maximum context length (255 bytes) round-trip.
 - ML-DSA-65 deterministic signing with zero randomness and non-empty context.
-- ML-DSA-65 verification of a tampered signature byte.
-- ML-KEM-768 decapsulation with a corrupted ciphertext (implicit rejection path).
-- ML-KEM-768 decapsulation with a corrupted secret key hash (input check path).
+- ML-DSA-65 tampered signature rejection.
+- ML-KEM-768 implicit rejection on a corrupted ciphertext.
+- ML-KEM-768 input-check rejection on a corrupted secret-key hash.
 
-Files that would need changes for that coverage:
+No official vector was found for the ML-DSA-65 cases; they are behavioral round-trip tests and are not called KAT. The ML-KEM-768 cases are behavioral and reuse base key material from `evidence/b74-mlkem768-kat.json`.
 
-- `tests/security/b74-kat.test.js` or a new `tests/security/b80-kat-gaps.test.js`
-- `evidence/b74-mldsa65-kat.json` or a new `evidence/b80-mldsa65-kat-gaps.json`
-- `evidence/b74-mlkem768-kat.json` or a new `evidence/b80-mlkem768-kat-gaps.json`
-
-No KAT data was changed in B80.
+No KAT data was changed in B80 or B81.
 
 ## 4. Timing measurement
 

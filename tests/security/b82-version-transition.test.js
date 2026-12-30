@@ -160,3 +160,32 @@ test("B82: hybrid key vault newer version is rejected", async () => {
     code: "HYBRID_KEY_VAULT_INVALID",
   });
 });
+test("B82: older, zero and non-integer versions are rejected, not silently downgraded", () => {
+  const encoded = Buffer.from(encodeHybridSignatureEnvelope(sample));
+  for (const version of [0, 2, 0xff]) {
+    const tampered = Buffer.from(encoded);
+    tampered[4] = version;
+    assert.throws(() => decodeHybridSignatureEnvelope(tampered), {
+      code: "HYBRID_SIGNATURE_VERSION_OR_MAGIC_INVALID",
+    });
+  }
+  assert.deepEqual(decodeHybridSignatureEnvelope(Buffer.from(encoded)).payload, payload);
+});
+
+test("B82: keyfile and wallet reject missing or non-integer versions", () => {
+  const file = encryptKeyfile(
+    { publicKey: "ab".repeat(32), privateKeyDer: "cd".repeat(48), tls: { key: "k", cert: "c" } },
+    PASS,
+    FAST,
+  );
+  for (const version of [undefined, null, "1", 0, 1.5, -1]) {
+    assert.throws(() => decryptKeyfile({ ...file, version }, PASS), { code: "BAD_KEYFILE" });
+  }
+  assert.deepEqual(decryptKeyfile(file, PASS).publicKey, "ab".repeat(32));
+
+  const wallet = { version: WALLET_FORMAT_VERSION, createdAt: 1, accounts: [], metadata: null };
+  const blob = encryptWallet(wallet, "password123");
+  for (const version of [undefined, null, 0, -1]) {
+    assert.throws(() => decryptWallet({ ...blob, version }, "password123"), { code: "WALLET_VERSION_INVALID" });
+  }
+});

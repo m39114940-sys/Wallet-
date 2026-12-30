@@ -18,7 +18,7 @@ import { ChainNode, createHttpServer } from "./node.js";
 import { TxReplayGuard } from "./tx-security.js";
 import { createWalletApiServer } from "./wallet-api.js";
 import { fingerprintOfPem } from "./tls.js";
-import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
+import { isEncryptedKeyfile, openValidatorKey, rekeyKeyfile } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { loadTrustList } from "./trustlist.js";
 import { normalizeUrl } from "./peerbook.js";
@@ -71,6 +71,7 @@ function parseArgs(argv) {
     "--delay-ms", "--duplicate-rate", "--reorder-window-ms", "--delay-jitter",
     "--wallet-api-port", "--wallet-api-host",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
+    "--rekey-keyfile", "--old-passphrase", "--new-passphrase", "--rekey-iterations",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
     "--rollback-guard-ledger", "--rollback-guard-state-root", "--p2p-abuse-config", "--p2p-source-config",
     "--max-tx-transition-entries", "--max-tx-transition-bytes",
@@ -177,6 +178,22 @@ if (rawArgs[0] === "snapshot") {
 let args;
 try { args = parseArgs(process.argv.slice(2)); }
 catch (error) { fail(error.message); }
+
+if (args["rekey-keyfile"] !== undefined) {
+  const oldPass = args["old-passphrase"];
+  const newPass = args["new-passphrase"];
+  if (typeof oldPass !== "string" || typeof newPass !== "string") {
+    fail("--rekey-keyfile requires --old-passphrase and --new-passphrase");
+  }
+  const iterations = args["rekey-iterations"] === undefined ? undefined : Number(args["rekey-iterations"]);
+  try {
+    rekeyKeyfile(args["rekey-keyfile"], oldPass, newPass, iterations);
+  } catch (error) {
+    fail(`rekey failed: ${error?.message ?? error}`);
+  }
+  console.log("Keyfile passphrase changed successfully.");
+  process.exit(0);
+}
 const mode = args.mode ?? "validator";
 if (mode !== "validator" && mode !== "relay") fail("--mode must be validator or relay");
 const remoteSignerOptionNames = ["signer-endpoint", "signer-ca", "signer-fingerprint", "signer-identity", "validator-public-key"];

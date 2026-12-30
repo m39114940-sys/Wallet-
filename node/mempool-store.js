@@ -171,6 +171,16 @@ export class MempoolStore {
     if (this.#poisoned !== null) throw fail("MEMPOOL_POISONED", this.#poisoned);
   }
 
+  // Checks the count and byte budgets without writing or changing stored state.
+  // Chain admission uses this before it mutates a pending pool, so a full store
+  // refuses the new entry instead of accepting it and then failing to persist it.
+  assertCapacity(rawEntries) {
+    this.#assertLoaded();
+    if (!Array.isArray(rawEntries)) throw fail("MEMPOOL_CORRUPT");
+    if (rawEntries.length > this.#maxEntries) throw fail("MEMPOOL_FULL");
+    this.#validateEntries(rawEntries);
+  }
+
   save(rawEntries) {
     this.#assertLoaded();
     if (!Array.isArray(rawEntries)) throw fail("MEMPOOL_CORRUPT");

@@ -1,0 +1,32 @@
+{
+  "generatedAt": "2026-12-30T20:22:48.478Z",
+  "rounds": 100,
+  "accepted": 89,
+  "failed": 11,
+  "rssBytes": 167849984,
+  "counters": {
+    "handshakes": 1,
+    "keyRotations": 0,
+    "rejectedSuite": 0,
+    "rejectedVersion": 0,
+    "oversizedEnvelope": 0,
+    "rateLimited": 0,
+    "replayedShare": 0,
+    "expiredLease": 0,
+    "downgradeRejected": 0,
+    "unknownSuite": 0,
+    "jobsIssued": 0,
+    "sharesAccepted": 0,
+    "sharesRejected": 0,
+    "badSignature": 0,
+    "wrongKey": 0,
+    "decryptedPayloads": 0,
+    "decryptedJobs": 0,
+    "decryptedShares": 0,
+    "rejectedPlaintext": 0,
+    "rejectedDowngrade": 0,
+    "sessionDrops": 0,
+    "memoryPressure": 0,
+    "oldKeysCleaned": 0
+  }
+}

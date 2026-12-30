@@ -1,4 +1,10 @@
-import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+// B102 — Durable transaction store with a single explicit lifecycle.
+//
+// States: created -> signed -> submitted -> accepted -> confirmed
+// Terminal: confirmed, failed, dropped.
+// Atomic, crash-safe persistence via storage-recovery helpers. Idempotent recovery.
+
+import { readCrashSafeJson, writeCrashSafeJson, StorageRecoveryError } from "./storage-recovery.js";
 
 export const TRANSACTION_STATES = Object.freeze([
   "created",
@@ -31,6 +37,7 @@ export class DurableTransactionStoreError extends Error {
 }
 
 const fail = (code, message) => { throw new DurableTransactionStoreError(code, message); };
+
 function now() { return Date.now(); }
 
 export class DurableTransactionStore {
@@ -51,9 +58,11 @@ export class DurableTransactionStore {
     try {
       data = readCrashSafeJson(this.path, { code: "TX_STORE_CORRUPT" });
     } catch (e) {
+      // try backup
       try {
         const bak = readCrashSafeJson(this.#backupPath(), { code: "TX_STORE_CORRUPT" });
-        if (bak) data = bak; else throw e;
+        if (bak) { data = bak; }
+        else throw e;
       } catch {
         throw e;
       }
@@ -61,7 +70,9 @@ export class DurableTransactionStore {
     this.transactions.clear();
     if (data && Array.isArray(data.transactions)) {
       for (const t of data.transactions) {
-        if (t && typeof t.id === "string") this.transactions.set(t.id, { ...t });
+        if (t && typeof t.id === "string") {
+          this.transactions.set(t.id, { ...t });
+        }
       }
     }
     return this;
@@ -97,6 +108,8 @@ export class DurableTransactionStore {
     if (!tx) fail("TX_NOT_FOUND", "transaction not found");
     if (TERMINAL_STATES.has(tx.state)) fail("TX_TERMINAL", "transaction is terminal");
     if (!ALLOWED[tx.state].has(to)) fail("TX_TRANSITION_ILLEGAL", `illegal transition ${tx.state} -> ${to}`);
+    // double-payment guard: confirmed cannot be re-submitted/paid
+    if (tx.state === "confirmed") fail("TX_ALREADY_CONFIRMED", "already confirmed");
     tx.state = to;
     tx.updatedAt = this.now();
     tx.history = [...(tx.history || []), to];
@@ -105,6 +118,7 @@ export class DurableTransactionStore {
     return { ...tx };
   }
 
+  // convenience
   sign(id) { return this.transition(id, "signed"); }
   submit(id) { return this.transition(id, "submitted"); }
   accept(id) { return this.transition(id, "accepted"); }
@@ -113,6 +127,7 @@ export class DurableTransactionStore {
   drop(id) { return this.transition(id, "dropped"); }
 
   list() { return [...this.transactions.values()].map(t => ({ ...t })); }
+
   isConfirmed(id) {
     const t = this.transactions.get(id);
     return !!t && t.state === "confirmed";

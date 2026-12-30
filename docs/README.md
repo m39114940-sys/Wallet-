@@ -56,6 +56,8 @@
 - [AUDIT-2026-12-30-b94.md](AUDIT-2026-12-30-b94.md)
 - [AUDIT-2026-12-30-b96.md](AUDIT-2026-12-30-b96.md)
 - [AUDIT-2026-12-30-b95.md](AUDIT-2026-12-30-b95.md)
+- [phone-mining-resource-management.md](phone-mining-resource-management.md)
+- [AUDIT-2026-12-30-b99.md](AUDIT-2026-12-30-b99.md)
 - [mining-p2p-distribution.md](mining-p2p-distribution.md)
 - [AUDIT-2026-12-30-b98.md](AUDIT-2026-12-30-b98.md)
 - [b97-stress-defaults.md](b97-stress-defaults.md)

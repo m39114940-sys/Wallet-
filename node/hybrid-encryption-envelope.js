@@ -7,6 +7,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "node:crypto";
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { ML_KEM_768, encaps, decaps } from "../chain/pqc/mlkem768.js";
+import { assertAlgorithmAllowed } from "../chain/pqc/policy.js";
 
 export const HYBRID_ENVELOPE_VERSION = 1;
 export const HYBRID_KEX_ALGORITHM = "x25519";
@@ -183,6 +184,10 @@ function normalizeEnvelope(input) {
 }
 
 export function seal(recipientKeys, plaintext, aad) {
+  assertAlgorithmAllowed("x25519", "kem");
+  assertAlgorithmAllowed("ml-kem-768", "kem");
+  assertAlgorithmAllowed("hkdf-sha256", "kdf");
+  assertAlgorithmAllowed("aes-256-gcm", "encryption");
   const rk = normalizeRecipientKeys(recipientKeys);
   const pt = toBytes(plaintext);
   const chainId = chainIdFromAad(aad);
@@ -212,6 +217,10 @@ export function seal(recipientKeys, plaintext, aad) {
 }
 
 export function open(recipientSecret, envelope, aad) {
+  assertAlgorithmAllowed("x25519", "kem");
+  assertAlgorithmAllowed("ml-kem-768", "kem");
+  assertAlgorithmAllowed("hkdf-sha256", "kdf");
+  assertAlgorithmAllowed("aes-256-gcm", "encryption");
   const env = normalizeEnvelope(envelope);
   const rs = normalizeRecipientSecret(recipientSecret);
   const chainId = chainIdFromAad(aad);

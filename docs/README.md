@@ -56,6 +56,8 @@
 - [AUDIT-2026-12-30-b94.md](AUDIT-2026-12-30-b94.md)
 - [AUDIT-2026-12-30-b96.md](AUDIT-2026-12-30-b96.md)
 - [AUDIT-2026-12-30-b95.md](AUDIT-2026-12-30-b95.md)
+- [hybrid-mining-halving.md](hybrid-mining-halving.md)
+- [AUDIT-2026-12-30-b100.md](AUDIT-2026-12-30-b100.md)
 - [phone-mining-resource-management.md](phone-mining-resource-management.md)
 - [AUDIT-2026-12-30-b99.md](AUDIT-2026-12-30-b99.md)
 - [AUDIT-2026-12-30-b101.md](AUDIT-2026-12-30-b101.md)

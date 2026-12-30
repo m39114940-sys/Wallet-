@@ -1,6 +1,6 @@
 # Ethereum Wallet and Contract Compatibility
 
-**Enforced by:** `tests/wallet-compat.test.js`, `tests/piece23-evm-rpc-recovery.test.js`, and `tests/piece24-evm-read-api.test.js`. If you change the JSON-RPC surface, update this matrix and those tests in the same change.
+**Enforced by:** `tests/wallet-compat.test.js`, `tests/piece23-evm-rpc-recovery.test.js`, `tests/piece24-evm-read-api.test.js`, and `tests/piece25-wallet-compatibility.test.js`. If you change the JSON-RPC surface, update this matrix, [evm/06-wallet-compatibility-conformance.md](evm/06-wallet-compatibility-conformance.md), and those tests in the same change.
 **Scope:** the EVM JSON-RPC endpoint on chains with an explicit state-root version (Testnet). Native SNN wallet transactions (`/tx`) are covered by `wallet-api.test.js` and `wallet-network-integration.test.js`.
 
 ## Transactions
@@ -48,3 +48,4 @@
 
 - `applyTransferEntry` (block execution) still accepts an unprotected `v` = 27/28 entry if a proposer includes one directly. Rejecting it is a consensus-rule change, so it is tracked separately and should go together with a check that no committed Testnet block contains such an entry.
 - See [security/piece23-evm-hardening.md](security/piece23-evm-hardening.md) and [security/piece24-evm-completion.md](security/piece24-evm-completion.md) for the audits, added RPC methods, stable reason codes, and remaining work.
+- Piece 25 offline conformance vectors and the exact input/result/reason-code table are in [evm/06-wallet-compatibility-conformance.md](evm/06-wallet-compatibility-conformance.md). Decode-stage RPC errors without `error.data.reason` and unsupported EIP-191/EIP-712 signing remain documented open items.

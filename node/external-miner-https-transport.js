@@ -173,6 +173,9 @@ export class ExternalMinerHttpsTransport {
     leaseCoordinator = null,
     leaseRewardUnits = 1n,
     leaseMaxJobs = 256,
+    nodeLocalLeaseCoordinator = true,
+    disableNodeLocalLeaseCoordinator = false,
+    allowNodeLocalLeaseCoordinator = null,
   } = {}) {
     if (tlsOptions === null || typeof tlsOptions !== "object" ||
         typeof tlsOptions.key !== "string" || tlsOptions.key.length === 0 ||
@@ -219,6 +222,15 @@ export class ExternalMinerHttpsTransport {
     if (!Number.isSafeInteger(leaseMaxJobs) || leaseMaxJobs < 1 || leaseMaxJobs > 4096) {
       throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Mining lease job table size is invalid.");
     }
+    if (typeof nodeLocalLeaseCoordinator !== "boolean") {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Node-local lease coordinator flag is invalid.");
+    }
+    if (typeof disableNodeLocalLeaseCoordinator !== "boolean") {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Node-local lease coordinator disable flag is invalid.");
+    }
+    if (allowNodeLocalLeaseCoordinator !== null && typeof allowNodeLocalLeaseCoordinator !== "boolean") {
+      throw new ExternalMinerTransportError("MINER_LEASE_CONFIG_INVALID", "Node-local lease coordinator allow flag is invalid.");
+    }
     if (leaseCoordinator !== null &&
         (typeof leaseCoordinator !== "object" ||
           typeof leaseCoordinator.issueJob !== "function" ||
@@ -262,13 +274,23 @@ export class ExternalMinerHttpsTransport {
     this.leaseStore = leaseStore;
     this.proposerEpoch = proposerEpoch;
     this.leaseNonceCount = leaseNonceCount;
-    this.leaseCoordinator = leaseCoordinator ?? (leaseStore === null ? null : new MiningLeaseCoordinator({
-      leaseStore,
-      proposerEpoch,
-      leaseNonceCount,
-      rewardUnits: leaseRewardUnits,
-      maxJobs: leaseMaxJobs,
-    }));
+    const allowLocal = allowNodeLocalLeaseCoordinator === null
+      ? (nodeLocalLeaseCoordinator && !disableNodeLocalLeaseCoordinator)
+      : allowNodeLocalLeaseCoordinator;
+    if (leaseCoordinator !== null) {
+      this.leaseCoordinator = leaseCoordinator;
+    } else if (leaseStore !== null && allowLocal) {
+      this.leaseCoordinator = new MiningLeaseCoordinator({
+        leaseStore,
+        proposerEpoch,
+        leaseNonceCount,
+        rewardUnits: leaseRewardUnits,
+        maxJobs: leaseMaxJobs,
+      });
+    } else {
+      this.leaseCoordinator = null;
+    }
+    this.nodeLocalLeaseCoordinatorEnabled = allowLocal;
     this.active = null;
     this.server = null;
     this.closed = false;

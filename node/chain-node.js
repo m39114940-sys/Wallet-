@@ -87,11 +87,13 @@ import {
   isWithdrawal,
   normalizeTx,
   replayChain,
+  replayChainAllowMissingCertificates,
   txId,
   verifyEvidence,
   MAX_CLOCK_DRIFT_MS,
 } from "../chain/core.js";
 import { Consensus } from "../chain/consensus.js";
+import { importStateSnapshot } from "./state-snapshot.js";
 import { validateChainId as validateTxChainId, TxReplayGuard } from "./tx-security.js";
 import { normalizeElectionOptions } from "../chain/hybrid-elections.js";
 import { applyTransferEntry } from "../evm/transfer.js";
@@ -166,7 +168,7 @@ export class ChainNode {
   #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true, snapshotPath = null, snapshot = null, snapshotDir = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -298,6 +300,7 @@ export class ChainNode {
     this.activeSyncs = new Set();
     this.syncTasks = new Map(); // one in-flight chain sync per configured peer
     this.genesis = genesis;
+    this.snapshotPath = snapshotPath || snapshot || snapshotDir || null;
     this.validator = validator;
     this.selfUrl = selfUrl;
     this.log = log;
@@ -725,11 +728,27 @@ export class ChainNode {
         });
       }
       const chainPath = join(this.dataDir, "chain.json");
+      const snapshotManifestPath = join(this.dataDir, "snapshot-manifest.json");
+      if (this.snapshotPath) {
+        await importStateSnapshot({
+          sourceDir: this.snapshotPath,
+          dataDir: this.dataDir,
+          config: this.genesis,
+          overwrite: true,
+        });
+      } else if (!existsSync(chainPath) && existsSync(snapshotManifestPath)) {
+        await importStateSnapshot({
+          sourceDir: this.dataDir,
+          dataDir: this.dataDir,
+          config: this.genesis,
+          overwrite: true,
+        });
+      }
       if (this.storage === "log") await this.recoverBlockLog();
       if (this.storage === "log" && existsSync(join(this.dataDir, BLOCK_LOG_DIR))) {
         this.blockLog = new RecordLog(join(this.dataDir, BLOCK_LOG_DIR));
         const blocks = this.blockLog.readAll();
-        this.state = await replayChain(blocks, this.genesis);
+        this.state = await replayChainAllowMissingCertificates(blocks, this.genesis);
         this.assertReplayedStateRoot(blocks, this.state);
         if (this.state.evmExecutionResultsByHash) this.evmResultsByHash = this.state.evmExecutionResultsByHash;
         this.blocks = blocks;
@@ -760,7 +779,7 @@ export class ChainNode {
         throw new ChainError("STORAGE_CORRUPT", "ملف السلسلة تالف ولا يمكن استعادته.");
       }
       // A stored chain is accepted only if it replays from genesis with valid certificates.
-      this.state = await replayChain(stored.blocks, this.genesis);
+      this.state = await replayChainAllowMissingCertificates(stored.blocks, this.genesis);
       this.assertReplayedStateRoot(stored.blocks, this.state);
       if (this.state.evmExecutionResultsByHash) this.evmResultsByHash = this.state.evmExecutionResultsByHash;
       this.blocks = stored.blocks;

@@ -2,6 +2,10 @@
 - B102: storage crash recovery + unified transaction lifecycle. Atomic durable store, lifecycle states, double-payment guard, idempotent recovery, partial-write detection.
 - Verified: B102 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.
 
+## 0.22.32 (2026-12-30)
+- B101: hybrid transport rotation on real P2P path. Handshake key exchange/confirmation, reject downgrade/unknown version; rotation without dropping in-flight shares; replay after restart rejected; metrics without leaks; memory caps and backoff.
+- Verified: B101 targeted 7/7 pass; full suite 2704 tests, 2700 pass, 0 fail, 4 skip.
+
 ## 0.22.31 (2026-12-30)
 - B100: hybrid mining payloads + halving accounting. Verified hybrid AAD binding, plaintext/downgrade/version rejection; halving boundaries, 100M cap, fee split once, ledger invariants. Soak 200/200.
 - Verified: B100 targeted 9/9 pass; full suite 2701 tests, 2697 pass, 0 fail, 4 skip.

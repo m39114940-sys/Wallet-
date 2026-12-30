@@ -247,6 +247,11 @@ export class HybridPeerTransport {
     this.currentSecret = o.localSecret;
     this.previousSecrets = [];
     this.rotationWindowMs = Number.isFinite(o.rotationWindowMs) ? o.rotationWindowMs : 60_000;
+    this.maxPreviousKeys = Number.isSafeInteger(o.maxPreviousKeys) && o.maxPreviousKeys > 0 ? o.maxPreviousKeys : (Number.isSafeInteger(o.maxOldKeys) && o.maxOldKeys > 0 ? o.maxOldKeys : 8);
+    this.maxSessionBytes = Number.isSafeInteger(o.maxSessionBytes) && o.maxSessionBytes > 0 ? o.maxSessionBytes : (Number.isSafeInteger(o.sessionMemoryLimitBytes) && o.sessionMemoryLimitBytes > 0 ? o.sessionMemoryLimitBytes : (Number.isSafeInteger(o.maxMemoryBytes) && o.maxMemoryBytes > 0 ? o.maxMemoryBytes : 64 * 1024 * 1024));
+    this.backoffMs = Number.isSafeInteger(o.backoffMs) && o.backoffMs > 0 ? o.backoffMs : (Number.isSafeInteger(o.sessionDropBackoffMs) && o.sessionDropBackoffMs > 0 ? o.sessionDropBackoffMs : 1000);
+    this.sessionBytes = 0;
+    this.sessionBackoffUntil = new Map();
     this.storagePath = resolveStoragePath(o, o.dataDir ?? o.dataDirectory ?? o.storageDir ?? o.dir ?? o.path ?? o.data);
     this.fs = o.fs ?? null;
     this.suite = o.suite ?? HYBRID_TRANSPORT_SUITE;
@@ -328,6 +333,14 @@ export class HybridPeerTransport {
       sharesRejected: 0,
       badSignature: 0,
       wrongKey: 0,
+      decryptedPayloads: 0,
+      decryptedJobs: 0,
+      decryptedShares: 0,
+      rejectedPlaintext: 0,
+      rejectedDowngrade: 0,
+      sessionDrops: 0,
+      memoryPressure: 0,
+      oldKeysCleaned: 0,
     };
     if (o.minerKeys && typeof o.minerKeys === "object") {
       for (const [k, v] of (o.minerKeys instanceof Map ? o.minerKeys.entries() : Object.entries(o.minerKeys))) {
@@ -431,7 +444,7 @@ export class HybridPeerTransport {
         previous: previous.map((entry) => ({ ...recordOf(entry.keys, entry.secret), expiresAt: entry.expiresAt })),
       }, this.fs);
     }
-    this.previousSecrets = previous;
+    this.previousSecrets = previous.slice(0, this.maxPreviousKeys);
     this.currentKeys = nk;
     this.currentSecret = ns;
     this.localKeys = nk;
@@ -455,6 +468,15 @@ export class HybridPeerTransport {
       this.counters.unknownSuite += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_SUITE_MISMATCH", "unknown suite");
     }
+    if (peerKeys.version !== undefined && peerKeys.version !== HYBRID_TRANSPORT_VERSION) {
+      this.counters.rejectedVersion += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_VERSION_MISMATCH", "version mismatch");
+    }
+    if (peerKeys.suite === "plain" || peerKeys.suite === "none" || peerKeys.suite === "classical") {
+      this.counters.rejectedDowngrade += 1;
+      this.counters.downgradeRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_DOWNGRADE", "downgrade rejected");
+    }
     // A peer cannot force classical-only by omitting or truncating its hybrid
     // capability material: both public keys are mandatory.
     const xpk = coerceBytes(peerKeys.x25519PublicKey);
@@ -474,10 +496,10 @@ export class HybridPeerTransport {
         Buffer.compare(Buffer.from(existing.keys.mlkemPublicKey), normalized.mlkemPublicKey) !== 0)) {
       this.counters.keyRotations += 1;
     }
-    this.peers.set(peerId, { keys: normalized, since: nowMs(this.now) });
+    this.peers.set(peerId, { keys: normalized, since: nowMs(this.now), confirmed: true });
     this.trackConnection(peerId, nowMs(this.now));
     this.counters.handshakes += 1;
-    return { ok: true, rotated: !!existing };
+    return { ok: true, rotated: !!existing, confirmed: true };
   }
 
   #rateOk(peerId) {
@@ -602,15 +624,26 @@ export class HybridPeerTransport {
   seal(peerId, plaintext, aad = {}) {
     const peer = this.peers.get(peerId);
     if (!peer) throw new HybridTransportError("HYBRID_TRANSPORT_UNKNOWN_PEER", "peer not handshaked");
+    if (this.sessionBackoffUntil.has(peerId) && this.sessionBackoffUntil.get(peerId) > this.now()) {
+      throw new HybridTransportError("HYBRID_TRANSPORT_BACKOFF", "session is in backoff");
+    }
     const packet = sealChannelMessage(peer.keys, plaintext, { ...aad, suite: this.suite });
     if (packet.suite !== this.suite) { this.counters.downgradeRejected += 1; throw new HybridTransportError("HYBRID_TRANSPORT_DOWNGRADE", "downgrade rejected"); }
     if (!this.#sizeOk(packet)) throw new HybridTransportError("HYBRID_TRANSPORT_TOO_LARGE", "envelope too large");
     if (!this.#rateOk(peerId)) throw new HybridTransportError("HYBRID_TRANSPORT_RATE_LIMITED", "rate limited");
+    const pktSize = (packet.envelopeB64 ? Buffer.byteLength(packet.envelopeB64) : 0) + 64;
+    if (this.sessionBytes + pktSize > this.maxSessionBytes) {
+      this.counters.memoryPressure += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_MEMORY_LIMIT", "session memory limit exceeded");
+    }
+    this.sessionBytes += pktSize;
     return packet;
   }
 
   open(peerId, packet, aad = {}) {
     if (!packet || typeof packet !== "object") throw new HybridTransportError("HYBRID_TRANSPORT_BAD_PACKET", "bad packet");
+    if (packet.suite === "plain") this.counters.rejectedPlaintext += 1;
+    if (packet.suite === "classical" || packet.suite === "none") this.counters.rejectedDowngrade += 1;
     if (!packet.suite || packet.suite !== this.suite) {
       if (packet.suite === "plain" || packet.suite === "none" || packet.suite === "classical") this.counters.downgradeRejected += 1;
       else this.counters.unknownSuite += 1;
@@ -625,7 +658,11 @@ export class HybridPeerTransport {
     let lastError = null;
     for (const secret of this.#secretCandidates()) {
       try {
-        return openChannelMessage(secret, packet, { ...aad, suite: this.suite });
+        const opened = openChannelMessage(secret, packet, { ...aad, suite: this.suite });
+        this.counters.decryptedPayloads += 1;
+        if (aad && (aad.jobId || aad.type === "job")) this.counters.decryptedJobs += 1;
+        if (aad && (aad.shareId || aad.type === "share")) this.counters.decryptedShares += 1;
+        return opened;
       } catch (e) {
         lastError = e;
         if (e && e.code === "HYBRID_CHANNEL_SUITE_MISMATCH") this.counters.rejectedSuite += 1;
@@ -867,6 +904,38 @@ export class HybridPeerTransport {
     if (idActive2) idActive2.delete(jobId);
     this.counters.sharesAccepted += 1;
     return { accepted: true, jobId, nonce, units: claimedUnits };
+  }
+
+  cleanupOldKeys() {
+    const now = this.now();
+    const before = this.previousSecrets.length;
+    this.previousSecrets = this.previousSecrets
+      .filter((entry) => entry.expiresAt > now)
+      .slice(0, this.maxPreviousKeys);
+    const removed = before - this.previousSecrets.length;
+    if (removed > 0) this.counters.oldKeysCleaned += removed;
+    if (this.storagePath) {
+      try { this.#persistState(); } catch {}
+    }
+    return removed;
+  }
+
+  sessionMemoryUsage() { return this.sessionBytes; }
+
+  dropSession(peerId, reason = "drop") {
+    if (typeof peerId === "string" && peerId.length > 0) {
+      this.sessionBackoffUntil.set(peerId, this.now() + this.backoffMs);
+    }
+    this.counters.sessionDrops += 1;
+    this.peers.delete(peerId);
+    return { ok: false, dropped: true, reason, backoffMs: this.backoffMs, retryAfter: this.now() + this.backoffMs };
+  }
+
+  handleSessionDrop(peerId, reason) { return this.dropSession(peerId, reason); }
+
+  isBackedOff(peerId, now = this.now()) {
+    const until = this.sessionBackoffUntil.get(peerId);
+    return typeof until === "number" && until > now;
   }
 
   stats() { return { peers: this.peers.size, jobs: this.jobs.size, counters: { ...this.counters } }; }

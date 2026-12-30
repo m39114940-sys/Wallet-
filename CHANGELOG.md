@@ -2,6 +2,10 @@
 - B105: fee wiring + EVM lifecycle, no double charge after restart.
 - Verified: B105 targeted 5/5 pass; full suite 2727 tests, 2723 pass, 0 fail, 4 skip.
 
+## 0.22.34 (2026-12-30)
+- B103: consensus adversarial tests + B102 completion (SIGKILL, ENOSPC/EACCES). Conflicting commitments, tamper, duplicate votes, quorum, persistence, roster validation.
+- Verified: B103 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.
+
 ## 0.22.33 (2026-12-30)
 - B102: storage crash recovery + unified transaction lifecycle. Atomic durable store, lifecycle states, double-payment guard, idempotent recovery, partial-write detection.
 - Verified: B102 targeted 9/9 pass; full suite 2715 tests, 2711 pass, 0 fail, 4 skip.

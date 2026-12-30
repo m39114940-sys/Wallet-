@@ -15,7 +15,13 @@ export function signVoteHybrid(secretKey, chainId, type, height, round, blockHas
 }
 
 export function verifyVoteHybrid(publicKeyHex, chainId, type, height, round, blockHash, signatureHex) {
-  return verifyPqc(publicKeyHex, hybridVoteMessage(chainId, type, height, round, blockHash), signatureHex);
+  try {
+    const result = verifyPqc(publicKeyHex, hybridVoteMessage(chainId, type, height, round, blockHash), signatureHex);
+    return result === true;
+  } catch {
+    // Fail closed: any verifier error or missing signature is a hard rejection.
+    return false;
+  }
 }
 
 // Backwards-compatible helpers: accept either a ready message or vote fields.

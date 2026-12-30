@@ -1,3 +1,7 @@
+## 0.22.37 (2026-12-30)
+- B106: EVM fee block path integration service + soak. Single charge, refund, failure actual cost, restart no double charge, state root equality between two executors, burn split.
+- Verified: B106 targeted 5/5 pass; targeted B101-B106 33/33; full suite 2748 tests, 2744 pass, 0 fail, 4 skip.
+
 ## 0.22.36 (2026-12-30)
 - B105: fee wiring + EVM lifecycle, no double charge after restart.
 - Verified: B105 targeted 5/5 pass; full suite 2727 tests, 2723 pass, 0 fail, 4 skip.

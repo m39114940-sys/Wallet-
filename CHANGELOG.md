@@ -2,6 +2,10 @@
 - B98: P2P mining distribution with miner identity. Signed shares (Ed25519) bound to jobId+height+nonce+minerId; fail-closed replay/untrusted/forged/expired/height; stress guard rate limit. No consensus/economics/mainnet changes.
 - Verified: B98 targeted 8/8 pass; full suite 2685 tests, 2681 pass, 0 fail, 4 skip.
 
+## 0.22.28 (2026-12-30)
+- B97: stress and DDoS tests + boundary hardening. Attack simulator + stress guard; scripts/stress-ddos.mjs and bench-stress.mjs; B97 tests 7/7 pass. Proposed defaults documented (owner decision). No new crypto; no Genesis/economics/mainnet/consensus changes.
+- Verified: B97 targeted 7/7 pass; full suite 2674 tests, 2670 pass, 0 fail, 4 skip.
+
 ## 0.22.27 (2026-12-30)
 - B96: HSP-C / HSP-Q research layer. Phase A math doc; Phase B BB84 simulator (QBER ~25% intercept-resend); Phase C HSP-C commitment/challenge/replay/rollback/downgrade handling with durable consumed store. No new crypto; no Genesis/economics/mainnet/consensus changes. Simulation labeled non-physical.
 - Verified: B96 targeted 10/10 pass; full suite 2673 tests, 2669 pass, 0 fail, 4 skip.

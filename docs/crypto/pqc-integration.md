@@ -9,6 +9,11 @@
 - Node-side verification helper: `node/hybrid-transfer-signing.js`.
 - Validator votes require hybrid signatures when the flag is on.
 
+## B75: hash engine and replay guard
+
+- Remaining security-relevant SHA-256 sites route through `chain/pqc/hash-engine.js` (`createHash` re-export + `sha256Hex`); output byte-for-byte identical to `node:crypto` (verified in `tests/security/b75-hash-migration.test.js`).
+- `TxReplayGuard` is a single shared instance per node (`node.txReplayGuard`) consulted on SNN and EVM submission paths; committed/replayed transactions rejected fail-closed (`TX_REPLAY`).
+
 ## B74: known-answer and robustness status
 
 - ML-DSA-65 and ML-KEM-768 are verified against pinned NIST ACVP vectors (commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`); vectors stored in `evidence/b74-mldsa65-kat.json` and `evidence/b74-mlkem768-kat.json` with source URL and retrieval date.

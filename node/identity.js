@@ -2,7 +2,7 @@
 // node cannot claim an ID it does not hold the key for. The private key is stored sealed with a
 // passphrase and is never sent to another node.
 
-import { createHash } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
 import { dirname } from "node:path";
 import { createSecureContext } from "node:tls";
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, writeSync } from "node:fs";

@@ -2,6 +2,7 @@
 // numbers in an append-only, fsynced log. Replay is rejected fail-closed.
 
 import { appendFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { TxReplayGuard } from "./tx-security.js";
 import { dirname } from "node:path";
 
 function fail(code) {

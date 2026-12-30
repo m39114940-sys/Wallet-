@@ -40,6 +40,7 @@ export class TxReplayGuard {
     if (this.has(chainId, id)) fail("TX_REPLAY", "transaction already processed");
   }
   mark(chainId, id) { this.seen.add(this.key(chainId, id)); }
+  unmark(chainId, id) { this.seen.delete(this.key(chainId, id)); }
   clear() { this.seen.clear(); }
 }
 

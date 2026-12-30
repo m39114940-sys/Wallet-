@@ -1,4 +1,6 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
+import { TxReplayGuard } from "./tx-security.js";
 
 export const MAX_ADMISSION_PAYLOAD_BYTES = 1_000_000;
 

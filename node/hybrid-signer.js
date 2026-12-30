@@ -7,7 +7,8 @@
 // Anti-equivocation is preserved through a durable reservation record keyed by
 // the (chain, validator, height, round, operation) tuple. A conflicting retry is
 // rejected and the record is not reset.
-import { createHash, randomBytes, createPrivateKey, createPublicKey, sign as cryptoSign } from "node:crypto";
+import { randomBytes, createPrivateKey, createPublicKey, sign as cryptoSign } from "node:crypto";
+import { createHash } from "../chain/pqc/hash-engine.js";
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Buffer } from "node:buffer";

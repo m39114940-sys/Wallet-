@@ -8,3 +8,21 @@
 - Legacy Ed25519-only signatures remain valid when the flag is off.
 - Node-side verification helper: `node/hybrid-transfer-signing.js`.
 - Validator votes require hybrid signatures when the flag is on.
+
+## B74: known-answer and robustness status
+
+- ML-DSA-65 and ML-KEM-768 are verified against pinned NIST ACVP vectors (commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`); vectors stored in `evidence/b74-mldsa65-kat.json` and `evidence/b74-mlkem768-kat.json` with source URL and retrieval date.
+- `crypto-abstraction` is fail-closed: disallowed algorithms raise `CRYPTO_ALGORITHM_NOT_ALLOWED` / `CRYPTO_ALGORITHM_DEPRECATED`; null/undefined and wrong-length inputs raise `CRYPTO_ABSTRACTION_BAD_INPUT` or algorithm-specific errors.
+- B70 policy applies on every path (sign/verify/keyGen/kemEncaps/kemDecaps); hybrid signer and verifier use `crypto-abstraction`.
+
+## Performance (evidence/b74-crypto-bench.json, 5 runs x 20 iterations, Node 24)
+
+- Ed25519: keyGen 0.12 ms, sign 0.15 ms, verify 0.20 ms (avg).
+- ML-DSA-65: keyGen 2.94 ms, sign 26.66 ms, verify 3.47 ms (avg).
+- ML-KEM-768: keyGen 0.50 ms, encaps 0.43 ms, decaps 0.23 ms (avg).
+
+## Hybrid activation
+
+- Hybrid signatures stay disabled by default. Activation requires an explicit reviewed decision and `SNN_HYBRID_SIGNATURES=1` (or `{ enabled: true }`).
+- Recommended only after: NIST ACVP KAT green, robustness tests green, independent oracle comparison, and a reviewed activation record in `provider.js` (`REVIEWED_ACTIVATION_DECISIONS`).
+- Legacy Ed25519 (version 1) remains valid when the flag is off; no Genesis, consensus or economics change.

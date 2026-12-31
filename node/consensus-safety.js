@@ -24,7 +24,7 @@ function syncDirectory(path, io) {
 }
 
 
-function hasFinalityOverrideProof(block) {
+export function hasFinalityOverrideProof(block) {
   if (!block || typeof block !== "object" || Array.isArray(block)) return false;
   const candidates = [
     block.certificate,

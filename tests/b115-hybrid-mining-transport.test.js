@@ -41,11 +41,16 @@ test("B115: missing hybrid envelope (no packet) rejected", async () => {
 });
 
 test("B115: replayed share is rejected", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
   const a = await makeKeys();
+  const kp = generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
   const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 1000 });
-  const job = t.issueJob("miner1", { expiresAt: 10_000 });
-  assert.equal(t.submitShare("miner1", job.jobId, 5).accepted, true);
-  assert.throws(() => t.submitShare("miner1", job.jobId, 5), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+  t.registerMiner("miner1", pubHex);
+  const job = t.issueJob("miner1", { expiresAt: 10_000 }, pubHex);
+  const sig = sign(null, Buffer.from(`miner1:${job.jobId}:5`, "utf8"), kp.privateKey).toString("hex");
+  assert.equal(t.submitShare("miner1", job.jobId, 5, sig).accepted, true);
+  assert.throws(() => t.submitShare("miner1", job.jobId, 5, sig), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
 });
 
 test("B115: signed share accepted, wrong signature rejected", async () => {
@@ -73,4 +78,18 @@ test("B115: signed share accepted, wrong signature rejected", async () => {
   const msg2 = `m2:${job2.jobId}:9`;
   const badSig = sign(null, Buffer.from(msg2, "utf8"), wrong.privateKey).toString("hex");
   assert.throws(() => t2.submitShare("m2", job2.jobId, 9, badSig), { code: "HYBRID_TRANSPORT_WRONG_KEY" });
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const a = await makeKeys();
+  const kp = generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 1000 });
+  t.registerMiner("miner-sig", pubHex);
+  const job = t.issueJob("miner-sig", { expiresAt: 10_000 }, pubHex);
+  const sig = sign(null, Buffer.from(`miner-sig:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare("miner-sig", job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.equal(t.submitShare("miner-sig", job.jobId, 0, sig).accepted, true);
 });

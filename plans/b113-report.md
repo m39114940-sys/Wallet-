@@ -19,4 +19,4 @@ node/hybrid-mining-transport.js, node/economic-rewards.js, node/chain-node.js, n
 6. Phone supervisor: real OS CPU/memory feed policy; clean pause/resume; protection intact.
 7. Docs: CHANGELOG, audit, report, README index updated.
 8. Version: 0.22.44.
-9. Verification: run-tests --verify (4 shards, 401 files); targeted suites green; audit-hybrid-coverage ok; docs-index 3/3.
+9. Verification: run-tests --verify (4 shards, 403 files); targeted suites + 11 new tests green; audit-hybrid-coverage ok; docs-index 3/3.

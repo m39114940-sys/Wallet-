@@ -18,3 +18,10 @@ node/chain-node.js, node/consensus-safety.js, node/hybrid-mining-transport.js, n
 8. Docs: CHANGELOG, audit, report, README index updated.
 9. Version: 0.22.45.
 EOF
+
+## Regression tests added (follow-up)
+- tests/b114-restart-lock.test.js (1)
+- tests/b114-reward-reconcile.test.js (3)
+- tests/b114-phone-thresholds.test.js (6)
+- tests/b114-ledger-durability.test.js (3)
+Total: 13 new tests, all passing.

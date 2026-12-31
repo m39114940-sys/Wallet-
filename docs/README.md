@@ -318,3 +318,6 @@
 - [performance/fee-volume.md](performance/fee-volume.md)
 - [mining/phone-mining.md](mining/phone-mining.md)
 - [mining/reward-security.md](mining/reward-security.md)
+
+- [multinode-reward-distribution.md](multinode-reward-distribution.md)
+- [AUDIT-2026-12-31-b109.md](AUDIT-2026-12-31-b109.md)

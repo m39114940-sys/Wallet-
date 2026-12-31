@@ -1,3 +1,7 @@
+## 0.22.40 (2026-12-31)
+- B109: multinode reward distribution E2E (3 nodes, height >=2, one root).
+- Verified: B109 targeted 1/1 pass; full suite 2753 tests, 2749 pass, 0 fail, 4 skip.
+
 ## 0.22.38 (2026-12-30)
 - B107: chain-node fee wiring in block path.
 - Verified: B107 targeted 4/4 pass; full suite 2752 tests, 2748 pass, 0 fail, 4 skip.

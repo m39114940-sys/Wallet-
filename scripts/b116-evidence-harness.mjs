@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { execFileSync } from "node:child_process";
 import { initNetwork } from "../node/tools.js";
-import { makeAccount } from "../tests/helpers.js";
+import { makeAccount, signedTransfer } from "../tests/helpers.js";
+import { submitTransfer, fetchNodeStatus } from "../js/node-client.js";
 import { peerRequest } from "../node/tls.js";
 import { createNodeIdentity, saveNodeIdentity } from "../node/identity.js";
 
@@ -66,6 +67,15 @@ async function stopProcess(p) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function waitFor(predicate, label, timeoutMs = 120_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try { if (await predicate()) return; } catch {}
+    await sleep(500);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
 async function getStatus(url, pins, identity) {
   const r = await peerRequest({ url, path: "/status", pins, identity, timeoutMs: 5_000 });
   return r.body;
@@ -99,8 +109,10 @@ async function main() {
     try { result.commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
     const netDir = join(dir, "network");
     const alice = await makeAccount(CHAIN);
-    const { validators } = await initNetwork(netDir, CHAIN, [alice.address], { passphrase: PASS });
+    const bob = await makeAccount(CHAIN);
+    const { validators } = await initNetwork(netDir, CHAIN, [alice.address, bob.address], { passphrase: PASS });
     const ports = await Promise.all([freePort(), freePort(), freePort()]);
+    const walletPorts = await Promise.all([freePort(), freePort(), freePort()]);
     const urls = ports.map((p) => `https://127.0.0.1:${p}`);
     const identities = await Promise.all(validators.map(() => createNodeIdentity()));
     identities.forEach((id, i) => {
@@ -127,13 +139,29 @@ async function main() {
         "--identity", join(netDir, `validator-node-${i + 1}.json`),
         "--trust", join(netDir, `validator-trust-${i + 1}.json`),
         "--round-ms", String(ROUND_MS),
+        "--wallet-api-port", String(walletPorts[i]),
         ...urls.filter((_, j) => j !== i).flatMap((u) => ["--peer", u]),
       ];
       const handle = startProcess(args);
       children.push(handle);
     }
     await Promise.all(children.map((c) => c.ready));
-    await sleep(20000);
+    const walletFetch = (port) => (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init);
+    const apis = walletPorts.map(walletFetch);
+    await sleep(2000);
+    // Submit one real transfer to give the validators pending work so they produce blocks.
+    await submitTransfer(apis[0], await signedTransfer(alice, bob.address, "1", 0));
+    await waitFor(async () => {
+      const ss = await Promise.all(urls.map((u) => getStatus(u, pins, clientIdentity)));
+      return ss.every((s) => s.height >= 1);
+    }, "height >= 1", 120_000);
+    await sleep(2000);
+    await submitTransfer(apis[0], await signedTransfer(alice, bob.address, "1", 1));
+    await waitFor(async () => {
+      const ss = await Promise.all(urls.map((u) => getStatus(u, pins, clientIdentity)));
+      return ss.every((s) => s.height >= 2);
+    }, "height >= 2 before outage", 120_000);
+    await sleep(3000);
 
     const statusesBefore = await Promise.all(urls.map((u) => getStatus(u, pins, clientIdentity)));
     const heightsBefore = statusesBefore.map((s) => s.height);
@@ -156,6 +184,7 @@ async function main() {
       "--identity", join(netDir, `validator-node-${i + 1}.json`),
       "--trust", join(netDir, `validator-trust-${i + 1}.json`),
       "--round-ms", String(ROUND_MS),
+      "--wallet-api-port", String(walletPorts[i]),
       ...urls.filter((_, j) => j !== i).flatMap((u) => ["--peer", u]),
     ];
     const restarted = startProcess(args);
@@ -173,9 +202,11 @@ async function main() {
     const lockStates = await Promise.all(dataDirs.map((d) => readLockState(d)));
 
     result.heightsBefore = heightsBefore;
+    result.tipsBefore = hashesBefore;
     result.hashesBefore = hashesBefore;
     result.roundsBefore = roundsBefore;
     result.heightsAfter = heightsAfter;
+    result.tipsAfter = hashesAfter;
     result.hashesAfter = hashesAfter;
     result.roundsAfter = roundsAfter;
     result.converged = converged;

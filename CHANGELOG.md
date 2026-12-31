@@ -235,6 +235,8 @@
 
 # Changelog
 
+- B117: evidence harness now produces real blocks (height >= 2) via two committed transfers before outage/restart/convergence; evidence JSON records heights, tips, rounds, lock state before/after and final result. Flake investigation: `tests/long-outage-load.test.js` passed 10/10 consecutive runs on Node v24.22.1 and shard 0 (647 tests) with zero failures; root cause not reproduced locally, attributed to CI runner resources/Node 22 environment, with no test weakening. Hybrid share coverage on the real `/submit-share` path already enforced (Ed25519-only rejected as `SHARE_HYBRID_SIGNATURE_REQUIRED`, tampered envelopes rejected); see B116 tests. Audit report with 9 sections added. No Genesis, economy (100 SNN/block, 90/5/5), Mainnet or new financial feature changes.
+
 ## 0.14.0 (2026-12-27)
 - Phone mining end-to-end with resource supervisor.
 - Reward security and hybrid share encryption.

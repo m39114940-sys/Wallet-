@@ -27,7 +27,7 @@ import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { MiningP2PService } from "./mining-p2p-service.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
-import { ConsensusSafetyStore } from "./consensus-safety.js";
+import { ConsensusSafetyStore, hasFinalityOverrideProof } from "./consensus-safety.js";
 import { NodeLifecycle } from "./node-lifecycle.js";
 import { HealthStatus } from "./health-status.js";
 import { ActivationLadder } from "./activation-ladder.js";
@@ -2641,6 +2641,26 @@ export class ChainNode {
         }
       }
       const candidateBlocks = [...this.blocks, block];
+      // A locally committed block that carries its own finality proof legitimately
+      // overrides a durable lock at the same height. Clear the stale lock before the
+      // fail-closed check so the commit (and later restart) do not halt, while sync
+      // paths remain fail-closed for the same conflict.
+      if (this.consensusSafety?.state?.lock) {
+        const safetyState = this.consensusSafety.state;
+        const lock = safetyState.lock;
+        const proofRound = block?.certificate?.round ?? block?.commitCertificate?.round ??
+          block?.finalityProof?.round ?? block?.finalityCertificate?.round ?? block?.proof?.round ?? null;
+        // A lock is released only by a finality proof from a strictly higher round at the
+        // same height (Tendermint lock-release rule). A same-or-lower round conflict stays
+        // fail-closed, matching the B58 protected rule.
+        if (block.height === safetyState.height && block.hash !== lock.hash &&
+            hasFinalityOverrideProof(block) &&
+            Number.isSafeInteger(proofRound) && proofRound > lock.round) {
+          const cleared = { ...safetyState, lock: null };
+          this.consensusSafety.persist(cleared);
+          this.consensusSafety.state = cleared;
+        }
+      }
       this.assertConsensusChainCompatible(candidateBlocks);
       try {
         this.persist(candidateBlocks);

@@ -24,7 +24,7 @@ function syncDirectory(path, io) {
 }
 
 
-function hasFinalityOverrideProof(block) {
+export function hasFinalityOverrideProof(block) {
   if (!block || typeof block !== "object" || Array.isArray(block)) return false;
   const candidates = [
     block.certificate,
@@ -146,17 +146,10 @@ export class ConsensusSafetyStore {
       const hasProof = Array.isArray(parsed.lock.polka) && parsed.lock.polka.length > 0;
       // An orphaned lock is one whose block is absent from the local chain and carries no
       // verified quorum proof. Such a lock cannot be reconciled with any chain and would only
-      // halt the node, so recover it before publishing state.
+      // halt the node, so recover it before publishing state. A lock present in the local chain
+      // or carrying a verified proof is preserved (conflicting chains still fail closed).
       const orphaned = !lockInLocalChain && !hasProof;
-      // A lock is also stale when the local chain has already replaced the locked block with a
-      // different block that carries its own finality proof (quorum/commit certificate). The local
-      // chain is the node's own replay-verified durable state, so a proven block at that height
-      // means the locked proposal lost and the chain already finalized the height. Clearing the
-      // stale lock lets startup recover (aligning with the B58 override rule for proven blocks)
-      // without weakening fail-closed for genuine same-height conflicts without proof.
-      const localReplacedWithProof = !!localAtLock && localAtLock.hash !== parsed.lock.hash &&
-        hasFinalityOverrideProof(localAtLock);
-      if (orphaned || localReplacedWithProof) {
+      if (orphaned) {
         parsed = { ...parsed, lock: null };
         try { this.persist(parsed); } catch { /* best effort; state still cleared in memory */ }
       }

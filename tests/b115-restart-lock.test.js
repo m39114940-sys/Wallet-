@@ -57,7 +57,7 @@ test("B115: a conflicting peer chain still halts the node (fail-closed) in the s
   });
 });
 
-test("B115: a stale lock replaced by a proven local block recovers without halt and without overwriting the locked block", async () => {
+test("B115: a same-height conflicting proof still halts at startup (B58 protected rule)", async () => {
   await withDir(async (dir) => {
     const store = new ConsensusSafetyStore({ dataDir: dir, chainId: "b115-stale-proof", validator: "validator-key" });
     store.load({ chainHeight: 0, blocks: [], allowInitialize: true });
@@ -67,13 +67,13 @@ test("B115: a stale lock replaced by a proven local block recovers without halt 
     // Lock carries a (losing) proposal proof, so it is NOT an orphan by the old rule.
     store.setLock(1, 2, { height: 1, hash: lockedHash, txs: [] }, [{ validator: "validator-key", signature: "polka" }]);
 
-    // Local chain replaced the locked block with a block carrying its own finality proof.
-    const replacedChain = [{ hash: "genesis" }, { height: 1, hash: provenHash, certificate: { quorum: true } }];
+    // A conflicting finality certificate at the same height must still halt (B58).
+    const conflictingChain = [{ hash: "genesis" }, { height: 1, hash: provenHash, certificate: { quorum: true } }];
     const reopened = new ConsensusSafetyStore({ dataDir: dir, chainId: "b115-stale-proof", validator: "validator-key" });
-    assert.doesNotThrow(() => reopened.load({ chainHeight: 1, blocks: replacedChain }));
-    assert.equal(reopened.state.lock, null, "stale proven lock is cleared during startup recovery");
-    // The locked block hash must not have overwritten the proven local block.
-    assert.equal(replacedChain[1].hash, provenHash);
+    assert.throws(() => reopened.load({ chainHeight: 1, blocks: conflictingChain }), { code: "CONSENSUS_LOCK_CONFLICT" });
+    assert.equal(reopened.state, null, "a rejected startup journal must not be published");
+    // The local chain is not overwritten by the (rejected) lock.
+    assert.equal(conflictingChain[1].hash, provenHash);
 
     // A lock present in the local chain survives.
     const dir2 = mkdtempSync(join(tmpdir(), "snn-b115-lock-2-"));

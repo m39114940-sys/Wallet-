@@ -13,12 +13,14 @@
 The remaining long-outage-load flake was a startup halt on a stale consensus lock. A frozen validator locked on a losing proposal that gathered partial votes (non-empty polka), so B114's orphan rule (no proof + absent from chain) preserved the lock. After the live quorum committed a different block at that height with a quorum certificate, the node's own durable chain carried that proven block, but startup recovery kept the stale lock. On restart, `ConsensusSafetyStore.load()` called `assertCanCommitChain` with the local chain; the block at the lock height differed from the lock hash and the equal height prevented the B58 override, so the node halted with `CONSENSUS_LOCK_CONFLICT` before the wallet API was ready (`v4 exited before wallet API on restarted v4`).
 
 ## 3. Fix
-- node/consensus-safety.js `load()`: expanded startup recovery to also clear a lock when the local chain has replaced the locked block with a different block carrying its own finality proof (`hasFinalityOverrideProof`). This treats the node's replay-verified durable chain as overriding the stale lock, matching the B58 proven-block rule, while preserving fail-closed for conflicts without proof.
+- First attempt (rejected): expanding `ConsensusSafetyStore.load()` to clear a lock whenever the local chain replaced the locked block with a proven block. This broke the B58 invariant that a conflicting finality certificate at the same height still halts (tests/b58-consensus-lock-recovery.test.js:38/73 and the V2 fail-closed tests). Reverted node/consensus-safety.js to main (750e877b); only the orphaned-lock (no proof, absent) recovery remains.
+- Correct fix (root cause): node/chain-node.js `commitBlock()` now clears a stale durable lock when the locally committed block carries its own finality proof from a strictly higher round at the lock height (Tendermint lock-release rule). This advances the safety state legitimately at commit time, so after a restart the lock is already gone and `assertCanCommitChain` (still fail-closed) sees no conflict. The sync path is untouched and remains fail-closed.
 - Sync path unchanged: `adoptSyncedChain` still calls `assertConsensusChainCompatible` (fail-closed).
 - Hybrid transport: downgrade rejection already enforced on /submit-share (missing packet -> SHARE_UNSEALED; suite/version mismatch -> HYBRID_CHANNEL_*_MISMATCH); no silent fallback added.
 
 ## 4. Tests
-- tests/b115-restart-lock.test.js: fail-closed sync conflict; stale proven lock recovers without halt and without overwriting locked block; orphaned lock recovery.
+- tests/b115-restart-lock.test.js: fail-closed sync conflict; same-height conflicting proof still halts (B58 protected rule); orphaned lock recovery; lock survives when its block is present.
+- tests/b115-chainnode-restart-lock.test.js: real chain-node path: a proven local commit clears the stale lock, restart does not halt, lock stays cleared, local chain unchanged.
 - tests/b115-hybrid-mining-transport.test.js: round trip, version downgrade rejected, replay rejected, signed share verify.
 - tests/b115-economy-share-rollback.test.js: share-batch rollback leaves no financial trace; reconcile preserves sum.
 - Existing suites: consensus-safety, stateroot-v2-peer-sync, long-outage-load.

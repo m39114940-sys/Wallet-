@@ -265,12 +265,19 @@ test("B110: restart keeps state and no duplicate payment", { timeout: 240_000 },
     }
     await Promise.all(nodes.map((n) => n.handle.ready));
 
-    for (const n of [0, 1]) {
+    // Seal block 1 with a primer transaction so the measured transactions land in block 2.
+    const primerTx = await signedTransfer(alice, bob.address, "1", 0);
+    await peerRequest({ url: nodes[0].url, method: "POST", path: "/tx", body: primerTx, pins, identity: clientIdentity, timeoutMs: 5_000 });
+    await waitForHeight(nodes, pins, clientIdentity, 1);
+
+    for (const n of [1, 2]) {
       const tx = await signedTransfer(alice, bob.address, "1", n);
       await peerRequest({ url: nodes[0].url, method: "POST", path: "/tx", body: tx, pins, identity: clientIdentity, timeoutMs: 5_000 });
     }
-    await new Promise((r) => setTimeout(r, 20_000));
-    const before = (await peerRequest({ url: nodes[0].url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 })).body.tipHash;
+    await waitForHeight(nodes, pins, clientIdentity, 2);
+    const beforeStatus = (await peerRequest({ url: nodes[0].url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 })).body;
+    const beforeHeight = beforeStatus.height;
+    const before = beforeStatus.tipHash;
 
     // Kill node 0 and restart.
     await stopProcess(nodes[0].handle);
@@ -290,13 +297,13 @@ test("B110: restart keeps state and no duplicate payment", { timeout: 240_000 },
     while (Date.now() < deadline) {
       try {
         statuses = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 }).then((r) => r.body)));
-        if (statuses[0].height >= 2 && new Set(statuses.map((s) => s.tipHash)).size === 1) break;
+        if (statuses[0].height >= beforeHeight && new Set(statuses.map((s) => s.tipHash)).size === 1) break;
       } catch {}
       await new Promise((r) => setTimeout(r, 1_000));
     }
     const roots = statuses.map((s) => s.tipHash);
     assert.equal(new Set(roots).size, 1, "tip hashes differ after restart");
-    assert.ok(statuses[0].height >= 2, "restarted node height regressed");
+    assert.ok(statuses[0].height >= beforeHeight, "restarted node height regressed");
   } finally {
     await Promise.all(children.map(stopProcess));
     rmSync(dir, { recursive: true, force: true });

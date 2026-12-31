@@ -27,6 +27,21 @@ const MINING_METRICS_RATE_LIMIT = 60;
 const MINING_METRICS_WINDOW_MS = 60_000;
 const MINING_METRICS_RATE = new WeakMap();
 
+// Resolve the per-node mining-metrics limit. A positive safe integer in the node config
+// overrides the temporary default; anything else keeps the default so a bad config cannot
+// disable the limit.
+function miningMetricsRateLimit(node) {
+  const sources = [node?.testnetConfig, node?.config, node];
+  for (const source of sources) {
+    if (!source || typeof source !== "object") continue;
+    const raw = source.miningMetricsRateLimit
+      ?? source?.miningMetrics?.rateLimit
+      ?? source?.rateLimits?.snn_miningMetrics;
+    if (Number.isSafeInteger(raw) && raw >= 1) return raw;
+  }
+  return MINING_METRICS_RATE_LIMIT;
+}
+
 export const RPC_ERRORS = Object.freeze({
   INVALID_REQUEST: -32600,
   METHOD_NOT_FOUND: -32601,
@@ -734,9 +749,10 @@ const METHODS = {
       if (!ht && !p2p) throw new RpcParamError("mining metrics are not enabled on this node", "MINING_METRICS_DISABLED");
       // Per-node rate limit (read-only endpoint).
       const now = Date.now();
+      const limit = miningMetricsRateLimit(node);
       const bucket = MINING_METRICS_RATE.get(node) ?? [];
       const live = bucket.filter((t) => now - t < MINING_METRICS_WINDOW_MS);
-      if (live.length >= MINING_METRICS_RATE_LIMIT) {
+      if (live.length >= limit) {
         MINING_METRICS_RATE.set(node, live);
         throw new RpcParamError("mining metrics rate limit exceeded", "MINING_METRICS_RATE_LIMITED");
       }

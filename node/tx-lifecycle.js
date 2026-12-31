@@ -114,8 +114,12 @@ export function transitionAllowed(from, to) {
   return Object.prototype.hasOwnProperty.call(TX_TRANSITION_TABLE[from], to);
 }
 
-export function assertTransitionAllowed(from, to) {
-  if (from !== null && TERMINAL_STATES.has(from)) {
+export function assertTransitionAllowed(from, to, { force = false } = {}) {
+  // A quorum-certified commit may legitimately land after a transaction expired
+  // locally. That single auditable override (TX_COMMITTED_AFTER_LOCAL_EXPIRY)
+  // is the only terminal -> Committed transition permitted, and only when the
+  // caller explicitly forces it.
+  if (from !== null && TERMINAL_STATES.has(from) && !(force === true && to === "Committed")) {
     const error = new Error(`transaction state ${from} is terminal`);
     error.code = "TX_TRANSITION_TERMINAL";
     throw error;
@@ -203,7 +207,9 @@ export class TxLifecycle {
       error.code = "TX_LOG_STATE_MISMATCH";
       throw error;
     }
-    assertTransitionAllowed(previous, entry.to);
+    const forced = entry.reasonCode === "TX_COMMITTED_AFTER_LOCAL_EXPIRY" &&
+      previous !== null && TERMINAL_STATES.has(previous) && entry.to === "Committed";
+    assertTransitionAllowed(previous, entry.to, { force: forced });
     this.#entries.set(entry.txId, this.#makeEntry(entry.txId, entry.to, {
       reasonCode: entry.reasonCode,
       height: entry.height,
@@ -395,7 +401,9 @@ export class TxLifecycle {
     for (const [txId, item] of chain) {
       const current = preview.get(txId)?.state ?? null;
       if (current !== null && TERMINAL_STATES.has(current) && current !== "Committed") {
-        if (repairTerminal && current === "Rejected") {
+        // A transaction that expired (or was rejected) locally can still be committed by quorum.
+        // Repair that stale terminal state during sync adoption so the committed chain wins.
+        if (repairTerminal && (current === "Rejected" || current === "Expired")) {
           preview.delete(txId);
           continue;
         }

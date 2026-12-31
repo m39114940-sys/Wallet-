@@ -74,8 +74,10 @@ function validateTransition(entry, previousState, { corrupt = false } = {}) {
   if (entry.height !== null && (!Number.isSafeInteger(entry.height) || entry.height < 0)) bad("TX_LOG_CORRUPT");
   if (entry.blockHash !== null && (typeof entry.blockHash !== "string" || !HASH_64.test(entry.blockHash))) bad("TX_LOG_CORRUPT");
   if (!Number.isSafeInteger(entry.at) || entry.at < 0) bad("TX_LOG_CORRUPT");
+  const forced = entry.reasonCode === "TX_COMMITTED_AFTER_LOCAL_EXPIRY" &&
+    entry.from !== null && TERMINAL_STATES.has(entry.from) && entry.to === "Committed";
   try {
-    assertTransitionAllowed(entry.from, entry.to);
+    assertTransitionAllowed(entry.from, entry.to, { force: forced });
   } catch (error) {
     if (corrupt) throw fail("TX_LOG_CORRUPT", error);
     throw fail(error.code, error);

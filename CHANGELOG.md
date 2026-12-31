@@ -1,3 +1,8 @@
+## 0.22.51 (2026-12-31)
+- B120: bounded startup sync (syncFromPeers maxDurationMs + per-peer timeout, retry/backoff and logged failures) so an overloaded or unreachable peer cannot block block production; root cause of the B119 baseline-startup flake was the unbounded startup sync path, not the test. Hybrid share signatures are now mandatory on the transport with no bypass flag. Negative tests cover duplicate share, nonce range and unsigned share rejection. Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
+- Verified: b120-startup-sync-bound and b120-mining-share-limits targeted; b119-p2p-mining-share-transport targeted; run-tests --verify.
+- Not checked: Windows CI, real devices, deeper soak, Node v22 reproduction.
+
 ## 0.22.50 (2026-12-31)
 - B119: fixed diagnostic scoping in long-outage-load so SNN_TRACE dumps real node state (ports now module-scoped). Added per-peer sync timeout (syncTimeoutMs, default 30000 ms) with SYNC_TIMEOUT and logging. Hardened SIGCONT recovery: reconnect peers, then 10 bounded sync rounds with logged failures. Hybrid share transport regression now covers three nodes and verifies a resent share is not credited twice (HYBRID_TRANSPORT_REPLAYED_SHARE + durable submission store). Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
 - Verified: long-outage-load 16 pass (1 environment-induced failure at baseline startup under extreme load); b119-p2p-mining-share-transport targeted; run-tests --verify.

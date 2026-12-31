@@ -316,7 +316,8 @@ export class HybridPeerTransport {
     this.identityRateBurst = Number.isSafeInteger(o.identityRateBurst) && o.identityRateBurst > 0 ? o.identityRateBurst : 100000;
     this.identityBuckets = new Map();
     this.buckets = new Map(); // peerId -> token bucket
-    this.requireSignedShares = o.requireSignedShares === true;
+    // Hybrid signatures are mandatory for every share; there is no bypass flag.
+    this.requireSignedShares = true;
     this.counters = {
       handshakes: 0,
       keyRotations: 0,

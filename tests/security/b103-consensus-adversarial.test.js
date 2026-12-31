@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { FinalityTracker } from "../../node/consensus-finality.js";
 import { validateRoster, authorityKey } from "../../node/authority-roster.js";
@@ -77,9 +78,10 @@ test("B103: SIGKILL during write leaves valid state", async () => {
   const dir = mkdtempSync(join(tmpdir(), "b103kill-"));
   try {
     const p = join(dir, "tx.json");
+    const storeUrl = pathToFileURL(join(process.cwd(), "node", "durable-transaction-store.js")).href;
     const script = join(dir, "writer.mjs");
     writeFileSync(script, `
-import { DurableTransactionStore } from "${process.cwd()}/node/durable-transaction-store.js";
+import { DurableTransactionStore } from ${JSON.stringify(storeUrl)};
 const store = new DurableTransactionStore({ path: ${JSON.stringify(p)} });
 let i = 0;
 while (true) {
@@ -90,8 +92,10 @@ while (true) {
 }
 `);
     const child = spawn(process.execPath, [script], { stdio: "ignore" });
-    await new Promise((resolve) => setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 300));
-    await new Promise((resolve) => child.on("exit", resolve));
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    const timer = setTimeout(() => { child.kill("SIGKILL"); }, 300);
+    await exited;
+    clearTimeout(timer);
     // load should not throw
     const store = new DurableTransactionStore({ path: p });
     assert.ok(Array.isArray(store.list()));

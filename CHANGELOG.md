@@ -1,3 +1,8 @@
+## 0.22.54 (2026-12-31)
+- B123: protocol hardening. Added `node/protocol-config.js` with validated/frozen production values (replay window 5 min, timestamp skew 60 s, session key TTL 15 min, max 2 live keys, P2P peer/global/route/body/queue/client caps, mining nonce caps, wallet caps) rejecting NaN, negative, out-of-bounds and conflicting settings. Added `node/protocol-envelope.js` for the exact signed/timestamped envelope `{version, sessionId, peerId, seq, timestamp, payload, sig}`, per-session seq replay tracking, scoped session key rotation/expiry, existing X25519+ML-KEM-768 payload sealing, verified-identity quotas with an independent global cap, and bounded per-peer/global queues with explicit `enqueue` backpressure (`P2P_PEER_QUEUE_FULL`/`P2P_QUEUE_FULL`). Wired strict envelope verification into `/mining/work`, `/mining/solution` and `/consensus` when supplied, identity-bound quotas on mining/`/submit-share`/consensus/P2P channels, and queue/quota/guard stats. Wallet API now rate-limits per verified session identity and per route instead of one shared `127.0.0.1` bucket, while keeping an independent global cap. Documented the `js/app.js:56` CodeQL clear-text alert as a false positive (only AES-GCM ciphertext and a `"1"` flag are stored). No Genesis, economy value, Mainnet or new cryptography; legacy B122/plain requests remain accepted. Audit added. Version 0.22.54.
+- Verified: b123-protocol-hardening 8/8; wallet-api 6/6; p2p-abuse-limits 10/10; b122-p2p-phone-mining 1/1; b111/b52 7/7; share/consensus HTTPS routes 19/19; run-tests --verify and stress-runner --ci results recorded in the PR summary.
+- Not checked: Windows CI, Node v22 CI, real devices/browser, full outbound envelope migration (legacy formats still accepted).
+
 ## 0.22.53 (2026-12-31)
 - B122: phone mining security hardening (base `origin/main` B120 `91ec4e58`; B121 not merged). P2P mining work/solution messages now require an Ed25519 signature over the canonical message, bound to the authenticated peer node key on `/mining/work` and `/mining/solution`; unsigned, wrong-key, unknown-peer, replayed submission-id, duplicate nonce and wrong-sender shares are rejected. Added per-peer nonce cap per job, bounded replay tables and bounded anti-cheat state. Phone resource policy fails closed on missing thermal/CPU/thread/battery/memory signals (explicit `cpuStatus: unavailable` only throttles), production supervisor requires a trusted adapter, does not trust a charging claim and defaults thermal stop to `warm`. `/submit-share` dedup key is global by chain+job+nonce (no cross-identity double credit across restart), requires a matching hash and rejects expired jobs. Per-route rate limits and tighter body caps on `/mining/work`, `/mining/solution` and `/consensus`. Hybrid transport treats the registered miner key as authoritative (no public-key override) and rejects claimed units above the proven nonce. Real TLS/TCP evidence with 3 nodes and an external phone miner in `evidence/b122-phone-mining-security.json`; audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
 - Verified: b122-phone-mining-security, b122-p2p-phone-mining targeted; 351 mining/phone related tests pass; 30 route/handshake/lease tests pass; run-tests --verify (4 shards, 422 files).
@@ -18,7 +23,7 @@
 - Not checked: Windows CI, real devices, deeper soak, Node v22 reproduction of the flake.
 
 ## 0.22.49 (2026-12-31)
-- B118: outage diagnostics (SNN_TRACE=1) added to long-outage-load path without changing assertions; node status fields (height, round, peers, mempool) dumped on timeout. Mining share distribution exercised over real P2P transport (hybrid-signed share accepted once, duplicate/reused nonce rejected) with two-node adversarial test. Phone mining supervisor persists state across stop/restart and records battery/heat/CPU limits in node state. Economy boundaries verified at 300000/600000 halving with 90/5/5 split, 60M budget, 100M cap. Regression tests added (b118-*). Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
+- B118: outage diagnostics (SNN_TRACE=1) added to long-outage-load path without changing assertions; node status fields (height, round, peers, mempool) dumped on timeout. Mining share distribution exercised over real P2P transport (hybrid-signed share accepted once, duplicate/reused nonce rejected) with two-node adversarial test. Phone mining supervisor persists state across stop/restart and records battery/heat/CPU limits in node state. Economy boundaries verified at 300000/600000 halving with 90/5/5 split, 60M budget, 100M cap. Regression tests added (b118-*). Audit report with 9 sections added. No Genesis, economy (100 SNN/block, 90/5/5), Mainnet or new financial feature changes.
 - Verified: long-outage-load passes with SNN_TRACE=1; b118-p2p-mining-share-transport, b118-phone-mining-supervisor, b118-economy-boundaries targeted; run-tests --verify.
 - Not checked: Windows CI, real devices, deeper soak, Node v22 reproduction of the flake.
 
@@ -248,7 +253,7 @@
 - B56: browser phone resource adapter with async Battery API snapshot, strict validation, null CPU load; /submit-share requires full hybrid signature; added adapter, hybrid share e2e, and economics tests.
 - Not delivered in B56: real Android device verification (tests are simulated); economics code already implemented earlier, B56 adds boundary/concurrency tests only.
 
-## 0.17.0 (2026-12-28)
+## 0.17.0 (2026-12-27)
 - B55: ML-DSA-65 hybrid signer/verifier fail-closed on Node <24.8; phone mining resource validation and supervisor binding; long-outage flake root-cause fix; HSM PKCS#11 fail-closed preserved.
 
 ## 0.16.0 (2026-12-27)
@@ -293,4 +298,3 @@
 ## B47 round 5
 - /submit-share now requires hybrid transport and a sealed packet; real PoW verification, job-scoped nonce range, durable credit via RewardClaimStore.
 - /work issues a job-scoped nonce range; duplicate shares rejected with DUPLICATE_SHARE.
-- p2p.stats exposes acceptedShares, invalidPow, duplicateClaims, credited.

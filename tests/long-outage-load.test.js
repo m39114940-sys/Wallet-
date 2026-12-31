@@ -20,6 +20,8 @@ const CHAIN = "snn-long-outage-itest";
 const ROUND_MS = 500;
 const LOSS = "0.1";
 const LOSS_SEED = process.env.SNN_LOSS_SEED ?? "42";
+const SNN_TRACE = process.env.SNN_TRACE === "1" || process.env.SNN_TRACE === "true";
+function trace(...args) { if (SNN_TRACE) process.stderr.write("[SNN_TRACE] " + args.map((a)=>typeof a==="string"?a:JSON.stringify(a)).join(" ") + "\n"); }
 const KEY_PASSPHRASE = "long-outage-test-passphrase";
 const START_UNITS = 100_000_000n; // 100 SNN per Testnet allocation
 const BURST = 12; // transfers finalized while one validator is frozen
@@ -42,17 +44,41 @@ function freePort() {
 
 const walletFetch = (port) => (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init);
 
+async function dumpDiagnostics(label) {
+  if (!SNN_TRACE) return;
+  const out = { label, ts: Date.now() };
+  try {
+    if (Array.isArray(ports)) {
+      out.nodes = [];
+      for (let i = 0; i < ports.length; i++) {
+        const info = { index: i, port: ports[i] };
+        try {
+          const r = await fetch(`http://127.0.0.1:${ports[i]}/status`);
+          info.status = await r.json();
+        } catch (e) { info.statusError = String(e?.message ?? e); }
+        if (Array.isArray(procs) && procs[i]) {
+          info.exitCode = procs[i].exitCode;
+          info.signalCode = procs[i].signalCode;
+          info.stderrTail = (procs[i].stderrLines ?? []).slice(-10);
+        }
+        out.nodes.push(info);
+      }
+    }
+  } catch (e) { out.error = String(e?.message ?? e); }
+  trace("DIAG", out);
+}
 async function waitFor(predicate, label, timeoutMs = 60_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     try {
       const v = await predicate();
       if (v) return v;
-    } catch {
-      /* node busy or not ready yet */
+    } catch (e) {
+      if (SNN_TRACE) trace("waitFor catch", { label, err: String(e?.message ?? e) });
     }
     await new Promise((r) => setTimeout(r, 250));
   }
+  await dumpDiagnostics(label);
   throw new Error(`timed out waiting for ${label}`);
 }
 
@@ -107,7 +133,7 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
         child.stderrLines.push(line);
         if (child.stderrLines.length > 40) child.stderrLines.shift();
       }
-      if (process.env.SNN_TEST_DEBUG) process.stderr.write(d);
+      if (process.env.SNN_TEST_DEBUG || SNN_TRACE) process.stderr.write(d);
     });
     procs[i] = child;
     return child;

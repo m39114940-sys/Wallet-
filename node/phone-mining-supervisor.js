@@ -133,8 +133,8 @@ export class PhoneMiningSupervisor {
 
   stop(reason = "stopped") {
     if (this.state === "stopped") return this.status();
-    this.save();
     this.#transition("stopped", reason);
+    this.save();
     return this.status();
   }
 
@@ -255,6 +255,14 @@ export class PhoneMiningSupervisor {
       sharesSent: this.sharesSent.size,
       pauseReason: this.pauseReason,
       backoffUntil: this.backoffUntil,
+      lastTickAt: this.lastTickAt,
+      limits: {
+        maxCpuShare: this.policy.maxCpuShare,
+        minFreeMemoryBytes: this.policy.minFreeMemoryBytes,
+        thermalStopState: this.policy.thermalStopState,
+        minBatteryLevel: this.policy.minBatteryLevel,
+        maxWorkers: this.policy.maxWorkers,
+      },
     };
   }
 }

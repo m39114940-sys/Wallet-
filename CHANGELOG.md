@@ -1,6 +1,7 @@
 ## 0.22.42 (2026-12-31)
 - B111: stabilized B110 restart test (root cause: txs could land in one block, leaving height 1 under idle consensus; primer tx seals block 1 so measured txs land in block 2; assertion now checks no height regression). Configurable snn_miningMetrics rate limit (default 60/min) and P2P peer/global limits with clear 429; bounded reject logging.
-- Verified: B110 3/3 pass; B111 rate limit tests 2/2 pass; B91 8/8 pass.
+- Fix: duplicate /submit-share with B110 idempotency key now returns 400 DUPLICATE_SHARE again and is not counted as credited. `recordClaim` gained opt-in `rejectIdempotentReplay`; default idempotent behavior unchanged. Covered by B47/B50 regression tests (12/12 pass).
+- Verified: B110 3/3 pass; B111 rate limit tests 2/2 pass; B91 8/8 pass; B47/B50 12/12 pass; B98/B85/B47-reward 32/32 pass.
 
 ## 0.22.41 (2026-12-31)
 - B110: numeric reward/fee split verification 90/5/5 across 3 real nodes; phone mining supervisor wired into node path; restart idempotency.

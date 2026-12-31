@@ -3459,6 +3459,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
               chainId: job.chainId,
               message: signMessage,
               idempotencyKey: shareId,
+              rejectIdempotentReplay: true,
               verifyHybrid: async (pk, msg, sig) => {
                 try {
                   const edPub = Buffer.from(String(pk ?? ""), "hex");
@@ -3476,7 +3477,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           } catch (err) {
             const rawCode = (err && err.code) ? err.code : "SHARE_REJECTED";
             const code = rawCode === "REWARD_CLAIM_SIGNATURE_INVALID" ? "SHARE_SIGNATURE_INVALID" : rawCode;
-            if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY") {
+            if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY" || code === "REWARD_CLAIM_IDEMPOTENCY_REPLAY") {
               node.rejectedShares = (node.rejectedShares ?? 0) + 1;
               return sendJson(res, 400, { accepted: false, code: "DUPLICATE_SHARE" });
             }

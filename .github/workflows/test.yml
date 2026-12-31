@@ -38,14 +38,20 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
+        timeout-minutes: 5
         run: npm ci --no-audit --no-fund
       - name: Audit production dependencies
+        timeout-minutes: 5
         run: npm audit --audit-level=high
       - name: Run test shard
         shell: bash
-        run: TEST_SHARD=${{ matrix.shard }}/4 npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
-      - name: Upload test output on failure
-        if: failure()
+        # Stream the output so a hung test is visible in the job log instead of
+        # staying invisible inside a redirected file until the job times out.
+        run: |
+          set -o pipefail
+          TEST_SHARD=${{ matrix.shard }}/4 npm test 2>&1 | tee test-output.txt
+      - name: Upload test output on failure or cancel
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-output-shard${{ matrix.shard }}
@@ -307,9 +313,12 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run complete test suite
         shell: bash
-        run: npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
-      - name: Upload test output on failure
-        if: failure()
+        # Stream the output so a hung test is visible in the job log.
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.txt
+      - name: Upload test output on failure or cancel
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-output-${{ matrix.os }}-node${{ matrix.node }}

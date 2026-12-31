@@ -6,6 +6,7 @@
 // Current peers validate only the missing suffix against the trusted local prefix; legacy peers still require full replay. No snapshot or pruning exists.
 
 import { constants, fstatSync, lstatSync, mkdirSync, readFileSync, renameSync, existsSync, rmSync, openSync, fsyncSync, closeSync, writeSync } from "node:fs";
+import os from "node:os";
 import { RecordLog } from "../js/record-log.js";
 import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
@@ -654,7 +655,28 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
     this.#loadFeeHolds();
-    this.phoneMiningSupervisor = new PhoneMiningSupervisor({ filePath: join(this.dataDir, "phone-mining-supervisor.json"), logger: this.log });
+    const resourceAdapter = {
+      read: () => {
+        try {
+          const cpus = os.cpus() || [];
+          const load = os.loadavg ? (os.loadavg()[0] || 0) : 0;
+          const cpuCount = cpus.length || 1;
+          const cpuLoad = cpuCount > 0 ? Math.min(1, Math.max(0, load / cpuCount)) : 0;
+          return {
+            availableMemoryBytes: os.freemem ? os.freemem() : 0,
+            freeMemoryBytes: os.freemem ? os.freemem() : 0,
+            cpuLoad,
+            batteryLevel: 1,
+            charging: true,
+            thermalState: "normal",
+            cpuCount,
+          };
+        } catch {
+          return { availableMemoryBytes: 0, freeMemoryBytes: 0, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 1 };
+        }
+      },
+    };
+    this.phoneMiningSupervisor = new PhoneMiningSupervisor({ filePath: join(this.dataDir, "phone-mining-supervisor.json"), resourceAdapter, logger: this.log });
     try { this.phoneMiningSupervisor.start({}); } catch (e) { this.log("phone-mining supervisor start skipped: " + (e?.message ?? String(e))); }
     attachFeeModel(this, { filePath: join(this.dataDir, "fee-ops.jsonl") });
     this.#feeOpRecorded = new Set((this.feeModel?.getOps() ?? []).map((op) => op.txHash).filter(Boolean));

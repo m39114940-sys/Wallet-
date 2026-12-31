@@ -36,7 +36,27 @@ function startProcess(args) {
     child.stdout.on("data", check); check();
     child.once("exit", (code, signal) => { clearTimeout(t); reject(new Error(`exited ${code}/${signal}; stderr=${stderr}`)); });
   });
-  return { child, ready };
+  return { child, ready, output: () => ({ stdout, stderr }) };
+}
+
+async function waitForHeight(nodes, pins, identity, target, budgetMs) {
+  const deadline = Date.now() + budgetMs;
+  let last = [];
+  while (Date.now() < deadline) {
+    try {
+      last = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity, timeoutMs: 5_000 }).then((r) => r.body)));
+      if (last.every((s) => (s.height ?? 0) >= target)) return last;
+    } catch (err) {
+      last = last.length ? last : [];
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  const report = nodes.map((n, i) => {
+    const out = n.handle.output ? n.handle.output() : { stdout: "", stderr: "" };
+    const status = last[i] ? JSON.stringify({ height: last[i].height, tipHash: last[i].tipHash, peers: last[i].peers }) : "no status";
+    return `node ${i}: ${status}; stderr=${(out.stderr || "").slice(-1_500)}`;
+  }).join("\n");
+  throw new Error(`nodes did not reach height ${target} within ${budgetMs}ms\n${report}`);
 }
 
 async function stopProcess(p) {
@@ -93,16 +113,9 @@ test("B109: three nodes produce blocks and share state root", { timeout: 180_000
       await peerRequest({ url: nodes[0].url, method: "POST", path: "/tx", body: tx, pins, identity: clientIdentity, timeoutMs: 5_000 });
     }
 
-    await new Promise((resolve) => {
-      const check = async () => {
-        try {
-          const statuses = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 }).then((r) => r.body)));
-          if (statuses.every((s) => (s.height ?? 0) >= 2)) { resolve(); return; }
-        } catch {}
-        setTimeout(check, 1_000);
-      };
-      check();
-    });
+    // Bounded wait with diagnostics: an unbounded poll only surfaced as a
+    // 180s test timeout with no information about why the nodes stopped.
+    await waitForHeight(nodes, pins, clientIdentity, 2, 60_000);
 
     const statuses = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 }).then((r) => r.body)));
     const roots = statuses.map((s) => s.tipHash);

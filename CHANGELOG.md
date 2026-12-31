@@ -1,3 +1,8 @@
+## 0.22.47 (2026-12-31)
+- B116: deterministic 3-node evidence harness (`scripts/b116-evidence-harness.mjs`) writing `evidence/b116-three-node-evidence.json` (SHA, heights before/after, round, lock state, convergence result) with validating test. Hybrid share downgrade rejection verified on the real `/submit-share` path with adversarial tests (tampered envelope, missing public keys, weak signature); valid hybrid share still accepted. Phone mining resource limits exercised at node level (hot pause + resume without duplicate share, low-battery restart resume, CPU limit) with wiring check. Audit report with 9 sections added. No Genesis, economy (100 SNN/block, 90/5/5), Mainnet or new financial feature changes.
+- Verified: b116-evidence-harness passes (converged); b116-hybrid-share-downgrade and b116-phone-mining-node targeted; run-tests --verify.
+- Not checked: Windows CI, real devices, transaction-producing evidence scenario, deeper soak.
+
 ## 0.22.46 (2026-12-31)
 - B115: eliminated remaining long-outage-load flake root cause: stale consensus lock with a finality proof that the local chain already replaced with a proven block is now recovered at startup (clear lock before sync), while genuine conflicts without proof stay fail-closed. Hybrid mining transport keeps downgrade rejection (old suite/version rejected with clear code, no silent fallback) on the real /submit-share path. Economy pinned at 90/5/5 and 100 SNN/block; added regression tests for share-batch rollback leaving no financial trace and reconcile preserving sum after reorg.
 - Verified: long-outage-load 3/3 pass; consensus-safety + stateroot-v2-peer-sync green; run-tests --verify 4 shards.

@@ -171,7 +171,7 @@ export class ChainNode {
   #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true, snapshotPath = null, snapshot = null, snapshotDir = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, syncTimeoutMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true, snapshotPath = null, snapshot = null, snapshotDir = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -229,6 +229,9 @@ export class ChainNode {
       this.hybridPeerTransport = this.hybridTransport;
     }
     if (!Number.isSafeInteger(syncIntervalMs) || syncIntervalMs < 1) throw new TypeError("syncIntervalMs must be a positive safe integer");
+    const resolvedSyncTimeoutMs = (syncTimeoutMs === undefined || syncTimeoutMs === null) ? 30_000 : Number(syncTimeoutMs);
+    if (!Number.isSafeInteger(resolvedSyncTimeoutMs) || resolvedSyncTimeoutMs < 100) throw new TypeError("syncTimeoutMs must be a positive safe integer of at least 100");
+    this.syncTimeoutMs = resolvedSyncTimeoutMs;
     if (!Number.isSafeInteger(maxMempoolBytes) || maxMempoolBytes < 1 || maxMempoolBytes > MAX_MEMPOOL_BYTES_HARD_LIMIT) throw new TypeError("maxMempoolBytes must be a positive safe integer no greater than 64 MiB");
     this.syncIntervalMs = syncIntervalMs;
     this.maxMempoolBytes = maxMempoolBytes;
@@ -2924,7 +2927,14 @@ export class ChainNode {
     const existing = this.syncTasks.get(url);
     if (existing) return existing;
     let tracked;
-    const task = Promise.resolve().then(() => this.syncInternal(url));
+    const task = Promise.resolve().then(() => Promise.race([
+      this.syncInternal(url),
+      new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new ChainError("SYNC_TIMEOUT", "انتهت مهلة المزامنة مع النظير.")), this.syncTimeoutMs ?? 30_000);
+        // Keep the timer from keeping the process alive if the sync finishes first.
+        if (typeof timer?.unref === "function") timer.unref();
+      }),
+    ]));
     tracked = task.finally(() => {
       this.activeSyncs.delete(tracked);
       if (this.syncTasks.get(url) === tracked) this.syncTasks.delete(url);

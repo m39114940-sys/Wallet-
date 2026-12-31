@@ -3830,7 +3830,11 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       req.socket.destroy();
       return;
     }
-    if (!allow(remote)) {
+    // Key the per-peer rate limit by the authenticated TLS fingerprint when one
+    // is available, so peers that legitimately share an IP (localhost testnets,
+    // NAT) do not consume each other's token bucket. Fall back to the remote
+    // address for unpinned/unauthenticated connections.
+    if (!allow(peer)) {
       logReject("RATE_LIMITED", peer);
       res.setHeader("Retry-After", "1");
       return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });

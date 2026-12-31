@@ -26,6 +26,7 @@ import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
 import { MiningP2PService } from "./mining-p2p-service.js";
+import { signWorkMessage, verifyWorkMessageSignature } from "./p2p-mining-messages.js";
 import { ExternalMinerHttpsTransport } from "./external-miner-https-transport.js";
 import { ConsensusSafetyStore, hasFinalityOverrideProof } from "./consensus-safety.js";
 import { NodeLifecycle } from "./node-lifecycle.js";
@@ -766,6 +767,10 @@ export class ChainNode {
           genesisHash: this.blocks[0]?.hash ?? genesisBlock(this.genesis).hash,
           selfNodeId: this.nodeIdentity?.nodeId ?? "self-node",
           send: (url, path, body) => this.post(url, path, body),
+          signMessage: async (message) => {
+            if (!this.nodeIdentity?.privateKeyDer) return null;
+            return signWorkMessage(message, this.nodeIdentity.privateKeyDer);
+          },
           log: this.log,
         });
       }
@@ -3364,6 +3369,32 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
   const logReject = (code, peer) => {
     try { log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
   };
+  // B122: per-route service limits. Mining and consensus routes have their own
+  // per-peer token bucket and a tighter request body cap than the global default.
+  const ROUTE_LIMITS = Object.freeze({
+    "/mining/work": Object.freeze({ ratePerSec: 10, burst: 20, maxMessageBytes: 64 * 1024 }),
+    "/mining/solution": Object.freeze({ ratePerSec: 10, burst: 20, maxMessageBytes: 64 * 1024 }),
+    "/consensus": Object.freeze({ ratePerSec: 50, burst: 100, maxMessageBytes: 512 * 1024 }),
+  });
+  const routeLimiters = new Map();
+  for (const [routePath, cfg] of Object.entries(ROUTE_LIMITS)) {
+    routeLimiters.set(routePath, makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: cfg.ratePerSec, burst: cfg.burst }));
+  }
+  const verifyMiningPeerEnvelope = async (peerId, body) => {
+    const key = node.authenticatedPeers?.get?.(peerId)?.publicKey;
+    if (typeof key !== "string" || !/^[0-9a-f]{64}$/i.test(key)) {
+      return { ok: false, status: 403, error: "peer key unknown", code: "MINING_PEER_KEY_UNKNOWN" };
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return { ok: false, status: 400, error: "invalid body", code: "MINING_PEER_BODY_INVALID" };
+    }
+    if (typeof body.signature !== "string" || body.signature.length === 0) {
+      return { ok: false, status: 403, error: "signature required", code: "MINING_PEER_SIGNATURE_REQUIRED" };
+    }
+    const ok = await verifyWorkMessageSignature(body.message, key, body.signature);
+    if (!ok) return { ok: false, status: 403, error: "signature invalid", code: "MINING_PEER_SIGNATURE_INVALID" };
+    return { ok: true };
+  };
   const allow = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPeerRatePerSec, burst: limits.maxPerPeerBurst });
   const allowPubkey = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPubkeyRatePerSec, burst: limits.maxPerPubkeyBurst });
   const allowConnection = createConnectionRateLimiter({ ratePerSec: limits.maxPerConnectionRatePerSec, burst: limits.maxPerConnectionBurst });
@@ -3519,9 +3550,27 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
             return sendJson(res, 400, { accepted: false, code: "SHARE_POW_INVALID" });
           }
 
-          // Credit once via durable reward claim store.
+          // B122: the share must belong to this job/chain and carry a hash that matches
+          // the work actually computed. A missing hash would let a signature cover empty text.
+          if (typeof share.chainId === "string" && share.chainId !== job.chainId) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_WRONG_CHAIN" });
+          }
+          if (typeof job.expiresAt === "number" && Number.isFinite(job.expiresAt) && job.expiresAt <= Date.now()) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_JOB_EXPIRED" });
+          }
+          if (typeof share.hash !== "string" || share.hash.toLowerCase() !== hashHex) {
+            node.invalidPow = (node.invalidPow ?? 0) + 1;
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_POW_INVALID" });
+          }
+
+          // Credit once via durable reward claim store. B122: the dedup key excludes the
+          // self-declared peer/miner id, so the same work (job + nonce) cannot be credited
+          // twice by resending it under another identity or after a restart.
           node.rewardClaims = node.rewardClaims ?? new RewardClaimStore({ filePath: join(node.dataDir, "reward-claims.jsonl") });
-          const shareId = `${peerId}:${share.jobId}:${share.nonce}`;
+          const shareId = `${job.chainId}:${share.jobId}:${share.nonce}`;
           // Reject an exact replay at the HTTP layer so duplicate shares are not reported as accepted.
           if (node.rewardClaims.idempotencyKeys.has(shareId)) {
             node.rejectedShares = (node.rejectedShares ?? 0) + 1;
@@ -3779,9 +3828,11 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         const peerId = fingerprint === null ? null : node.authenticatedPeerCertificates?.get(fingerprint) ?? null;
         if (!peerId) return sendJson(res, 403, { error: "unknown peer", code: "MINING_PEER_UNKNOWN" });
         const body = await readJson(req);
+        const verified = await verifyMiningPeerEnvelope(peerId, body);
+        if (!verified.ok) return sendJson(res, verified.status, { error: verified.error, code: verified.code });
         return sendJson(res, 200, await node.run(() => node.miningP2PService.answerWorkRequest({
           peerId,
-          raw: body?.message,
+          raw: body.message,
           config: node.genesis,
           currentTip: node.tip,
           expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
@@ -3795,9 +3846,11 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         const peerId = fingerprint === null ? null : node.authenticatedPeerCertificates?.get(fingerprint) ?? null;
         if (!peerId) return sendJson(res, 403, { error: "unknown peer", code: "MINING_PEER_UNKNOWN" });
         const body = await readJson(req);
+        const verified = await verifyMiningPeerEnvelope(peerId, body);
+        if (!verified.ok) return sendJson(res, verified.status, { error: verified.error, code: verified.code });
         return sendJson(res, 200, await node.run(() => node.miningP2PService.handleSolution({
           peerId,
-          raw: body?.message,
+          raw: body.message,
           config: node.genesis,
           currentTip: node.tip,
           expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
@@ -3851,6 +3904,10 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       logReject("P2P_CONNECTION_RATE_LIMITED", peer);
       return sendJson(res, 429, { error: "connection rate limited", code: "P2P_CONNECTION_RATE_LIMITED" });
     }
+    let pathname = null;
+    try { pathname = new URL(req.url, "http://localhost").pathname; } catch { pathname = null; }
+    const routeConfig = pathname !== null ? ROUTE_LIMITS[pathname] ?? null : null;
+    const effectiveMaxBytes = routeConfig ? Math.min(limits.maxMessageBytes, routeConfig.maxMessageBytes) : limits.maxMessageBytes;
     // Reject a declared oversized body before reading or queuing the request.
     const declaredHeader = req.headers["content-length"];
     if (declaredHeader !== undefined) {
@@ -3859,13 +3916,19 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         logReject("P2P_BAD_CONTENT_LENGTH", peer);
         return sendJson(res, 400, { error: "invalid content-length", code: "P2P_BAD_CONTENT_LENGTH" });
       }
-      if (declared > limits.maxMessageBytes) {
+      if (declared > effectiveMaxBytes) {
         logReject("P2P_MESSAGE_TOO_LARGE", peer);
         return sendJson(res, 413, { error: "message too large", code: "P2P_MESSAGE_TOO_LARGE" }, { close: true });
       }
     }
-    let pathname = null;
-    try { pathname = new URL(req.url, "http://localhost").pathname; } catch { pathname = null; }
+    if (routeConfig) {
+      const routeLimiter = routeLimiters.get(pathname);
+      if (!routeLimiter || !routeLimiter(peer)) {
+        logReject("P2P_ROUTE_RATE_LIMITED", peer);
+        res.setHeader("Retry-After", "1");
+        return sendJson(res, 429, { error: "route rate limited", code: "P2P_ROUTE_RATE_LIMITED" });
+      }
+    }
     const admitted = outstanding.admit(peer);
     if (!admitted.ok) {
       logReject(admitted.code, peer);
@@ -3879,7 +3942,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     };
     res.once?.("finish", release);
     res.once?.("close", release);
-    req[P2P_REQUEST_BODY_LIMIT] = { maxMessageBytes: limits.maxMessageBytes };
+    req[P2P_REQUEST_BODY_LIMIT] = { maxMessageBytes: effectiveMaxBytes };
     const admissionPurpose = pathname === null ? null : admissionPurposeForPath(pathname, req.method);
     const sessionRoute = pathname !== null && isSessionAdmissionPath(pathname, req.method);
     const sessionAdmitted = sessionRoute && (fingerprint !== null

@@ -46,6 +46,13 @@ export const MINING_NONCE_RANGE = Object.freeze({
   maxLeasesPerJob: 16,
 });
 
+// B122: hard per-peer cap on distinct nonces submitted for one job, and a bounded
+// replay table so a flood cannot grow node memory without limit.
+export const MINING_PEER_NONCE_LIMITS = Object.freeze({
+  maxNoncesPerPeerPerJob: 64,
+  maxSeenSubmissions: 100_000,
+});
+
 export class MiningP2PServiceError extends Error {
   constructor(code, message) {
     super(message);
@@ -88,6 +95,7 @@ export class MiningP2PService {
     maxMessageBytes = MAX_MESSAGE_BYTES,
     messageTtlMs = 30_000,
     now = Date.now,
+    signMessage = null,
   } = {}) {
     if (registry === null || typeof registry !== "object" ||
         typeof registry.register !== "function" ||
@@ -126,6 +134,14 @@ export class MiningP2PService {
     this.now = now;
     this.log = log;
     this.transport = transport;
+    if (signMessage !== null && typeof signMessage !== "function") {
+      fail("MINING_P2P_SIGNER_INVALID", "Mining P2P signer must be a function or null.");
+    }
+    this.signMessage = signMessage;
+    this.seenSubmissionIds = new Set();
+    this.maxSeenSubmissions = MINING_PEER_NONCE_LIMITS.maxSeenSubmissions;
+    this.peerNonceUsage = new Map(); // `${peerId}:${jobId}` -> Set<nonce>
+    this.maxNoncesPerPeerPerJob = MINING_PEER_NONCE_LIMITS.maxNoncesPerPeerPerJob;
     this.admission = admission instanceof MiningMessageAdmission
       ? admission
       : new MiningMessageAdmission({ ...admissionConfig, now: this.now });
@@ -183,6 +199,21 @@ export class MiningP2PService {
       ttlMs: this.messageTtlMs,
       now,
     });
+  }
+
+  // B122: attach an Ed25519 node signature when a signer is configured. The
+  // receiving node requires it on the real HTTP routes and binds it to the
+  // authenticated peer key, so an unsigned or wrong-key share is refused.
+  async #sign(message) {
+    if (typeof this.signMessage !== "function") return null;
+    let signature;
+    try { signature = await this.signMessage(message); } catch (error) {
+      fail("MINING_P2P_SIGN_FAILED", `Mining message could not be signed: ${error?.code ?? error?.message ?? String(error)}`);
+    }
+    if (typeof signature !== "string" || !/^[0-9a-f]{128}$/i.test(signature)) {
+      fail("MINING_P2P_SIGN_FAILED", "Mining message signer returned an invalid signature.");
+    }
+    return signature;
   }
 
   rejectMessage(jobId, error) {
@@ -268,7 +299,9 @@ export class MiningP2PService {
     let response = null;
     let deliveryError = null;
     try {
-      response = await this.send(peer.url, "/mining/work", { message: announce });
+      const announceSignature = await this.#sign(announce);
+      const payload = announceSignature === null ? { message: announce } : { message: announce, signature: announceSignature };
+      response = await this.send(peer.url, "/mining/work", payload);
     } catch (error) {
       deliveryError = error;
       response = null;
@@ -335,6 +368,7 @@ export class MiningP2PService {
     const entry = this.pending.get(jobId);
     if (!entry) return;
     this.pending.delete(jobId);
+    this.peerNonceUsage.delete(`${entry.peerId}:${jobId}`);
     this.leases.delete(jobId);
     clearTimeout(entry.timer);
     entry.signal?.removeEventListener("abort", entry.onAbort);
@@ -384,6 +418,24 @@ export class MiningP2PService {
       this.counters.rejected += 1;
       return { accepted: false, response: this.rejectMessage(raw?.jobId, error) };
     }
+    // B122: the signed sender must be the authenticated peer that submitted the share.
+    if (message.senderNodeId !== peerId) {
+      this.counters.rejected += 1;
+      return {
+        accepted: false,
+        response: this.rejectMessage(message.jobId, new MiningJobError("MINING_MSG_SENDER_MISMATCH", "Share sender does not match the authenticated peer.")),
+      };
+    }
+    // B122: a submission id is single-use, so a re-sent share with the same id is refused.
+    if (this.seenSubmissionIds.has(message.submissionId)) {
+      this.counters.rejected += 1;
+      this.miningMetricsState.recordRejected("MINING_SOLUTION_DUPLICATE");
+      this.miningMetricsState.recordDuplicate();
+      return {
+        accepted: false,
+        response: this.rejectMessage(message.jobId, new MiningJobError("MINING_SOLUTION_DUPLICATE", "Mining solution has already been accepted.")),
+      };
+    }
     const solutionKey = `${message.jobId}:${message.nonce}`;
     const solutionHash = sha256Hex(`${message.jobId}:${message.nonce}`);
     const minerKey = sha256Hex(String(peerId ?? "unknown"));
@@ -404,6 +456,25 @@ export class MiningP2PService {
         accepted: false,
         response: this.rejectMessage(message.jobId, new MiningJobError("MINING_BROKER_JOB_UNKNOWN", "Mining job is not active for this peer.")),
       };
+    }
+    // B122: per-peer nonce/unit cap per job. A flood of distinct nonces cannot
+    // exceed the cap even while the broker window has budget left, and memory for
+    // this table is released when the job settles.
+    const usageKey = `${peerId}:${message.jobId}`;
+    let usedNonces = this.peerNonceUsage.get(usageKey);
+    if (!usedNonces) {
+      usedNonces = new Set();
+      this.peerNonceUsage.set(usageKey, usedNonces);
+    }
+    if (!usedNonces.has(message.nonce)) {
+      if (usedNonces.size >= this.maxNoncesPerPeerPerJob) {
+        this.counters.rejected += 1;
+        return {
+          accepted: false,
+          response: this.rejectMessage(message.jobId, new MiningJobError("MINING_PEER_NONCE_LIMIT", "Peer exceeded its nonce cap for this job.")),
+        };
+      }
+      usedNonces.add(message.nonce);
     }
     // Reject a job whose parent or height no longer matches the tip before the registry
     // prunes it, so the proposer and the miner see the true reason.
@@ -450,6 +521,8 @@ export class MiningP2PService {
     }
     this.counters.accepted += 1;
     this.seenSolutionIds.add(solutionKey);
+    if (this.seenSubmissionIds.size >= this.maxSeenSubmissions) this.seenSubmissionIds.delete(this.seenSubmissionIds.values().next().value);
+    this.seenSubmissionIds.add(message.submissionId);
     this.miningMetricsState.recordAccepted();
     this.#settle(message.jobId, null, accepted);
     return {
@@ -513,13 +586,13 @@ export class MiningP2PService {
       ));
     }
     this.log(`solved announced mining job for peer ${peerId}`);
-    return {
-      message: this.#message("WORK_SOLUTION", {
-        jobId: announce.jobId,
-        nonce: solved.nonce,
-        submissionId: announce.jobId,
-      }, this.now()),
-    };
+    const solution = this.#message("WORK_SOLUTION", {
+      jobId: announce.jobId,
+      nonce: solved.nonce,
+      submissionId: announce.jobId,
+    }, this.now());
+    const signature = await this.#sign(solution);
+    return signature === null ? { message: solution } : { message: solution, signature };
   }
 
   // A peer asks for a bounded nonce range of a job this node announced. The range never

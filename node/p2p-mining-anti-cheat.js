@@ -16,20 +16,86 @@ const fail = (code, message) => { throw new MiningAntiCheatError(code, message);
 export const MAX_ANNOUNCEMENTS_PER_PEER = 16;
 export const MAX_SOLUTIONS_PER_PEER_PER_WINDOW = 8;
 export const SOLUTION_WINDOW_MS = 10_000;
+// B122: bounded state so a flood cannot exhaust node memory, plus per-peer nonce/unit caps.
+export const MAX_ANTICHEAT_TRACKED_ENTRIES = 100_000;
+export const MAX_ANTICHEAT_PEERS = 10_000;
+export const MAX_NONCES_PER_PEER_PER_JOB = 64;
+export const MAX_UNITS_PER_PEER_PER_JOB = 64;
 
 export class MiningAntiCheat {
-  constructor() {
+  constructor({ maxTrackedEntries = MAX_ANTICHEAT_TRACKED_ENTRIES, maxPeers = MAX_ANTICHEAT_PEERS, maxNoncesPerPeerPerJob = MAX_NONCES_PER_PEER_PER_JOB, maxUnitsPerPeerPerJob = MAX_UNITS_PER_PEER_PER_JOB } = {}) {
+    this.maxTrackedEntries = maxTrackedEntries;
+    this.maxPeers = maxPeers;
+    this.maxNoncesPerPeerPerJob = maxNoncesPerPeerPerJob;
+    this.maxUnitsPerPeerPerJob = maxUnitsPerPeerPerJob;
     this.announcementCounts = new Map();
     this.solutionWindows = new Map();
     this.seenMessageIds = new Set();
     this.seenSolutionIds = new Set();
+    this.noncesByPeerJob = new Map(); // `${peerId}:${jobId}` -> Set<nonce>
+    this.unitsByPeerJob = new Map(); // `${peerId}:${jobId}` -> total proven units
+  }
+
+  #trackPeer(map, peerId) {
+    if (!map.has(peerId) && map.size >= this.maxPeers) {
+      fail("MINING_AC_PEER_LIMIT", "Anti-cheat peer table is full.");
+    }
+  }
+
+  #trackSet(set, value, code) {
+    if (!set.has(value) && set.size >= this.maxTrackedEntries) {
+      fail(code, "Anti-cheat replay table is full.");
+    }
   }
 
   checkReplay(messageId) {
     if (typeof messageId !== "string") fail("MINING_AC_MESSAGE_ID_INVALID", "Invalid message ID.");
     if (this.seenMessageIds.has(messageId)) fail("MINING_AC_REPLAY_DETECTED", "Duplicate message ID.");
+    this.#trackSet(this.seenMessageIds, messageId, "MINING_AC_CAPACITY_EXCEEDED");
     this.seenMessageIds.add(messageId);
     return true;
+  }
+
+  // B122: a share must be signed by the expected peer key, not just by any key.
+  checkShareKey(expectedPublicKey, sharePublicKey) {
+    if (typeof expectedPublicKey !== "string" || !/^[0-9a-f]{64}$/i.test(expectedPublicKey)) {
+      fail("MINING_AC_PEER_KEY_MISSING", "Expected peer key is unknown.");
+    }
+    if (typeof sharePublicKey !== "string" || sharePublicKey.toLowerCase() !== expectedPublicKey.toLowerCase()) {
+      fail("MINING_AC_WRONG_KEY", "Share was signed by a key that is not the peer key.");
+    }
+    return true;
+  }
+
+  // B122: one nonce is counted once per peer and job, with a hard per-peer cap.
+  checkNonce(peerId, jobId, nonce) {
+    if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_AC_PEER_INVALID", "Invalid peer.");
+    if (typeof jobId !== "string" || jobId.length === 0) fail("MINING_AC_JOB_INVALID", "Invalid job.");
+    if (!Number.isSafeInteger(nonce) || nonce < 0) fail("MINING_AC_NONCE_INVALID", "Invalid nonce.");
+    const key = `${peerId}:${jobId}`;
+    this.#trackPeer(this.noncesByPeerJob, key);
+    let set = this.noncesByPeerJob.get(key);
+    if (!set) { set = new Set(); this.noncesByPeerJob.set(key, set); }
+    if (set.has(nonce)) fail("MINING_AC_NONCE_REPLAY", "Nonce already submitted for this job.");
+    if (set.size >= this.maxNoncesPerPeerPerJob) fail("MINING_AC_NONCE_LIMIT", "Peer nonce cap reached for this job.");
+    set.add(nonce);
+    return true;
+  }
+
+  // B122: credit cannot exceed the work proven by the share, and is capped per peer.
+  checkUnitClaim(peerId, jobId, claimedUnits, provenUnits) {
+    if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_AC_PEER_INVALID", "Invalid peer.");
+    if (typeof jobId !== "string" || jobId.length === 0) fail("MINING_AC_JOB_INVALID", "Invalid job.");
+    if (!Number.isSafeInteger(claimedUnits) || claimedUnits < 0) fail("MINING_AC_UNITS_INVALID", "Invalid claimed units.");
+    if (!Number.isSafeInteger(provenUnits) || provenUnits < 0 || claimedUnits > provenUnits) {
+      fail("MINING_AC_UNIT_CLAIM_EXCEEDED", "Claimed units exceed proven work.");
+    }
+    const key = `${peerId}:${jobId}`;
+    this.#trackPeer(this.unitsByPeerJob, key);
+    const total = (this.unitsByPeerJob.get(key) ?? 0) + provenUnits;
+    if (total > this.maxUnitsPerPeerPerJob) fail("MINING_AC_UNIT_LIMIT", "Peer unit cap reached for this job.");
+    this.unitsByPeerJob.set(key, total);
+    return { ok: true, units: provenUnits };
   }
 
   verifyAnnouncement(msg, { chainId, genesisHash, height, parentHash, target, merkleRoot }) {
@@ -51,6 +117,7 @@ export class MiningAntiCheat {
 
   checkAnnouncementQuota(peerId) {
     if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_AC_PEER_INVALID", "Invalid peer.");
+    this.#trackPeer(this.announcementCounts, peerId);
     const n = (this.announcementCounts.get(peerId) ?? 0) + 1;
     if (n > MAX_ANNOUNCEMENTS_PER_PEER) fail("MINING_AC_ANNOUNCEMENT_QUOTA_EXCEEDED", "Announcement quota exceeded.");
     this.announcementCounts.set(peerId, n);
@@ -59,6 +126,7 @@ export class MiningAntiCheat {
 
   checkSolutionRate(peerId, now = Date.now()) {
     if (typeof peerId !== "string" || peerId.length === 0) fail("MINING_AC_PEER_INVALID", "Invalid peer.");
+    this.#trackPeer(this.solutionWindows, peerId);
     let w = this.solutionWindows.get(peerId);
     if (!w || now - w.start >= SOLUTION_WINDOW_MS) {
       w = { start: now, count: 0 };
@@ -84,6 +152,7 @@ export class MiningAntiCheat {
   checkSolutionDuplicate(submissionId) {
     if (typeof submissionId !== "string") fail("MINING_AC_SUBMISSION_ID_INVALID", "Invalid submission ID.");
     if (this.seenSolutionIds.has(submissionId)) fail("MINING_AC_DUPLICATE_SOLUTION", "Duplicate solution.");
+    this.#trackSet(this.seenSolutionIds, submissionId, "MINING_AC_CAPACITY_EXCEEDED");
     this.seenSolutionIds.add(submissionId);
     return true;
   }

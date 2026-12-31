@@ -20,7 +20,7 @@ const THERMAL_ORDER = Object.freeze({ normal: 0, warm: 1, hot: 2, critical: 3 })
 
 export class PhoneResourcePolicy {
   constructor({
-    maxCpuShare = 1,
+    maxCpuShare = 0.5,
     minFreeMemoryBytes = 0,
     thermalStopState = "hot",
     minBatteryLevel = 0.2,
@@ -58,13 +58,15 @@ export class PhoneResourcePolicy {
       : (Number.isSafeInteger(rawFreeMemory) ? rawFreeMemory : null);
     const cpuLoadRaw = resources.cpuLoad;
     const batteryLevelRaw = resources.batteryLevel;
-    const thermalStateRaw = (typeof resources.thermalState === "string") ? resources.thermalState : "normal";
-    const charging = Boolean(resources.charging);
+    // B122: a reading the device did not report is never assumed healthy. Missing or
+    // malformed thermal/CPU/thread/battery signals fail closed (pause).
+    const thermalStateRaw = (typeof resources.thermalState === "string") ? resources.thermalState : "unavailable";
+    const charging = resources.charging === true;
     const cpuCountRaw = resources.cpuCount;
     if (cpuCountRaw !== undefined && cpuCountRaw !== null && (!Number.isSafeInteger(cpuCountRaw) || cpuCountRaw < 0)) {
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU count reading is invalid.");
     }
-    const cpuCount = Number.isSafeInteger(cpuCountRaw) ? cpuCountRaw : null;
+    const cpuCount = Number.isSafeInteger(cpuCountRaw) && cpuCountRaw > 0 ? cpuCountRaw : null;
 
     // Unavailable signals fail safe: stop (pause) instead of throwing.
     if (availableMemoryBytes === null) {
@@ -72,7 +74,16 @@ export class PhoneResourcePolicy {
       return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
     }
     const cpuMissing = cpuLoadRaw === null || cpuLoadRaw === undefined;
-    const cpuLoad = cpuMissing ? 0 : Number(cpuLoadRaw);
+    // A platform that cannot measure CPU load (browser) declares cpuStatus
+    // "unavailable". That is never treated as an idle CPU: mining is throttled to
+    // the reduced worker count. A reading that omits CPU load without that
+    // declaration fails closed (pause).
+    const cpuUnavailableDeclared = cpuMissing && resources.cpuStatus === "unavailable";
+    if (cpuMissing && !cpuUnavailableDeclared) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
+    }
+    const cpuLoad = cpuMissing ? null : Number(cpuLoadRaw);
     if (!cpuMissing && (!Number.isFinite(cpuLoad) || cpuLoad < 0 || cpuLoad > 1)) {
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "CPU load is invalid.");
     }
@@ -85,6 +96,12 @@ export class PhoneResourcePolicy {
     if (!Number.isFinite(batteryLevel) || batteryLevel < 0 || batteryLevel > 1) {
       phoneFail("PHONE_RESOURCE_RESOURCE_INVALID", "Battery level is invalid.");
     }
+    // cpuCount is a self-reported thread count. Without it the policy cannot trust
+    // the device to be capable, so it pauses instead of guessing.
+    if (cpuCount === null) {
+      this.lastDecision = "pause";
+      return { ok: false, stopAll: true, decision: "pause", reason: "PHONE_RESOURCE_SIGNAL_UNAVAILABLE", maxWorkers: 0, reduceTo: 0 };
+    }
     const thermalState = thermalStateRaw;
     if (thermalState === "unavailable") {
       this.lastDecision = "pause";
@@ -95,7 +112,7 @@ export class PhoneResourcePolicy {
     const pauseTemp = this.#thermalRank(thermalState) >= this.#thermalRank(this.thermalStopState);
     const pauseBattery = batteryLevel < this.minBatteryLevel && !(this.chargingExemptsBattery && charging);
     const pauseMemory = availableMemoryBytes < this.minFreeMemoryBytes;
-    const pauseCpu = !cpuMissing && cpuLoad > this.maxCpuShare;
+    const pauseCpu = !cpuMissing && cpuLoad !== null && cpuLoad > this.maxCpuShare;
     const shouldPause = pauseTemp || pauseBattery || pauseMemory || pauseCpu;
     const pauseReason = pauseTemp ? "PHONE_RESOURCE_STOP_THERMAL"
       : (pauseBattery ? "PHONE_RESOURCE_STOP_BATTERY"
@@ -110,7 +127,7 @@ export class PhoneResourcePolicy {
       const recoveredTemp = this.#thermalRank(thermalState) < this.#thermalRank(this.thermalStopState);
       const recoveredBattery = charging || batteryLevel >= this.minBatteryLevel + 0.1;
       const recoveredMemory = availableMemoryBytes >= this.minFreeMemoryBytes;
-      const recoveredCpu = cpuMissing || cpuLoad <= this.maxCpuShare;
+      const recoveredCpu = cpuMissing ? cpuUnavailableDeclared : cpuLoad <= this.maxCpuShare;
       if (!(recoveredTemp && recoveredBattery && recoveredMemory && recoveredCpu)) {
         // stay paused
         this.lastDecision = "pause";
@@ -129,7 +146,7 @@ export class PhoneResourcePolicy {
     const throttleTemp = this.#thermalRank(thermalState) >= this.#thermalRank("warm");
     const throttleBattery = batteryLevel < (this.minBatteryLevel + 0.1) && !(this.chargingExemptsBattery && charging);
     const throttleMemory = availableMemoryBytes < (this.minFreeMemoryBytes + 1);
-    const shouldThrottle = throttleTemp || throttleBattery || throttleMemory;
+    const shouldThrottle = throttleTemp || throttleBattery || throttleMemory || cpuUnavailableDeclared;
 
     let maxWorkers = this.maxWorkers;
     if (cpuCount !== null && this.weakCpuCount > 0 && cpuCount <= this.weakCpuCount) {

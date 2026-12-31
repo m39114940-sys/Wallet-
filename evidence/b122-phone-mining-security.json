@@ -1,0 +1,65 @@
+{
+  "batch": "B122",
+  "scope": "phone mining P2P share ingestion over real TLS/TCP with 3 nodes and an external phone miner",
+  "nodes": [
+    {
+      "nodeId": "4bdcb286f66f76a7afd07e7968bf2551e2a1dc3dea4caa5e985683ae13070ba2",
+      "port": 57592,
+      "height": 1,
+      "acceptedNonce": 43884,
+      "acceptedOnce": true,
+      "attacks": {
+        "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
+        "wrongKeyShare": "MINING_PEER_SIGNATURE_INVALID",
+        "unknownPeer": "MINING_PEER_UNKNOWN",
+        "replay": "MINING_SOLUTION_DUPLICATE",
+        "duplicateNonce": "MINING_SOLUTION_DUPLICATE",
+        "oversizedBody": "P2P_MESSAGE_TOO_LARGE"
+      }
+    },
+    {
+      "nodeId": "c1bf004757988347751c3574b214e1bfafc24149886dbc40dd35cdd7201b2e1e",
+      "port": 39952,
+      "height": 1,
+      "acceptedNonce": 43884,
+      "acceptedOnce": true,
+      "attacks": {
+        "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
+        "wrongKeyShare": "MINING_PEER_SIGNATURE_INVALID",
+        "unknownPeer": "MINING_PEER_UNKNOWN",
+        "replay": "MINING_SOLUTION_DUPLICATE",
+        "duplicateNonce": "MINING_SOLUTION_DUPLICATE",
+        "oversizedBody": "P2P_MESSAGE_TOO_LARGE"
+      }
+    },
+    {
+      "nodeId": "a6010dd90e2f0a8f0d5f511b18c5d85a838c3981edbe45b3959b1fcd559f78b6",
+      "port": 26565,
+      "height": 1,
+      "acceptedNonce": 43884,
+      "acceptedOnce": true,
+      "attacks": {
+        "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
+        "wrongKeyShare": "MINING_PEER_SIGNATURE_INVALID",
+        "unknownPeer": "MINING_PEER_UNKNOWN",
+        "replay": "MINING_SOLUTION_DUPLICATE",
+        "duplicateNonce": "MINING_SOLUTION_DUPLICATE",
+        "oversizedBody": "P2P_MESSAGE_TOO_LARGE"
+      }
+    }
+  ],
+  "flood": {
+    "nodePort": 57592,
+    "requests": 30,
+    "rateLimited": 9,
+    "serverAliveAfterFlood": true
+  },
+  "falseResourceClaim": {
+    "action": "paused",
+    "reason": "PHONE_RESOURCE_STOP_THERMAL"
+  },
+  "missingDeviceSignal": {
+    "action": "paused",
+    "reason": "PHONE_RESOURCE_SIGNAL_UNAVAILABLE"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "generatedAt": "2026-12-31T11:41:57.779Z",
+  "commit": "973bd9ca22bad503fc86799d57a6e6a4581bf501",
+  "command": "node scripts/b116-evidence-harness.mjs",
+  "scenario": "three-node long outage + restart + convergence + lock state",
+  "nodeCount": 3,
+  "pass": true,
+  "heightsBefore": [
+    0,
+    0,
+    0
+  ],
+  "hashesBefore": [
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc"
+  ],
+  "roundsBefore": [
+    0,
+    0,
+    0
+  ],
+  "heightsAfter": [
+    0,
+    0,
+    0
+  ],
+  "hashesAfter": [
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
+    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc"
+  ],
+  "roundsAfter": [
+    0,
+    0,
+    0
+  ],
+  "converged": true,
+  "lockStates": [
+    {
+      "height": 1,
+      "committedHeight": 0,
+      "lock": null
+    },
+    {
+      "height": 1,
+      "committedHeight": 0,
+      "lock": null
+    },
+    {
+      "height": 1,
+      "committedHeight": 0,
+      "lock": null
+    }
+  ],
+  "errors": []
+}

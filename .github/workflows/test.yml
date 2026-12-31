@@ -13,9 +13,14 @@ permissions:
   issues: write
 
 jobs:
-  test:
+  test-shards:
+    name: Test suite shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,14 +37,14 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Audit production dependencies
         run: npm audit --audit-level=high
-      - name: Run complete test suite
+      - name: Run test shard
         shell: bash
-        run: npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
+        run: TEST_SHARD=${{ matrix.shard }}/4 npm test > test-output.txt 2>&1 || (cat test-output.txt && exit 1)
       - name: Upload test output on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-output-${{ matrix.os }}-node${{ matrix.node }}
+          name: test-output-shard${{ matrix.shard }}
           path: test-output.txt
           if-no-files-found: ignore
       - name: Create issue with failure summary
@@ -82,6 +87,32 @@ jobs:
             process.exitCode = 1;
           });
           NODE
+      - name: Verify independent Python V2 reference vectors
+        run: python tests/state-root-v2-reference.py
+
+  test:
+    name: Test suite (all shards)
+    runs-on: ubuntu-latest
+    needs: [test-shards]
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Audit production dependencies
+        run: npm audit --audit-level=high
+      - name: Verify all shards passed
+        run: |
+          if [ "${{ needs.test-shards.result }}" != "success" ]; then
+            echo "one or more test shards failed"
+            exit 1
+          fi
       - name: Verify independent Python V2 reference vectors
         run: python tests/state-root-v2-reference.py
 

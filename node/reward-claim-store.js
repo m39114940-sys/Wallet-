@@ -309,7 +309,25 @@ export class RewardClaimStore {
     }
     const k = this.key(identity, height, blockHash);
 
+    // Signature verification covering the domain-separated message (default kept for compat).
+    const signMessage = (typeof message === "string" && message.length > 0)
+      ? message
+      : `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
+    if (typeof verifyHybrid !== "function") {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "hybrid verifier required");
+    }
+    const ok = await verifyHybrid(publicKey, signMessage, signature);
+    if (!ok) {
+      this.rejectedShares += 1;
+      fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");
+    }
+    // Strict miner-identity + finality/chain checks (fail-closed).
+    this.#verifyMinerAndBlock({ identity, height, blockHash, params });
+
     // Idempotency: resend with same key returns existing record without new reward.
+    // Checked only after signature and block verification, so a different signature
+    // under the same key cannot bypass verification via an idempotent replay.
     if (typeof ik === "string" && ik.length > 0) {
       if (this.idempotencyKeys.has(ik)) {
         this.idempotentReplays += 1;
@@ -327,21 +345,6 @@ export class RewardClaimStore {
       this.duplicateClaims += 1;
       fail("REWARD_SECURITY_DUPLICATE_CREDIT", "duplicate claim");
     }
-    // Signature verification covering the domain-separated message (default kept for compat).
-    const signMessage = (typeof message === "string" && message.length > 0)
-      ? message
-      : `${chainId ?? ""}:${height}:${blockHash}:reward-claim`;
-    if (typeof verifyHybrid !== "function") {
-      this.rejectedShares += 1;
-      fail("REWARD_CLAIM_SIGNATURE_REQUIRED", "hybrid verifier required");
-    }
-    const ok = await verifyHybrid(publicKey, signMessage, signature);
-    if (!ok) {
-      this.rejectedShares += 1;
-      fail("REWARD_CLAIM_SIGNATURE_INVALID", "hybrid signature invalid");
-    }
-    // Strict miner-identity + finality/chain checks (fail-closed).
-    this.#verifyMinerAndBlock({ identity, height, blockHash, params });
 
     // Replay check
     if (signature) {

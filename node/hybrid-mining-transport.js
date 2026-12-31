@@ -729,13 +729,24 @@ export class HybridPeerTransport {
     const nonceCount = Number.isSafeInteger(spec.nonceCount) && spec.nonceCount > 0 ? spec.nonceCount : (Number.isSafeInteger(spec.rangeSize) && spec.rangeSize > 0 ? spec.rangeSize : null);
     const shareWeight = Number.isFinite(spec.shareWeight) && spec.shareWeight > 0 ? spec.shareWeight : 1;
     const job = {
-      jobId, minerId, issuedAt: nowMs(this.now), expiresAt, used: false, settled: false,
+      // Untrusted spec is spread first; security-critical fields are re-asserted below so a
+      // caller cannot override miner identity, job id, chain context, expiry or replay state.
+      ...spec,
+      jobId,
+      minerId,
+      issuedAt: nowMs(this.now),
+      expiresAt,
+      used: false,
+      settled: false,
       minerPublicKey: this.minerKeys.get(minerId) ?? null,
-      chainId, genesisHash, headHash, workerKey, nonceCount,
+      chainId,
+      genesisHash,
+      headHash,
+      workerKey,
+      nonceCount,
       nonceStart: Number.isSafeInteger(spec.nonceStart) ? spec.nonceStart : 0,
       unitsLimit: Number.isSafeInteger(spec.unitsLimit) && spec.unitsLimit > 0 ? spec.unitsLimit : (nonceCount ?? 1),
       shareWeight,
-      ...spec, jobId, chainId, genesisHash, headHash, workerKey, nonceCount, shareWeight,
     };
     this.jobs.set(jobId, job);
     active.add(jobId);

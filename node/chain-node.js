@@ -3437,6 +3437,11 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           // Credit once via durable reward claim store.
           node.rewardClaims = node.rewardClaims ?? new RewardClaimStore({ filePath: join(node.dataDir, "reward-claims.jsonl") });
           const shareId = `${peerId}:${share.jobId}:${share.nonce}`;
+          // Reject an exact replay at the HTTP layer so duplicate shares are not reported as accepted.
+          if (node.rewardClaims.idempotencyKeys.has(shareId)) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "DUPLICATE_SHARE" });
+          }
           const publicKey = share.publicKey ?? share.pubKey ?? null;
           const mlPublicKey = share.mlPublicKey ?? share.mlPubKey ?? null;
           const identity = publicKey ? createHash("sha256").update(String(publicKey)).digest("hex") : peerId;

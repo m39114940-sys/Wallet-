@@ -95,7 +95,7 @@ jobs:
         run: python tests/state-root-v2-reference.py
 
   test:
-    name: Test suite (all shards)
+    # Check name must stay exactly "test": branch protection requires it.
     runs-on: ubuntu-latest
     needs: [test-shards]
     timeout-minutes: 10

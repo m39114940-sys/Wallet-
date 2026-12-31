@@ -3063,21 +3063,10 @@ export class ChainNode {
       }
       // A synced chain is only adopted when its last state root matches the replayed state.
       this.assertReplayedStateRoot(candidateBlocks, state);
-      // A durable consensus lock may temporarily conflict with a peer chain that has not yet
-      // accumulated a finalized override proof above the lock height. Under load the node must
-      // stay alive and retry sync instead of halting; the lock is only cleared once a chain
-      // carrying the required proof is actually adopted.
-      if (this.consensusSafety) {
-        try {
-          this.consensusSafety.assertCanCommitChain(candidateBlocks);
-        } catch (error) {
-          if (error?.code === "CONSENSUS_LOCK_CONFLICT") {
-            this.log("sync skipped: candidate chain conflicts with durable consensus lock; waiting for finalized override proof");
-            return { adopted: false, height: this.tip.height };
-          }
-          throw error;
-        }
-      }
+      // Fail closed: a synced chain that conflicts with the durable consensus lock must
+      // never be adopted silently. The lock is only overridden by a chain that carries the
+      // required finality proof, as enforced by assertConsensusChainCompatible.
+      this.assertConsensusChainCompatible(candidateBlocks);
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);

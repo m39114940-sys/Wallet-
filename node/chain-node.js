@@ -676,7 +676,18 @@ export class ChainNode {
         }
       },
     };
-    this.phoneMiningSupervisor = new PhoneMiningSupervisor({ filePath: join(this.dataDir, "phone-mining-supervisor.json"), resourceAdapter, logger: this.log });
+    const phonePolicy = (this.testnetConfig && typeof this.testnetConfig === "object" && this.testnetConfig.phoneMining && typeof this.testnetConfig.phoneMining === "object")
+      ? this.testnetConfig.phoneMining : {};
+    this.phoneMiningSupervisor = new PhoneMiningSupervisor({
+      filePath: join(this.dataDir, "phone-mining-supervisor.json"),
+      resourceAdapter,
+      logger: this.log,
+      policy: phonePolicy,
+      maxCpuShare: phonePolicy.maxCpuShare,
+      minFreeMemoryBytes: phonePolicy.minFreeMemoryBytes,
+      thermalStopState: phonePolicy.thermalStopState,
+      minBatteryLevel: phonePolicy.minBatteryLevel,
+    });
     try { this.phoneMiningSupervisor.start({}); } catch (e) { this.log("phone-mining supervisor start skipped: " + (e?.message ?? String(e))); }
     attachFeeModel(this, { filePath: join(this.dataDir, "fee-ops.jsonl") });
     this.#feeOpRecorded = new Set((this.feeModel?.getOps() ?? []).map((op) => op.txHash).filter(Boolean));
@@ -3052,7 +3063,21 @@ export class ChainNode {
       }
       // A synced chain is only adopted when its last state root matches the replayed state.
       this.assertReplayedStateRoot(candidateBlocks, state);
-      this.assertConsensusChainCompatible(candidateBlocks);
+      // A durable consensus lock may temporarily conflict with a peer chain that has not yet
+      // accumulated a finalized override proof above the lock height. Under load the node must
+      // stay alive and retry sync instead of halting; the lock is only cleared once a chain
+      // carrying the required proof is actually adopted.
+      if (this.consensusSafety) {
+        try {
+          this.consensusSafety.assertCanCommitChain(candidateBlocks);
+        } catch (error) {
+          if (error?.code === "CONSENSUS_LOCK_CONFLICT") {
+            this.log("sync skipped: candidate chain conflicts with durable consensus lock; waiting for finalized override proof");
+            return { adopted: false, height: this.tip.height };
+          }
+          throw error;
+        }
+      }
       try {
         this.persist(candidateBlocks);
         this.persistConsensusTip(candidateBlocks);
@@ -3064,6 +3089,9 @@ export class ChainNode {
         throw new ChainError("STORAGE_FAULT", "فشل حفظ السلسلة المتزامنة؛ أوقفت العقدة نفسها لمنع متابعة العمل بحالة تخزين غير مؤكدة.");
       }
       this.runTxLifecycle(() => this.txLifecycle.reconcileChain(this.chainTransactions(candidateBlocks), { repairTerminal: true }));
+      if (this.rewardClaims) {
+        try { this.rewardClaims.reconcileChain(candidateBlocks); } catch (e) { this.log("reward claim reconcile skipped: " + (e?.message ?? String(e))); }
+      }
       const adoptedTip = candidateBlocks[candidateBlocks.length - 1];
       const rebuilt = await this.#rebuildMempool(state, adoptedTip, this.mempool, this.mempoolBytes, this.evmMempool, this.evmMempoolBytes);
       // Publish the adopted chain, its replayed state, and the rebuilt pending cache

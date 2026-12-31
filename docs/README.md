@@ -257,6 +257,7 @@
 - [evm/03-approved-decisions-and-checks.md](evm/03-approved-decisions-and-checks.md)
 - [evm/04-phase-c-report.md](evm/04-phase-c-report.md)
 - [evm/05-wallet-network-guide.md](evm/05-wallet-network-guide.md)
+- [evm/06-wallet-compatibility-conformance.md](evm/06-wallet-compatibility-conformance.md)
 - [evm/README.md](evm/README.md)
 
 ## التعدين (docs/mining)

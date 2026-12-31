@@ -323,4 +323,7 @@
 - [mining/reward-security.md](mining/reward-security.md)
 
 - [multinode-reward-distribution.md](multinode-reward-distribution.md)
+- [reward-split-verification.md](reward-split-verification.md)
 - [AUDIT-2026-12-31-b109.md](AUDIT-2026-12-31-b109.md)
+- [AUDIT-2026-12-31-b110.md](AUDIT-2026-12-31-b110.md)
+- [AUDIT-2026-12-31-b111.md](AUDIT-2026-12-31-b111.md)

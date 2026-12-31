@@ -20,6 +20,7 @@ import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { FeeMarket } from "./fee-market.js";
 import { computeUnifiedFee } from "./dynamic-unified-fees.js";
 import { RewardClaimStore } from "./reward-claim-store.js";
+import { PhoneMiningSupervisor } from "./phone-mining-supervisor.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
 import { MiningJobRegistry } from "./mining-job-contract.js";
 import { mineCandidateWithProvider } from "./external-mining-provider.js";
@@ -251,6 +252,7 @@ export class ChainNode {
     if (typeof peerMining !== "boolean") throw new TypeError("peerMining must be a boolean");
     this.peerMiningEnabled = peerMining;
     this.miningP2PService = null;
+    this.phoneMiningSupervisor = null;
     this.externalMinerTransport = null;
     this.syncRunning = false;
     this.lastSyncError = null;
@@ -540,6 +542,7 @@ export class ChainNode {
         });
     }, this.syncIntervalMs);
     this.timer = setInterval(() => {
+      try { this.phoneMiningSupervisor?.tick(); } catch { /* ignore */ }
       this.run(() => this.consensus.tick()).catch((err) => {
         // The same error would repeat every tick, so log it only when it changes.
         if (err.message !== this.lastError) this.log(`consensus: ${err.message}`);
@@ -651,6 +654,8 @@ export class ChainNode {
     this.dataDir = this.storageLock.dataDirectory;
     this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
     this.#loadFeeHolds();
+    this.phoneMiningSupervisor = new PhoneMiningSupervisor({ filePath: join(this.dataDir, "phone-mining-supervisor.json"), logger: this.log });
+    try { this.phoneMiningSupervisor.start({}); } catch (e) { this.log("phone-mining supervisor start skipped: " + (e?.message ?? String(e))); }
     attachFeeModel(this, { filePath: join(this.dataDir, "fee-ops.jsonl") });
     this.#feeOpRecorded = new Set((this.feeModel?.getOps() ?? []).map((op) => op.txHash).filter(Boolean));
     // Create lifecycle with the resolved (locked) data directory.
@@ -794,6 +799,7 @@ export class ChainNode {
       if (this.health) { this.health.setMetric("halted", 1); this.health.recordError(error); }
       if (this.lifecycle) try { this.lifecycle.shutdown(); } catch { /* ignore */ }
       this.consensusSafety = null;
+      this.phoneMiningSupervisor = null;
       this.miningJobRegistry = null;
       this.miningSubmissionStore = null;
       this.updateService = null;
@@ -1373,6 +1379,8 @@ export class ChainNode {
       healthOk: this.health ? this.health.snapshot().ok : undefined,
       hybridTransport: this.hybridTransport ? this.hybridTransport.stats() : { enabled: false },
       hybridTransportCounters: this.hybridTransport ? this.hybridTransport.stats().counters : {},
+      phoneMiningSupervisor: this.phoneMiningSupervisor !== null,
+      phoneMining: this.phoneMiningSupervisor ? this.phoneMiningSupervisor.status() : null,
     };
   }
 
@@ -3428,6 +3436,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
 
           // Credit once via durable reward claim store.
           node.rewardClaims = node.rewardClaims ?? new RewardClaimStore({ filePath: join(node.dataDir, "reward-claims.jsonl") });
+          const shareId = `${peerId}:${share.jobId}:${share.nonce}`;
           const publicKey = share.publicKey ?? share.pubKey ?? null;
           const mlPublicKey = share.mlPublicKey ?? share.mlPubKey ?? null;
           const identity = publicKey ? createHash("sha256").update(String(publicKey)).digest("hex") : peerId;
@@ -3449,6 +3458,8 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
               signature: shareSignature,
               chainId: job.chainId,
               message: signMessage,
+              idempotencyKey: shareId,
+              rejectIdempotentReplay: true,
               verifyHybrid: async (pk, msg, sig) => {
                 try {
                   const edPub = Buffer.from(String(pk ?? ""), "hex");
@@ -3466,7 +3477,7 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           } catch (err) {
             const rawCode = (err && err.code) ? err.code : "SHARE_REJECTED";
             const code = rawCode === "REWARD_CLAIM_SIGNATURE_INVALID" ? "SHARE_SIGNATURE_INVALID" : rawCode;
-            if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY") {
+            if (code === "REWARD_SECURITY_DUPLICATE_CREDIT" || code === "REWARD_CLAIM_REPLAY" || code === "REWARD_CLAIM_IDEMPOTENCY_REPLAY") {
               node.rejectedShares = (node.rejectedShares ?? 0) + 1;
               return sendJson(res, 400, { accepted: false, code: "DUPLICATE_SHARE" });
             }
@@ -3476,7 +3487,6 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
 
           node.acceptedShares = (node.acceptedShares ?? 0) + 1;
           node.credited = (node.credited ?? 0) + 1;
-          const shareId = `${peerId}:${share.jobId}:${share.nonce}`;
           return sendJson(res, 200, { accepted: true, shareId });
         } catch (err) {
           node.rejectedShares = (node.rejectedShares ?? 0) + 1;
@@ -3664,6 +3674,14 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       if (req.method === "GET" && pathname === "/mining/status") {
         if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });
         return sendJson(res, 200, node.miningP2PService.status({ height: node.tip.height, tipHash: node.tip.hash }));
+      }
+      if (req.method === "GET" && pathname === "/phone-mining/status") {
+        if (!node.phoneMiningSupervisor) return sendJson(res, 404, { error: "phone mining off", code: "PHONE_MINING_OFF" });
+        return sendJson(res, 200, node.phoneMiningSupervisor.status());
+      }
+      if (req.method === "GET" && pathname === "/mining/phone/status") {
+        if (!node.phoneMiningSupervisor) return sendJson(res, 404, { error: "phone mining off", code: "PHONE_MINING_OFF" });
+        return sendJson(res, 200, node.phoneMiningSupervisor.status());
       }
       if (req.method === "POST" && pathname === "/mining/work") {
         if (!node.miningP2PService) return sendJson(res, 404, { error: "mining off", code: "MINING_OFF" });

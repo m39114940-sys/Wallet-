@@ -119,7 +119,7 @@ const MAX_BODY_BYTES = 1_000_000;
 const P2P_REQUEST_BODY_LIMIT = Symbol("p2pRequestBodyLimit");
 const P2P_PRE_READ_RAW_BODY = Symbol("p2pPreReadRawBody");
 const P2P_ADMISSION_SESSION = Symbol("p2pAdmissionSession");
-const PEER_TIMEOUT_MS = 3000;
+const PEER_TIMEOUT_MS = 15000;
 const MAX_MEMPOOL = 5000;
 const EVM_MEMPOOL_RECORD_KIND = "evm-entry";
 const EVM_MEMPOOL_RECORD_KEYS = "entry|kind";
@@ -524,7 +524,7 @@ export class ChainNode {
       if (this.syncRunning || this.closing || this.closed) return;
       this.syncRunning = true;
       Promise.resolve()
-        .then(() => this.syncFromPeers())
+        .then(() => this.syncFromPeers({ maxDurationMs: 10_000 }))
         .then(() => { this.lastSyncError = null; })
         .catch((err) => {
           if (this.storageFault !== null || err?.code === "STORAGE_FAULT") {

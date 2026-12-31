@@ -550,7 +550,7 @@ try {
       // then catch up aggressively. Every step is bounded and failures are logged.
       try { await node.maintainPeers(); } catch (err) { node.log("sigcont maintainPeers: " + (err?.code ?? "") + " " + (err?.message ?? "")); }
       for (let i = 0; i < 10; i++) {
-        try { await node.syncFromPeers(); } catch (err) {
+        try { await node.syncFromPeers({ maxDurationMs: 10_000 }); } catch (err) {
           node.log("sigcont sync: " + (err?.code ?? "") + " " + (err?.message ?? ""));
           if (err?.code === "STORAGE_FAULT") throw err;
         }

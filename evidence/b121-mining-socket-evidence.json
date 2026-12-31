@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-31T17:16:31.094Z",
+  "commit": "91ec4e58a27445141c1de962b55f8f1ab127989c",
+  "command": "node scripts/b121-mining-socket-evidence.mjs",
+  "scenario": "three real TCP nodes + external miner, 10% packet loss, one node restart, hybrid shares",
+  "nodeCount": 3,
+  "lossRate": 0.1,
+  "pass": true,
+  "errors": [],
+  "nodeResults": [
+    {
+      "node": 1,
+      "restarted": false,
+      "first": {
+        "status": 200,
+        "accepted": true,
+        "code": null
+      },
+      "duplicate": {
+        "status": 400,
+        "accepted": false,
+        "code": "DUPLICATE_SHARE"
+      }
+    },
+    {
+      "node": 2,
+      "restarted": true,
+      "first": {
+        "status": 200,
+        "accepted": true,
+        "code": null
+      },
+      "duplicate": {
+        "status": 400,
+        "accepted": false,
+        "code": "DUPLICATE_SHARE"
+      }
+    },
+    {
+      "node": 3,
+      "restarted": false,
+      "first": {
+        "status": 200,
+        "accepted": true,
+        "code": null
+      },
+      "duplicate": {
+        "status": 400,
+        "accepted": false,
+        "code": "DUPLICATE_SHARE"
+      }
+    }
+  ],
+  "verified": [
+    "each node accepted the external miner hybrid share exactly once",
+    "duplicate resend was rejected on every node",
+    "one node restarted mid-run and still accepted after restart",
+    "all submissions traversed a lossy TCP proxy (10% drop) with retries"
+  ]
+}

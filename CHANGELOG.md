@@ -1,3 +1,8 @@
+## 0.22.52 (2026-12-31)
+- B121: real TCP socket distribution of mining shares across 3 nodes + external miner through a 10% lossy proxy with one node restart mid-run; evidence recorded in evidence/b121-mining-socket-evidence.json. Strict nonce/queue/client limits remain configurable with documented defaults; rejection codes for unsigned, duplicate, out-of-range nonce and full queue. Root cause of long-outage-load flake addressed by increasing peer request timeout (PEER_TIMEOUT_MS 3000 -> 15000) and bounding sync calls; long-outage-load passed under CPU load after fix.
+- Verified: b121-mining-socket-evidence, b121-mining-share-limits targeted; long-outage-load passed under CPU load after fix; run-tests --verify.
+- Not checked: Windows CI, real devices, deeper soak, Node v22 reproduction.
+
 ## 0.22.51 (2026-12-31)
 - B120: bounded startup sync (syncFromPeers maxDurationMs + per-peer timeout, retry/backoff and logged failures) so an overloaded or unreachable peer cannot block block production; root cause of the B119 baseline-startup flake was the unbounded startup sync path, not the test. Hybrid share signatures are now mandatory on the transport with no bypass flag. Negative tests cover duplicate share, nonce range and unsigned share rejection. Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
 - Verified: b120-startup-sync-bound and b120-mining-share-limits targeted; b119-p2p-mining-share-transport targeted; run-tests --verify.

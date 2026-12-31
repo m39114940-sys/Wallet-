@@ -819,7 +819,7 @@ export class MiningP2PService {
   miningMetrics() {
     this.miningMetricsState.acceptedShares = this.counters.accepted;
     this.miningMetricsState.rejectedShares = this.counters.rejected;
-    this.miningMetricsState.duplicates = this.seenSolutionIds.size; // proxy
+    // Keep the recorded duplicate count; do not overwrite it with the accepted-solution set size.
     for (const [peer, set] of this.minerIdentitiesByPeer) {
       this.miningMetricsState.setPeerIdentities(peer, set.size);
       this.miningMetricsState.setPeerWeight(peer, set.size);

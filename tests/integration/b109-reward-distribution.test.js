@@ -36,7 +36,27 @@ function startProcess(args) {
     child.stdout.on("data", check); check();
     child.once("exit", (code, signal) => { clearTimeout(t); reject(new Error(`exited ${code}/${signal}; stderr=${stderr}`)); });
   });
-  return { child, ready };
+  return { child, ready, output: () => ({ stdout, stderr }) };
+}
+
+async function waitForHeight(nodes, pins, identity, target, budgetMs) {
+  const deadline = Date.now() + budgetMs;
+  let last = [];
+  while (Date.now() < deadline) {
+    try {
+      last = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity, timeoutMs: 5_000 }).then((r) => r.body)));
+      if (last.every((s) => (s.height ?? 0) >= target)) return last;
+    } catch (err) {
+      last = last.length ? last : [];
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  const report = nodes.map((n, i) => {
+    const out = n.handle.output ? n.handle.output() : { stdout: "", stderr: "" };
+    const status = last[i] ? JSON.stringify({ height: last[i].height, tipHash: last[i].tipHash, round: last[i].round, mempool: last[i].mempool, peers: last[i].peers }) : "no status";
+    return `node ${i}: ${status}; stderr=${(out.stderr || "").slice(-1_500)}`;
+  }).join("\n");
+  throw new Error(`nodes did not reach height ${target} within ${budgetMs}ms\n${report}`);
 }
 
 async function stopProcess(p) {
@@ -88,21 +108,18 @@ test("B109: three nodes produce blocks and share state root", { timeout: 180_000
     }
     await Promise.all(nodes.map((n) => n.handle.ready));
 
+    // Submit one transfer, wait until a block carries it, then submit the next one.
+    // Validators only propose when there is pending work (Consensus.isIdle), so two
+    // transfers posted back to back can both land in block 1 and then the chain sits
+    // idle at height 1. Waiting for height 1 first makes the second block certain.
     for (const n of [0, 1]) {
       const tx = await signedTransfer(alice, bob.address, "1", n);
-      await peerRequest({ url: nodes[0].url, method: "POST", path: "/tx", body: tx, pins, identity: clientIdentity, timeoutMs: 5_000 });
+      const res = await peerRequest({ url: nodes[0].url, method: "POST", path: "/tx", body: tx, pins, identity: clientIdentity, timeoutMs: 5_000 });
+      assert.ok(res.status === 200 || res.status === 202, `transfer ${n} rejected: ${res.status} ${JSON.stringify(res.body)}`);
+      // Bounded wait with diagnostics: an unbounded poll only surfaced as a
+      // 180s test timeout with no information about why the nodes stopped.
+      await waitForHeight(nodes, pins, clientIdentity, n + 1, 60_000);
     }
-
-    await new Promise((resolve) => {
-      const check = async () => {
-        try {
-          const statuses = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 }).then((r) => r.body)));
-          if (statuses.every((s) => (s.height ?? 0) >= 2)) { resolve(); return; }
-        } catch {}
-        setTimeout(check, 1_000);
-      };
-      check();
-    });
 
     const statuses = await Promise.all(nodes.map((n) => peerRequest({ url: n.url, path: "/status", pins, identity: clientIdentity, timeoutMs: 5_000 }).then((r) => r.body)));
     const roots = statuses.map((s) => s.tipHash);

@@ -1,6 +1,7 @@
 ## 0.22.43 (2026-12-31)
 - B112: sharded the serial test suite into 4 deterministic shards (scripts/run-tests.mjs --shard i/4; verify/list helpers; full coverage 401 = 101+100+100+100, no duplicates). CI `test` job now runs a `test-shards` matrix (4) plus a `test` aggregator that is required and green only when all shards pass. Security/engineering fixes: (1) MiningP2PService.miningMetrics no longer overwrites the duplicate counter with the accepted-solution set size. (2) HybridPeerTransport.issueJob no longer allows mass-assignment of miner identity, replay state, expiry, or chain context via the job spec (critical fields re-asserted after spread).
 - Verified: shard partition verified (401 files); fixes applied.
+- B112 follow-up: B110 fee-split test now waits for primer + 2 measured transfers to be committed (not height 2 only), fixing CI flake where transfers split across blocks; added regression test for each-transfer-in-its-own-block scenario (same 90/5/5 result).
 
 ## 0.22.42 (2026-12-31)
 - B111: stabilized B110 restart test (root cause: txs could land in one block, leaving height 1 under idle consensus; primer tx seals block 1 so measured txs land in block 2; assertion now checks no height regression). Configurable snn_miningMetrics rate limit (default 60/min) and P2P peer/global limits with clear 429; bounded reject logging.

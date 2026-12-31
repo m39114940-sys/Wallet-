@@ -601,10 +601,14 @@ async function settleEconomics(next, block, parent, state, config, fee) {
     // Withdrawals pay no user fee, so only transfers count toward the fee pool.
     const feePayers = block.txs.filter((t) => !isWithdrawal(t)).length;
     let feesTotal = fee * BigInt(feePayers);
-    // v1.1: execution fees from EVM resource units, if any.
+    // v1.1: execution fees from EVM actual gas used, if available (state.evmExecutionResults), else declared gas limit.
     if (v11 && Array.isArray(block.evmTxs)) {
-      for (const entry of block.evmTxs) {
-        try { feesTotal += executionFeeFor(BigInt(entry.gasLimit ?? 0), params); } catch { /* ignore */ }
+      const results = Array.isArray(next.evmExecutionResults) ? next.evmExecutionResults : null;
+      for (let i = 0; i < block.evmTxs.length; i++) {
+        const entry = block.evmTxs[i];
+        const res = results ? results[i] : null;
+        const gasUsed = res && res.gasUsed !== undefined ? res.gasUsed : (entry.gasLimit ?? 0);
+        try { feesTotal += executionFeeFor(BigInt(gasUsed), params); } catch { /* ignore */ }
       }
     }
     // fee split
@@ -1042,7 +1046,6 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
       entries: next.ledger.toJSON().transactions.slice(ledgerStart),
     });
   }
-  if (config.economics !== undefined) await settleEconomics(next, block, parent, state, config, fee);
   assertLedgerBatchInvariants({
     before: ledgerBefore,
     after: next.ledger.toJSON(),
@@ -1085,6 +1088,7 @@ async function applyBlockBody(state, block, parent, config, chain = null, requir
     // from the committed block without storing anything extra in the block itself.
     next.evmExecutionResults = evmResults;
   }
+  if (config.economics !== undefined) await settleEconomics(next, block, parent, state, config, fee);
   assertSupplyInvariants(next, config);
   return next;
 }

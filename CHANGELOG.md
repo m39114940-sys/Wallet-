@@ -1,3 +1,11 @@
+## 0.22.39 (2026-12-30)
+- B108: multinode spawn E2E test + soak.
+- Verified: B108 targeted 1/1 pass; full suite 2753 tests, 2749 pass, 0 fail, 4 skip.
+
+## 0.22.38 (2026-12-30)
+- B107: chain-node fee wiring in block path.
+- Verified: B107 targeted 4/4 pass; full suite 2752 tests, 2748 pass, 0 fail, 4 skip.
+
 ## 0.22.37 (2026-12-30)
 - B106: EVM fee block path integration service + soak. Single charge, refund, failure actual cost, restart no double charge, state root equality between two executors, burn split.
 - Verified: B106 targeted 5/5 pass; targeted B101-B106 33/33; full suite 2748 tests, 2744 pass, 0 fail, 4 skip.

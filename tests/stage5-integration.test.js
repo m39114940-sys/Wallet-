@@ -148,17 +148,21 @@ test("fuzz: transfer idempotency and balance invariants", () => {
   const { dir, integ } = mk();
   integ.transfers.setBalance("a", 1000n);
   integ.transfers.setBalance("b", 0n);
-  const keys = new Set();
+  // A replay must repeat the original request exactly: the ledger rejects a
+  // reused idempotency key that carries a different amount
+  // (TRANSFER_IDEMPOTENCY_MISMATCH, covered in b113-accounting-phone.test.js).
+  // So remember each key's amount and replay with that same amount here.
+  const amounts = new Map();
   for (let i = 0; i < 50; i++) {
     const amt = BigInt(1 + Math.floor(Math.random() * 10));
     const key = `k${i}`;
-    keys.add(key);
+    amounts.set(key, amt);
     try { integ.transfer({ from: "a", to: "b", amount: amt, idempotencyKey: key }); } catch {}
   }
   const aBefore = integ.transfers.balanceOf("a");
   const bBefore = integ.transfers.balanceOf("b");
-  for (const key of keys) {
-    integ.transfer({ from: "a", to: "b", amount: 1n, idempotencyKey: key });
+  for (const [key, amt] of amounts) {
+    integ.transfer({ from: "a", to: "b", amount: amt, idempotencyKey: key });
   }
   assert.equal(integ.transfers.balanceOf("a"), aBefore);
   assert.equal(integ.transfers.balanceOf("b"), bBefore);

@@ -201,9 +201,13 @@ export class AtomicTransferLedger {
       this.history = snapshotHistory;
       if (this.filePath && snapshotFile !== null) {
         try {
-          if (this.fs && typeof this.fs.writeFileSync === "function") this.fs.writeFileSync(this.filePath, snapshotFile, "utf8");
-          else writeFileSync(this.filePath, snapshotFile, "utf8");
-        } catch { /* best effort */ }
+          atomicWrite(this.filePath, snapshotFile);
+        } catch {
+          try {
+            if (this.fs && typeof this.fs.writeFileSync === "function") this.fs.writeFileSync(this.filePath, snapshotFile, "utf8");
+            else writeFileSync(this.filePath, snapshotFile, "utf8");
+          } catch { /* best effort */ }
+        }
       }
       throw e;
     }

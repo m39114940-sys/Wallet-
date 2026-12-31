@@ -20,11 +20,48 @@ export class PhoneMiningSupervisor {
     maxBackoffMs = 5000,
     autoResume = true,
     logger = () => {},
+    maxCpuShare,
+    minFreeMemoryBytes,
+    thermalStopState,
+    minBatteryLevel,
+    maxWorkers,
+    production = null,
+    productionMode = null,
+    testMode = null,
+    mode = null,
   } = {}) {
+    const envProduction = process.env.NODE_ENV === "production" || process.env.SNN_PRODUCTION === "1";
+    const explicitProduction = production === true || productionMode === true ||
+      mode === "production" || mode === "prod" || envProduction;
+    const explicitTest = testMode === true || mode === "test" || mode === "testing" ||
+      mode === "dev" || mode === "development" || production === false || productionMode === false;
+    let isTestMode;
+    if (explicitProduction) isTestMode = false;
+    else if (explicitTest) isTestMode = true;
+    else if (testMode === false) isTestMode = false;
+    else isTestMode = true;
+    this.testMode = isTestMode;
+    this.productionMode = !isTestMode;
+
     this.filePath = filePath;
     this.now = typeof now === "function" ? now : () => Date.now();
-    this.resourceAdapter = (resourceAdapter && typeof resourceAdapter.read === "function") ? resourceAdapter : { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 }) };
-    this.policy = policy instanceof PhoneResourcePolicy ? policy : new PhoneResourcePolicy(policy ?? {});
+    // Thresholds can be supplied either as a policy object or directly from node settings.
+    let policyOptions = (policy && !(policy instanceof PhoneResourcePolicy)) ? { ...policy } : {};
+    if (policy instanceof PhoneResourcePolicy) policyOptions = null;
+    if (maxCpuShare !== undefined) policyOptions = { ...(policyOptions || {}), maxCpuShare };
+    if (minFreeMemoryBytes !== undefined) policyOptions = { ...(policyOptions || {}), minFreeMemoryBytes };
+    if (thermalStopState !== undefined) policyOptions = { ...(policyOptions || {}), thermalStopState };
+    if (minBatteryLevel !== undefined) policyOptions = { ...(policyOptions || {}), minBatteryLevel };
+    if (maxWorkers !== undefined) policyOptions = { ...(policyOptions || {}), maxWorkers };
+    if (policy instanceof PhoneResourcePolicy) this.policy = policy;
+    else this.policy = new PhoneResourcePolicy(policyOptions || {});
+    if (resourceAdapter && typeof resourceAdapter.read === "function") {
+      this.resourceAdapter = resourceAdapter;
+    } else if (this.testMode) {
+      this.resourceAdapter = { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0, batteryLevel: 1, charging: true, thermalState: "normal", cpuCount: 4 }) };
+    } else {
+      this.resourceAdapter = null;
+    }
     this.backoffMs = backoffMs;
     this.maxBackoffMs = maxBackoffMs;
     this.autoResume = autoResume !== false;
@@ -43,6 +80,7 @@ export class PhoneMiningSupervisor {
   }
 
   #readResources() {
+    if (!this.resourceAdapter || typeof this.resourceAdapter.read !== "function") return null;
     try { return this.resourceAdapter.read(); } catch { return null; }
   }
 

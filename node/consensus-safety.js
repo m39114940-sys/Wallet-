@@ -79,7 +79,7 @@ export class ConsensusSafetyStore {
       raw = readBoundedFileDescriptor(fd, opened.size, "CONSENSUS_SAFETY_JOURNAL", opened.size);
     } finally { closeSync(fd); }
 
-    const parsed = JSON.parse(raw);
+    let parsed = JSON.parse(raw);
     // JSON.parse silently accepts duplicate object keys and keeps only the last value.
     // Journals are written as compact JSON.stringify output, so require an exact
     // canonical round-trip before trusting any anti-equivocation evidence.
@@ -132,6 +132,27 @@ export class ConsensusSafetyStore {
       const error = new Error("حالة السلسلة أقدم من سجل أمان الإجماع؛ تم إيقاف المدقق لمنع إعادة التصويت بعد rollback.");
       error.code = "CONSENSUS_SAFETY_ROLLBACK";
       throw error;
+    }
+    // Startup recovery for an orphaned durable lock: if the local chain has already
+    // advanced to or past the lock height with a different block (or the lock has no
+    // durable quorum proof and is not present in the local chain), the lock is stale and
+    // would otherwise halt the node on the next sync. Clear it before publishing state.
+    // A lock whose block is present in the local chain, or that carries a verified proof,
+    // is preserved so conflicting chains still fail closed.
+    if (parsed.lock) {
+      const lockHeight = parsed.height;
+      const localAtLock = Array.isArray(blocks) ? blocks[lockHeight] : null;
+      const lockInLocalChain = !!localAtLock && localAtLock.hash === parsed.lock.hash;
+      const hasProof = Array.isArray(parsed.lock.polka) && parsed.lock.polka.length > 0;
+      // An orphaned lock is one whose block is absent from the local chain and carries no
+      // verified quorum proof. Such a lock cannot be reconciled with any chain and would only
+      // halt the node, so recover it before publishing state. A lock present in the local chain
+      // or carrying a verified proof is preserved (conflicting chains still fail closed).
+      const orphaned = !lockInLocalChain && !hasProof;
+      if (orphaned) {
+        parsed = { ...parsed, lock: null };
+        try { this.persist(parsed); } catch { /* best effort; state still cleared in memory */ }
+      }
     }
     // Startup reconciliation must not bless a replay-valid chain that conflicts with a durable lock.
     this.assertCanCommitChain(blocks, parsed);

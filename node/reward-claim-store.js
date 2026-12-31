@@ -372,6 +372,93 @@ export class RewardClaimStore {
     return record;
   }
 
+  #canonicalSet(input) {
+    const blocks = [];
+    if (Array.isArray(input)) blocks.push(...input);
+    else if (input && typeof input === "object") {
+      if (Array.isArray(input.blocks)) blocks.push(...input.blocks);
+      if (Array.isArray(input.chain)) blocks.push(...input.chain);
+      if (Array.isArray(input.chainBlocks)) blocks.push(...input.chainBlocks);
+      if (Array.isArray(input.canonical)) blocks.push(...input.canonical);
+      if (input.height !== undefined || input.hash !== undefined || input.blockHash !== undefined) blocks.push(input);
+    }
+    const set = new Set();
+    for (const b of blocks) {
+      if (!b || typeof b !== "object") continue;
+      const height = (b.height !== undefined) ? b.height : (b.blockHeight !== undefined ? b.blockHeight : b.h);
+      const hash = (b.hash !== undefined) ? b.hash : (b.blockHash !== undefined ? b.blockHash : b.tipHash);
+      if (height === undefined || height === null || hash === undefined || hash === null) continue;
+      set.add(`${height}:${hash}`);
+    }
+    return set;
+  }
+
+  #persistAll() {
+    if (!this.filePath) return;
+    const lines = [];
+    for (const sig of this.usedSignatures) lines.push(JSON.stringify({ type: "sig", value: sig }));
+    for (const key of this.idempotencyToClaim.keys()) lines.push(JSON.stringify({ type: "idempotency", value: key }));
+    for (const claim of this.claims.values()) {
+      lines.push(JSON.stringify({ type: "claim", identity: claim.identity, height: claim.height, blockHash: claim.blockHash, peerId: claim.peerId ?? null, claimedAt: claim.claimedAt, idempotencyKey: claim.idempotencyKey ?? null }));
+    }
+    const data = lines.length ? (lines.join("\n") + "\n") : "";
+    const dir = path.dirname(this.filePath);
+    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
+    let fd;
+    try {
+      fd = this.fs.openSync(tmp, "w", 0o600);
+      this.fs.writeSync(fd, data);
+      this.fs.fsyncSync(fd);
+    } finally {
+      if (fd !== undefined) try { this.fs.closeSync(fd); } catch {}
+    }
+    // read-back verify
+    let written = "";
+    try { written = this.fs.readFileSync(tmp, "utf8"); } catch (e) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      throw e;
+    }
+    if (written !== data) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      fail("REWARD_CLAIM_WRITE_VERIFY_FAILED", "atomic write verification failed");
+    }
+    try { this.fs.renameSync(tmp, this.filePath); } catch (e) {
+      try { this.fs.unlinkSync(tmp); } catch {}
+      throw e;
+    }
+    try { this.fs.fsyncSync(this.fs.openSync(dir, "r")); } catch {}
+  }
+
+  // Reconcile durable claims with the canonical chain: remove claims whose
+  // block is no longer in the chain (reorg). Keeps the store and disk aligned.
+  reconcileChain(input) {
+    const canonical = this.#canonicalSet(input);
+    const removed = [];
+    for (const [k, claim] of [...this.claims.entries()]) {
+      if (canonical.size > 0 && !canonical.has(`${claim.height}:${claim.blockHash}`)) {
+        this.claims.delete(k);
+        if (claim.idempotencyKey && this.idempotencyToClaim.get(claim.idempotencyKey) === k) {
+          this.idempotencyToClaim.delete(claim.idempotencyKey);
+          this.idempotencyKeys.delete(claim.idempotencyKey);
+        }
+        removed.push(claim);
+      }
+    }
+    // If an explicit canonical set was provided and is empty, remove all claims.
+    if (Array.isArray(input) && input.length === 0 && this.claims.size > 0) {
+      for (const [k, claim] of [...this.claims.entries()]) {
+        this.claims.delete(k);
+        if (claim.idempotencyKey && this.idempotencyToClaim.get(claim.idempotencyKey) === k) {
+          this.idempotencyToClaim.delete(claim.idempotencyKey);
+          this.idempotencyKeys.delete(claim.idempotencyKey);
+        }
+        removed.push(claim);
+      }
+    }
+    if (removed.length > 0) this.#persistAll();
+    return { removed: removed.length, claims: this.claims.size, removedClaims: removed };
+  }
+
   stats() {
     return {
       claims: this.claims.size,

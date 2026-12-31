@@ -1,19 +1,24 @@
 {
-  "generatedAt": "2026-12-31T11:41:57.779Z",
-  "commit": "973bd9ca22bad503fc86799d57a6e6a4581bf501",
+  "generatedAt": "2026-12-31T12:18:59.299Z",
+  "commit": "569075c807fb6cfb0bd81622a9eb061ca77e8437",
   "command": "node scripts/b116-evidence-harness.mjs",
   "scenario": "three-node long outage + restart + convergence + lock state",
   "nodeCount": 3,
   "pass": true,
   "heightsBefore": [
-    0,
-    0,
-    0
+    2,
+    2,
+    2
+  ],
+  "tipsBefore": [
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c"
   ],
   "hashesBefore": [
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc"
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c"
   ],
   "roundsBefore": [
     0,
@@ -21,14 +26,19 @@
     0
   ],
   "heightsAfter": [
-    0,
-    0,
-    0
+    2,
+    2,
+    2
+  ],
+  "tipsAfter": [
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c"
   ],
   "hashesAfter": [
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc",
-    "f81823b008e3ae0e28e846091e88244ab4c07beacee8adaaf77f4ccb18cbc5dc"
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c",
+    "d5dae5710205038a5d026646f29eeab3ad4184ee05afdbb473f058681cccb53c"
   ],
   "roundsAfter": [
     0,
@@ -38,18 +48,18 @@
   "converged": true,
   "lockStates": [
     {
-      "height": 1,
-      "committedHeight": 0,
+      "height": 3,
+      "committedHeight": 2,
       "lock": null
     },
     {
-      "height": 1,
-      "committedHeight": 0,
+      "height": 3,
+      "committedHeight": 2,
       "lock": null
     },
     {
-      "height": 1,
-      "committedHeight": 0,
+      "height": 3,
+      "committedHeight": 2,
       "lock": null
     }
   ],

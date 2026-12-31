@@ -20,4 +20,6 @@ test("B116 evidence: three-node evidence file is valid", () => {
   assert.equal(json.hashesAfter.length, 3);
   assert.equal(json.lockStates.length, 3);
   assert.equal(new Set(json.hashesAfter).size, 1, "nodes did not converge");
+  assert.ok(json.heightsBefore.every((h) => h >= 2), "evidence did not produce real blocks");
+  assert.ok(json.heightsAfter.every((h) => h >= 2), "evidence did not preserve height");
 });

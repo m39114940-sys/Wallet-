@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +13,17 @@ import {
 const CHAIN = "b28-reward-security-test";
 const GENESIS = "a".repeat(64);
 const HEAD = "b".repeat(64);
+
+const SHARED_KEYPAIR = generateKeyPairSync("ed25519");
+const SHARED_PUB = SHARED_KEYPAIR.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+const OTHER_KEYPAIR = generateKeyPairSync("ed25519");
+const OTHER_PUB = OTHER_KEYPAIR.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+function signShareOther(miner, jobId, nonce) {
+  return sign(null, Buffer.from(`${miner}:${jobId}:${nonce}`, "utf8"), OTHER_KEYPAIR.privateKey).toString("hex");
+}
+function signShare(miner, jobId, nonce) {
+  return sign(null, Buffer.from(`${miner}:${jobId}:${nonce}`, "utf8"), SHARED_KEYPAIR.privateKey).toString("hex");
+}
 
 function makeTransport(extra = {}) {
   const keys = { x25519PublicKey: Buffer.alloc(32, 1), mlkemPublicKey: Buffer.alloc(16, 2) };
@@ -27,15 +39,15 @@ function jobSpec(overrides = {}) {
 
 test("B28 item 1: share credited only to registered miner and its issued job", () => {
   const t = makeTransport();
-  const pub = Buffer.alloc(32, 1).toString("hex");
-  const otherPub = Buffer.alloc(32, 2).toString("hex");
+  const pub = SHARED_PUB;
+  const otherPub = OTHER_PUB;
   const miner = "miner-a";
   const other = "miner-b";
   t.registerMiner(miner, pub);
   t.registerMiner(other, otherPub);
   const job = t.issueJob(miner, jobSpec(), pub);
-  assert.throws(() => t.submitShare(other, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_MINER_MISMATCH");
-  assert.throws(() => t.submitShare(miner, job.jobId, 99, null), (e) => e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
+  assert.throws(() => t.submitShare(other, job.jobId, 0, signShare(other, job.jobId, 0)), (e) => e.code === "HYBRID_TRANSPORT_MINER_MISMATCH");
+  assert.throws(() => t.submitShare(miner, job.jobId, 99, signShare(miner, job.jobId, 99)), (e) => e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
 });
 
 test("B28 item 2: payout happens at most once across duplicates and restart", () => {
@@ -45,24 +57,24 @@ test("B28 item 2: payout happens at most once across duplicates and restart", ()
     const ledgerPath = join(dir, "ledger.json");
     const auditPath = join(dir, "audit.json");
     const t1 = makeTransport({ submissionStorePath: storePath, rewardLedgerPath: ledgerPath, rewardAuditPath: auditPath });
-    const pub = Buffer.alloc(32, 1).toString("hex");
+    const pub = SHARED_PUB;
     const miner = "miner-restart";
     t1.registerMiner(miner, pub);
     const job = t1.issueJob(miner, jobSpec(), pub);
-    assert.deepEqual(t1.submitShare(miner, job.jobId, 0, null), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
+    assert.deepEqual(t1.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0)), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
     // same share twice
-    assert.throws(() => t1.submitShare(miner, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE" || e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
+    assert.throws(() => t1.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0)), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE" || e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
     // job re-issued after head change: stale head is not credited
     const staleSpec = jobSpec({ parentHash: "c".repeat(64) });
     const staleJob = t1.issueJob(miner, staleSpec, pub);
-    assert.throws(() => t1.submitShare(miner, staleJob.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_STALE_HEAD");
+    assert.throws(() => t1.submitShare(miner, staleJob.jobId, 0, signShare(miner, staleJob.jobId, 0)), (e) => e.code === "HYBRID_TRANSPORT_STALE_HEAD");
 
     // restart mid-job: new transport with same paths
     const t2 = makeTransport({ submissionStorePath: storePath, rewardLedgerPath: ledgerPath, rewardAuditPath: auditPath });
     t2.registerMiner(miner, pub);
     const job2 = t2.issueJob(miner, jobSpec(), pub);
     // same nonce range again must be refused
-    assert.throws(() => t2.submitShare(miner, job2.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE" || e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
+    assert.throws(() => t2.submitShare(miner, job2.jobId, 0, signShare(miner, job2.jobId, 0)), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE" || e.code === "REWARD_SECURITY_DUPLICATE_CREDIT");
     // ledger shows exactly one credit
     const ledger = new RewardLedger({ path: ledgerPath });
     assert.equal(ledger.count(), 1);
@@ -87,23 +99,23 @@ test("B28 item 3: reward audit trail is readable, verifiable and detects missing
 
 test("B28 item 4: honest work for a replaced job is not credited", () => {
   const t = makeTransport();
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-replaced";
   t.registerMiner(miner, pub);
   const job = t.issueJob(miner, jobSpec({ parentHash: HEAD }), pub);
   const staleJob = t.issueJob(miner, jobSpec({ parentHash: "c".repeat(64) }), pub);
-  assert.throws(() => t.submitShare(miner, staleJob.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_STALE_HEAD");
-  assert.deepEqual(t.submitShare(miner, job.jobId, 0, null), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
+  assert.throws(() => t.submitShare(miner, staleJob.jobId, 0, signShare(miner, staleJob.jobId, 0)), (e) => e.code === "HYBRID_TRANSPORT_STALE_HEAD");
+  assert.deepEqual(t.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0)), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
 });
 
 test("B28 item 5: excess units and out-of-range work is rejected", () => {
   const t = makeTransport();
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-fair";
   t.registerMiner(miner, pub);
   const job = t.issueJob(miner, jobSpec(), pub);
-  assert.throws(() => t.submitShare(miner, job.jobId, 0, 0, { units: 99 }), (e) => e.code === "HYBRID_TRANSPORT_EXCESS_UNITS" || e.code === "FAIR_WORK_EXCESS_UNITS");
-  assert.throws(() => t.submitShare(miner, job.jobId, 99, null), (e) => e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0), { units: 99 }), (e) => e.code === "HYBRID_TRANSPORT_EXCESS_UNITS" || e.code === "FAIR_WORK_EXCESS_UNITS");
+  assert.throws(() => t.submitShare(miner, job.jobId, 99, signShare(miner, job.jobId, 99)), (e) => e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
 });
 
 test("B28 item 6: three miners get equal credits; a fast miner cannot exceed its share", () => {
@@ -127,27 +139,27 @@ test("B28 item 6: three miners get equal credits; a fast miner cannot exceed its
 test("B28 item 7: per-peer quota enforces limits through the transport", () => {
   const quota = new MiningPeerQuota({ messagesPerSec: 1, jobsPerPeer: 1, sharesPerJob: 1, cooldownMs: 10 });
   const t = makeTransport({ peerQuota: quota });
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-q";
   t.registerMiner(miner, pub);
   // message limit: two issueJob calls, second refused
   t.issueJob(miner, jobSpec(), pub);
-  const otherPub = Buffer.alloc(32, 2).toString("hex");
+  const otherPub = SHARED_PUB;
   assert.throws(() => t.issueJob(miner, jobSpec(), otherPub), (e) => e.code === "MINING_QUOTA_JOBS_REQUESTED" || e.code === "MINING_QUOTA_MESSAGES_PER_SEC");
   // use a fresh transport for share limit
   const t2 = makeTransport({ peerQuota: new MiningPeerQuota({ messagesPerSec: 100, jobsPerPeer: 100, sharesPerJob: 1, cooldownMs: 10 }) });
   t2.registerMiner(miner, pub);
   const job = t2.issueJob(miner, jobSpec(), pub);
-  assert.deepEqual(t2.submitShare(miner, job.jobId, 0, null), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
+  assert.deepEqual(t2.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0)), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
   // second share on same job exceeds shares per job
-  assert.throws(() => t2.submitShare(miner, job.jobId, 1, null), (e) => e.code === "MINING_QUOTA_SHARES_PER_JOB" || e.code === "MINING_QUOTA_MESSAGES_PER_SEC" || e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
+  assert.throws(() => t2.submitShare(miner, job.jobId, 1, signShare(miner, job.jobId, 1)), (e) => e.code === "MINING_QUOTA_SHARES_PER_JOB" || e.code === "MINING_QUOTA_MESSAGES_PER_SEC" || e.code === "HYBRID_TRANSPORT_NONCE_OUT_OF_RANGE");
 });
 
 test("B28 item 8: cheap checks and flood refusal", () => {
   // Transport-level: a validator with a tiny size cap refuses through submitShare.
   const v = new MiningMessageValidator({ maxBytes: 1, knownFields: ["type", "minerId"] });
   const t = makeTransport({ messageValidator: v });
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-v";
   t.registerMiner(miner, pub);
   assert.throws(() => t.issueJob(miner, jobSpec(), pub), (e) => e.code === "MINING_MSG_TOO_LARGE");
@@ -173,16 +185,16 @@ test("B28 item 9: backpressure refuses when queue is full through the transport"
   // pre-fill the queue so the transport sees a genuinely full queue
   q.submit("filler");
   const t = makeTransport({ shareQueue: q });
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-bp";
   t.registerMiner(miner, pub);
   const job = t.issueJob(miner, jobSpec(), pub);
-  assert.throws(() => t.submitShare(miner, job.jobId, 0, null), (e) => e.code === "MINING_BACKPRESSURE_QUEUE_FULL");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, signShare(miner, job.jobId, 0)), (e) => e.code === "MINING_BACKPRESSURE_QUEUE_FULL");
   // honest path after drain
   q.drain();
-  const otherPub4 = Buffer.alloc(32, 3).toString("hex");
+  const otherPub4 = OTHER_PUB;
   const job3 = t.issueJob(miner, jobSpec(), otherPub4);
-  assert.deepEqual(t.submitShare(miner, job3.jobId, 1, null), { accepted: true, jobId: job3.jobId, nonce: 1, units: 1 });
+  assert.deepEqual(t.submitShare(miner, job3.jobId, 1, signShareOther(miner, job3.jobId, 1)), { accepted: true, jobId: job3.jobId, nonce: 1, units: 1 });
 });
 
 test("B28 item 10: queue drains after each share through the transport", () => {
@@ -194,13 +206,15 @@ test("B28 item 10: queue drains after each share through the transport", () => {
     rewardLedger: new RewardLedger({ path: null }),
     rewardAuditTrail: new RewardAuditTrail({ path: null }),
   });
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-qd";
   t.registerMiner(miner, pub);
   for (let i = 0; i < 1001; i++) {
-    const uniqPub = `${i.toString(16).padStart(8, "0")}${"0".repeat(56)}`;
-    const job = t.issueJob(miner, { ...jobSpec(), nonceCount: 4096 }, uniqPub);
-    const res = t.submitShare(miner, job.jobId, i % 4096, null);
+    const kp = generateKeyPairSync("ed25519");
+    const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+    const job = t.issueJob(miner, { ...jobSpec(), nonceCount: 4096 }, pub);
+    const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:${i % 4096}`, "utf8"), kp.privateKey).toString("hex");
+    const res = t.submitShare(miner, job.jobId, i % 4096, sig);
     assert.equal(res.accepted, true);
   }
   assert.equal(t.shareQueue.stats().queued, 0);
@@ -209,19 +223,19 @@ test("B28 item 10: queue drains after each share through the transport", () => {
 
 test("B28 item 11: ledger and audit trail survive a restart through the transport", () => {
   const dir = mkdtempSync(join(tmpdir(), "b28-restart-"));
-  const pub = Buffer.alloc(32, 1).toString("hex");
+  const pub = SHARED_PUB;
   const miner = "miner-restart";
   const spec = jobSpec();
   const t1 = makeTransport({ dataDir: dir, rewardLedger: undefined, rewardAuditTrail: undefined });
   // force default durable paths by not injecting ledger/audit
   t1.registerMiner(miner, pub);
   const job1 = t1.issueJob(miner, spec, pub);
-  assert.deepEqual(t1.submitShare(miner, job1.jobId, 0, null), { accepted: true, jobId: job1.jobId, nonce: 0, units: 1 });
+  assert.deepEqual(t1.submitShare(miner, job1.jobId, 0, signShare(miner, job1.jobId, 0)), { accepted: true, jobId: job1.jobId, nonce: 0, units: 1 });
   // second transport on same data directory
   const t2 = makeTransport({ dataDir: dir });
   t2.registerMiner(miner, pub);
   const job2 = t2.issueJob(miner, spec, pub);
-  assert.throws(() => t2.submitShare(miner, job2.jobId, 0, null), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT" || e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE");
+  assert.throws(() => t2.submitShare(miner, job2.jobId, 0, signShare(miner, job2.jobId, 0)), (e) => e.code === "REWARD_SECURITY_DUPLICATE_CREDIT" || e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE");
   const ledger = new RewardLedger({ path: join(dir, "reward-ledger.json") });
   assert.equal(ledger.count(), 1);
   rmSync(dir, { recursive: true, force: true });
@@ -240,4 +254,17 @@ test("B28 item 12: quota checkMessage stays cheap for many messages", () => {
   console.log(`B28 item 12 quota: refused=${refused} elapsed=${elapsed}ms`);
   assert.ok(elapsed < 2000);
   assert.equal(refused, 0);
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", () => {
+  const t = makeTransport();
+  const miner = "miner-sig";
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  t.registerMiner(miner, pub);
+  const job = t.issueJob(miner, jobSpec(), pub);
+  const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.deepEqual(t.submitShare(miner, job.jobId, 0, sig), { accepted: true, jobId: job.jobId, nonce: 0, units: 1 });
 });

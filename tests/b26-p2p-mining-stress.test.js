@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { HybridPeerTransport } from "../node/hybrid-mining-transport.js";
 
@@ -18,8 +19,10 @@ function makeNode(i, store) {
     now: () => Date.now(),
   });
   const miner = `miner-${i}`;
-  transport.registerMiner(miner, Buffer.alloc(32, (i % 255) + 1).toString("hex"));
-  return { id: i, transport, miner, workerKey: `worker-${i}`, blocks: new Set(), ranges: [] };
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  transport.registerMiner(miner, pub);
+  return { id: i, transport, miner, workerKey: `worker-${i}`, pub, blocks: new Set(), ranges: [], keyPair: kp };
 }
 
 function runStress(nodeCount) {
@@ -38,7 +41,7 @@ function runStress(nodeCount) {
       parentHash: HEAD,
       expiresAt: Date.now() + 60_000,
       nonceCount: 1,
-    }, node.workerKey);
+    }, node.pub);
     jobs.set(node.id, job);
     node.ranges.push({ start: job.nonceStart, count: job.nonceCount });
   }
@@ -48,7 +51,8 @@ function runStress(nodeCount) {
     if (node.id === droppedIndex) continue;
     const job = jobs.get(node.id);
     const sendStart = process.hrtime.bigint();
-    const result = node.transport.submitShare(node.miner, job.jobId, job.nonceStart, null);
+    const sig = sign(null, Buffer.from(`${node.miner}:${job.jobId}:${job.nonceStart}`, "utf8"), node.keyPair.privateKey).toString("hex");
+    const result = node.transport.submitShare(node.miner, job.jobId, job.nonceStart, sig);
     sharesSent += 1;
     if (result.accepted) {
       acceptedShares.push({ nodeId: node.id, jobId: job.jobId, nonce: result.nonce, units: result.units });
@@ -60,7 +64,8 @@ function runStress(nodeCount) {
   const droppedNode = nodes[droppedIndex];
   const droppedJob = jobs.get(droppedIndex);
   const recoveryStart = process.hrtime.bigint();
-  const recoveryResult = droppedNode.transport.submitShare(droppedNode.miner, droppedJob.jobId, droppedJob.nonceStart, null);
+  const recoverySig = sign(null, Buffer.from(`${droppedNode.miner}:${droppedJob.jobId}:${droppedJob.nonceStart}`, "utf8"), droppedNode.keyPair.privateKey).toString("hex");
+  const recoveryResult = droppedNode.transport.submitShare(droppedNode.miner, droppedJob.jobId, droppedJob.nonceStart, recoverySig);
   sharesSent += 1;
   const recoveryTimeMs = Number(process.hrtime.bigint() - recoveryStart) / 1_000_000;
   if (recoveryResult.accepted) {
@@ -115,4 +120,21 @@ function runStress(nodeCount) {
 test("B26 stress: 2, 10 and 50 simulated nodes over the real transport", () => {
   const results = [2, 10, 50].map(runStress);
   assert.equal(results.length, 3);
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", () => {
+  const t = new HybridPeerTransport({
+    localKeys: { x25519PublicKey: Buffer.alloc(32, 1), mlkemPublicKey: Buffer.alloc(16, 2) },
+    localSecret: { x25519SecretKey: Buffer.alloc(32, 3), mlkemSecretKey: Buffer.alloc(16, 4) },
+    chainId: CHAIN, genesisHash: GENESIS, headHash: HEAD, workerKey: "worker-sig", now: () => Date.now(),
+  });
+  const miner = "miner-sig";
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  t.registerMiner(miner, pub);
+  const job = t.issueJob(miner, { chainId: CHAIN, genesisHash: GENESIS, parentHash: HEAD, expiresAt: Date.now() + 60000, nonceCount: 1 }, pub);
+  const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.equal(t.submitShare(miner, job.jobId, 0, sig).accepted, true);
 });

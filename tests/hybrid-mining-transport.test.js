@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { HybridPeerTransport, HYBRID_TRANSPORT_SUITE } from "../node/hybrid-mining-transport.js";
 
@@ -77,15 +78,23 @@ test("rate limit", async () => {
 
 test("mining job replay and expiry", async () => {
   const a = await makeKeys();
+  const kp1 = generateKeyPairSync("ed25519");
+  const pub1 = kp1.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
   const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 1000 });
-  const job = t.issueJob("miner1", { expiresAt: 2000 });
-  assert.equal(t.submitShare("miner1", job.jobId, 5).accepted, true);
-  assert.throws(() => t.submitShare("miner1", job.jobId, 5), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+  t.registerMiner("miner1", pub1);
+  const job = t.issueJob("miner1", { expiresAt: 2000 }, pub1);
+  const sig1 = sign(null, Buffer.from(`miner1:${job.jobId}:5`, "utf8"), kp1.privateKey).toString("hex");
+  assert.equal(t.submitShare("miner1", job.jobId, 5, sig1).accepted, true);
+  assert.throws(() => t.submitShare("miner1", job.jobId, 5, sig1), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
   assert.equal(t.counters.replayedShare, 1);
   // expired lease
+  const kp2 = generateKeyPairSync("ed25519");
+  const pub2 = kp2.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
   const t2 = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret, now: () => 5000 });
-  const job2 = t2.issueJob("miner2", { expiresAt: 2000 });
-  assert.throws(() => t2.submitShare("miner2", job2.jobId, 1), { code: "HYBRID_TRANSPORT_EXPIRED_LEASE" });
+  t2.registerMiner("miner2", pub2);
+  const job2 = t2.issueJob("miner2", { expiresAt: 2000 }, pub2);
+  const sig2 = sign(null, Buffer.from(`miner2:${job2.jobId}:1`, "utf8"), kp2.privateKey).toString("hex");
+  assert.throws(() => t2.submitShare("miner2", job2.jobId, 1, sig2), { code: "HYBRID_TRANSPORT_EXPIRED_LEASE" });
   assert.equal(t2.counters.expiredLease, 1);
 });
 
@@ -151,4 +160,18 @@ test("signed share accepted, replayed/expired/wrong key rejected", async () => {
   const badSig = sign(null, Buffer.from(msg3, "utf8"), wrong.privateKey).toString("hex");
   assert.throws(() => t3.submitShare("miner3", job3.jobId, 9, badSig), { code: "HYBRID_TRANSPORT_WRONG_KEY" });
   assert.ok(t3.counters.wrongKey >= 1);
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const a = await makeKeys();
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  t.registerMiner("miner-sig", pub);
+  const job = t.issueJob("miner-sig", { expiresAt: Date.now() + 100000 }, pub);
+  const sig = sign(null, Buffer.from(`miner-sig:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare("miner-sig", job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.equal(t.submitShare("miner-sig", job.jobId, 0, sig).accepted, true);
 });

@@ -277,7 +277,7 @@ export class RewardClaimStore {
     // If a direct boolean flag was false, already failed.
   }
 
-  async recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, message = null, verifyHybrid = null, idempotencyKey = undefined, ...rest } = {}) {
+  async recordClaim({ identity, height, blockHash, peerId = null, publicKey = null, signature = null, chainId = null, message = null, verifyHybrid = null, idempotencyKey = undefined, rejectIdempotentReplay = false, ...rest } = {}) {
     // Merge rest into params for alias resolution.
     const params = { idempotencyKey, ...rest };
     // Resolve idempotency key from aliases.
@@ -331,6 +331,10 @@ export class RewardClaimStore {
     if (typeof ik === "string" && ik.length > 0) {
       if (this.idempotencyKeys.has(ik)) {
         this.idempotentReplays += 1;
+        if (rejectIdempotentReplay === true) {
+          this.rejectedShares += 1;
+          fail("REWARD_CLAIM_IDEMPOTENCY_REPLAY", "idempotent claim already processed");
+        }
         const existingKey = this.idempotencyToClaim.get(ik);
         if (existingKey && this.claims.has(existingKey)) {
           return this.claims.get(existingKey);

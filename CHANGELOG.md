@@ -1,11 +1,12 @@
 ## 0.22.43 (2026-12-31)
-- B112: sharded the serial test suite into 4 deterministic shards (scripts/run-tests.mjs --shard i/4; verify/list helpers; full coverage 401 = 101+100+100+100, no duplicates). CI `test` job now runs a `test-shards` matrix (4) plus a `test` aggregator that is required and green only when all shards pass. Security/engineering fixes: (1) MiningP2PService.miningMetrics no longer overwrites the duplicate counter with the accepted-solution set size. (2) HybridPeerTransport.issueJob no longer allows mass-assignment of miner identity, replay state, expiry, or chain context via the job spec (critical fields re-asserted after spread).
-- Verified: shard partition verified (401 files); fixes applied.
+- B112: sharded the serial test suite into 4 deterministic shards (scripts/run-tests.mjs --shard i/4; verify/list helpers; full coverage 401 = 101+100+100+100, no duplicates). CI `test` job now runs a `test-shards` matrix (4) plus a `test` aggregator that is required and green only when all shards pass. Security/engineering fixes: (1) MiningP2PService.miningMetrics no longer overwrites the duplicate counter with the accepted-solution set size. (2) HybridPeerTransport.issueJob no longer allows mass-assignment of miner identity, replay state, expiry, or chain context via the job spec (critical fields re-asserted after spread). (3) /submit-share keeps the HTTP duplicate pre-check and now also passes `rejectIdempotentReplay: true` to the durable claim store.
+- Verified: shard partition verified (401 files); all 4 shards green locally; B47/B50 12/12; B110/B111 and b104-b107 targeted suites pass; docs-index 3/3.
 - B112 follow-up: B110 fee-split test now waits for primer + 2 measured transfers to be committed (not height 2 only), fixing CI flake where transfers split across blocks; added regression test for each-transfer-in-its-own-block scenario (same 90/5/5 result).
 
 ## 0.22.42 (2026-12-31)
 - B111: stabilized B110 restart test (root cause: txs could land in one block, leaving height 1 under idle consensus; primer tx seals block 1 so measured txs land in block 2; assertion now checks no height regression). Configurable snn_miningMetrics rate limit (default 60/min) and P2P peer/global limits with clear 429; bounded reject logging.
-- Verified: B110 3/3 pass; B111 rate limit tests 2/2 pass; B91 8/8 pass.
+- Fix: duplicate /submit-share with B110 idempotency key now returns 400 DUPLICATE_SHARE again and is not counted as credited. `recordClaim` gained opt-in `rejectIdempotentReplay`; default idempotent behavior unchanged. Covered by B47/B50 regression tests (12/12 pass).
+- Verified: B110 3/3 pass; B111 rate limit tests 2/2 pass; B91 8/8 pass; B47/B50 12/12 pass; B98/B85/B47-reward 32/32 pass.
 
 ## 0.22.41 (2026-12-31)
 - B110: numeric reward/fee split verification 90/5/5 across 3 real nodes; phone mining supervisor wired into node path; restart idempotency.

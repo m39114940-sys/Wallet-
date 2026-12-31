@@ -588,7 +588,21 @@ try {
   if (shuttingDown) {
     await closeServer();
   } else {
-    await node.syncFromPeers();
+    // Startup sync is best-effort and bounded: an overloaded or unreachable peer must not
+    // block block production or wallet availability forever. Retry with backoff and log failures.
+    let startupSyncError = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await node.syncFromPeers({ maxDurationMs: 10_000 });
+        startupSyncError = null;
+        break;
+      } catch (err) {
+        startupSyncError = err;
+        node.log("startup sync attempt " + (attempt + 1) + " failed: " + (err?.code ?? "") + " " + (err?.message ?? String(err)));
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+      }
+    }
+    if (startupSyncError) node.log("startup sync exhausted retries; starting node: " + (startupSyncError?.code ?? "") + " " + (startupSyncError?.message ?? String(startupSyncError)));
     if (!shuttingDown) {
       node.start();
       console.log(JSON.stringify({ event: "ready", url: node.selfUrl, height: node.tip.height }));

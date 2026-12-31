@@ -78,19 +78,23 @@ test("B119 p2p share: three nodes each accept a hybrid share once", async () => 
 });
 
 test("B119 transport: duplicate share is not credited twice", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
   const { x25519 } = await import("@noble/curves/ed25519.js");
   const mlkem = await import("../chain/pqc/mlkem768.js");
   const sk = x25519.utils.randomSecretKey();
   const pk = x25519.getPublicKey(sk);
   const kem = mlkem.keygen();
   const t = new HybridPeerTransport({ localKeys: { x25519PublicKey: pk, mlkemPublicKey: kem.publicKey }, localSecret: { x25519SecretKey: sk, mlkemSecretKey: kem.secretKey }, now: () => 1000 });
-  t.registerMiner("miner1", "a".repeat(64));
-  const job = t.issueJob("miner1", { expiresAt: 10_000 }, { minerPublicKey: "a".repeat(64) });
+  const kp = generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  t.registerMiner("miner1", pubHex);
+  const job = t.issueJob("miner1", { expiresAt: 10_000 }, { minerPublicKey: pubHex });
+  const sig = sign(null, Buffer.from(`miner1:${job.jobId}:1`, "utf8"), kp.privateKey).toString("hex");
   // First submission accepted.
-  const first = t.submitShare("miner1", job.jobId, 1);
+  const first = t.submitShare("miner1", job.jobId, 1, sig);
   assert.equal(first.accepted, true);
   // Resend of the same share must not be credited again.
-  assert.throws(() => t.submitShare("miner1", job.jobId, 1), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+  assert.throws(() => t.submitShare("miner1", job.jobId, 1, sig), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
   assert.equal(t.counters.replayedShare, 1);
   assert.equal(t.submissionStore.has(`${"miner1"}:${job.jobId}:${1}`), true);
 });

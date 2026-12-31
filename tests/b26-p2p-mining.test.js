@@ -1,9 +1,9 @@
 import { test } from "node:test";
+import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { HybridPeerTransport } from "../node/hybrid-mining-transport.js";
 import { DurableMiningLeaseStore } from "../node/mining-lease-store.js";
 
@@ -104,9 +104,12 @@ test("B26 P2P: a replayed share from a second node is refused", () => {
   const t1 = makeTransport({ workerKey: "worker-replay", submissionStore: shared });
   const t2 = makeTransport({ workerKey: "worker-replay2", submissionStore: shared });
   const miner = "miner-replay";
-  t1.registerMiner(miner, Buffer.alloc(32, 5).toString("hex"));
-  const job = t1.issueJob(miner, jobSpec(), "worker-replay");
-  t1.submitShare(miner, job.jobId, 0, null);
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  t1.registerMiner(miner, pub);
+  const job = t1.issueJob(miner, jobSpec(), pub);
+  const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  t1.submitShare(miner, job.jobId, 0, sig);
   assert.throws(() => t2.submitShare(miner, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_REPLAYED_SHARE");
 });
 
@@ -116,9 +119,12 @@ test("B26 P2P: a replayed share after a restart is refused and only one payout e
   try {
     const t1 = makeTransport({ workerKey: "worker-restart", submissionStorePath: storePath });
     const miner = "miner-restart";
-    t1.registerMiner(miner, Buffer.alloc(32, 6).toString("hex"));
-    const job = t1.issueJob(miner, jobSpec(), "worker-restart");
-    const first = t1.submitShare(miner, job.jobId, 0, null);
+    const kp = generateKeyPairSync("ed25519");
+    const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+    t1.registerMiner(miner, pub);
+    const job = t1.issueJob(miner, jobSpec(), pub);
+    const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+    const first = t1.submitShare(miner, job.jobId, 0, sig);
     assert.equal(first.accepted, true);
 
     const t2 = makeTransport({ workerKey: "worker-restart2", submissionStorePath: storePath });
@@ -147,4 +153,17 @@ test("B26 P2P: each refusal returns its own error code, not a generic one", () =
     "HYBRID_TRANSPORT_EXCESS_UNITS",
   ]);
   assert.equal(codes.size, 7);
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", () => {
+  const t = makeTransport();
+  const miner = "miner-sig";
+  const kp = generateKeyPairSync("ed25519");
+  const pub = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  t.registerMiner(miner, pub);
+  const job = t.issueJob(miner, jobSpec(), pub);
+  const sig = sign(null, Buffer.from(`${miner}:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare(miner, job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.equal(t.submitShare(miner, job.jobId, 0, sig).accepted, true);
 });

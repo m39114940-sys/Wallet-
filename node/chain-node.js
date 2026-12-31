@@ -200,7 +200,7 @@ export class ChainNode {
         rateBurst: cfg.rateBurst,
         maxConcurrentJobsPerMiner: cfg.maxConcurrentJobsPerMiner,
         now: cfg.now,
-        requireSignedShares: cfg.requireSignedShares === true,
+        requireSignedShares: true,
         minerKeys: cfg.minerKeys,
         dataDir: cfg.dataDir ?? dataDir,
         rotationWindowMs: cfg.rotationWindowMs,
@@ -220,7 +220,7 @@ export class ChainNode {
         rateBurst: cfg.rateBurst,
         maxConcurrentJobsPerMiner: cfg.maxConcurrentJobsPerMiner,
         now: cfg.now,
-        requireSignedShares: cfg.requireSignedShares === true,
+        requireSignedShares: true,
         minerKeys: cfg.minerKeys,
         dataDir: cfg.dataDir ?? dataDir,
         rotationWindowMs: cfg.rotationWindowMs,
@@ -2917,7 +2917,7 @@ export class ChainNode {
   }
 
   // Shares one in-flight peer sync; current peers validate a suffix, while legacy peers use full-chain replay.
-  sync(url) {
+  sync(url, timeoutMs = null) {
     if (this.closing || this.closed) {
       return Promise.reject(new Error("لا يمكن مزامنة عقدة قيد الإغلاق أو مغلقة."));
     }
@@ -2927,10 +2927,11 @@ export class ChainNode {
     const existing = this.syncTasks.get(url);
     if (existing) return existing;
     let tracked;
+    const resolvedTimeout = (Number.isFinite(timeoutMs) && timeoutMs >= 100) ? Number(timeoutMs) : (this.syncTimeoutMs ?? 30_000);
     const task = Promise.resolve().then(() => Promise.race([
       this.syncInternal(url),
       new Promise((_, reject) => {
-        const timer = setTimeout(() => reject(new ChainError("SYNC_TIMEOUT", "انتهت مهلة المزامنة مع النظير.")), this.syncTimeoutMs ?? 30_000);
+        const timer = setTimeout(() => reject(new ChainError("SYNC_TIMEOUT", "انتهت مهلة المزامنة مع النظير.")), resolvedTimeout);
         // Keep the timer from keeping the process alive if the sync finishes first.
         if (typeof timer?.unref === "function") timer.unref();
       }),
@@ -3140,21 +3141,32 @@ export class ChainNode {
     });
   }
 
-  async syncFromPeers() {
+  async syncFromPeers(options = {}) {
     if (this.closing || this.closed) return;
+    const maxDurationMs = (options && Number.isFinite(options.maxDurationMs) && options.maxDurationMs >= 100)
+      ? Number(options.maxDurationMs) : Infinity;
+    const deadline = maxDurationMs === Infinity ? Infinity : Date.now() + maxDurationMs;
     this.catchUpAttempts = (this.catchUpAttempts ?? 0) + 1;
     const startedHeight = this.tip?.height ?? 0;
     let lastHeight = startedHeight;
     let stalledRounds = 0;
     let anyFailure = false;
     for (let round = 0; round < 8 && !this.closing && !this.closed; round++) {
+      if (deadline !== Infinity && Date.now() >= deadline) {
+        this.log("syncFromPeers: bounded duration reached, stopping catch-up");
+        break;
+      }
       let progress = false;
       for (const peer of this.peers) {
         if (this.closing || this.closed) break;
+        if (deadline !== Infinity && Date.now() >= deadline) break;
         let lastErr = null;
         for (let attempt = 0; attempt < 5 && !this.closing && !this.closed; attempt++) {
+          if (deadline !== Infinity && Date.now() >= deadline) break;
           try {
-            await this.sync(peer);
+            const remaining = deadline === Infinity ? this.syncTimeoutMs : Math.max(100, deadline - Date.now());
+            const perPeerTimeout = Math.min(this.syncTimeoutMs ?? 30_000, remaining);
+            await this.sync(peer, perPeerTimeout);
             lastErr = null;
             break;
           } catch (err) {
@@ -3168,6 +3180,10 @@ export class ChainNode {
           this.log("sync peer error: " + peer + " " + (lastErr?.code ?? "") + " " + (lastErr?.message ?? ""));
           // Ordinary peer/network failures must not prevent trying the remaining configured peers.
         }
+      }
+      if (deadline !== Infinity && Date.now() >= deadline) {
+        this.log("syncFromPeers: bounded duration reached, stopping catch-up");
+        break;
       }
       if ((this.tip?.height ?? 0) > lastHeight) {
         lastHeight = this.tip.height;

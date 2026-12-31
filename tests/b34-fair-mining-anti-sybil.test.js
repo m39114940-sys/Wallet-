@@ -137,10 +137,29 @@ test("B34: stale and forged shares rejected", async () => {
 });
 
 test("B34: no double credit after replay", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
   const a = await makeKeys();
+  const kp = generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
   const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
-  const job = t.issueJob("m", { expiresAt: Date.now() + 100000 });
-  const r1 = t.submitShare("m", job.jobId, 5);
+  t.registerMiner("m", pubHex);
+  const job = t.issueJob("m", { expiresAt: Date.now() + 100000 }, pubHex);
+  const sig = sign(null, Buffer.from(`m:${job.jobId}:5`, "utf8"), kp.privateKey).toString("hex");
+  const r1 = t.submitShare("m", job.jobId, 5, sig);
   assert.equal(r1.accepted, true);
-  assert.throws(() => t.submitShare("m", job.jobId, 5), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+  assert.throws(() => t.submitShare("m", job.jobId, 5, sig), { code: "HYBRID_TRANSPORT_REPLAYED_SHARE" });
+});
+
+
+test("B120 signature policy: unsigned rejected, signed accepted", async () => {
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const a = await makeKeys();
+  const kp = generateKeyPairSync("ed25519");
+  const pubHex = kp.publicKey.export({ type: "spki", format: "der" }).slice(-32).toString("hex");
+  const t = new HybridPeerTransport({ localKeys: a.keys, localSecret: a.secret });
+  t.registerMiner("m", pubHex);
+  const job = t.issueJob("m", { expiresAt: Date.now() + 100000 }, pubHex);
+  const sig = sign(null, Buffer.from(`m:${job.jobId}:0`, "utf8"), kp.privateKey).toString("hex");
+  assert.throws(() => t.submitShare("m", job.jobId, 0, null), (e) => e.code === "HYBRID_TRANSPORT_SIGNATURE_REQUIRED");
+  assert.equal(t.submitShare("m", job.jobId, 0, sig).accepted, true);
 });

@@ -8,6 +8,8 @@ import { MiningJobRegistry } from "../node/mining-job-contract.js";
 import { MiningP2PService } from "../node/mining-p2p-service.js";
 import { createHttpServer } from "../node/chain-node.js";
 import { createTlsIdentity, peerRequest } from "../node/tls.js";
+import { createNodeIdentity } from "../node/identity.js";
+import { signWorkMessage } from "../node/p2p-mining-messages.js";
 
 const chainId = "snn-mining-https-test";
 const genesisHash = "ab".repeat(32);
@@ -24,12 +26,12 @@ function close(server) {
   return new Promise((resolve) => server.close(resolve));
 }
 
-function makeNode({ authenticatedPeerCertificates, pins }) {
+function makeNode({ authenticatedPeerCertificates, authenticatedPeers = new Map(), pins, selfNodeId = "proposer-node" }) {
   const peer = new MiningP2PService({
     registry: new MiningJobRegistry(),
     chainId,
     genesisHash,
-    selfNodeId: "peer-node",
+    selfNodeId,
   });
   return {
     guard: null,
@@ -40,6 +42,7 @@ function makeNode({ authenticatedPeerCertificates, pins }) {
     miningP2PService: peer,
     miningAbortController: new AbortController(),
     authenticatedPeerCertificates,
+    authenticatedPeers,
     run: (fn) => fn(),
   };
 }
@@ -48,7 +51,9 @@ test("a peer node solves announced work over pinned mutual TLS", async () => {
   const serverTls = createTlsIdentity("snn-mining-https-server");
   const clientTls = createTlsIdentity("snn-mining-https-client");
   const authenticatedPeerCertificates = new Map([[clientTls.fingerprint, "proposer-node"]]);
-  const node = makeNode({ authenticatedPeerCertificates, pins: new Set([clientTls.fingerprint]) });
+  const proposerIdentity = await createNodeIdentity();
+  const authenticatedPeers = new Map([["proposer-node", { publicKey: proposerIdentity.publicKey, at: Date.now() }]]);
+  const node = makeNode({ authenticatedPeerCertificates, authenticatedPeers, pins: new Set([clientTls.fingerprint]) });
   const server = createHttpServer(node, { key: serverTls.key, cert: serverTls.cert });
   const port = await listen(server);
   try {
@@ -58,6 +63,7 @@ test("a peer node solves announced work over pinned mutual TLS", async () => {
       chainId,
       genesisHash,
       selfNodeId: "proposer-node",
+      signMessage: (message) => signWorkMessage(message, proposerIdentity.privateKeyDer),
       send: async (url, path, body) => {
         const response = await peerRequest({
           url,
@@ -77,7 +83,7 @@ test("a peer node solves announced work over pinned mutual TLS", async () => {
       parent,
       block,
       chain: [parent, block],
-      peers: [{ peerId: "peer-node", url: `https://127.0.0.1:${port}` }],
+      peers: [{ peerId: "proposer-node", url: `https://127.0.0.1:${port}` }],
       timeoutMs: 3_000,
     });
     assert.equal(typeof completed.work.nonce, "number");

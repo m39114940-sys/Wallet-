@@ -4,6 +4,7 @@
 // sequence, and bounded hop count. Fail-closed. No network activation.
 
 import { hashWithContext, HASH_CONTEXTS } from "../chain/pqc/hash-engine.js";
+import { canonicalJson, signText, verifyText } from "../chain/crypto.js";
 
 export const MINING_PROTOCOL_VERSION = 1;
 export const MAX_HOP_COUNT = 4;
@@ -158,6 +159,37 @@ export function incrementHop(msg) {
   if (!msg || typeof msg !== "object") fail("MINING_MSG_INVALID", "Message invalid.");
   if (msg.hopCount >= MAX_HOP_COUNT) fail("MINING_MSG_HOP_EXCEEDED", "Hop count exceeded.");
   return Object.freeze({ ...msg, hopCount: msg.hopCount + 1, messageId: msg.messageId });
+}
+
+// B122: peer-bound signature over a validated work message. Uses the existing
+// Ed25519 node identity (no new cryptography). The signed text binds every field
+// (chain, genesis, sender, job, nonce) so a share cannot be replayed under another
+// job, peer or nonce.
+export const MINING_MESSAGE_SIG_DOMAIN = "snn-mining-msg-v1";
+
+export function miningMessageSigningText(message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    fail("MINING_MSG_INVALID", "Message must be an object.");
+  }
+  return `${MINING_MESSAGE_SIG_DOMAIN}|${canonicalJson(message)}`;
+}
+
+export async function signWorkMessage(message, privateKeyDerHex) {
+  if (typeof privateKeyDerHex !== "string" || !/^[0-9a-f]{64,8192}$/i.test(privateKeyDerHex)) {
+    fail("MINING_MSG_SIGN_KEY_INVALID", "Mining signing key is invalid.");
+  }
+  return signText(privateKeyDerHex, miningMessageSigningText(message));
+}
+
+export async function verifyWorkMessageSignature(message, publicKeyHex, signatureHex) {
+  if (typeof publicKeyHex !== "string" || !/^[0-9a-f]{64}$/i.test(publicKeyHex)) return false;
+  if (typeof signatureHex !== "string" || !/^[0-9a-f]{128}$/i.test(signatureHex)) return false;
+  try {
+    const text = miningMessageSigningText(message);
+    return (await verifyText(publicKeyHex, text, signatureHex)) === true;
+  } catch {
+    return false;
+  }
 }
 // ---------------------------------------------------------------------------
 // B87: broadcast admission, stale-job rules and miner-message rate limiting.

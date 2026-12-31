@@ -54,7 +54,19 @@ export class PhoneMiningSupervisor {
     if (minBatteryLevel !== undefined) policyOptions = { ...(policyOptions || {}), minBatteryLevel };
     if (maxWorkers !== undefined) policyOptions = { ...(policyOptions || {}), maxWorkers };
     if (policy instanceof PhoneResourcePolicy) this.policy = policy;
-    else this.policy = new PhoneResourcePolicy(policyOptions || {});
+    else {
+      // B122: production mining never trusts a battery-exemption claim unless the
+      // operator configured it explicitly.
+      if (this.productionMode) {
+        if ((policyOptions || {}).chargingExemptsBattery === undefined) {
+          policyOptions = { ...(policyOptions || {}), chargingExemptsBattery: false };
+        }
+        if ((policyOptions || {}).thermalStopState === undefined) {
+          policyOptions = { ...(policyOptions || {}), thermalStopState: "warm" };
+        }
+      }
+      this.policy = new PhoneResourcePolicy(policyOptions || {});
+    }
     if (resourceAdapter && typeof resourceAdapter.read === "function") {
       this.resourceAdapter = resourceAdapter;
     } else if (this.testMode) {
@@ -64,6 +76,7 @@ export class PhoneMiningSupervisor {
     }
     this.backoffMs = backoffMs;
     this.maxBackoffMs = maxBackoffMs;
+    this.maxShares = 100_000;
     this.autoResume = autoResume !== false;
     this.logger = typeof logger === "function" ? logger : () => {};
     this.state = "idle";
@@ -95,6 +108,11 @@ export class PhoneMiningSupervisor {
   start(job = {}) {
     if (this.state === "running") return this.status();
     if (this.state === "paused") fail("PHONE_MINING_ALREADY_PAUSED", "resume first");
+    // B122: production mining requires a trusted local resource adapter; without it
+    // the supervisor cannot enforce device limits, so it fails closed.
+    if (this.productionMode && !this.resourceAdapter) {
+      fail("PHONE_RESOURCE_ADAPTER_REQUIRED", "Production phone mining requires a trusted resource adapter.");
+    }
     this.jobId = (job.jobId === undefined || job.jobId === null) ? this.jobId : String(job.jobId);
     this.height = Number.isSafeInteger(job.height) ? job.height : this.height;
     this.currentNonce = Number.isSafeInteger(job.startNonce) ? job.startNonce : (this.currentNonce ?? 0);
@@ -171,6 +189,7 @@ export class PhoneMiningSupervisor {
   recordShare(shareId) {
     if (typeof shareId !== "string" || shareId.length === 0) fail("PHONE_MINING_SHARE_INVALID", "shareId required");
     if (this.sharesSent.has(shareId)) return false;
+    if (this.sharesSent.size >= this.maxShares) fail("PHONE_MINING_SHARE_LIMIT", "Share table is full.");
     this.sharesSent.add(shareId);
     this.currentNonce += 1;
     this.save();

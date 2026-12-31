@@ -846,13 +846,24 @@ export class HybridPeerTransport {
       }
     }
     const unitsLimit = Number.isSafeInteger(job.unitsLimit) && job.unitsLimit > 0 ? job.unitsLimit : (Number.isSafeInteger(job.nonceCount) && job.nonceCount > 0 ? job.nonceCount : 1);
-    if (!Number.isFinite(claimedUnits) || claimedUnits < 0 || claimedUnits > unitsLimit) {
+    // B122: one accepted share is exactly one proven nonce (count 1). A device cannot
+    // self-report a larger hash rate/units and be credited for work it did not prove.
+    const provenUnits = 1;
+    if (!Number.isFinite(claimedUnits) || claimedUnits < 0 || claimedUnits > unitsLimit || claimedUnits > provenUnits) {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_EXCESS_UNITS", "reward exceeds work");
     }
     // Signature verification (when a signature or a registered key is present).
     const registeredKey = this.minerKeys.get(minerId) ?? job.minerPublicKey ?? null;
-    const keyToUse = publicKeyOverride ?? registeredKey;
+    // B122: a registered peer/miner key is authoritative. A caller-supplied public key
+    // may not override it, so a share signed by any other key is refused.
+    if (registeredKey && publicKeyOverride && String(publicKeyOverride).toLowerCase() !== String(registeredKey).toLowerCase()) {
+      this.counters.badSignature += 1;
+      this.counters.wrongKey += 1;
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("HYBRID_TRANSPORT_WRONG_KEY", "wrong miner key");
+    }
+    const keyToUse = registeredKey ?? publicKeyOverride ?? null;
     const hasSignature = sig !== undefined && sig !== null;
     if (this.requireSignedShares && !hasSignature) {
       this.counters.sharesRejected += 1;
@@ -882,6 +893,8 @@ export class HybridPeerTransport {
         this.counters.sharesRejected += 1;
         throw new HybridTransportError("HYBRID_TRANSPORT_WRONG_KEY", "wrong miner key");
       }
+      // First verified key becomes the bound identity key when none was registered.
+      if (!registeredKey) this.minerKeys.set(minerId, pk);
     }
     if (job.used) {
       this.counters.replayedShare += 1;

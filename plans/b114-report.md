@@ -37,3 +37,8 @@ EOF
 - tests/b114-phone-thresholds.test.js (6)
 - tests/b114-ledger-durability.test.js (3)
 Total: 13 new tests, all passing.
+
+## CI unblock: pre-existing B113 test regression (2026-12-31)
+- `tests/stage5-integration.test.js` ("fuzz: transfer idempotency and balance invariants") failed on main and on this branch. B113 added `TRANSFER_IDEMPOTENCY_MISMATCH`, so replaying a key with a different amount now throws by design; the test replayed every key with amount 1.
+- Fix: the test remembers each key's original amount and replays with that same amount. The test's intent (a replay never changes balances, sum stays 1000) is unchanged, and the mismatch rejection stays covered by `tests/economics/b113-accounting-phone.test.js`.
+- Verified: `tests/stage5-integration.test.js` 12/12 pass, 3 consecutive runs; `tests/economics/b113-accounting-phone.test.js` 5/5 pass.

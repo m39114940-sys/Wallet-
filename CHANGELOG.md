@@ -1,3 +1,8 @@
+## 0.22.46 (2026-12-31)
+- B115: eliminated remaining long-outage-load flake root cause: stale consensus lock with a finality proof that the local chain already replaced with a proven block is now recovered at startup (clear lock before sync), while genuine conflicts without proof stay fail-closed. Hybrid mining transport keeps downgrade rejection (old suite/version rejected with clear code, no silent fallback) on the real /submit-share path. Economy pinned at 90/5/5 and 100 SNN/block; added regression tests for share-batch rollback leaving no financial trace and reconcile preserving sum after reorg.
+- Verified: long-outage-load 3/3 pass; consensus-safety + stateroot-v2-peer-sync green; run-tests --verify 4 shards.
+- Not checked: Windows CI, real devices, Mainnet, deeper soak, 3-node integration evidence beyond long-outage-load.
+
 ## 0.22.45 (2026-12-31)
 - B114: restart/reorg hardening. Sync adoption no longer halts the node on a temporary consensus-lock conflict; it skips adoption and retries until a finalized override proof is available. Reward claims can be reconciled with the canonical chain (orphan claims removed, durable store rewritten). Phone mining supervisor thresholds are configurable from node settings and defaults remain CI/desktop-safe. AtomicTransferLedger batch rollback now restores the durable file with an atomic write. Hybrid rotation keeps previous keys only until expiry.
 - Verified: long-outage-load 3/3 pass under synthetic load; targeted suites green; audit-hybrid-coverage ok; docs-index 3/3; run-tests --verify 4 shards.

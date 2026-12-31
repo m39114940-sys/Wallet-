@@ -15,7 +15,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The full suite is serial (scripts/run-tests.mjs uses --test-concurrency=1)
+    # and now runs past 20 minutes, including the real multi-node integration
+    # tests. Give the required job the same budget as the matrix jobs so a slow
+    # runner cannot cancel a passing suite. No test, assertion or per-test
+    # timeout is changed here.
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

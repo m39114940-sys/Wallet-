@@ -1,3 +1,7 @@
+## 0.22.41 (2026-12-31)
+- B110: numeric reward/fee split verification 90/5/5 across 3 real nodes; phone mining supervisor wired into node path; restart idempotency.
+- Verified: B110 targeted 3/3 pass; soak pass.
+
 ## 0.22.40 (2026-12-31)
 - B109: multinode reward distribution E2E (3 nodes, height >=2, one root).
 - Verified: B109 targeted 1/1 pass; full suite 2753 tests, 2749 pass, 0 fail, 4 skip.

@@ -114,6 +114,8 @@ export function walletStatus(node) {
     chainId: status.chainId,
     height: status.height,
     tipHash: status.tipHash,
+    round: status.round,
+    mempool: status.mempool,
     // Integer micro-SNN charged per transaction by the next block (zero without economics).
     feeUnits: node.nextFee().toString(),
   };

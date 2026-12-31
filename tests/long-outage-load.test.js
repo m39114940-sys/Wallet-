@@ -182,6 +182,7 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
   for (let i = 0; i < 4; i++) spawnValidator(i);
   const apis = wallets.map(walletFetch);
   const live = apis.slice(0, 3);
+  const liveWalletPorts = wallets.slice(0, 3);
   for (const [i, api] of apis.entries()) await waitFor(() => fetchNodeStatus(api), `wallet API on v${i + 1}`);
 
   // 1. Baseline: one transfer final on all four nodes.
@@ -196,13 +197,37 @@ test("a validator frozen through a burst of transfers under 10% loss catches up 
 
   // 3. Load: a burst of transfers from both accounts, spread over the live nodes, each submitted to
   //    every live node because loss can drop any single relay. The three live validators hold quorum.
+  const submitOne = async (apiIndex, api, tx, label) => {
+    const started = Date.now();
+    try {
+      const r = await submitTransfer(api, tx);
+      trace("submitTransfer ok", { label, node: apiIndex + 1, port: liveWalletPorts[apiIndex], status: r.status, txId: r.txId, ms: Date.now() - started });
+      return r;
+    } catch (e) {
+      trace("submitTransfer fail", { label, node: apiIndex + 1, port: liveWalletPorts[apiIndex], code: e?.code ?? null, httpStatus: e?.status ?? 0, message: String(e?.message ?? e), ms: Date.now() - started });
+      return null;
+    }
+  };
+  const traceLiveState = async (label, n) => {
+    for (const [i, api] of live.entries()) {
+      try {
+        const st = await fetchNodeStatus(api);
+        const a = await fetchAccount(api, alice.address);
+        const b = await fetchAccount(api, bob.address);
+        trace("live state", { label, round: n, node: i + 1, port: liveWalletPorts[i], height: st.height, tipHash: st.tipHash, walletRound: st.round, mempool: st.mempool, aliceNonce: a.nonce, alicePending: a.pendingNonce, bobNonce: b.nonce, bobPending: b.pendingNonce, expectedAliceNonce: n + 1 });
+      } catch (e) {
+        trace("live state error", { label, round: n, node: i + 1, port: liveWalletPorts[i], error: String(e?.message ?? e) });
+      }
+    }
+  };
   for (let n = 1; n <= BURST; n++) {
     const fromAlice = await signedTransfer(alice, bob.address, "1", n);
     const fromBob = await signedTransfer(bob, alice.address, "2", n - 1);
-    for (const api of live) {
-      await submitTransfer(api, fromAlice).catch(() => {});
-      await submitTransfer(api, fromBob).catch(() => {});
+    for (const [i, api] of live.entries()) {
+      await submitOne(i, api, fromAlice, `burst ${n} alice nonce ${n}`);
+      await submitOne(i, api, fromBob, `burst ${n} bob nonce ${n - 1}`);
     }
+    await traceLiveState(`after submit burst ${n}`, n);
     await waitFor(async () => (await fetchAccount(live[n % 3], alice.address)).nonce === n + 1, `burst transfer ${n}`, 240_000);
   }
   await waitFor(async () => (await fetchAccount(live[0], bob.address)).nonce === BURST, "all of bob's transfers final", 240_000);

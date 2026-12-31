@@ -459,15 +459,6 @@ export class RewardClaimStore {
     return { removed: removed.length, claims: this.claims.size, removedClaims: removed };
   }
 
-  reconcile(input) { return this.reconcileChain(input); }
-  reconcileClaims(input) { return this.reconcileChain(input); }
-  pruneOrphanedClaims(input) { return this.reconcileChain(input); }
-  pruneOrphans(input) { return this.reconcileChain(input); }
-  syncChain(input) { return this.reconcileChain(input); }
-  setCanonicalChain(input) { return this.reconcileChain(input); }
-  adoptChain(input) { return this.reconcileChain(input); }
-  updateChain(input) { return this.reconcileChain(input); }
-
   stats() {
     return {
       claims: this.claims.size,

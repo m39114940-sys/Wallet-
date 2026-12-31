@@ -426,6 +426,15 @@ export class HybridPeerTransport {
     }
     const nk = normalizeKeys(keysInput);
     const ns = normalizeSecret(secretInput ?? keysInput);
+    // Reject a no-op rotation to the exact same key material: it must not be
+    // counted as a rotation or extend the previous-key window.
+    const sameKeys = Buffer.compare(Buffer.from(nk.x25519PublicKey), Buffer.from(this.currentKeys.x25519PublicKey)) === 0 &&
+      Buffer.compare(Buffer.from(nk.mlkemPublicKey), Buffer.from(this.currentKeys.mlkemPublicKey)) === 0;
+    const sameSecret = Buffer.compare(Buffer.from(ns.x25519SecretKey), Buffer.from(this.currentSecret.x25519SecretKey)) === 0 &&
+      Buffer.compare(Buffer.from(ns.mlkemSecretKey), Buffer.from(this.currentSecret.mlkemSecretKey)) === 0;
+    if (sameKeys && sameSecret) {
+      return { ok: true, rotated: false, currentKeys: this.localKeys, previousExpiresAt: null };
+    }
     const windowMs = Number.isFinite(opts?.window) ? opts.window :
       Number.isFinite(opts?.rotationWindowMs) ? opts.rotationWindowMs :
       Number.isFinite(opts?.windowMs) ? opts.windowMs : this.rotationWindowMs;
@@ -709,7 +718,9 @@ export class HybridPeerTransport {
       }
     }
     const spec = jobSpec ?? {};
-    const pk = publicKeyHexOf(minerKey) ?? publicKeyHexOf(spec);
+    // Bind the miner key only from the trusted minerKey argument, never from the
+    // untrusted job spec, so a caller cannot impersonate another miner's key.
+    const pk = publicKeyHexOf(minerKey);
     if (pk) this.minerKeys.set(minerId, pk);
     const chainId = (typeof spec.chainId === "string") ? spec.chainId : (this.chainId ?? null);
     const genesisHash = (typeof spec.genesisHash === "string") ? spec.genesisHash : (typeof spec.genesis === "string" ? spec.genesis : (this.genesisHash ?? null));
@@ -725,8 +736,12 @@ export class HybridPeerTransport {
       this.counters.sharesRejected += 0;
       throw new HybridTransportError("HYBRID_TRANSPORT_DUPLICATE_JOB", "duplicate job id");
     }
-    const expiresAt = (spec && Number.isFinite(spec.expiresAt)) ? spec.expiresAt : (nowMs(this.now) + 30000);
-    const nonceCount = Number.isSafeInteger(spec.nonceCount) && spec.nonceCount > 0 ? spec.nonceCount : (Number.isSafeInteger(spec.rangeSize) && spec.rangeSize > 0 ? spec.rangeSize : null);
+    let expiresAt = (spec && Number.isFinite(spec.expiresAt)) ? spec.expiresAt : (now + 30000);
+    // Cap the lease expiry to the approved TTL so a caller cannot create a
+    // never-expiring job. Past expiries are preserved (expired lease).
+    if (expiresAt > now + 60000) expiresAt = now + 60000;
+    const rawNonceCount = Number.isSafeInteger(spec.nonceCount) && spec.nonceCount > 0 ? spec.nonceCount : (Number.isSafeInteger(spec.rangeSize) && spec.rangeSize > 0 ? spec.rangeSize : null);
+    const nonceCount = (rawNonceCount !== null && rawNonceCount <= 1000000) ? rawNonceCount : null;
     const shareWeight = Number.isFinite(spec.shareWeight) && spec.shareWeight > 0 ? spec.shareWeight : 1;
     const job = {
       // Untrusted spec is spread first; security-critical fields are re-asserted below so a
@@ -745,7 +760,7 @@ export class HybridPeerTransport {
       workerKey,
       nonceCount,
       nonceStart: Number.isSafeInteger(spec.nonceStart) ? spec.nonceStart : 0,
-      unitsLimit: Number.isSafeInteger(spec.unitsLimit) && spec.unitsLimit > 0 ? spec.unitsLimit : (nonceCount ?? 1),
+      unitsLimit: (Number.isSafeInteger(spec.unitsLimit) && spec.unitsLimit > 0 && spec.unitsLimit <= 1000000) ? spec.unitsLimit : (nonceCount ?? 1),
       shareWeight,
     };
     this.jobs.set(jobId, job);

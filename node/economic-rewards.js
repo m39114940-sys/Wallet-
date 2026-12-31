@@ -144,9 +144,15 @@ export class AtomicTransferLedger {
     if (!isPositive(amount)) fail("TRANSFER_AMOUNT_INVALID", "Amount must be positive bigint.");
     if (amount > MAX_TRANSFER) fail("TRANSFER_AMOUNT_TOO_LARGE", "Amount exceeds safety bound.");
     if (typeof idempotencyKey !== "string" || idempotencyKey.length === 0) fail("TRANSFER_KEY_INVALID", "Idempotency key required.");
-    // idempotency: replay returns original result
+    // idempotency: replay returns original result only when the replayed
+    // request matches the original transfer parameters. A mismatched reuse of
+    // an idempotency key is rejected so a caller cannot claim a different
+    // transfer succeeded under an already-processed key (no double pay).
     if (this.transfers.has(idempotencyKey)) {
       const prev = this.transfers.get(idempotencyKey);
+      if (prev.from !== from || prev.to !== to || String(prev.amount) !== amount.toString()) {
+        fail("TRANSFER_IDEMPOTENCY_MISMATCH", "Idempotency key already used for a different transfer.");
+      }
       return { ...prev, replayed: true };
     }
     const fromBal = this.balances.get(from) ?? 0n;
@@ -171,10 +177,18 @@ export class AtomicTransferLedger {
     for (const t of transfers) {
       if (!t || typeof t !== "object") fail("TRANSFER_BATCH_ITEM_INVALID", "Invalid transfer item.");
     }
-    // snapshot
+    // snapshot (in-memory + durable file) so a failed batch can be rolled back
+    // both in memory and on disk, preventing partial persists from surviving a restart.
     const snapshot = new Map(this.balances);
     const snapshotTransfers = new Map(this.transfers);
     const snapshotHistory = [...this.history];
+    let snapshotFile = null;
+    if (this.filePath) {
+      try {
+        if (this.fs && typeof this.fs.readFileSync === "function") snapshotFile = this.fs.readFileSync(this.filePath, "utf8");
+        else snapshotFile = readFileSync(this.filePath, "utf8");
+      } catch { snapshotFile = null; }
+    }
     const results = [];
     try {
       for (const t of transfers) {
@@ -185,6 +199,12 @@ export class AtomicTransferLedger {
       this.balances = snapshot;
       this.transfers = snapshotTransfers;
       this.history = snapshotHistory;
+      if (this.filePath && snapshotFile !== null) {
+        try {
+          if (this.fs && typeof this.fs.writeFileSync === "function") this.fs.writeFileSync(this.filePath, snapshotFile, "utf8");
+          else writeFileSync(this.filePath, snapshotFile, "utf8");
+        } catch { /* best effort */ }
+      }
       throw e;
     }
     return Object.freeze(results);

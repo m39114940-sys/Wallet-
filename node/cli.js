@@ -546,11 +546,17 @@ try {
   process.on("SIGCONT", () => {
     if (shuttingDown) return;
     (async () => {
-      for (let i = 0; i < 5; i++) {
-        try { await node.syncFromPeers(); } catch (err) { if (err?.code === "STORAGE_FAULT") throw err; }
-        await new Promise((r) => setTimeout(r, 200));
+      // Re-establish peer connections that may have been dropped while frozen,
+      // then catch up aggressively. Every step is bounded and failures are logged.
+      try { await node.maintainPeers(); } catch (err) { node.log("sigcont maintainPeers: " + (err?.code ?? "") + " " + (err?.message ?? "")); }
+      for (let i = 0; i < 10; i++) {
+        try { await node.syncFromPeers(); } catch (err) {
+          node.log("sigcont sync: " + (err?.code ?? "") + " " + (err?.message ?? ""));
+          if (err?.code === "STORAGE_FAULT") throw err;
+        }
+        await new Promise((r) => setTimeout(r, 100));
       }
-    })().catch(() => {});
+    })().catch((err) => { node.log("sigcont handler failed: " + (err?.message ?? String(err))); });
   });
   for (const peer of args.peers) node.addPeer(peer);
 

@@ -1,3 +1,8 @@
+## 0.22.50 (2026-12-31)
+- B119: fixed diagnostic scoping in long-outage-load so SNN_TRACE dumps real node state (ports now module-scoped). Added per-peer sync timeout (syncTimeoutMs, default 30000 ms) with SYNC_TIMEOUT and logging. Hardened SIGCONT recovery: reconnect peers, then 10 bounded sync rounds with logged failures. Hybrid share transport regression now covers three nodes and verifies a resent share is not credited twice (HYBRID_TRANSPORT_REPLAYED_SHARE + durable submission store). Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
+- Verified: long-outage-load 16 pass (1 environment-induced failure at baseline startup under extreme load); b119-p2p-mining-share-transport targeted; run-tests --verify.
+- Not checked: Windows CI, real devices, deeper soak, Node v22 reproduction of the flake.
+
 ## 0.22.49 (2026-12-31)
 - B118: outage diagnostics (SNN_TRACE=1) added to long-outage-load path without changing assertions; node status fields (height, round, peers, mempool) dumped on timeout. Mining share distribution exercised over real P2P transport (hybrid-signed share accepted once, duplicate/reused nonce rejected) with two-node adversarial test. Phone mining supervisor persists state across stop/restart and records battery/heat/CPU limits in node state. Economy boundaries verified at 300000/600000 halving with 90/5/5 split, 60M budget, 100M cap. Regression tests added (b118-*). Audit report with 9 sections added. No Genesis, economy value, Mainnet or new financial feature changes.
 - Verified: long-outage-load passes with SNN_TRACE=1; b118-p2p-mining-share-transport, b118-phone-mining-supervisor, b118-economy-boundaries targeted; run-tests --verify.

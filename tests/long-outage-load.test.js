@@ -21,6 +21,7 @@ const ROUND_MS = 500;
 const LOSS = "0.1";
 const LOSS_SEED = process.env.SNN_LOSS_SEED ?? "42";
 const SNN_TRACE = process.env.SNN_TRACE === "1" || process.env.SNN_TRACE === "true";
+let ports = null;
 function trace(...args) { if (SNN_TRACE) process.stderr.write("[SNN_TRACE] " + args.map((a)=>typeof a==="string"?a:JSON.stringify(a)).join(" ") + "\n"); }
 const KEY_PASSPHRASE = "long-outage-test-passphrase";
 const START_UNITS = 100_000_000n; // 100 SNN per Testnet allocation
@@ -108,7 +109,7 @@ after(async () => {
 
 // SIGSTOP/SIGCONT are not available on Windows, so this test cannot run there.
 test("a validator frozen through a burst of transfers under 10% loss catches up to the exact same chain", { timeout: 600_000, skip: process.platform === "win32" }, async () => {
-  const ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
+  ports = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const wallets = await Promise.all([freePort(), freePort(), freePort(), freePort()]);
   const urls = ports.map((p) => `https://127.0.0.1:${p}`);
   const validatorArgs = [];

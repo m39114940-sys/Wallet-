@@ -10,6 +10,7 @@
 // message bodies, addresses or payloads.
 
 import { atomicWriteFile, readRegularFileText } from "./atomic-store-file.js";
+import { recordGeneration } from "./store-generations.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 
 export class PeerReputationError extends Error {
@@ -180,18 +181,32 @@ export class PeerReputationLedger {
   #limits;
   #storePath;
   #persistOnRecord;
+  #generations;
   #entries = new Map();
   #evicted = 0;
   #saves = 0;
   #loads = 0;
   #lastSaveError = null;
 
-  constructor({ now = () => Date.now(), store = null, limits = {}, persistOnRecord = true } = {}) {
+  constructor({ now = () => Date.now(), store = null, limits = {}, persistOnRecord = true, generations = null } = {}) {
     if (typeof now !== "function") fail("PEER_REPUTATION_CONFIG_INVALID", "now must be a function.");
     this.#now = now;
     this.#limits = normalizeLimits(limits);
     if (typeof persistOnRecord !== "boolean") fail("PEER_REPUTATION_CONFIG_INVALID", "persistOnRecord must be a boolean.");
     this.#persistOnRecord = persistOnRecord;
+    if (generations === null || generations === undefined) {
+      this.#generations = null;
+    } else if (typeof generations === "object" && !Array.isArray(generations) &&
+               typeof generations.schema === "string" && generations.schema.length > 0 &&
+               Number.isSafeInteger(generations.version) && generations.version >= 0) {
+      this.#generations = {
+        schema: generations.schema,
+        version: generations.version,
+        maxGenerations: generations.maxGenerations,
+      };
+    } else {
+      fail("PEER_REPUTATION_CONFIG_INVALID", "generations config is invalid.");
+    }
     if (store === null || store === undefined) {
       this.#storePath = null;
     } else if (typeof store === "string" && store.length > 0) {
@@ -529,6 +544,19 @@ export class PeerReputationLedger {
       updatedAt: this.#clock(undefined),
       entries,
     };
+    let previousText = null;
+    if (this.#generations !== null) {
+      try {
+        previousText = readRegularFileText(this.#storePath, {
+          maxBytes: MAX_STORE_BYTES,
+          tooLargeCode: "PEER_REPUTATION_STORE_TOO_LARGE",
+          unsafeCode: "PEER_REPUTATION_STORE_UNSAFE",
+          readCode: "PEER_REPUTATION_STORE_READ_FAILED",
+        });
+      } catch {
+        previousText = null;
+      }
+    }
     try {
       atomicWriteFile(this.#storePath, `${JSON.stringify(document)}\n`, { mode: 0o600 });
     } catch (error) {
@@ -536,8 +564,23 @@ export class PeerReputationLedger {
       wrapped.cause = error;
       throw wrapped;
     }
+    let generationError = null;
+    if (this.#generations !== null && previousText !== null) {
+      try {
+        recordGeneration(this.#storePath, previousText, {
+          schema: this.#generations.schema,
+          version: this.#generations.version,
+          now: this.#now,
+          ...(this.#generations.maxGenerations !== undefined
+            ? { maxGenerations: this.#generations.maxGenerations }
+            : {}),
+        });
+      } catch (error) {
+        generationError = error?.code ?? "PEER_REPUTATION_GENERATION_FAILED";
+      }
+    }
     this.#saves += 1;
-    this.#lastSaveError = null;
+    this.#lastSaveError = generationError;
     return { saved: true, entries: entries.length };
   }
 

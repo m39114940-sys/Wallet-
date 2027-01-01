@@ -141,7 +141,7 @@
 - [security/pow-header-commitment-v2.md](security/pow-header-commitment-v2.md)
 - [security/post-quantum-readiness.md](security/post-quantum-readiness.md)
 - [security/pqc-ml-dsa-65-runtime.md](security/pqc-ml-dsa-65-runtime.md)
-- [security/audit-package.md](security/audit-package.md)
+- [security/audit-package-v2.md](security/audit-package-v2.md)
 - [security/b39-android-device.md](security/b39-android-device.md)
 - [security/b39-energy-methodology.md](security/b39-energy-methodology.md)
 - [security/pqc-acvp-kat-report.md](security/pqc-acvp-kat-report.md)

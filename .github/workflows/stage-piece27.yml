@@ -18,7 +18,7 @@ jobs:
         run: |
           if [ ! -f piece27-existing.patch ]; then echo "already staged"; exit 0; fi
           git apply piece27-existing.patch
-          rm piece27-existing.patch .github/workflows/stage-piece27.yml
+          rm piece27-existing.patch
           git config user.name "Freebuff"
           git config user.email "noreply@freebuff.com"
           git add -A

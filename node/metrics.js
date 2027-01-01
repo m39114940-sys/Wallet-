@@ -67,6 +67,13 @@ export function nodeMetrics(node) {
   registry.setGauge("snn_evidence_records", status.evidence ?? 0, {}, "Stored evidence records.");
   registry.setGauge("snn_activation_level", status.activationLevel ?? 0, {}, "Activation ladder level.");
   registry.setGauge("snn_lifecycle_running", status.lifecycleState === "RUNNING" ? 1 : 0, {}, "1 when the node lifecycle is RUNNING.");
+  if (status.peerReputation && typeof status.peerReputation === "object") {
+    const pr = status.peerReputation;
+    registry.setGauge("snn_peer_reputation_tracked", pr.tracked ?? 0, {}, "Peers tracked by the reputation ledger.");
+    registry.setGauge("snn_peer_reputation_warned", pr.warned ?? 0, {}, "Peers above the reputation warning threshold.");
+    registry.setGauge("snn_peer_reputation_banned", pr.banned ?? 0, {}, "Peers with an active reputation ban.");
+    registry.setGauge("snn_peer_reputation_offenses_total", pr.totalOffenses ?? 0, {}, "Total recorded reputation offences.");
+  }
   if (tip !== null && Number.isFinite(Number(tip.timestamp))) {
     const ageSeconds = Math.max(0, (Date.now() - Number(tip.timestamp)) / 1000);
     registry.setGauge("snn_last_block_age_seconds", Math.round(ageSeconds * 1000) / 1000, {}, "Seconds since the tip timestamp.");

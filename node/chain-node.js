@@ -18,6 +18,7 @@ import { requireInboundAdmission } from "./p2p-request-admission.js";
 import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
+import { createPeerReputationLedger, offenseCodeForViolation } from "./peer-reputation.js";
 import { FeeMarket } from "./fee-market.js";
 import { computeUnifiedFee } from "./dynamic-unified-fees.js";
 import { RewardClaimStore } from "./reward-claim-store.js";
@@ -37,7 +38,7 @@ import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./auth
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 import { join, dirname, resolve, basename } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash as nodeCreateHash, randomUUID } from "node:crypto";
 import { createHash } from "../chain/pqc/hash-engine.js";
 import { verifyHybridSignature, decodeHybridSignatureEnvelope } from "../chain/pqc/hybrid-signature.js";
 import { channelPacketFromBase64 } from "./hybrid-message-channel.js";
@@ -664,6 +665,11 @@ export class ChainNode {
     }
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
+    // B130: load durable peer reputation before any P2P work. A corrupt or
+    // unsafe store fails closed exactly like the other durable stores.
+    this.peerReputationPath = join(this.dataDir, "peer-reputation.json");
+    this.peerReputation = createPeerReputationLedger({ store: this.peerReputationPath });
+    if (existsSync(this.peerReputationPath)) this.peerReputation.load();
     this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
     this.#loadFeeHolds();
     const resourceAdapter = {
@@ -1242,6 +1248,11 @@ export class ChainNode {
       this.admissionReplayLedger = null;
     }
     this.admissionSecret = null;
+    // B130: persist the bounded reputation ledger before the storage lock goes.
+    if (this.peerReputation) {
+      try { this.peerReputation.save(); } catch (error) { shutdownErrors.push(error); }
+      this.peerReputation = null;
+    }
     try {
       if (this.storageLock.token !== null) this.storageLock.release();
     } catch (error) {
@@ -1405,6 +1416,22 @@ export class ChainNode {
     return this.hybridTransport ? this.hybridTransport.stats() : { enabled: false, peers: 0, jobs: 0, counters: {} };
   }
 
+  peerReputationStats() {
+    return this.peerReputation ? this.peerReputation.stats(Date.now()) : null;
+  }
+
+  // Address-free ban summary: a truncated hash of the peer id, never the id
+  // itself, so the public status surface cannot leak peer addresses.
+  peerReputationBanSummary() {
+    if (!this.peerReputation) return [];
+    return this.peerReputation.bans(Date.now()).slice(0, 100).map((entry) => ({
+      peerIdHash: nodeCreateHash("sha256").update(entry.peerId, "utf8").digest("hex").slice(0, 16),
+      level: entry.level,
+      permanent: entry.permanent,
+      bannedUntil: entry.bannedUntil,
+    }));
+  }
+
   status() {
     this.assertStorageHealthy();
     return {
@@ -1427,6 +1454,8 @@ export class ChainNode {
       lifecycleState: this.lifecycle ? this.lifecycle.state : undefined,
       activationLevel: this.activation ? this.activation.currentLevel() : undefined,
       healthOk: this.health ? this.health.snapshot().ok : undefined,
+      peerReputation: this.peerReputationStats(),
+      peerReputationBans: this.peerReputationBanSummary(),
       hybridTransport: this.hybridTransport ? this.hybridTransport.stats() : { enabled: false },
       hybridTransportCounters: this.hybridTransport ? this.hybridTransport.stats().counters : {},
       phoneMiningSupervisor: this.phoneMiningSupervisor !== null,
@@ -3232,7 +3261,7 @@ export class ChainNode {
 
   p2pStats() {
     if (!this.miningDistributor) this.miningDistributor = new MiningDistributor();
-    if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard();
+    if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard({ reputation: this.peerReputation ?? null });
     if (!this.feeMarket) this.feeMarket = new FeeMarket();
     if (!this.rewardClaims) this.rewardClaims = new RewardClaimStore({ filePath: join(this.dataDir, "reward-claims.jsonl") });
     const dist = this.miningDistributor.stats();
@@ -3255,6 +3284,8 @@ export class ChainNode {
       acceptedShares: this.acceptedShares ?? 0,
       invalidPow: this.invalidPow ?? 0,
       credited: this.rewardClaims.claims?.size ?? this.credited ?? 0,
+      peerReputation: this.peerReputationStats(),
+      peerReputationBans: this.peerReputationBanSummary(),
     };
   }
 
@@ -3385,11 +3416,32 @@ export function makeLimiter({ maxBuckets = 10_000, ratePerSec = RATE_PER_SEC, bu
 
 // tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
 // abuseOptions: optional P2P abuse limit overrides; defaults come from node.p2pAbuseLimits or the shared defaults.
+// B130: a stable reputation id for a peer, derived from the TLS fingerprint
+// when one is pinned and from the remote address otherwise. Unknown shapes get
+// a "peer:" prefix so an address can never be confused with a public key.
+function reputationPeerIdOf(peer) {
+  if (typeof peer !== "string" || peer.length === 0) return null;
+  if (/^[0-9a-f]{32,128}$/i.test(peer)) return peer.toLowerCase();
+  if (/^[A-Za-z][A-Za-z0-9._:-]{1,127}$/.test(peer)) return peer;
+  return "peer:" + peer;
+}
+
 export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p2pAbuseLimits ?? {}) {
   const limits = normalizeP2PAbuseLimits(abuseOptions);
   const log = typeof node?.log === "function" ? node.log : () => {};
   const logReject = (code, peer) => {
-    try { log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
+    try {
+      log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`);
+      // B130: protocol violations feed the reputation ledger. Plain rate
+      // limiting stays with the limiter, so a slow client is throttled but not
+      // banned, and the guard handles transport-level floods itself.
+      const reputation = node?.peerReputation ?? null;
+      const offense = offenseCodeForViolation(code);
+      if (reputation && offense !== null && offense !== "RATE_LIMIT_EXCEEDED") {
+        const peerId = reputationPeerIdOf(peer);
+        if (peerId !== null) reputation.recordOffense(peerId, offense, Date.now());
+      }
+    } catch { /* logging and reputation must not break request handling */ }
   };
   // B122: per-route service limits. Mining and consensus routes have their own
   // per-peer token bucket and a tighter request body cap than the global default.
@@ -4000,6 +4052,21 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     if (fingerprint !== null && guard.isBanned(fingerprint)) {
       req.socket.destroy();
       return;
+    }
+    // B130: a peer banned by the reputation ledger is refused before any size,
+    // rate, admission or queue work is done.
+    const reputationPeerId = reputationPeerIdOf(peer);
+    const reputationBan = reputationPeerId !== null && node?.peerReputation
+      ? node.peerReputation.banInfo(reputationPeerId, Date.now())
+      : null;
+    if (reputationBan !== null) {
+      logReject("PEER_BANNED", peer);
+      return sendJson(res, 403, {
+        error: "peer banned",
+        code: "PEER_BANNED",
+        level: reputationBan.level,
+        bannedUntil: reputationBan.bannedUntil,
+      });
     }
     // Key the per-peer rate limit by the authenticated TLS fingerprint when one
     // is available, so peers that legitimately share an IP (localhost testnets,

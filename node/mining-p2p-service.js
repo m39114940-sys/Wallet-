@@ -384,7 +384,10 @@ export class MiningP2PService {
     const pq = this.peerQuota.checkMessage(String(peerId ?? "unknown"));
     if (!pq.ok) return pq;
     if (!this.#globalBudgetOk()) return { ok: false, code: "MINING_GLOBAL_RATE_LIMITED" };
-    if (this.shareQueue.stats().queued >= this.shareQueue.capacity) return { ok: false, code: "P2P_QUEUE_FULL" };
+    if (this.shareQueue.stats().queued >= this.shareQueue.capacity) {
+      this.queueFullCount += 1;
+      return { ok: false, code: "P2P_QUEUE_FULL" };
+    }
     return { ok: true };
   }
 
@@ -885,6 +888,9 @@ export class MiningP2PService {
       announced: this.counters.announced,
       accepted: this.counters.accepted,
       rejected: this.counters.rejected,
+      backpressure: this.counters.backpressure,
+      queueFull: this.queueFullCount,
+      queue: this.shareQueue.stats(),
       limits: stats.limits,
     });
   }

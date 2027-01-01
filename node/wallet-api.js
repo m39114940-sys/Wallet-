@@ -17,18 +17,66 @@ import { ADDRESS_PATTERN, LedgerError, formatAmount, parseAmount } from "../js/l
 import { ChainError, isWithdrawal, txId } from "../chain/core.js";
 import { makeLimiter } from "./node.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
+import { VALIDATED_PROTOCOL_CONFIG } from "./protocol-config.js";
 
+const WALLET_CFG = VALIDATED_PROTOCOL_CONFIG.walletApi;
 export const WALLET_API_PREFIX = "/wallet-api/v1";
-export const WALLET_API_MAX_BODY_BYTES = 8 * 1024;
-export const WALLET_API_HISTORY_SCAN_BLOCKS = 500;
-export const WALLET_API_HISTORY_MAX = 50;
-const WALLET_API_HEADERS_TIMEOUT_MS = 10_000;
-const WALLET_API_REQUEST_TIMEOUT_MS = 15_000;
-const WALLET_API_KEEP_ALIVE_TIMEOUT_MS = 5_000;
-const WALLET_API_MAX_CONNECTIONS = 128;
-const WALLET_API_MAX_HEADER_SIZE = 16 * 1024;
-const WALLET_API_MAX_HEADERS_COUNT = 32;
-const WALLET_API_MAX_REQUESTS_PER_SOCKET = 100;
+export const WALLET_API_MAX_BODY_BYTES = WALLET_CFG.maxBodyBytes;
+export const WALLET_API_HISTORY_SCAN_BLOCKS = WALLET_CFG.historyScanBlocks;
+export const WALLET_API_HISTORY_MAX = WALLET_CFG.historyMax;
+const WALLET_API_HEADERS_TIMEOUT_MS = WALLET_CFG.headersTimeoutMs;
+const WALLET_API_REQUEST_TIMEOUT_MS = WALLET_CFG.requestTimeoutMs;
+const WALLET_API_KEEP_ALIVE_TIMEOUT_MS = WALLET_CFG.keepAliveTimeoutMs;
+const WALLET_API_MAX_CONNECTIONS = WALLET_CFG.maxConnections;
+const WALLET_API_MAX_HEADER_SIZE = WALLET_CFG.maxHeaderSize;
+const WALLET_API_MAX_HEADERS_COUNT = WALLET_CFG.maxHeadersCount;
+const WALLET_API_MAX_REQUESTS_PER_SOCKET = WALLET_CFG.maxRequestsPerSocket;
+export const WALLET_API_ROUTE_LIMITS = WALLET_CFG.routes;
+
+// B123: per-route token bucket keyed by the authenticated wallet session
+// identity (address after address validation, or the signed transaction's from
+// address), not by the raw remote IP. Two wallets behind the same 127.0.0.1
+// proxy no longer share one bucket. A bounded bucket table fails closed.
+export function createWalletSessionLimiter({ config = WALLET_CFG, now = Date.now } = {}) {
+  const buckets = new Map();
+  let rejected = 0;
+  let lastNow = 0;
+  return {
+    allow(route, identity) {
+      const routeCfg = config.routes[route];
+      if (!routeCfg) return true;
+      if (typeof identity !== "string" || identity.length === 0) identity = "anonymous";
+      const key = `${route}|${identity}`;
+      const t = Math.max(typeof now === "function" ? now() : Date.now(), lastNow);
+      lastNow = t;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        while (buckets.size >= config.maxRateBuckets) {
+          const oldest = buckets.entries().next().value;
+          if (!oldest || t - oldest[1].at <= 60_000) {
+            rejected += 1;
+            return false;
+          }
+          buckets.delete(oldest[0]);
+        }
+        bucket = { tokens: routeCfg.burst, at: t };
+      } else {
+        bucket.tokens = Math.min(routeCfg.burst, bucket.tokens + ((t - bucket.at) * routeCfg.ratePerSec) / 1000);
+        bucket.at = t;
+        buckets.delete(key);
+      }
+      if (bucket.tokens < 1) {
+        buckets.set(key, bucket);
+        rejected += 1;
+        return false;
+      }
+      bucket.tokens -= 1;
+      buckets.set(key, bucket);
+      return true;
+    },
+    stats() { return { buckets: buckets.size, rejected, maxRateBuckets: config.maxRateBuckets }; },
+  };
+}
 const TX_FIELDS = ["chainId", "from", "to", "amount", "nonce", "publicKey", "signature"];
 
 class WalletApiError extends Error {
@@ -114,8 +162,6 @@ export function walletStatus(node) {
     chainId: status.chainId,
     height: status.height,
     tipHash: status.tipHash,
-    round: status.round,
-    mempool: status.mempool,
     // Integer micro-SNN charged per transaction by the next block (zero without economics).
     feeUnits: node.nextFee().toString(),
   };
@@ -151,7 +197,16 @@ export function walletHistory(node, address, limit = WALLET_API_HISTORY_MAX) {
   return { address, scannedFrom: lowest, transactions: out };
 }
 
-export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets: 1 }) } = {}) {
+export function createWalletApiServer(node, {
+  limiter = makeLimiter({ maxBuckets: 1 }),
+  sessionLimiter = createWalletSessionLimiter(),
+} = {}) {
+  const checkSession = (route, identity) => {
+    if (!sessionLimiter || typeof sessionLimiter.allow !== "function") return;
+    if (!sessionLimiter.allow(route, identity)) {
+      throw new WalletApiError(429, "WALLET_SESSION_RATE_LIMITED", "طلبات كثيرة لهذه الجلسة، حاول بعد قليل.");
+    }
+  };
   // Bound connection and HTTP parser resources independently of the application-level body
   // limit/rate limiter. This listener is public behind a reverse proxy, so slow headers/bodies
   // and idle keep-alive sockets must not occupy unbounded resources.
@@ -162,8 +217,9 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
     maxHeaderSize: WALLET_API_MAX_HEADER_SIZE,
   }, async (req, res) => {
     try {
-      // Behind a reverse proxy every request has the proxy's address, so the bucket is global:
-      // it caps the total work this listener can cause. Per-client limits belong in the proxy.
+      // A global cap still protects the listener independently of per-session budgets.
+      // Behind a reverse proxy every request has the proxy's address, so this bucket
+      // caps the total work the listener can cause.
       if (!limiter("wallet-api")) throw new WalletApiError(429, "RATE_LIMITED", "طلبات كثيرة، حاول بعد قليل.");
       const url = new URL(req.url, "http://localhost");
       const path = url.pathname;
@@ -172,21 +228,29 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
 
       if (route === "/status") {
         if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
+        const headerSession = req.headers["x-snn-wallet-session"];
+        const session = typeof headerSession === "string" && ADDRESS_PATTERN.test(headerSession) ? headerSession : "anonymous";
+        checkSession(route, session);
         return send(res, 200, walletStatus(node));
       }
       if (route === "/account") {
         if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
-        return send(res, 200, walletAccount(node, addressParam(url)));
+        const address = addressParam(url);
+        checkSession(route, address);
+        return send(res, 200, walletAccount(node, address));
       }
       if (route === "/history") {
         if (req.method !== "GET") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
         const address = addressParam(url);
+        checkSession(route, address);
         const limit = Number(url.searchParams.get("limit") ?? WALLET_API_HISTORY_MAX);
         return send(res, 200, walletHistory(node, address, limit));
       }
       if (route === "/tx") {
         if (req.method !== "POST") throw new WalletApiError(405, "METHOD_NOT_ALLOWED", "الطريقة غير مسموحة.");
         const tx = await readTxBody(req);
+        const session = typeof tx.from === "string" && ADDRESS_PATTERN.test(tx.from) ? tx.from : "anonymous";
+        checkSession(route, session);
         return send(res, 200, await node.run(() => node.submitTx(tx)));
       }
       throw new WalletApiError(404, "NOT_FOUND", "غير موجود.");
@@ -203,6 +267,10 @@ export function createWalletApiServer(node, { limiter = makeLimiter({ maxBuckets
   server.maxRequestsPerSocket = WALLET_API_MAX_REQUESTS_PER_SOCKET;
   server.on("clientError", (_err, socket) => {
     if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+  });
+  server.walletApiStats = () => ({
+    sessionLimiter: typeof sessionLimiter?.stats === "function" ? sessionLimiter.stats() : null,
+    maxSessions: WALLET_CFG.maxSessions,
   });
   return server;
 }

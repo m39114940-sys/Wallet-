@@ -61,6 +61,12 @@ import {
   createConnectionRateLimiter,
   normalizeP2PAbuseLimits,
 } from "./p2p-abuse-limits.js";
+import { VALIDATED_PROTOCOL_CONFIG } from "./protocol-config.js";
+import {
+  EnvelopeReplayGuard,
+  VerifiedIdentityQuota,
+  BoundedPeerQueue,
+} from "./protocol-envelope.js";
 import { introduce } from "./handshake.js";
 import { peerFingerprintOf } from "./tls.js";
 import { handleRpc } from "./jsonrpc.js";
@@ -3380,6 +3386,19 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
   for (const [routePath, cfg] of Object.entries(ROUTE_LIMITS)) {
     routeLimiters.set(routePath, makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: cfg.ratePerSec, burst: cfg.burst }));
   }
+  const p2pConfig = VALIDATED_PROTOCOL_CONFIG.p2p;
+  const envelopeGuard = new EnvelopeReplayGuard({ now: () => Date.now() });
+  const identityQuota = new VerifiedIdentityQuota({ now: () => Date.now() });
+  const checkIdentityQuota = (res, identity, route) => {
+    const result = identityQuota.check(identity, route, Date.now());
+    if (!result.ok) {
+      logReject(result.code, identity);
+      res.setHeader("Retry-After", "1");
+      sendJson(res, 429, { error: "identity quota exceeded", code: result.code });
+      return false;
+    }
+    return true;
+  };
   const verifyMiningPeerEnvelope = async (peerId, body) => {
     const key = node.authenticatedPeers?.get?.(peerId)?.publicKey;
     if (typeof key !== "string" || !/^[0-9a-f]{64}$/i.test(key)) {
@@ -3388,19 +3407,41 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return { ok: false, status: 400, error: "invalid body", code: "MINING_PEER_BODY_INVALID" };
     }
+    // B123: when a signed timestamped envelope is supplied, verify it strictly
+    // (schema, clock skew, replay window, Ed25519 signature) and reject replay
+    // or stale sequence numbers per session before touching the mining service.
+    if (body.envelope !== undefined) {
+      try {
+        const verified = await envelopeGuard.accept(body.envelope, { publicKeyHex: key, now: Date.now() });
+        if (verified.peerId !== peerId) {
+          return { ok: false, status: 403, error: "envelope peer mismatch", code: "ENVELOPE_PEER_MISMATCH" };
+        }
+        const message = body.message ?? verified.payload?.message ?? verified.payload;
+        return { ok: true, message, envelope: verified };
+      } catch (error) {
+        const code = typeof error?.code === "string" ? error.code : "ENVELOPE_INVALID";
+        const status = (code === "ENVELOPE_SEQ_REPLAY" || code === "ENVELOPE_REPLAY_WINDOW") ? 409 : 403;
+        return { ok: false, status, error: error?.message ?? "envelope rejected", code };
+      }
+    }
     if (typeof body.signature !== "string" || body.signature.length === 0) {
       return { ok: false, status: 403, error: "signature required", code: "MINING_PEER_SIGNATURE_REQUIRED" };
     }
     const ok = await verifyWorkMessageSignature(body.message, key, body.signature);
     if (!ok) return { ok: false, status: 403, error: "signature invalid", code: "MINING_PEER_SIGNATURE_INVALID" };
-    return { ok: true };
+    return { ok: true, message: body.message };
   };
   const allow = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPeerRatePerSec, burst: limits.maxPerPeerBurst });
   const allowPubkey = makeLimiter({ maxBuckets: limits.maxRateBuckets, ratePerSec: limits.maxPerPubkeyRatePerSec, burst: limits.maxPerPubkeyBurst });
   const allowConnection = createConnectionRateLimiter({ ratePerSec: limits.maxPerConnectionRatePerSec, burst: limits.maxPerConnectionBurst });
   const connections = new P2PConnectionLimiter({ maxPerPeer: limits.maxConnectionsPerPeer, maxGlobal: limits.maxConnectionsGlobal });
   const outstanding = new P2POutstandingLimiter({ maxPerPeer: limits.maxOutstandingRequestsPerPeer, maxTotal: limits.maxOutstandingRequestsTotal });
-  const dispatch = new BoundedQueue({ maxConcurrent: limits.maxConcurrentRequests, maxLength: limits.maxQueueLength });
+  const dispatch = new BoundedPeerQueue({
+    maxConcurrent: limits.maxConcurrentRequests,
+    maxLength: limits.maxQueueLength,
+    maxPerPeer: Math.min(p2pConfig.maxQueuePerPeer, limits.maxQueueLength),
+    name: "p2p",
+  });
   const guard = node.guard ?? (node.guard = new PeerGuard());
   const sendError = (res, err, peer, fingerprint) => {
     const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
@@ -3429,6 +3470,16 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       const { pathname } = url;
       // Sent by peers, used only to skip them when re-gossiping. It never adds a peer.
       const fromUrl = req.headers["x-peer-url"] || null;
+      // B123: identity-bound quota for generic P2P channels (hybrid, block, tx,
+      // evidence, ...). The mining/submit-share/consensus routes apply their own
+      // quota after signature verification below, so they are excluded here.
+      const SELF_QUOTA_ROUTES = new Set(["/mining/work", "/mining/solution", "/submit-share", "/consensus"]);
+      if (req.method === "POST" && !SELF_QUOTA_ROUTES.has(pathname)) {
+        const identity = fingerprint !== null
+          ? (node.authenticatedPeerCertificates?.get?.(fingerprint) ?? fingerprint)
+          : peer;
+        if (!checkIdentityQuota(res, identity, "/p2p-channel")) return;
+      }
 
       if (req.method === "GET" && pathname === "/status") return sendJson(res, 200, node.status());
       if (req.method === "GET" && pathname === "/work") {
@@ -3586,6 +3637,30 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           if (!shareSignature || !publicKey || !mlPublicKey) {
             node.rejectedShares = (node.rejectedShares ?? 0) + 1;
             return sendJson(res, 400, { accepted: false, code: "SHARE_HYBRID_SIGNATURE_REQUIRED" });
+          }
+          // B123: verify the hybrid signature before applying the identity quota,
+          // so quota is charged only to a verified miner identity.
+          let preverified = false;
+          try {
+            const edPub = Buffer.from(String(publicKey ?? ""), "hex");
+            const mlPub = Buffer.from(String(mlPublicKey ?? ""), "hex");
+            const envBuf = Buffer.from(String(shareSignature ?? ""), "hex");
+            if (edPub.length === 32 && mlPub.length === 1952 && envBuf.length > 0) {
+              const decoded = decodeHybridSignatureEnvelope(new Uint8Array(envBuf));
+              if (Buffer.from(decoded.payload).toString("utf8") === String(signMessage)) {
+                preverified = verifyHybridSignature(new Uint8Array(envBuf), new Uint8Array(edPub), new Uint8Array(mlPub), { enabled: true }) === true;
+              }
+            }
+          } catch {
+            preverified = false;
+          }
+          if (!preverified) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: "SHARE_SIGNATURE_INVALID" });
+          }
+          if (!checkIdentityQuota(res, identity, "/submit-share")) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return;
           }
           try {
             await node.rewardClaims.recordClaim({
@@ -3830,9 +3905,10 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         const body = await readJson(req);
         const verified = await verifyMiningPeerEnvelope(peerId, body);
         if (!verified.ok) return sendJson(res, verified.status, { error: verified.error, code: verified.code });
+        if (!checkIdentityQuota(res, peerId, "/mining/work")) return;
         return sendJson(res, 200, await node.run(() => node.miningP2PService.answerWorkRequest({
           peerId,
-          raw: body.message,
+          raw: verified.message ?? body.message,
           config: node.genesis,
           currentTip: node.tip,
           expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
@@ -3848,9 +3924,10 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
         const body = await readJson(req);
         const verified = await verifyMiningPeerEnvelope(peerId, body);
         if (!verified.ok) return sendJson(res, verified.status, { error: verified.error, code: verified.code });
+        if (!checkIdentityQuota(res, peerId, "/mining/solution")) return;
         return sendJson(res, 200, await node.run(() => node.miningP2PService.handleSolution({
           peerId,
-          raw: body.message,
+          raw: verified.message ?? body.message,
           config: node.genesis,
           currentTip: node.tip,
           expectedTarget: expectedTarget(node.genesis, node.tip, node.blocks, node.tip.height + 1),
@@ -3858,7 +3935,32 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       }
       if (req.method === "POST" && pathname === "/consensus") {
         const body = await readJson(req);
-        return sendJson(res, 200, await node.run(() => node.receiveConsensus(body?.kind, body?.payload, fromUrl)));
+        let kind = body?.kind;
+        let payload = body?.payload;
+        if (body?.envelope !== undefined) {
+          const envPeerId = body.envelope?.peerId;
+          const key = node.authenticatedPeers?.get?.(envPeerId)?.publicKey;
+          if (typeof key !== "string") {
+            return sendJson(res, 403, { error: "envelope peer unknown", code: "ENVELOPE_PEER_KEY_UNKNOWN" });
+          }
+          let verified;
+          try {
+            verified = await envelopeGuard.accept(body.envelope, { publicKeyHex: key, now: Date.now() });
+          } catch (error) {
+            const code = typeof error?.code === "string" ? error.code : "ENVELOPE_INVALID";
+            const status = (code === "ENVELOPE_SEQ_REPLAY" || code === "ENVELOPE_REPLAY_WINDOW") ? 409 : 403;
+            return sendJson(res, status, { error: error?.message ?? "envelope rejected", code });
+          }
+          if (!checkIdentityQuota(res, verified.peerId, "/consensus")) return;
+          kind = verified.payload?.kind ?? body.kind;
+          payload = verified.payload?.payload ?? body.payload;
+        } else {
+          const identity = fingerprint !== null
+            ? (node.authenticatedPeerCertificates?.get?.(fingerprint) ?? fingerprint)
+            : peer;
+          if (!checkIdentityQuota(res, identity, "/consensus")) return;
+        }
+        return sendJson(res, 200, await node.run(() => node.receiveConsensus(kind, payload, fromUrl)));
       }
       if (req.method === "POST" && pathname === "/evidence") {
         const body = await readJson(req);
@@ -3985,7 +4087,16 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       }
     };
     try {
-      dispatch.submit(() => processRequest(req, res, peer)).catch(handleInternalError).finally(release);
+      const enqueued = dispatch.enqueue(peer, () => processRequest(req, res, peer));
+      if (!enqueued.accepted) {
+        release();
+        logReject(enqueued.code, peer);
+        return sendJson(res, 503, {
+          error: enqueued.code === "P2P_PEER_QUEUE_FULL" ? "peer request queue is full" : "request queue is full",
+          code: enqueued.code,
+        });
+      }
+      enqueued.promise.catch(handleInternalError).finally(release);
     } catch (error) {
       release();
       const code = error instanceof P2PAbuseError ? error.code : "P2P_QUEUE_FULL";
@@ -4039,6 +4150,8 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     connections: connections.stats(),
     outstanding: outstanding.stats(),
     queue: dispatch.stats(),
+    identityQuota: identityQuota.stats(),
+    envelopeGuard: envelopeGuard.stats(),
   });
   return server;
 }

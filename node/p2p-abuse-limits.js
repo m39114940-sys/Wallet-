@@ -198,24 +198,37 @@ export class BoundedQueue {
     this.maxConcurrent = maxConcurrent;
     this.queue = [];
     this.active = 0;
+    this.rejected = 0;
   }
 
   get length() {
     return this.queue.length;
   }
 
-  submit(task) {
+  // B123: explicit backpressure. Returns { accepted: false, code } immediately
+  // when full; never blocks and never retains the rejected task.
+  enqueue(task) {
     if (typeof task !== "function") throw new TypeError("queue task must be a function");
     if (this.active < this.maxConcurrent) {
       this.active += 1;
-      return this.#run(task);
+      return { accepted: true, promise: this.#run(task) };
     }
     if (this.queue.length >= this.maxLength) {
-      throw new P2PAbuseError("P2P_QUEUE_FULL", "The P2P request queue is full.");
+      this.rejected += 1;
+      return { accepted: false, code: "P2P_QUEUE_FULL", stats: this.stats() };
     }
-    return new Promise((resolve, reject) => {
+    const promise = new Promise((resolve, reject) => {
       this.queue.push({ task, resolve, reject });
     });
+    return { accepted: true, promise };
+  }
+
+  submit(task) {
+    const result = this.enqueue(task);
+    if (!result.accepted) {
+      throw new P2PAbuseError(result.code, "The P2P request queue is full.");
+    }
+    return result.promise;
   }
 
   #run(task) {
@@ -242,6 +255,9 @@ export class BoundedQueue {
   }
 
   stats() {
-    return { active: this.active, queued: this.queue.length, maxLength: this.maxLength, maxConcurrent: this.maxConcurrent };
+    return {
+      active: this.active, queued: this.queue.length, maxLength: this.maxLength,
+      maxConcurrent: this.maxConcurrent, rejected: this.rejected, backpressure: this.rejected,
+    };
   }
 }

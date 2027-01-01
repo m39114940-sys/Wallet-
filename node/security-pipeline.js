@@ -264,6 +264,18 @@ export class SecurityPipeline {
     }
   }
 
+  runFrom(startStage, context = {}, handler, options = {}) {
+    const opts = (options && typeof options === "object") ? { ...options } : {};
+    if (typeof startStage === "string" && startStage.length > 0) opts.startStage = startStage;
+    return this.run(context, handler, opts);
+  }
+
+  runFromSync(startStage, context = {}, handler, options = {}) {
+    const opts = (options && typeof options === "object") ? { ...options } : {};
+    if (typeof startStage === "string" && startStage.length > 0) opts.startStage = startStage;
+    return this.runSync(context, handler, opts);
+  }
+
   runSync(context = {}, handler, options = {}) {
     const start = typeof options.startStage === "string" ? options.startStage : "size";
     const startIndex = Math.max(0, SECURITY_STAGE_ORDER.indexOf(start));

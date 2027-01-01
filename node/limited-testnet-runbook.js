@@ -185,7 +185,13 @@ export async function runLimitedTestnet(options = {}) {
       evidence: jsonPath,
     });
   }
-  return { ...summary, evidence: jsonPath, markdown: markdownPath, evidenceHash: body.evidenceHash };
+  return {
+    ...summary,
+    steps: (Array.isArray(report.steps) ? report.steps : []).map((step) => ({ name: step?.name ?? "unnamed", ok: step?.ok === true })),
+    evidence: jsonPath,
+    markdown: markdownPath,
+    evidenceHash: body.evidenceHash,
+  };
 }
 
 export default {

@@ -7,10 +7,9 @@ This document records the two gaps closed in Piece 27:
 1. Sustained concurrent EVM RPC load with bounded memory and deterministic block ordering.
 2. Disk-full / ENOSPC fail-closed behaviour and recovery after space returns.
 
-The required CI test job stays lean. The EVM load measurement is a manual script and an optional
-step in the existing benchmark job (`benchmark`, only for PR titles that contain `benchmark`).
-The deterministic tests assert only internal counters and stable reason codes. They do not assert
-elapsed time.
+The required CI test job stays lean. The EVM load measurement is a manual script run
+(`node scripts/bench-evm-load.mjs`). The deterministic tests assert only internal counters and
+stable reason codes. They do not assert elapsed time.
 
 ## Gap 1: sustained concurrent EVM load and deterministic ordering
 
@@ -142,6 +141,5 @@ in the store code family and are reused unchanged.
 
 - `node/chain-node.js`: deterministic EVM selection, bounded async admission queue, status fields.
 - `scripts/bench-evm-load.mjs`: manual EVM load benchmark.
-- `.github/workflows/test.yml`: optional benchmark job step for the EVM load script.
 - `tests/piece27-evm-load-determinism.test.js`: deterministic ordering and queue-cap tests.
 - `tests/piece27-disk-full-recovery.test.js`: deterministic ENOSPC fail-closed and recovery tests.

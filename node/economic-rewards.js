@@ -22,11 +22,23 @@ const isPositive = (v) => typeof v === "bigint" && v > 0n;
 
 export const MAX_TRANSFER = 1_000_000_000_000_000n; // safety bound
 export const MIN_TRANSFER = 1n;
+// B124: one documented burn rate for fee splits where the caller does not name
+// one. The genesis fee split still owns the live values; this is the protocol
+// default and the value used by burnAmount().
+export const DEFAULT_BURN_RATE_BPS = 500n; // 5% of 10,000 bps
 
 export class RewardDistributor {
-  constructor({ maxShareBps = 10000n } = {}) {
+  constructor({ maxShareBps = 10000n, burnRateBps = DEFAULT_BURN_RATE_BPS } = {}) {
     if (typeof maxShareBps !== "bigint" || maxShareBps <= 0n || maxShareBps > 10000n) fail("REWARD_CONFIG_INVALID", "Invalid maxShareBps.");
+    if (typeof burnRateBps !== "bigint" || burnRateBps < 0n || burnRateBps > 10000n) fail("REWARD_CONFIG_INVALID", "Invalid burnRateBps.");
     this.maxShareBps = maxShareBps;
+    this.burnRateBps = burnRateBps;
+  }
+
+  // B124: burned part of an amount at the documented rate (floor division).
+  burnAmount(amount) {
+    if (!isUnits(amount)) fail("REWARD_AMOUNT_INVALID", "Amount must be non-negative bigint.");
+    return (amount * this.burnRateBps) / 10000n;
   }
 
   // Distribute a total reward among recipients by weight. Remainder goes to the last recipient
@@ -71,7 +83,14 @@ export class RewardDistributor {
   splitFee(fee, splitBps) {
     if (!isUnits(fee)) fail("REWARD_FEE_INVALID", "Fee must be non-negative bigint.");
     if (!splitBps || typeof splitBps !== "object") fail("REWARD_SPLIT_INVALID", "Split config required.");
-    const { validators = 0n, miners = 0n, treasury = 0n, burn = 0n } = splitBps;
+    let { validators = 0n, miners = 0n, treasury = 0n } = splitBps;
+    // B124: a split that names no burn bucket uses the documented rate, taken
+    // out of the treasury bucket so the split still sums to 10,000 bps.
+    let burn = splitBps.burn === undefined ? this.burnRateBps : splitBps.burn;
+    if (splitBps.burn === undefined) {
+      if (treasury < burn) fail("REWARD_SPLIT_BURN_UNFUNDED", "Treasury bucket cannot fund the default burn rate.");
+      treasury -= burn;
+    }
     for (const v of [validators, miners, treasury, burn]) {
       if (typeof v !== "bigint" || v < 0n || v > 10000n) fail("REWARD_SPLIT_BPS_INVALID", "Split bps must be 0..10000.");
     }

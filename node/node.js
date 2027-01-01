@@ -24,3 +24,23 @@ export {
   BoundedPeerQueue,
   ProtocolEnvelopeError,
 } from "./protocol-envelope.js";
+export {
+  FeeBoundsError,
+  feeBounds,
+  checkFeeBounds,
+  assertFeeBounds,
+  FEE_BELOW_FLOOR,
+  FEE_ABOVE_CEILING,
+  FEE_INVALID,
+} from "./fee-bounds.js";
+export {
+  CONSENSUS_SIGNATURE_VERSION_LEGACY,
+  CONSENSUS_SIGNATURE_VERSION_HYBRID,
+  CONSENSUS_SIGNATURE_DOWNGRADE_CODE,
+  ConsensusSignaturePolicyError,
+  requiredVersionForPath,
+  declaredVersion,
+  isDowngrade,
+  assertNoDowngrade,
+  assertMessageSignatureVersion,
+} from "./consensus-signature-policy.js";

@@ -31,6 +31,8 @@ import {
   voteMessage,
 } from "./core.js";
 import { proposerFor, hasQuorum, hasOneThird } from "./weights.js";
+// B124: signature suite policy (downgrade rejection) shared with the node layer.
+import { assertMessageSignatureVersion } from "../node/consensus-signature-policy.js";
 import {
   ELECTION_RULES,
   assertElectedValidator,
@@ -393,6 +395,18 @@ export class Consensus {
       throw new ChainError("BAD_SIGNATURE", "توقيع التصويت غير صحيح.");
     }
     const hybridEnabled = typeof process !== "undefined" && process.env && process.env.SNN_HYBRID_SIGNATURES === "1";
+    // B124: a message may declare its signature suite. A legacy-only vote is
+    // rejected with a stable downgrade code while this path requires the hybrid
+    // suite, instead of being verified with the weaker scheme.
+    try {
+      assertMessageSignatureVersion(v, {
+        hybridEnabled,
+        pathSupportsHybrid: true,
+        legacyAllowed: !hybridEnabled,
+      });
+    } catch (error) {
+      throw new ChainError(error?.code ?? "CONSENSUS_SIGNATURE_VERSION_UNSUPPORTED", "نسخة توقيع التصويت غير مقبولة على هذا المسار.");
+    }
     if (hybridEnabled) {
       if (typeof v.pqcPublicKey !== "string" || typeof v.pqcSignature !== "string") {
         throw new ChainError("BAD_SIGNATURE", "PQC signature required.");

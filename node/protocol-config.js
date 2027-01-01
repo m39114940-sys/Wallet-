@@ -30,6 +30,22 @@ export const PROTOCOL_CONFIG = Object.freeze({
   maxSessions: 10_000,
   maxSequencePerSession: 1_000_000,
 
+  // B124: fee bounds the node refuses to operate outside of. The chain's own
+  // fee (genesis/economics) must always fall inside these bounds; the wallet
+  // API fails closed when it does not.
+  fees: Object.freeze({
+    minFeeUnits: 1,
+    maxFeeUnits: 10_000_000,
+  }),
+
+  // B124: hybrid signature defaults for NEW wallets/peers. Legacy signatures
+  // stay accepted while legacyAccepted is true (compatibility window).
+  hybrid: Object.freeze({
+    defaultForNewWallets: false,
+    defaultForNewPeers: false,
+    legacyAccepted: true,
+  }),
+
   p2p: Object.freeze({
     peerRatePerSec: 200,
     peerBurst: 400,
@@ -226,6 +242,28 @@ export function validateProtocolConfig(config = PROTOCOL_CONFIG) {
   }
   if (config.walletApi.globalRatePerSec < 1) fail("walletApi.globalRatePerSec must be positive.");
   validateRoutes(config.walletApi.routes, config.walletApi.globalRatePerSec, config.walletApi.globalBurst, "config.walletApi.routes");
+
+  // B124: fee bounds and hybrid defaults.
+  validateObject(config.fees, "config.fees");
+  const feeKeys = Object.keys(PROTOCOL_CONFIG.fees);
+  for (const key of Object.keys(config.fees)) {
+    if (!feeKeys.includes(key)) fail(`Unknown fees config key: ${key}`);
+  }
+  for (const key of feeKeys) {
+    if (!Object.hasOwn(config.fees, key)) fail(`Missing fees config key: ${key}`);
+    assertPositiveInt(config.fees[key], `config.fees.${key}`);
+  }
+  if (config.fees.maxFeeUnits < config.fees.minFeeUnits) fail("fees.maxFeeUnits cannot be below fees.minFeeUnits.");
+
+  validateObject(config.hybrid, "config.hybrid");
+  const hybridKeys = Object.keys(PROTOCOL_CONFIG.hybrid);
+  for (const key of Object.keys(config.hybrid)) {
+    if (!hybridKeys.includes(key)) fail(`Unknown hybrid config key: ${key}`);
+  }
+  for (const key of hybridKeys) {
+    if (!Object.hasOwn(config.hybrid, key)) fail(`Missing hybrid config key: ${key}`);
+    if (typeof config.hybrid[key] !== "boolean") fail(`config.hybrid.${key} must be a boolean.`);
+  }
 
   return deepFreeze(structuredClone(config));
 }

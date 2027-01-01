@@ -11,6 +11,7 @@
 // on the same origin as the wallet page (see deploy/Caddyfile.example), so the wallet's
 // Content-Security-Policy can stay at connect-src 'self' and no CORS headers are needed.
 // It never accepts blocks, votes, evidence, peers or treasury withdrawals.
+import { assertFeeBounds, feeBounds, FeeBoundsError } from "./fee-bounds.js";
 import http from "node:http";
 import { TextDecoder } from "node:util";
 import { ADDRESS_PATTERN, LedgerError, formatAmount, parseAmount } from "../js/ledger.js";
@@ -164,6 +165,8 @@ export function walletStatus(node) {
     tipHash: status.tipHash,
     // Integer micro-SNN charged per transaction by the next block (zero without economics).
     feeUnits: node.nextFee().toString(),
+    // B124: the fee bounds the node enforces on submission.
+    feeBounds: feeBounds(),
   };
 }
 
@@ -251,11 +254,15 @@ export function createWalletApiServer(node, {
         const tx = await readTxBody(req);
         const session = typeof tx.from === "string" && ADDRESS_PATTERN.test(tx.from) ? tx.from : "anonymous";
         checkSession(route, session);
+        // B124: refuse to submit when the chain fee is outside the protocol
+        // bounds, so a misconfigured node fails closed instead of charging it.
+        assertFeeBounds(node.nextFee());
         return send(res, 200, await node.run(() => node.submitTx(tx)));
       }
       throw new WalletApiError(404, "NOT_FOUND", "غير موجود.");
     } catch (err) {
       if (err instanceof WalletApiError) return send(res, err.status, { error: err.message, code: err.code });
+      if (err instanceof FeeBoundsError) return send(res, 400, { error: err.message, code: err.code });
       if (err?.code === "STORAGE_FAULT") return send(res, 503, { error: "العقدة غير متاحة مؤقتاً.", code: "UNAVAILABLE" });
       if (err instanceof LedgerError || err instanceof ChainError) return send(res, 400, { error: err.message, code: err.code });
       return send(res, 500, { error: "internal error", code: "INTERNAL" });

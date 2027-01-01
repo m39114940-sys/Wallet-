@@ -128,6 +128,7 @@ const P2P_PRE_READ_RAW_BODY = Symbol("p2pPreReadRawBody");
 const P2P_ADMISSION_SESSION = Symbol("p2pAdmissionSession");
 const PEER_TIMEOUT_MS = 3000;
 const MAX_MEMPOOL = 5000;
+const MAX_EVM_PENDING_SUBMISSIONS = 256; // Bounds queued async EVM admission work per node.
 const EVM_MEMPOOL_RECORD_KIND = "evm-entry";
 const EVM_MEMPOOL_RECORD_KEYS = "entry|kind";
 const MAX_MEMPOOL_BYTES = 8 * 1024 * 1024; // Per transaction pool; bounds retained serialized payload memory.
@@ -1420,6 +1421,8 @@ export class ChainNode {
       evmMempool: this.evmMempool.size,
       evmMempoolBytes: this.evmMempoolBytes,
       evmMempoolBytesLimit: this.maxMempoolBytes,
+      evmPendingSubmissions: this.evmPendingSubmissions,
+      evmPendingSubmissionsLimit: MAX_EVM_PENDING_SUBMISSIONS,
       evidence: this.evidence.size,
       lifecycleState: this.lifecycle ? this.lifecycle.state : undefined,
       activationLevel: this.activation ? this.activation.currentLevel() : undefined,
@@ -2320,6 +2323,9 @@ export class ChainNode {
   // Contract creation and calls need the asynchronous EVM. They are serialized in arrival order
   // so the shared shadow state cannot interleave two executions.
   #queueEvmAdmission(raw) {
+    if (this.evmPendingSubmissions >= MAX_EVM_PENDING_SUBMISSIONS) {
+      throw new ChainError("EVM_ADMISSION_QUEUE_FULL", "طابور قبول معاملات EVM ممتلئ؛ أعد المحاولة لاحقاً.");
+    }
     const run = async () => {
       const prepared = this.#prepareEvmAdmission(raw);
       if (prepared.known) return { evmTxId: prepared.id, status: "known" };
@@ -2552,14 +2558,24 @@ export class ChainNode {
   // Every EVM mempool entry has already been applied in insertion order to evmMempoolState.
   // That shadow state is rebuilt after every commit or chain adoption, so selecting a block's
   // entries does not need another full account-state clone or signature verification pass.
+  // Selection order is deterministic and fee-independent: nonce ascending, then EVM entry id.
+  // Per-sender nonce order is preserved and concurrent arrival order cannot change a block.
   selectEvmTxs() {
     if (!hasStateRoot(this.genesis) || this.evmMempool.size === 0) return [];
+    const ordered = [...this.evmMempool.entries()]
+      .map(([id, entry]) => ({ id, entry, nonce: BigInt(entry.nonce) }))
+      .sort((left, right) => {
+        if (left.nonce < right.nonce) return -1;
+        if (left.nonce > right.nonce) return 1;
+        if (left.id < right.id) return -1;
+        if (left.id > right.id) return 1;
+        return 0;
+      });
     const selected = [];
     let blockGasLimit = 0n;
-    for (const entry of this.evmMempool.values()) {
+    for (const { entry } of ordered) {
       const nextTotal = blockGasLimit + BigInt(entry.gasLimit);
-      // Preserve mempool order and sender nonce order: stop at the first entry
-      // that cannot fit instead of skipping ahead to a later transaction.
+      // Stop at the first entry that cannot fit instead of skipping ahead to a later transaction.
       if (nextTotal > TESTNET_GAS_POLICY.blockGasLimit) break;
       blockGasLimit = checkBlockGas(nextTotal);
       selected.push(entry);

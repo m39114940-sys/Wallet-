@@ -95,7 +95,7 @@ export class SecurityPipeline {
     try { this.reputation.recordOffense(peerId, offense, this.now()); } catch { /* never break handler */ }
   }
 
-  async #runSize(context) {
+  #runSize(context) {
     if (context?.skipSize === true) return;
     if (context?.size === undefined) return;
     const limit = Number.isSafeInteger(context?.sizeLimit) && context.sizeLimit > 0
@@ -104,7 +104,8 @@ export class SecurityPipeline {
     assertMessageSize(context.size, limit);
   }
 
-  async #runRate(context) {
+  #runRate(context) {
+    if (context?.skipRate === true) return;
     const checks = Array.isArray(context?.rateChecks) ? context.rateChecks : [];
     for (const check of checks) {
       if (!check || typeof check.allow !== "function") {
@@ -210,7 +211,7 @@ export class SecurityPipeline {
     }
   }
 
-  async #runReputation(context) {
+  #runReputation(context) {
     if (typeof context?.peerGuardId === "string" && context.peerGuardId.length > 0 && this.peerGuard) {
       if (typeof this.peerGuard.isBanned === "function" && this.peerGuard.isBanned(context.peerGuardId)) {
         throw new SecurityPipelineError("reputation", "PEER_GUARD_BANNED", "Peer is banned.");
@@ -263,8 +264,40 @@ export class SecurityPipeline {
     }
   }
 
-  runFrom(stage, context, handler) {
-    return this.run(context, handler, { startStage: stage });
+  runSync(context = {}, handler, options = {}) {
+    const start = typeof options.startStage === "string" ? options.startStage : "size";
+    const startIndex = Math.max(0, SECURITY_STAGE_ORDER.indexOf(start));
+    const ctx = context ?? {};
+    this.counters.requests += 1;
+    let currentStage = SECURITY_STAGE_ORDER[startIndex];
+    try {
+      for (let i = startIndex; i < SECURITY_STAGE_ORDER.length; i += 1) {
+        const stage = SECURITY_STAGE_ORDER[i];
+        currentStage = stage;
+        if (stage === "handler") {
+          const result = typeof handler === "function" ? handler(ctx) : undefined;
+          this.counters.accepted += 1;
+          return result;
+        }
+        this.counters.byStage[stage] = this.counters.byStage[stage] ?? 0;
+        if (stage === "size") this.#runSize(ctx);
+        else if (stage === "rate") this.#runRate(ctx);
+        else if (stage === "envelope") { /* async stage not available synchronously */ }
+        else if (stage === "signature") { /* async stage not available synchronously */ }
+        else if (stage === "reputation") this.#runReputation(ctx);
+      }
+      this.counters.accepted += 1;
+    } catch (error) {
+      const code = (error && typeof error.code === "string") ? error.code : "SECURITY_REJECTED";
+      const stage = currentStage;
+      if (stage !== "handler") this.#recordRejection(stage, code);
+      else this.#recordRejection("handler", code);
+      this.#recordOffense(ctx, code);
+      if (!(error instanceof SecurityPipelineError)) {
+        throw new SecurityPipelineError(stage, code, error?.message ?? code, { ban: error?.ban });
+      }
+      throw error;
+    }
   }
 
   checkQuota(identity, route, now) {

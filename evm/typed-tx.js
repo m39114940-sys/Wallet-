@@ -42,7 +42,13 @@ export function decodeTypedTx(raw,chainId){
   if(bytes[0]!==0x01&&bytes[0]!==0x02)throw new EvmError("NOT_TYPED","not typed");
   const common=createTestnetCommon(chainId);
   let tx;
-  try{tx=createTxFromRLP(bytes,{common});}catch{throw new EvmError("BAD_DECODE","cannot decode");}
+  try{tx=createTxFromRLP(bytes,{common});}catch(err){
+    const message=err&&typeof err.message==="string"?err.message:"";
+    if(/not matching the derived chain ID/i.test(message))throw new EvmError("BAD_CHAIN","cannot decode");
+    if(/y-parity of the transaction|v cannot have leading zeroes/i.test(message))throw new EvmError("BAD_SIGNATURE","cannot decode");
+    if(/maxFeePerGas cannot be less than maxPriorityFeePerGas/i.test(message))throw new EvmError("BAD_PRIORITY","cannot decode");
+    throw new EvmError("BAD_DECODE","cannot decode");
+  }
   const type=tx.type;
   if(type!==1&&type!==2)throw new EvmError("BAD_TYPE","unknown type");
   if(Number(tx.chainId)!==Number(chainId))throw new EvmError("BAD_CHAIN","chain mismatch");

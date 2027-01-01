@@ -80,6 +80,9 @@ const ZERO_ADDRESS = "0x" + "00".repeat(20);
 // Other block numbers would need history, which the node does not keep as state.
 const BLOCK_TAGS = ["latest", "pending"];
 const MAX_RPC_BATCH_SIZE = 100;
+const UNSUPPORTED_SIGNING_METHODS = new Set([
+  "personal_sign", "eth_sign", "eth_signTypedData", "eth_signTypedData_v3", "eth_signTypedData_v4",
+]);
 
 function evmView(node, params, index) {
   const tag = params?.[index] ?? "latest";
@@ -103,10 +106,25 @@ function evmView(node, params, index) {
   return view;
 }
 
-// 0x followed by 40 hex digits. Letter case is ignored, so checksummed addresses are accepted.
-function addressOf(raw) {
+function checksumBody(lower) {
+  const hash = Buffer.from(keccak_256(Buffer.from(lower, "ascii"))).toString("hex");
+  let out = "";
+  for (let i = 0; i < lower.length; i++) {
+    const ch = lower[i];
+    out += /[a-f]/.test(ch) && parseInt(hash[i], 16) >= 8 ? ch.toUpperCase() : ch;
+  }
+  return out;
+}
+
+// 0x followed by 40 hex digits. Lowercase and uppercase inputs are accepted as before.
+// A mixed-case input must match its EIP-55 checksum; invalid mixed-case is rejected.
+function addressOf(raw, invalidReason = null) {
   const address = typeof raw === "string" ? raw.toLowerCase() : "";
-  if (!isEvmAddress(address)) throw new RpcParamError("address must be a 0x-prefixed 20-byte hex string");
+  if (!isEvmAddress(address)) throw new RpcParamError("address must be a 0x-prefixed 20-byte hex string", invalidReason);
+  const body = raw.slice(2);
+  if (body !== body.toLowerCase() && body !== body.toUpperCase() && body !== checksumBody(address.slice(2))) {
+    throw new RpcParamError("address checksum is invalid", "BAD_ADDRESS_CHECKSUM");
+  }
   return address;
 }
 
@@ -245,7 +263,7 @@ function logsForFilter(node, params) {
     if (raw.length === 0 || raw.length > MAX_FILTER_ADDRESSES) {
       throw new RpcParamError("address filter needs between 1 and 10 addresses", "BAD_FILTER_ADDRESS");
     }
-    addresses = new Set(raw.map(addressOf));
+    addresses = new Set(raw.map((entry) => addressOf(entry, "BAD_FILTER_ADDRESS")));
   }
   let topics = null;
   if (filter.topics !== undefined) {
@@ -300,7 +318,7 @@ const RAW_HEX = /^0x([0-9a-fA-F]{2})+$/;
 // Decodes one signed legacy transfer using this node's configured EVM chain ID.
 function entryFromRawTx(raw, chainId) {
   if (typeof raw !== "string" || !RAW_HEX.test(raw)) {
-    throw new RpcParamError("raw transaction must be a 0x-prefixed hex string");
+    throw new RpcParamError("raw transaction must be a 0x-prefixed hex string", "BAD_RAW");
   }
   const bytes = Uint8Array.from(Buffer.from(raw.slice(2), "hex"));
   // Typed transactions: EIP-2930 (0x01) and EIP-1559 (0x02).
@@ -309,15 +327,22 @@ function entryFromRawTx(raw, chainId) {
       const { entry, hash } = decodeTypedTx(raw, chainId);
       return { entry, hash };
     } catch (err) {
-      throw new RpcParamError(err && err.message ? err.message : "transaction cannot be decoded");
+      throw new RpcParamError(err && err.message ? err.message : "transaction cannot be decoded", err?.code ?? "BAD_DECODE");
     }
   }
-  if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported");
+  if (bytes[0] < 0xc0) throw new RpcParamError("only legacy transactions are supported", "BAD_TYPE");
   let tx;
   try {
     tx = createLegacyTxFromRLP(bytes, { common: createTestnetCommon(chainId) });
-  } catch {
-    throw new RpcParamError("transaction cannot be decoded");
+  } catch (err) {
+    const message = err && typeof err.message === "string" ? err.message : "";
+    if (/Incompatible EIP155-based V|not matching the derived chain ID/i.test(message)) {
+      throw new RpcParamError("transaction cannot be decoded", "BAD_CHAIN");
+    }
+    if (/Legacy txs need either v = 27\/28 or v >= 37|v cannot have leading zeroes/i.test(message)) {
+      throw new RpcParamError("transaction cannot be decoded", "BAD_SIGNATURE");
+    }
+    throw new RpcParamError("transaction cannot be decoded", "BAD_DECODE");
   }
   if (tx.gasPrice !== TESTNET_GAS_POLICY.gasPriceBase) throw new RpcParamError("gas price must equal the Testnet gas price", "BAD_GAS_PRICE");
   if (tx.v === undefined || tx.r === undefined || tx.s === undefined) throw new RpcParamError("transaction is not signed", "UNSIGNED_TX");
@@ -816,7 +841,10 @@ function handleOne(node, request) {
     return rpcError(id, RPC_ERRORS.INVALID_REQUEST, "params must be an array when present");
   }
   const entry = Object.prototype.hasOwnProperty.call(METHODS, method) ? METHODS[method] : null;
-  if (entry === null) return rpcError(id, RPC_ERRORS.METHOD_NOT_FOUND, "Method not found");
+  if (entry === null) {
+    const reason = UNSUPPORTED_SIGNING_METHODS.has(method) ? "METHOD_NOT_FOUND" : null;
+    return rpcError(id, RPC_ERRORS.METHOD_NOT_FOUND, "Method not found", reason);
+  }
   if (entry.needsEvm && !evmEnabled(node)) {
     return rpcError(id, RPC_ERRORS.EVM_DISABLED, "EVM methods are not enabled on this chain", "EVM_DISABLED");
   }

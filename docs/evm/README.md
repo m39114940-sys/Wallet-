@@ -36,6 +36,8 @@
 
 **تحديث Piece 25:** أُضيف اختبار حتمية لعقدتين مستقلتين ببذور ثابتة وبلا مؤقتات أو ساعة جدارية: legacy وEIP-1559 وEIP-2930 وإنشاء عقود واستدعاءات وفشل/out-of-gas/revert، مع تكرار ثلاث مرات وتطابق جذور الحالة والإيصالات وlogsBloom وhashes، وتسليم كتل خارج الترتيب أو مكرر ينتهي لنفس الجذر، وانحراف جذر الحالة يفشل بـ`BAD_STATE_ROOT`. كما أُضيف اختبار توافق محافظ حتمي offline وجدول المدخلات/النتيجة/كود السبب/الملاحظات في [06-wallet-compatibility-conformance.md](06-wallet-compatibility-conformance.md). لا تغيير على السلوك الإنتاجي أو الحدود أو التوقيع أو الإجماع أو الاقتصاد؛ `EVM_TX_ENABLED` ما زال `false`. الفجوات المتبقية موثقة في نفس الملف.
 
+**تحديث Piece 26:** أُضيفت أكواد `error.data.reason` ثابتة لأخطاء فك ترميز RPC المتبقية: `BAD_RAW` و`BAD_CHAIN` و`BAD_SIGNATURE` و`BAD_TYPE` و`BAD_DECODE` و`BAD_PRIORITY` و`BAD_FEE` و`BAD_GAS_PRICE` و`BAD_FILTER_ADDRESS`، مع التحقق من checksum EIP-55 للعناوين المختلطة الحروف ورفضها بـ`BAD_ADDRESS_CHECKSUM` وإبقاء العناوين lowercase/uppercase تعمل كما هي. توقيع EIP-191/EIP-712 ما زال غير مدعوم ويُرجع استجابة `METHOD_NOT_FOUND` مثبتة وموثقة. لا تغيير على `EVM_TX_ENABLED` أو Genesis أو الإجماع أو التوقيع أو الاقتصاد. التفاصيل في [06-wallet-compatibility-conformance.md](06-wallet-compatibility-conformance.md).
+
 ## ما يمنع الإكمال الآن
 
 1. **قرارات المالك:** الرسوم (توزيع 85/10 مع الحرق، وحدود متحكم الرسوم)، ونسبة PoW/PoS، وطول الحقبة، وتمويل العجز، وتأكيد جدول الهاردفورك (`shanghai` وكلها عند الكتلة صفر).

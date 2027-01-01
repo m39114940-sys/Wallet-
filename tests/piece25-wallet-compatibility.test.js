@@ -129,13 +129,20 @@ test("wallet conformance: checksummed/lowercase addresses, hex quantity/data enc
     const balanceHex = quantity(1000n * BASE_PER_SNN);
     assert.ok(BigInt(balanceHex) > BigInt(Number.MAX_SAFE_INTEGER));
 
-    // Addresses are case-insensitive and normalized lowercase internally; outputs are canonical.
+    // Lowercase, uppercase and valid EIP-55 mixed-case addresses are normalized lowercase; outputs are canonical.
     for (const address of [SENDER, checksummed, uppercase]) {
       const res = await call("eth_getBalance", [address, "latest"]);
       assert.equal(res.error, undefined, JSON.stringify(res.error));
       assert.equal(res.result, balanceHex);
       assert.match(res.result, /^0x(0|[1-9a-f][0-9a-f]*)$/);
     }
+    const flipIndex = checksummed.slice(2).split("").findIndex((ch) => /[a-f]/i.test(ch));
+    const flipChar = checksummed[2 + flipIndex] === checksummed[2 + flipIndex].toLowerCase()
+      ? checksummed[2 + flipIndex].toUpperCase()
+      : checksummed[2 + flipIndex].toLowerCase();
+    const badChecksum = checksummed.slice(0, 2 + flipIndex) + flipChar + checksummed.slice(3 + flipIndex);
+    assert.ok(badChecksum !== badChecksum.toLowerCase() && badChecksum !== badChecksum.toUpperCase(), "invalid checksum fixture must stay mixed-case");
+    expectError(await call("eth_getBalance", [badChecksum, "latest"]), RPC_ERRORS.INVALID_PARAMS, "BAD_ADDRESS_CHECKSUM");
     assert.equal((await call("eth_getTransactionCount", [checksummed, "latest"])).result, "0x0");
     assert.equal((await call("eth_getTransactionCount", [uppercase, "pending"])).result, "0x0");
 
@@ -197,7 +204,7 @@ test("wallet conformance: checksummed/lowercase addresses, hex quantity/data enc
     // EIP-191/EIP-712 message signing is not offered: the node holds no keys and signing is unchanged.
     assert.deepEqual((await call("eth_accounts", [])).result, []);
     for (const method of ["personal_sign", "eth_sign", "eth_signTypedData_v4"]) {
-      expectError(await call(method, [SENDER, "0xdeadbeef"]), RPC_ERRORS.METHOD_NOT_FOUND);
+      expectError(await call(method, [SENDER, "0xdeadbeef"]), RPC_ERRORS.METHOD_NOT_FOUND, "METHOD_NOT_FOUND");
     }
     assert.equal(node.evmMempool.size, 0);
   });
@@ -359,7 +366,7 @@ test("wallet conformance: legacy, EIP-1559, EIP-2930 and creation payloads norma
     expectError(
       await call("eth_getLogs", [{ fromBlock: "0x1", toBlock: "latest", address: "0x1234" }]),
       RPC_ERRORS.INVALID_PARAMS,
-      undefined,
+      "BAD_FILTER_ADDRESS",
       /20-byte hex/,
     );
   });
@@ -380,7 +387,7 @@ test("wallet conformance: failure-side payloads reject with documented codes and
 
     // Bad legacy chain id (Ethereum mainnet replay).
     const mainnetTx = createLegacyTx(base, { common: new Common({ chain: Mainnet, hardfork: Hardfork.Shanghai }) }).sign(KEY1);
-    expectError(await send(bytesHex(mainnetTx.serialize())), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot be decoded/i);
+    expectError(await send(bytesHex(mainnetTx.serialize())), RPC_ERRORS.INVALID_PARAMS, "BAD_CHAIN", /cannot be decoded/i);
 
     // Pre-EIP-155 v=27/28 is rejected with a stable code.
     const unprotected = createLegacyTx(base, { common: new Common({ chain: Mainnet, hardfork: Hardfork.TangerineWhistle }) }).sign(KEY1);
@@ -389,7 +396,7 @@ test("wallet conformance: failure-side payloads reject with documented codes and
 
     // Wrong legacy v.
     const wrongV = mutateLegacy(validNonce0Raw, (fields) => { fields[6] = Buffer.from([29]); });
-    expectError(await send(wrongV), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot be decoded/i);
+    expectError(await send(wrongV), RPC_ERRORS.INVALID_PARAMS, "BAD_SIGNATURE", /cannot be decoded/i);
 
     // High-s legacy signature (s > secp256k1n/2): admission rejects it as BAD_EVM_TX.
     const highS = mutateLegacy(validNonce0Raw, (fields) => {
@@ -410,16 +417,16 @@ test("wallet conformance: failure-side payloads reject with documented codes and
     const badGasPrice = createLegacyTx({ ...base, gasPrice: GAS + 1n }, { common: createTestnetCommon() }).sign(KEY1);
     expectError(await send(bytesHex(badGasPrice.serialize())), RPC_ERRORS.INVALID_PARAMS, "BAD_GAS_PRICE", /gas price/i);
 
-    // Malformed hex and zero-length raw transaction; none has data.reason today.
+    // Malformed hex and zero-length raw transaction use BAD_RAW.
     for (const junk of ["0x", "0x0", "0x123", "0xzz", "not-hex", 42, null, undefined]) {
-      expectError(await send(junk), RPC_ERRORS.INVALID_PARAMS, undefined, /raw transaction must be a 0x-prefixed hex string/);
+      expectError(await send(junk), RPC_ERRORS.INVALID_PARAMS, "BAD_RAW", /raw transaction must be a 0x-prefixed hex string/);
     }
 
     // Unsupported transaction type and malformed typed payloads.
     const raw1559Value = raw1559({ nonce: 0, to: RECIPIENT, value: 1n });
-    expectError(await send("0x03" + raw1559Value.slice(4)), RPC_ERRORS.INVALID_PARAMS, undefined, /only legacy transactions are supported/);
-    expectError(await send("0x02"), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
-    expectError(await send(raw1559Value + "00"), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send("0x03" + raw1559Value.slice(4)), RPC_ERRORS.INVALID_PARAMS, "BAD_TYPE", /only legacy transactions are supported/);
+    expectError(await send("0x02"), RPC_ERRORS.INVALID_PARAMS, "BAD_DECODE", /cannot decode/i);
+    expectError(await send(raw1559Value + "00"), RPC_ERRORS.INVALID_PARAMS, "BAD_DECODE", /cannot decode/i);
 
     // Bad typed chain id (type 0x02 and 0x01).
     const badChain1559 = createFeeMarket1559Tx(
@@ -436,7 +443,7 @@ test("wallet conformance: failure-side payloads reject with documented codes and
       },
       { common: createTestnetCommon(999_999) },
     ).sign(KEY1);
-    expectError(await send(bytesHex(badChain1559.serialize())), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send(bytesHex(badChain1559.serialize())), RPC_ERRORS.INVALID_PARAMS, "BAD_CHAIN", /cannot decode/i);
     const badChain2930 = createAccessList2930Tx(
       {
         chainId: 999_999n,
@@ -450,17 +457,17 @@ test("wallet conformance: failure-side payloads reject with documented codes and
       },
       { common: createTestnetCommon(999_999) },
     ).sign(KEY1);
-    expectError(await send(bytesHex(badChain2930.serialize())), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send(bytesHex(badChain2930.serialize())), RPC_ERRORS.INVALID_PARAMS, "BAD_CHAIN", /cannot decode/i);
 
     // Wrong typed parity and invalid fee ordering.
     const wrongParity = mutateTyped(raw1559Value, (fields) => { fields[9] = Buffer.from([2]); });
-    expectError(await send(wrongParity), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send(wrongParity), RPC_ERRORS.INVALID_PARAMS, "BAD_SIGNATURE", /cannot decode/i);
     const flippedParity = mutateTyped(raw1559Value, (fields) => { fields[9] = Buffer.from([0]); });
-    expectError(await send(flippedParity), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send(flippedParity), RPC_ERRORS.INVALID_PARAMS, "BAD_SIGNATURE", /cannot decode/i);
     const priorityOverMax = mutateTyped(raw1559Value, (fields) => {
       fields[2] = Buffer.from((GAS + 1n).toString(16).padStart(8, "0"), "hex");
     });
-    expectError(await send(priorityOverMax), RPC_ERRORS.INVALID_PARAMS, undefined, /cannot decode/i);
+    expectError(await send(priorityOverMax), RPC_ERRORS.INVALID_PARAMS, "BAD_PRIORITY", /cannot decode/i);
     const maxFeeLow = createFeeMarket1559Tx(
       {
         chainId: BigInt(TESTNET_ID),
@@ -475,7 +482,7 @@ test("wallet conformance: failure-side payloads reject with documented codes and
       },
       { common: createTestnetCommon() },
     ).sign(KEY1);
-    expectError(await send(bytesHex(maxFeeLow.serialize())), RPC_ERRORS.INVALID_PARAMS, undefined, /max fee too low/i);
+    expectError(await send(bytesHex(maxFeeLow.serialize())), RPC_ERRORS.INVALID_PARAMS, "BAD_FEE", /max fee too low/i);
 
     assert.equal(node.evmMempool.size, 0, "rejected payloads must never enter the mempool");
 

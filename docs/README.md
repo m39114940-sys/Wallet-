@@ -296,6 +296,8 @@
 
 - [السلطات الأربعة](operations/four-authorities.md)
 - [المراقبة](operations/monitoring.md)
+- [النسخ الاحتياطي والاحتفاظ](operations/backup-retention.md)
+- [Runbook: شبكة اختبار محدودة](operations/limited-testnet-runbook.md)
 - [دليل Testnet Readiness](operations/testnet-readiness.md)
 - [Runbook: عقدة توقفت](operations/runbooks/node-stopped.md)
 - [Runbook: انقسام سلسلة](operations/runbooks/chain-split.md)
@@ -341,3 +343,4 @@
 - [AUDIT-2026-12-31-b122.md](AUDIT-2026-12-31-b122.md)
 - [AUDIT-2026-12-31-b123.md](AUDIT-2026-12-31-b123.md)
 - [AUDIT-2026-12-31-b124.md](AUDIT-2026-12-31-b124.md)
+- [AUDIT-2026-12-31-b125.md](AUDIT-2026-12-31-b125.md)

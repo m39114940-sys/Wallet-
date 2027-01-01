@@ -1,6 +1,6 @@
 {
   "name": "snn-wallet-web",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Testnet web wallet for SmartNode Network (SNN). Prototype, not for real funds.",
   "private": true,
   "type": "module",
@@ -20,7 +20,8 @@
     "drills": "node scripts/drills.mjs",
     "release:gate": "node scripts/release-gate.mjs",
     "diagnostics": "node scripts/diagnostics.mjs",
-    "peer-reputation": "node scripts/peer-reputation.mjs"
+    "peer-reputation": "node scripts/peer-reputation.mjs",
+    "store-recovery": "node scripts/store-recovery.mjs"
   },
   "dependencies": {
     "@ethereumjs/common": "10.1.3",

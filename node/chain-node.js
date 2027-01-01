@@ -12,6 +12,8 @@ import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 import { formatStorageVerificationReport, recordStorageStartup } from "./storage-integrity-report.js";
+import { createStoreRecovery, formatStoreRecoveryReport, nodeStoreDefinitions, StoreRecoveryError, STORE_RECOVERY_DEFAULTS } from "./store-recovery.js";
+import { createGenerationStoreWriters, recordGeneration } from "./store-generations.js";
 import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
 import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
 import { requireInboundAdmission } from "./p2p-request-admission.js";
@@ -665,13 +667,6 @@ export class ChainNode {
     }
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
-    // B130: load durable peer reputation before any P2P work. A corrupt or
-    // unsafe store fails closed exactly like the other durable stores.
-    this.peerReputationPath = join(this.dataDir, "peer-reputation.json");
-    this.peerReputation = createPeerReputationLedger({ store: this.peerReputationPath });
-    if (existsSync(this.peerReputationPath)) this.peerReputation.load();
-    this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
-    this.#loadFeeHolds();
     const resourceAdapter = {
       read: () => {
         try {
@@ -719,6 +714,35 @@ export class ChainNode {
     try {
       this.lifecycle.init(this.testnetConfig ? validateTestnetConfig : undefined);
       this.lifecycle.recover();
+      // B131: recover declared durable stores before the chain store, tx logs
+      // and peer reputation ledger are loaded. Required failures stop startup.
+      this.storeRecovery = createStoreRecovery({
+        dataDir: this.dataDir,
+        stores: nodeStoreDefinitions({ dataDir: this.dataDir }),
+        now: () => Date.now(),
+      });
+      const recoveryReport = this.storeRecovery.recover();
+      this.storageRecoveryReport = recoveryReport;
+      this.log(formatStoreRecoveryReport(recoveryReport));
+      if (!recoveryReport.ok) {
+        const failed = recoveryReport.stores.find((entry) => entry.status === "unrecoverable" && entry.required);
+        const recoveryError = new StoreRecoveryError(
+          failed?.errorCode ?? "STORE_RECOVERY_NO_VALID_GENERATION",
+          "Store recovery failed closed.",
+        );
+        recoveryError.report = recoveryReport;
+        throw recoveryError;
+      }
+      // B130: load durable peer reputation before any P2P work. A corrupt or
+      // unsafe store fails closed exactly like the other durable stores.
+      this.peerReputationPath = join(this.dataDir, "peer-reputation.json");
+      this.peerReputation = createPeerReputationLedger({
+        store: this.peerReputationPath,
+        generations: { schema: "snn-peer-reputation-v1", version: 1 },
+      });
+      if (existsSync(this.peerReputationPath)) this.peerReputation.load();
+      this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
+      this.#loadFeeHolds();
       // An independent witness journal: every signing intent is fsynced here before the
       // signer runs, and a restart refuses to sign below the highest recorded slot.
       const storageVerification = (this.storageVerification = []);
@@ -899,10 +923,19 @@ export class ChainNode {
     const limits = this.durableStoreOptions;
     try {
       recordStorageStartup(storageVerification, "tx-transition-log", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "tx-transitions.json"),
+          schema: "tx-transition-log",
+          version: 1,
+          companionPaths: [join(this.dataDir, "tx-transitions.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), {
           identity,
           maxEntries: limits.maxTxTransitionEntries,
           maxBytes: limits.maxTxTransitionBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.txTransitionLog.load();
         if (limits.auditRetentionDepth > 0) {
@@ -918,10 +951,19 @@ export class ChainNode {
         sealedTerminalEntries: this.txTransitionLog.sealedTerminalEntries(),
       });
       recordStorageStartup(storageVerification, "tx-settlement-log", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "tx-settlements.json"),
+          schema: "tx-settlement-log",
+          version: 1,
+          companionPaths: [join(this.dataDir, "tx-settlements.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.txSettlementLog = new TxSettlementLog(join(this.dataDir, "tx-settlements.json"), {
           identity,
           maxEntries: limits.maxTxSettlementEntries,
           maxBytes: limits.maxTxSettlementBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.txSettlementLog.load();
         if (limits.auditRetentionDepth > 0) {
@@ -933,10 +975,19 @@ export class ChainNode {
         return this.txSettlementLog.verificationSummary();
       });
       recordStorageStartup(storageVerification, "mempool-store", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "mempool.json"),
+          schema: "mempool-store",
+          version: 1,
+          companionPaths: [join(this.dataDir, "mempool.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.mempoolStore = new MempoolStore(join(this.dataDir, "mempool.json"), {
           identity,
           maxEntries: limits.maxMempoolEntries,
           maxBytes: this.maxMempoolBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.mempoolStore.load();
         return this.mempoolStore.verificationSummary();
@@ -1271,6 +1322,13 @@ export class ChainNode {
     this.storageLock.assertHeld();
     if (this.storage === "log") return this.persistLog(blocks);
     const path = join(this.dataDir, "chain.json");
+    let previousChain = null;
+    try {
+      const previousStat = lstatSync(path);
+      if (previousStat.isFile() && !previousStat.isSymbolicLink() && previousStat.size <= STORE_RECOVERY_DEFAULTS.maxStoreBytes) {
+        previousChain = readFileSync(path);
+      }
+    } catch { /* fresh chain or unreadable previous file */ }
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
     const tmp = `${path}.${randomUUID()}.tmp`;
     let created = false;
@@ -1295,6 +1353,18 @@ export class ChainNode {
       renamed = true;
       // Persist the rename itself so a power loss cannot roll back the directory entry.
       syncDirectory(this.dataDir);
+      if (previousChain !== null) {
+        try {
+          recordGeneration(path, previousChain, {
+            schema: "snn-chain-json-v1",
+            version: 1,
+            now: () => Date.now(),
+            maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+          });
+        } catch (error) {
+          this.log("chain generation rotation skipped: " + (error?.message ?? String(error)));
+        }
+      }
     } finally {
       // Remove only a temporary file this call successfully created; never touch a pre-planted path.
       if (created && !renamed) {
@@ -1420,6 +1490,27 @@ export class ChainNode {
     return this.peerReputation ? this.peerReputation.stats(Date.now()) : null;
   }
 
+  // Last startup store recovery report without absolute filesystem paths.
+  storageRecoveryStatus() {
+    const report = this.storageRecoveryReport;
+    if (!report) return null;
+    return {
+      ok: report.ok,
+      dryRun: report.dryRun,
+      generatedAt: report.generatedAt,
+      summary: report.summary,
+      stores: report.stores.map((entry) => ({
+        store: entry.store,
+        status: entry.status,
+        action: entry.action,
+        classification: entry.classification,
+        errorCode: entry.errorCode,
+        quarantinePath: entry.quarantinePath ? basename(entry.quarantinePath) : null,
+        restoredFrom: entry.restoredFrom ? basename(entry.restoredFrom) : null,
+      })),
+    };
+  }
+
   // Address-free ban summary: a truncated hash of the peer id, never the id
   // itself, so the public status surface cannot leak peer addresses.
   peerReputationBanSummary() {
@@ -1456,6 +1547,7 @@ export class ChainNode {
       healthOk: this.health ? this.health.snapshot().ok : undefined,
       peerReputation: this.peerReputationStats(),
       peerReputationBans: this.peerReputationBanSummary(),
+      storage: { recovery: this.storageRecoveryStatus() },
       hybridTransport: this.hybridTransport ? this.hybridTransport.stats() : { enabled: false },
       hybridTransportCounters: this.hybridTransport ? this.hybridTransport.stats().counters : {},
       phoneMiningSupervisor: this.phoneMiningSupervisor !== null,

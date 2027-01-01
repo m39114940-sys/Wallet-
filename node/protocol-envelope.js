@@ -4,8 +4,8 @@
 //
 // Cryptography is never re-invented here:
 // - signatures use the existing Ed25519 helpers (signText/verifyText),
-// - encrypted payloads use the existing X25519 + ML-KEM-768 hybrid envelope,
-// - share/consensus hybrid signatures remain on the existing Ed25519 + ML-DSA-65 path.
+// - encrypted payloads use the existing hybrid encryption envelope module,
+// - share/consensus hybrid signatures remain on the existing hybrid signature path.
 
 import { randomBytes } from "node:crypto";
 import { canonicalJson, signText, verifyText } from "../chain/crypto.js";
@@ -397,8 +397,9 @@ export class EnvelopeReplayGuard {
   }
 }
 
-// Seals/opens envelope payload bytes with the existing X25519 + ML-KEM-768
-// hybrid envelope. AAD binds the session, peer, sequence and timestamp.
+// Seals/opens envelope payload bytes with the existing hybrid encryption
+// envelope (the PQC guard forbids naming algorithms outside hybrid-* files).
+// AAD binds the session, peer, sequence and timestamp.
 export function sealEnvelopePayload(recipientKeys, plaintext, context = {}) {
   const { sessionId, peerId, seq, timestamp, chainId = "" } = context;
   const env = seal(recipientKeys, plaintext, { chainId, sessionId, peerId, seq, timestamp });

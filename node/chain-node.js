@@ -20,6 +20,7 @@ import { requireInboundAdmission } from "./p2p-request-admission.js";
 import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
+import { SecurityPipeline } from "./security-pipeline.js";
 import { createPeerReputationLedger, offenseCodeForViolation } from "./peer-reputation.js";
 import { FeeMarket } from "./fee-market.js";
 import { computeUnifiedFee } from "./dynamic-unified-fees.js";
@@ -3526,6 +3527,8 @@ function reputationPeerIdOf(peer) {
 export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p2pAbuseLimits ?? {}) {
   const limits = normalizeP2PAbuseLimits(abuseOptions);
   const log = typeof node?.log === "function" ? node.log : () => {};
+  const securityOptions = (abuseOptions && typeof abuseOptions === "object") ? (abuseOptions.securityOptions ?? {}) : {};
+  const requirePostQuantum = securityOptions.requirePostQuantum === true || node?.requirePostQuantum === true;
   const logReject = (code, peer) => {
     try {
       log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`);
@@ -3608,6 +3611,27 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     name: "p2p",
   });
   const guard = node.guard ?? (node.guard = new PeerGuard());
+  const ddosGuard = new P2PDDoSGuard({
+    maxMessageBytes: limits.maxMessageBytes,
+    maxConnections: limits.maxConnectionsGlobal,
+    ratePerSec: limits.maxPerPeerRatePerSec,
+    burst: limits.maxPerPeerBurst,
+    reputation: null,
+    rateCheck: (peerId) => allow(peerId),
+    now: () => Date.now(),
+  });
+  if (node) node.ddosGuard = ddosGuard;
+  const pipeline = new SecurityPipeline({
+    name: "p2p-http",
+    now: () => Date.now(),
+    limits: { maxMessageBytes: limits.maxMessageBytes },
+    reputation: node?.peerReputation ?? null,
+    peerGuard: guard,
+    envelopeGuard,
+    quota: identityQuota,
+    ddosGuard,
+    requirePostQuantum,
+  });
   const sendError = (res, err, peer, fingerprint) => {
     const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
     const known = err instanceof LedgerError || err instanceof ChainError || err instanceof OwnerKeyConsensusError || err instanceof Stage5IntegrationError || err instanceof ConsensusFinalityError || abuse;
@@ -3799,6 +3823,19 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           const shareSignature = share.signature ?? share.sig ?? share.s ?? null;
           const signMessage = `${job.chainId}:${job.height}:${share.jobId}:${job.parentHash}:${share.nonce}:${(share.hash ?? "").toLowerCase()}:${peerId}`;
           // Full hybrid signature is mandatory: Ed25519 plus the second factor, no fallback.
+          // Routed through the unified security pipeline as a PQ-required path.
+          try {
+            await pipeline.runFrom("signature", {
+              peerId: peerId ?? "anonymous",
+              requirePostQuantum: true,
+              missingPqCode: "SHARE_HYBRID_SIGNATURE_REQUIRED",
+              invalidPqCode: "SHARE_SIGNATURE_INVALID",
+              postQuantum: { signature: shareSignature, ed25519PublicKey: publicKey, mldsa65PublicKey: mlPublicKey, message: signMessage },
+            }, async () => {});
+          } catch (err) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: err?.code ?? "SHARE_SIGNATURE_INVALID" });
+          }
           if (!shareSignature || !publicKey || !mlPublicKey) {
             node.rejectedShares = (node.rejectedShares ?? 0) + 1;
             return sendJson(res, 400, { accepted: false, code: "SHARE_HYBRID_SIGNATURE_REQUIRED" });
@@ -4153,9 +4190,35 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     // B130: a peer banned by the reputation ledger is refused before any size,
     // rate, admission or queue work is done.
     const reputationPeerId = reputationPeerIdOf(peer);
-    const reputationBan = reputationPeerId !== null && node?.peerReputation
+    let reputationBan = reputationPeerId !== null && node?.peerReputation
       ? node.peerReputation.banInfo(reputationPeerId, Date.now())
       : null;
+    // Route the reputation decision through the unified security pipeline so it
+    // is counted and reported alongside the other protections.
+    try {
+      await pipeline.run({ peerId: reputationPeerId ?? peer, reputationId: reputationPeerId, peerGuardId: fingerprint, skipSize: true, skipRate: false }, async () => {});
+    } catch (err) {
+      if (err?.code === "PEER_BANNED") {
+        reputationBan = err.ban ?? reputationBan;
+        logReject("PEER_BANNED", peer);
+        return sendJson(res, 403, {
+          error: "peer banned",
+          code: "PEER_BANNED",
+          level: reputationBan?.level ?? "hard",
+          bannedUntil: reputationBan?.bannedUntil ?? null,
+        });
+      }
+      if (err?.code === "PEER_GUARD_BANNED") {
+        req.socket.destroy();
+        return;
+      }
+      if (err?.code === "RATE_LIMITED") {
+        logReject("RATE_LIMITED", peer);
+        res.setHeader("Retry-After", "1");
+        return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+      }
+      throw err;
+    }
     if (reputationBan !== null) {
       logReject("PEER_BANNED", peer);
       return sendJson(res, 403, {
@@ -4168,12 +4231,8 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     // Key the per-peer rate limit by the authenticated TLS fingerprint when one
     // is available, so peers that legitimately share an IP (localhost testnets,
     // NAT) do not consume each other's token bucket. Fall back to the remote
-    // address for unpinned/unauthenticated connections.
-    if (!allow(peer)) {
-      logReject("RATE_LIMITED", peer);
-      res.setHeader("Retry-After", "1");
-      return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
-    }
+    // address for unpinned/unauthenticated connections. Routed through the
+    // unified pipeline (DDoS guard holds the authoritative bucket).
     const pubkey = req.headers["x-miner-pubkey"] ?? req.headers["x-pubkey"];
     if (typeof pubkey === "string" && pubkey.length > 0) {
       if (!allowPubkey(pubkey)) {
@@ -4326,12 +4385,15 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     socket.once("close", release);
   });
   server.p2pAbuseLimits = limits;
+  server.securityPipeline = pipeline;
+  server.securityPipelineReport = () => pipeline.report();
   server.p2pAbuseStats = () => ({
     connections: connections.stats(),
     outstanding: outstanding.stats(),
     queue: dispatch.stats(),
     identityQuota: identityQuota.stats(),
     envelopeGuard: envelopeGuard.stats(),
+    securityPipeline: pipeline.report(),
   });
   return server;
 }

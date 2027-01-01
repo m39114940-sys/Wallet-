@@ -298,6 +298,7 @@
 - [المراقبة](operations/monitoring.md)
 - [النسخ الاحتياطي والاحتفاظ](operations/backup-retention.md)
 - [Runbook: شبكة اختبار محدودة](operations/limited-testnet-runbook.md)
+- [تدريبات التشغيل](operations/drills.md)
 - [دليل Testnet Readiness](operations/testnet-readiness.md)
 - [Runbook: عقدة توقفت](operations/runbooks/node-stopped.md)
 - [Runbook: انقسام سلسلة](operations/runbooks/chain-split.md)
@@ -345,4 +346,5 @@
 - [AUDIT-2026-12-31-b124.md](AUDIT-2026-12-31-b124.md)
 - [AUDIT-2026-12-31-b125.md](AUDIT-2026-12-31-b125.md)
 - [AUDIT-2026-12-31-b126.md](AUDIT-2026-12-31-b126.md)
+- [AUDIT-2026-12-31-b127.md](AUDIT-2026-12-31-b127.md)
 - [وثيقة قرار Mainnet](MAINNET-DECISION.md)

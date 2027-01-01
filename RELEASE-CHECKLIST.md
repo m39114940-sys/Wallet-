@@ -22,6 +22,7 @@ Mainnet activation, no new cryptography without approval.
       (`node scripts/testnet-limited.mjs`, evidence kept).
 - [ ] Signer started with `--production` against a real PKCS#11 HSM, and a
       signing failure confirmed to stop signing (`docs/operations/hsm-pkcs11-runbook.md`).
-- [ ] Incident runbook rehearsed (`docs/operations/incident-response.md`).
+- [ ] Incident runbook rehearsed by a person (`docs/operations/incident-response.md`).
+- [ ] Automated operational drills passed with evidence (`npm run drills`, `docs/operations/drills.md`).
 - [ ] Independent external audit completed or explicitly deferred by the owner.
 - [ ] Owner approval recorded for the release tag.

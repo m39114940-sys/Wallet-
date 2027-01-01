@@ -3,7 +3,7 @@
 // A node runs StoreRecovery at startup (and an operator can run it through
 // scripts/store-recovery.mjs). Every declared store is classified as ok,
 // missing, corrupt/truncated, wrong schema or wrong version. A bad store file
-// is quarantined to `<name>.corrupt-<ISO timestamp>` (never overwritten) and
+// is quarantined to `<name>.corrupt-<timestamp>` (never overwritten) and
 // replaced from the newest valid generation (`<name>.bak`, `.bak.1`, ...)
 // written by store-generations.js through atomic-store-file.js.
 //
@@ -281,7 +281,9 @@ function moveWithoutOverwrite(source, destination) {
 
 function quarantineFile(sourcePath, quarantineDir, fileName, nowMs) {
   mkdirSync(quarantineDir, { recursive: true });
-  const iso = new Date(nowMs).toISOString();
+  // ':' and '.' are not portable in Windows file names, so the timestamp
+  // suffix uses '-' only.
+  const iso = new Date(nowMs).toISOString().replace(/[:.]/g, "-");
   let attempt = 0;
   for (;;) {
     const suffix = attempt === 0 ? "" : `-${attempt}`;

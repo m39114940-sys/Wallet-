@@ -65,6 +65,8 @@ test("corrupt store file is quarantined and recovered from the newest valid gene
   assert.equal(entry.errorCode, null);
   assert.equal(entry.restoredFrom, `${path}.bak`);
   assert.ok(entry.quarantinePath.includes(".corrupt-"));
+  // The quarantine name must stay valid on Windows (no ':' or '.' in the stamp).
+  assert.equal(/[:.]/.test(entry.quarantinePath.split(".corrupt-")[1]), false);
   assert.equal(readFileSync(entry.quarantinePath, "utf8"), "{ broken json");
   assert.equal(JSON.parse(readFileSync(path, "utf8")).value, "two");
   assert.equal(readFileSync(`${path}.bak.1`, "utf8").includes(SCHEMA), true);

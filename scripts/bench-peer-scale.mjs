@@ -606,7 +606,7 @@ async function runBenchmark() {
       node: process.version,
       platform: process.platform,
       kernel: os.release(),
-      os: `\${os.type()} \${os.version()}`,
+      os: `${os.type()} ${os.version()}`,
       arch: process.arch,
       cpuModel: cpus[0]?.model ?? "unknown",
       cpuCount: cpus.length,

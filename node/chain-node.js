@@ -720,6 +720,11 @@ export class ChainNode {
         dataDir: this.dataDir,
         stores: nodeStoreDefinitions({ dataDir: this.dataDir }),
         now: () => Date.now(),
+        // Recovery restores a store only from a verified generation. When none
+        // exists it leaves the bad file in place and reports the condition, so
+        // the store's own loader below still refuses startup with its stable
+        // legacy error code (and records it in health metrics) as before.
+        deferToLoader: true,
       });
       const recoveryReport = this.storeRecovery.recover();
       this.storageRecoveryReport = recoveryReport;

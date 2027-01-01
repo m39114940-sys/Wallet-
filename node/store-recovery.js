@@ -56,6 +56,7 @@ export const STORE_RECOVERY_CODES = Object.freeze({
   readFailed: "STORE_RECOVERY_READ_FAILED",
   writeFailed: "STORE_RECOVERY_WRITE_FAILED",
   quarantineFailed: "STORE_RECOVERY_QUARANTINE_FAILED",
+  restoreDisabled: "STORE_RECOVERY_RESTORE_DISABLED",
 });
 
 const SAFE_FILE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -90,6 +91,10 @@ function normalizeConfig(options = {}) {
   }
   const dryRun = options.dryRun ?? false;
   if (typeof dryRun !== "boolean") fail(STORE_RECOVERY_CODES.configInvalid, "dryRun must be a boolean.");
+  const deferToLoader = options.deferToLoader ?? false;
+  if (typeof deferToLoader !== "boolean") {
+    fail(STORE_RECOVERY_CODES.configInvalid, "deferToLoader must be a boolean.");
+  }
   const quarantineDir = options.quarantineDir ?? null;
   if (quarantineDir !== null && (typeof quarantineDir !== "string" || quarantineDir.length === 0)) {
     fail(STORE_RECOVERY_CODES.configInvalid, "quarantineDir must be a non-empty path.");
@@ -102,6 +107,7 @@ function normalizeConfig(options = {}) {
     maxGenerations,
     maxHeaderBytes,
     dryRun,
+    deferToLoader,
   };
 }
 
@@ -125,6 +131,12 @@ function normalizeDefinition(name, raw, config) {
   const required = raw.required ?? false;
   if (typeof required !== "boolean") {
     fail(STORE_RECOVERY_CODES.configInvalid, `Store required flag is invalid: ${name}`);
+  }
+  // Stores whose own rollback guarantees require a refusal instead of a
+  // restore set this to false (the mempool and the tx logs do).
+  const restoreFromGeneration = raw.restoreFromGeneration ?? true;
+  if (typeof restoreFromGeneration !== "boolean") {
+    fail(STORE_RECOVERY_CODES.configInvalid, `Store restoreFromGeneration flag is invalid: ${name}`);
   }
   const schemaField = raw.schemaField === undefined ? "schema" : raw.schemaField;
   const versionField = raw.versionField === undefined ? "version" : raw.versionField;
@@ -162,6 +174,7 @@ function normalizeDefinition(name, raw, config) {
     versionField,
     validator: raw.validator,
     required,
+    restoreFromGeneration,
     maxBytes,
     companions: normalizedCompanions,
   };
@@ -241,6 +254,8 @@ function findNewestGeneration(def, config) {
       maxBytes: maxGenerationBytes,
       maxHeaderBytes: config.maxHeaderBytes,
     });
+    // Only generation envelopes are restored here. Pre-B131 plain JSON
+    // backups stay the business of each store's own loader.
     if (!decoded.ok) continue;
     if (decoded.header.schema !== def.schema || decoded.header.version !== def.version) continue;
     if (def.companions.some((companion) => !decoded.companions.has(companion))) continue;
@@ -309,6 +324,7 @@ function summaryOf(stores) {
     missing: 0,
     recovered: 0,
     unrecoverable: 0,
+    deferred: 0,
     requiredFailed: 0,
     quarantined: 0,
   };
@@ -318,6 +334,20 @@ function summaryOf(stores) {
     if (entry.status === "unrecoverable" && entry.required) summary.requiredFailed += 1;
   }
   return summary;
+}
+
+// A store declared `deferToLoader` keeps its own fail-closed loader as the
+// authority on corruption. Recovery only takes over when it can restore a
+// verified generation, and otherwise leaves the file untouched and reports the
+// condition, so the loader still raises its stable legacy error code.
+function deferredEntry(entry, def, reasonCode) {
+  entry.status = "deferred";
+  entry.action = "defer";
+  entry.errorCode = null;
+  entry.recoveryReason = reasonCode;
+  entry.loaderOwned = true;
+  entry.required = def.required;
+  return entry;
 }
 
 export class StoreRecovery {
@@ -335,6 +365,7 @@ export class StoreRecovery {
   get maxStoreBytes() { return this.#config.maxStoreBytes; }
   get maxGenerations() { return this.#config.maxGenerations; }
   get dryRun() { return this.#config.dryRun; }
+  get deferToLoader() { return this.#config.deferToLoader; }
   get storeNames() { return this.#stores.map((def) => def.name); }
 
   #nowMs() {
@@ -369,6 +400,9 @@ export class StoreRecovery {
       const code = error?.code === STORE_RECOVERY_CODES.unsafeFile
         ? STORE_RECOVERY_CODES.unsafeFile
         : STORE_RECOVERY_CODES.readFailed;
+      // A store whose own loader already fails closed keeps its stable error
+      // code: recovery must not move or replace the file it has to inspect.
+      if (this.#config.deferToLoader && def.required) return deferredEntry(entry, def, code);
       return this.#unrecoverable(def, entry, code, false);
     }
     if (activeText === null) {
@@ -388,8 +422,14 @@ export class StoreRecovery {
     entry.classification = classified.classification;
     if (classified.classification === "ok") return entry;
 
-    const generation = findNewestGeneration(def, this.#config);
+    const generation = def.restoreFromGeneration ? findNewestGeneration(def, this.#config) : null;
     if (generation === null) {
+      if (this.#config.deferToLoader && def.required) {
+        const reason = def.restoreFromGeneration
+          ? STORE_RECOVERY_CODES.noValidGeneration
+          : STORE_RECOVERY_CODES.restoreDisabled;
+        return deferredEntry(entry, def, reason);
+      }
       const code = classified.classification === "wrong_schema"
         ? STORE_RECOVERY_CODES.schemaMismatch
         : classified.classification === "wrong_version"
@@ -489,9 +529,10 @@ export function formatStoreRecoveryReport(report) {
     let part = `${entry.store}=${entry.status}/${entry.action}`;
     if (entry.classification && entry.classification !== entry.status) part += ` ${entry.classification}`;
     if (entry.errorCode) part += ` code=${entry.errorCode}`;
+    if (entry.recoveryReason) part += ` reason=${entry.recoveryReason}`;
     return part;
   });
-  const line = `store-recovery: ok=${report.ok ? "true" : "false"} total=${s.total} recovered=${s.recovered} unrecoverable=${s.unrecoverable}` +
+  const line = `store-recovery: ok=${report.ok ? "true" : "false"} total=${s.total} recovered=${s.recovered} deferred=${s.deferred ?? 0} unrecoverable=${s.unrecoverable}` +
     (parts.length > 0 ? ` [${parts.join("; ")}]` : "");
   return line.length > 2048 ? `${line.slice(0, 2032)}...(truncated)` : line;
 }
@@ -546,6 +587,7 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       versionField: null,
       validator: validateChainDocument,
       required: present("chain.json"),
+      restoreFromGeneration: true,
     },
     {
       name: "peer-reputation",
@@ -554,6 +596,9 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       version: 1,
       validator: validatePeerReputationDocument,
       required: present("peer-reputation.json"),
+      // A rolled-back file must be refused with its stable code here, so this
+      // store is never silently restored to an older snapshot.
+      restoreFromGeneration: false,
     },
     {
       name: "tx-transition-log",
@@ -565,6 +610,9 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       validator: highWaterValidator("tx-transition-log"),
       companions: ["tx-transitions.json.highwater.json"],
       required: present("tx-transitions.json"),
+      // A rolled-back file must be refused with its stable code here, so this
+      // store is never silently restored to an older snapshot.
+      restoreFromGeneration: false,
     },
     {
       name: "tx-settlement-log",
@@ -576,6 +624,9 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       validator: highWaterValidator("tx-settlement-log"),
       companions: ["tx-settlements.json.highwater.json"],
       required: present("tx-settlements.json"),
+      // A rolled-back file must be refused with its stable code here, so this
+      // store is never silently restored to an older snapshot.
+      restoreFromGeneration: false,
     },
     {
       name: "mempool-store",
@@ -587,6 +638,9 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       validator: highWaterValidator("mempool-store"),
       companions: ["mempool.json.highwater.json"],
       required: present("mempool.json"),
+      // A rolled-back file must be refused with its stable code here, so this
+      // store is never silently restored to an older snapshot.
+      restoreFromGeneration: false,
     },
     {
       name: "fee-holds",
@@ -597,13 +651,16 @@ export function nodeStoreDefinitions({ dataDir, exists = null } = {}) {
       versionField: "version",
       validator: validateFeeHoldsDocument,
       required: present("fee-holds.json"),
+      // A rolled-back file must be refused with its stable code here, so this
+      // store is never silently restored to an older snapshot.
+      restoreFromGeneration: false,
     },
   ];
 }
 
 
-export const STORE_RECOVERY_STATUSES = Object.freeze(["ok", "missing", "recovered", "unrecoverable"]);
-export const STORE_RECOVERY_ACTIONS = Object.freeze(["none", "restore", "quarantine", "fail"]);
+export const STORE_RECOVERY_STATUSES = Object.freeze(["ok", "missing", "recovered", "deferred", "unrecoverable"]);
+export const STORE_RECOVERY_ACTIONS = Object.freeze(["none", "restore", "quarantine", "defer", "fail"]);
 
 export default {
   StoreRecovery,

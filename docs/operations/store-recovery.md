@@ -22,6 +22,7 @@ Status:
 - `ok` — the active file parsed and passed schema, version and validator checks.
 - `missing` — the file is absent and the store is not required; nothing is written.
 - `recovered` — the bad active file was quarantined and the newest valid generation was restored atomically.
+- `deferred` — the file is bad and this run is configured to let the store's own loader decide (see below). Nothing was moved.
 - `unrecoverable` — the file is bad and no valid generation exists, or read/quarantine/write failed. `errorCode` names the typed cause.
 
 Action:
@@ -29,17 +30,27 @@ Action:
 - `none` — no change.
 - `restore` — quarantine (unless dry run) and restore.
 - `quarantine` — the bad file was quarantined without a restore.
+- `defer` — reported only; the store's own loader inspects the untouched file.
 - `fail` — refused without moving the file (missing required store, unsafe file or failed quarantine).
 
 Classification: `ok`, `missing`, `corrupt`, `truncated`, `wrong_schema`, `wrong_version`.
 
-Error codes: `STORE_RECOVERY_NO_VALID_GENERATION`, `STORE_RECOVERY_REQUIRED_MISSING`, `STORE_RECOVERY_SCHEMA_MISMATCH`, `STORE_RECOVERY_VERSION_MISMATCH`, `STORE_RECOVERY_UNSAFE_FILE`, `STORE_RECOVERY_READ_FAILED`, `STORE_RECOVERY_WRITE_FAILED`, `STORE_RECOVERY_QUARANTINE_FAILED`, `STORE_RECOVERY_CONFIG_INVALID`.
+Error codes: `STORE_RECOVERY_NO_VALID_GENERATION`, `STORE_RECOVERY_REQUIRED_MISSING`, `STORE_RECOVERY_SCHEMA_MISMATCH`, `STORE_RECOVERY_VERSION_MISMATCH`, `STORE_RECOVERY_UNSAFE_FILE`, `STORE_RECOVERY_READ_FAILED`, `STORE_RECOVERY_WRITE_FAILED`, `STORE_RECOVERY_QUARANTINE_FAILED`, `STORE_RECOVERY_CONFIG_INVALID`. A deferred entry carries no error code; it names why recovery stepped back in `recoveryReason`.
 
 `report.ok` is true when no required store failed. A required store is one whose file existed at declaration time (or that a caller marked `required: true`), so a fresh node still creates `chain.json` from genesis while an existing corrupt store with no generation stops startup.
 
+## Deferral to a store's own loader
+
+Two per-store options decide what recovery may do:
+
+- `restoreFromGeneration` (default `true`): whether a bad active file may be replaced from a generation.
+- `deferToLoader` on the recovery options (default `false`): when a required store is bad and no generation is available, report `deferred` instead of `unrecoverable`, and leave the file untouched.
+
+`ChainNode.init()` runs recovery with `deferToLoader: true`, and only the chain store declares `restoreFromGeneration: true`. The peer reputation ledger, tx transition log, tx settlement log, mempool snapshot and fee holds declare `restoreFromGeneration: false`, because their loaders must refuse a rolled-back file (`MEMPOOL_ROLLBACK`, high-water mismatch and similar) instead of silently restoring an older snapshot. Those loaders keep their stable error codes and health metrics, the bad file stays where it is, and startup still stops. The operator CLI runs without deferral, so it reports and fails closed on its own.
+
 ## Startup and status
 
-`ChainNode.init()` runs recovery after the storage lock is taken and before the chain store, tx logs and peer reputation ledger load. Every run logs one bounded `store-recovery:` line. On a required failure startup stops with the typed error code and releases the lock.
+`ChainNode.init()` runs recovery after the storage lock is taken and before the chain store, tx logs and peer reputation ledger load. Every run logs one bounded `store-recovery:` line. On a required failure startup stops with the typed error code and releases the lock; a deferred store stops startup through its own loader's code instead.
 
 `/status` exposes the last report under `storage.recovery` with paths reduced to file names. Metrics `snn_store_recovery_total{status,action}` and `snn_store_recovery_ok` are derived from `status()`.
 
@@ -71,4 +82,5 @@ A bad file is moved to `<name>.corrupt-<ISO timestamp>` in the quarantine direct
 
 - Active store files keep their existing JSON format, so the hash header applies to generation files. An active file is classified by strict JSON parse and validation.
 - High-water sidecar stores restore the matching sidecar generation together with the payload; an older generation without its companion is skipped.
-- Recovery does not reconstruct a store with no active file and no generation for required stores. It fails closed.
+- Recovery does not reconstruct a store with no active file and no generation for required stores. It fails closed, or defers to that store's loader when `deferToLoader` is set.
+- Only generation envelopes are restored. Plain JSON `.bak` backups written by pre-1.0.3 nodes are left to each store's own loader.

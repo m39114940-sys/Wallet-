@@ -3,6 +3,9 @@
 import { sealChannelMessage, openChannelMessage, channelPacketToBase64, channelPacketFromBase64, HYBRID_CHANNEL_SUITE, HYBRID_CHANNEL_VERSION } from "./hybrid-message-channel.js";
 import { HybridChannelError } from "./hybrid-message-channel.js";
 import { consumeToken } from "./p2p-abuse-limits.js";
+import { SecurityPipeline } from "./security-pipeline.js";
+import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
+import { P2PRateLimiter } from "./p2p-rate-limits.js";
 import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
@@ -315,7 +318,14 @@ export class HybridPeerTransport {
     this.identityRatePerSec = Number.isSafeInteger(o.identityRatePerSec) && o.identityRatePerSec > 0 ? o.identityRatePerSec : 100000;
     this.identityRateBurst = Number.isSafeInteger(o.identityRateBurst) && o.identityRateBurst > 0 ? o.identityRateBurst : 100000;
     this.identityBuckets = new Map();
-    this.buckets = new Map(); // peerId -> token bucket
+    this.buckets = new Map(); // peerId -> token bucket (legacy; no longer authoritative)
+    // Single authoritative rate limiter + unified security pipeline (B133).
+    this.rateLimiter = (o.rateLimiter instanceof P2PRateLimiter) ? o.rateLimiter
+      : new P2PRateLimiter({ ratePerSec: this.ratePerSec, burst: this.rateBurst, now: () => nowMs(this.now) });
+    this.ddosGuard = (o.ddosGuard instanceof P2PDDoSGuard) ? o.ddosGuard
+      : new P2PDDoSGuard({ maxMessageBytes: this.maxEnvelopeBytes, maxConnections: 10000, ratePerSec: this.ratePerSec, burst: this.rateBurst, rateCheck: (peerId) => this.rateLimiter.allow(peerId), now: () => nowMs(this.now), reputation: o.reputation ?? null });
+    this.securityPipeline = (o.securityPipeline && typeof o.securityPipeline.report === "function") ? o.securityPipeline
+      : new SecurityPipeline({ name: "hybrid-mining-transport", now: () => nowMs(this.now), limits: { maxMessageBytes: this.maxEnvelopeBytes }, ddosGuard: this.ddosGuard, reputation: o.reputation ?? null });
     // Hybrid signatures are mandatory for every share; there is no bypass flag.
     this.requireSignedShares = true;
     this.counters = {
@@ -513,17 +523,24 @@ export class HybridPeerTransport {
   }
 
   #rateOk(peerId) {
-    const bucket = this.buckets.get(peerId);
-    const res = consumeToken(bucket, this.ratePerSec, this.rateBurst, nowMs(this.now));
-    this.buckets.set(peerId, res.bucket);
-    if (!res.allowed) { this.counters.rateLimited += 1; return false; }
-    return true;
+    try {
+      this.securityPipeline.runSync({ peerId: peerId ?? "unknown", skipSize: true, ddosSize: 0 }, () => {});
+      return true;
+    } catch (e) {
+      this.counters.rateLimited += 1;
+      return false;
+    }
   }
 
   #sizeOk(packet) {
     const bytes = Buffer.byteLength(JSON.stringify(packet ?? {}), "utf8");
-    if (bytes > this.maxEnvelopeBytes) { this.counters.oversizedEnvelope += 1; return false; }
-    return true;
+    try {
+      this.securityPipeline.runSync({ size: bytes, sizeLimit: this.maxEnvelopeBytes, skipRate: true }, () => {});
+      return true;
+    } catch (e) {
+      this.counters.oversizedEnvelope += 1;
+      return false;
+    }
   }
 
   registerMiner(minerId, publicKey, options = {}) {
@@ -978,7 +995,8 @@ export class HybridPeerTransport {
     return typeof until === "number" && until > now;
   }
 
-  stats() { return { peers: this.peers.size, jobs: this.jobs.size, counters: { ...this.counters } }; }
+  stats() { return { peers: this.peers.size, jobs: this.jobs.size, counters: { ...this.counters }, securityPipeline: this.securityPipeline.report() }; }
+  securityPipelineReport() { return this.securityPipeline.report(); }
   miningMetrics() {
     this.miningMetricsState.acceptedShares = this.counters.sharesAccepted;
     this.miningMetricsState.rejectedShares = this.counters.sharesRejected;

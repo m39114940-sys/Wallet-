@@ -1,3 +1,6 @@
+## 1.0.5 (2027-01-01)
+- B133: hybrid mining transport routed through the unified security pipeline. `node/hybrid-mining-transport.js` now uses `node/security-pipeline.js` (size -> rate/quota -> envelope -> signature -> reputation -> handler) for its inbound size/rate checks via an authoritative `P2PDDoSGuard` + `P2PRateLimiter`; removed the private per-peer token bucket from the hot path (`#rateOk`/`#sizeOk` now call `securityPipeline.runSync`); exposed `securityPipelineReport()` and `securityPipeline` on the transport. Added `skipRate` support and a synchronous `runSync` to `SecurityPipeline`. Version 1.0.5. No Genesis, consensus constants, SNN economy or cryptography change.
+
 ## 1.0.4 (2027-01-01)
 - B132: unified security pipeline. Added `node/security-pipeline.js` with one fixed order (size -> rate/quota -> envelope -> signature -> reputation -> handler), counters and a report. Wired it into `createHttpServer` (`server.securityPipeline`, `server.securityPipelineReport()`), `/submit-share` as a PQ-required path, and `createWalletApiServer`. Made `P2PDDoSGuard` use an injected authoritative rate check (no double counting) and configured from abuse limits. Added `docs/AUDIT-2027-01-01-b132.md` and `docs/operations/security-pipeline.md`. Version 1.0.4. No Genesis, consensus constants, SNN economy or cryptography change.
 

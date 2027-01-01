@@ -1,4 +1,4 @@
-# Release Checklist (1.0.1)
+# Release Checklist (1.0.2)
 
 Owner rules that never change: no Genesis change, no mainnet economy change, no
 Mainnet activation, no new cryptography without approval.
@@ -23,6 +23,7 @@ Mainnet activation, no new cryptography without approval.
 - [ ] Signer started with `--production` against a real PKCS#11 HSM, and a
       signing failure confirmed to stop signing (`docs/operations/hsm-pkcs11-runbook.md`).
 - [ ] Incident runbook rehearsed by a person (`docs/operations/incident-response.md`).
+- [ ] Peer reputation store inspected and unban path checked (`docs/operations/peer-reputation.md`).
 - [ ] Automated operational drills passed with evidence (`npm run drills`, `docs/operations/drills.md`).
 - [ ] Independent external audit completed or explicitly deferred by the owner.
 - [ ] Owner approval recorded for the release tag.

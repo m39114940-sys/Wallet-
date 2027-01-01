@@ -300,6 +300,7 @@
 - [Runbook: شبكة اختبار محدودة](operations/limited-testnet-runbook.md)
 - [تدريبات التشغيل](operations/drills.md)
 - [حزمة التشخيص المنقّحة](operations/diagnostics-bundle.md)
+- [سمعة النظراء والحظر التلقائي](operations/peer-reputation.md)
 - [دليل Testnet Readiness](operations/testnet-readiness.md)
 - [Runbook: عقدة توقفت](operations/runbooks/node-stopped.md)
 - [Runbook: انقسام سلسلة](operations/runbooks/chain-split.md)
@@ -350,4 +351,5 @@
 - [AUDIT-2026-12-31-b127.md](AUDIT-2026-12-31-b127.md)
 - [AUDIT-2026-12-31-b128.md](AUDIT-2026-12-31-b128.md)
 - [AUDIT-2026-12-31-b129.md](AUDIT-2026-12-31-b129.md)
+- [AUDIT-2026-12-31-b130.md](AUDIT-2026-12-31-b130.md)
 - [وثيقة قرار Mainnet](MAINNET-DECISION.md)

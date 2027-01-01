@@ -17,6 +17,8 @@ import { TextDecoder } from "node:util";
 import { ADDRESS_PATTERN, LedgerError, formatAmount, parseAmount } from "../js/ledger.js";
 import { ChainError, isWithdrawal, txId } from "../chain/core.js";
 import { makeLimiter } from "./node.js";
+import { SecurityPipeline } from "./security-pipeline.js";
+import { consumeToken } from "./p2p-abuse-limits.js";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.js";
 import { VALIDATED_PROTOCOL_CONFIG } from "./protocol-config.js";
 
@@ -204,6 +206,12 @@ export function createWalletApiServer(node, {
   limiter = makeLimiter({ maxBuckets: 1 }),
   sessionLimiter = createWalletSessionLimiter(),
 } = {}) {
+  const pipeline = new SecurityPipeline({
+    name: "wallet-api",
+    now: () => Date.now(),
+    limits: { maxMessageBytes: WALLET_API_MAX_BODY_BYTES },
+    reputation: node?.peerReputation ?? null,
+  });
   const checkSession = (route, identity) => {
     if (!sessionLimiter || typeof sessionLimiter.allow !== "function") return;
     if (!sessionLimiter.allow(route, identity)) {
@@ -222,8 +230,19 @@ export function createWalletApiServer(node, {
     try {
       // A global cap still protects the listener independently of per-session budgets.
       // Behind a reverse proxy every request has the proxy's address, so this bucket
-      // caps the total work the listener can cause.
-      if (!limiter("wallet-api")) throw new WalletApiError(429, "RATE_LIMITED", "طلبات كثيرة، حاول بعد قليل.");
+      // caps the total work the listener can cause. Routed through the unified pipeline.
+      try {
+        await pipeline.run({
+          size: Number(req.headers["content-length"] ?? 0),
+          sizeLimit: WALLET_API_MAX_BODY_BYTES,
+          rateChecks: [{ allow: () => limiter("wallet-api"), code: "RATE_LIMITED" }],
+          peerId: "wallet-api",
+        }, async () => {});
+      } catch (err) {
+        if (err?.code === "P2P_MESSAGE_TOO_LARGE") throw new WalletApiError(413, "TOO_LARGE", "الطلب أكبر من الحد المسموح.");
+        if (err?.code === "RATE_LIMITED") throw new WalletApiError(429, "RATE_LIMITED", "طلبات كثيرة، حاول بعد قليل.");
+        throw err;
+      }
       const url = new URL(req.url, "http://localhost");
       const path = url.pathname;
       if (!path.startsWith(`${WALLET_API_PREFIX}/`)) throw new WalletApiError(404, "NOT_FOUND", "غير موجود.");
@@ -275,9 +294,12 @@ export function createWalletApiServer(node, {
   server.on("clientError", (_err, socket) => {
     if (!socket.destroyed) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });
+  server.securityPipeline = pipeline;
+  server.securityPipelineReport = () => pipeline.report();
   server.walletApiStats = () => ({
     sessionLimiter: typeof sessionLimiter?.stats === "function" ? sessionLimiter.stats() : null,
     maxSessions: WALLET_CFG.maxSessions,
+    securityPipeline: pipeline.report(),
   });
   return server;
 }

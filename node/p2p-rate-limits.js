@@ -12,7 +12,7 @@ function fail(code) {
 }
 
 export class P2PRateLimiter {
-  constructor({ ratePerSec = DEFAULT_RATE_PER_SEC, burst = DEFAULT_RATE_BURST, maxBuckets = 10_000 } = {}) {
+  constructor({ ratePerSec = DEFAULT_RATE_PER_SEC, burst = DEFAULT_RATE_BURST, maxBuckets = 10_000, now = null } = {}) {
     if (!Number.isSafeInteger(ratePerSec) || ratePerSec < 1) fail("P2P_RATE_LIMIT_CONFIG_INVALID");
     if (!Number.isSafeInteger(burst) || burst < 1) fail("P2P_RATE_LIMIT_CONFIG_INVALID");
     if (!Number.isSafeInteger(maxBuckets) || maxBuckets < 1) fail("P2P_RATE_LIMIT_CONFIG_INVALID");
@@ -21,10 +21,11 @@ export class P2PRateLimiter {
     this.maxBuckets = maxBuckets;
     this.buckets = new Map();
     this.lastNow = 0;
+    this._now = typeof now === "function" ? now : null;
   }
 
   #now() {
-    const n = Date.now();
+    const n = this._now ? this._now() : Date.now();
     if (n < this.lastNow) return this.lastNow;
     this.lastNow = n;
     return n;

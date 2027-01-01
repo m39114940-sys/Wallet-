@@ -7,18 +7,24 @@ export class P2PDDoSGuardError extends Error {
 const fail = (code, message) => { throw new P2PDDoSGuardError(code, message); };
 
 export class P2PDDoSGuard {
-  constructor({ maxMessageBytes = 1_000_000, maxConnections = 100, ratePerSec = 100, burst = 200, reputation = null, now = () => Date.now() } = {}) {
+  constructor({ maxMessageBytes = 1_000_000, maxConnections = 100, ratePerSec = 100, burst = 200, reputation = null, rateCheck = null, now = () => Date.now() } = {}) {
     if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes < 1) fail("P2P_DDOS_CONFIG_INVALID", "Invalid message size.");
     if (!Number.isSafeInteger(maxConnections) || maxConnections < 1) fail("P2P_DDOS_CONFIG_INVALID", "Invalid connection count.");
     if (typeof now !== "function") fail("P2P_DDOS_CONFIG_INVALID", "Invalid clock.");
     this.maxMessageBytes = maxMessageBytes;
     this.maxConnections = maxConnections;
-    this.rateLimiter = createP2PRateLimiter({ ratePerSec, burst });
+    this.rateCheck = typeof rateCheck === "function" ? rateCheck : null;
+    // When an authoritative rate check is supplied, do not create a second
+    // token bucket here. Otherwise the guard owns its own limiter (legacy).
+    this.rateLimiter = this.rateCheck === null
+      ? createP2PRateLimiter({ ratePerSec, burst })
+      : null;
     this.reputation = reputation;
     this.now = now;
     this.connections = new Set();
     this.rejected = 0;
     this.disconnects = [];
+    this.lastReason = null;
   }
 
   #record(peerId, code) {
@@ -54,16 +60,22 @@ export class P2PDDoSGuard {
       this.disconnects.push({ peerId, reason: "peer_banned" });
       fail("PEER_BANNED", "Peer is banned.");
     }
+    this.lastReason = null;
     if (messageSize > this.maxMessageBytes) {
       this.rejected += 1;
       this.disconnects.push({ peerId, reason: "message_too_large" });
       this.#record(peerId, "OVERSIZE_MESSAGE");
+      this.lastReason = "message_too_large";
       return false;
     }
-    if (!this.rateLimiter.allow(peerId)) {
+    const rateAllowed = this.rateCheck !== null
+      ? this.rateCheck(peerId)
+      : this.rateLimiter.allow(peerId);
+    if (!rateAllowed) {
       this.rejected += 1;
       this.disconnects.push({ peerId, reason: "rate_limited" });
       this.#record(peerId, "RATE_LIMIT_EXCEEDED");
+      this.lastReason = "rate_limited";
       return false;
     }
     return true;

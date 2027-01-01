@@ -15,7 +15,7 @@
 // report and only then writes evidence.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { createHash } from "node:crypto";
+import { canonicalJson, sha256Hex } from "../chain/crypto.js";
 
 export const RUNBOOK_VERSION = "snn-limited-testnet-runbook-v1";
 export const RUNBOOK_MIN_VALIDATORS = 4;
@@ -136,11 +136,24 @@ export async function runLimitedTestnet(options = {}) {
 
   const summary = summarizeRunbookReport(report);
   const finishedAt = Number.isFinite(summary.finishedAt) ? summary.finishedAt : Date.now();
+  // Hash only fixed-shape fields of the report. Free-text error messages stay in
+  // the report body and do not go into the digest.
+  const evidenceBasis = {
+    runbookVersion: RUNBOOK_VERSION,
+    plan: preflight.plan,
+    chainId: summary.chainId,
+    ok: summary.ok,
+    stepCount: summary.stepCount,
+    failedSteps: summary.failedSteps,
+    reportHash: summary.reportHash,
+    startedAt: summary.startedAt,
+    finishedAt: summary.finishedAt,
+  };
   const body = {
     runbookVersion: RUNBOOK_VERSION,
     plan: preflight.plan,
     summary,
-    evidenceHash: createHash("sha256").update(JSON.stringify(report)).digest("hex"),
+    evidenceHash: sha256Hex(canonicalJson(evidenceBasis)),
     report,
   };
   mkdirSync(evidenceDir, { recursive: true });

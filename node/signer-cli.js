@@ -14,8 +14,8 @@ import { isEncryptedKeyfile, openValidatorKey } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
 import { fingerprintOfPem } from "./tls.js";
 import { ValidatorSignerJournal } from "./validator-signer-journal.js";
-import { createKeyProvider } from "./key-provider.js";
 import { signMessageWithKeyProvider } from "./key-provider.js";
+import { createEnforcedKeyProvider, normalizeKeyPolicyMode } from "./production-key-policy.js";
 import { RemoteValidatorSignerService } from "./remote-validator-signer-service.js";
 import { createRemoteValidatorSignerHttpsServer } from "./remote-validator-signer-https.js";
 import { reconcileSignerStartup } from "./signer-startup-reconciliation.js";
@@ -59,7 +59,7 @@ function parseArgs(argv) {
     "--anti-rollback-witness-fingerprint", "--anti-rollback-witness-identity",
     "--witness-v2-module", "--ownership", "--signing-key",
   ]);
-  const flags = new Set(["--initialize-signer-journal", "--allow-legacy-witness-v1"]);
+  const flags = new Set(["--initialize-signer-journal", "--allow-legacy-witness-v1", "--production"]);
   for (let i = 0; i < argv.length; i += 1) {
     const option = argv[i];
     if (flags.has(option)) {
@@ -297,6 +297,13 @@ async function main() {
       onMissingJournal: initializeJournal ? "create" : "halt",
       witness: witnessClient,
     };
+    const keyPolicyMode = normalizeKeyPolicyMode(args.production ? "production" : "development");
+    if (keyPolicyMode === "production" && args["validator-key"]) {
+      throw new Error("production mode requires --key-provider with a pkcs11 HSM; a local validator key file is not allowed");
+    }
+    if (keyPolicyMode === "production" && args["provider-module"]) {
+      throw new Error("production mode requires --key-provider with a pkcs11 HSM; signer provider modules are not allowed");
+    }
     if (args["provider-module"]) {
       const providerPath = resolve(args["provider-module"]);
       const providerStat = lstatSync(providerPath);
@@ -323,7 +330,9 @@ async function main() {
       journalConfig.signMessage = (message) => provider.signMessage(message);
     } else if (args["key-provider"]) {
       const config = JSON.parse(args["key-provider"]);
-      const kp = createKeyProvider(config.type, config);
+      // B125: in production the provider must be a healthy pkcs11 HSM; the policy
+      // module refuses software seeds before they are read and never falls back.
+      const kp = createEnforcedKeyProvider(config.type, config, { mode: keyPolicyMode });
       if (kp.publicKey.toLowerCase() !== publicKey.toLowerCase()) {
         throw new Error("key provider public key does not match --validator-public-key");
       }

@@ -1,6 +1,6 @@
 {
   "name": "snn-wallet-web",
-  "version": "0.22.55",
+  "version": "1.0.0-rc1",
   "description": "Testnet web wallet for SmartNode Network (SNN). Prototype, not for real funds.",
   "private": true,
   "type": "module",
@@ -13,7 +13,9 @@
     "signer": "node node/signer-cli.js",
     "dryrun:testnet": "node scripts/dryrun/testnet-dryrun.mjs",
     "build:cometbft-light-client": "bash scripts/build-cometbft-light-client.sh",
-    "audit:hybrid-coverage": "node scripts/audit-hybrid-coverage.mjs"
+    "audit:hybrid-coverage": "node scripts/audit-hybrid-coverage.mjs",
+    "testnet:limited": "node scripts/testnet-limited.mjs",
+    "backup:node": "node scripts/backup-node.mjs"
   },
   "dependencies": {
     "@ethereumjs/common": "10.1.3",

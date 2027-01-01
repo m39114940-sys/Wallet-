@@ -9,6 +9,8 @@
 //     --signer-fingerprint <64-hex-SPKI-fingerprint> --signer-identity ./net/signer-client-identity.json
 //
 // Add --wallet-api-port 8545 to serve the browser wallet API (node/wallet-api.js) on loopback HTTP.
+// Add --metrics-port 9090 --metrics-token-file ./secrets/metrics-token to expose
+// Prometheus metrics on loopback with a bearer token (B125).
 // Put it behind a TLS reverse proxy on the wallet's origin; see deploy/Caddyfile.example.
 //
 // Relay mode verifies and forwards certified chain data without validator signing keys.
@@ -17,6 +19,8 @@ import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { ChainNode, createHttpServer } from "./node.js";
 import { TxReplayGuard } from "./tx-security.js";
 import { createWalletApiServer } from "./wallet-api.js";
+import { createMetricsEndpoint } from "./metrics-endpoint.js";
+import { resolveMetricsConfig } from "./monitoring-config.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey, rekeyKeyfile } from "./keyfile.js";
 import { loadNodeIdentity } from "./identity.js";
@@ -70,6 +74,7 @@ function parseArgs(argv) {
     "--identity", "--trust", "--peer", "--round-ms", "--store", "--loss-rate", "--loss-seed", "--self", "--max-mempool-bytes",
     "--delay-ms", "--duplicate-rate", "--reorder-window-ms", "--delay-jitter",
     "--wallet-api-port", "--wallet-api-host",
+    "--metrics-port", "--metrics-host", "--metrics-token-file",
     "--signer-endpoint", "--signer-ca", "--signer-fingerprint", "--signer-identity", "--validator-public-key",
     "--rekey-keyfile", "--old-passphrase", "--new-passphrase", "--rekey-iterations",
     "--rollback-guard-checkpoint", "--rollback-guard-policy", "--rollback-guard-revocations",
@@ -236,6 +241,22 @@ if (args["wallet-api-port"] !== undefined) {
 } else if (args["wallet-api-host"] !== undefined) {
   fail("--wallet-api-host requires --wallet-api-port");
 }
+
+// B125: monitoring is off unless both a port and a token file are given. The
+// endpoint is loopback-only and needs a bearer token on every scrape.
+let metricsConfig = null;
+try {
+  metricsConfig = resolveMetricsConfig({
+    port: args["metrics-port"],
+    tokenFile: args["metrics-token-file"],
+    host: args["metrics-host"],
+    p2pPort: port,
+    walletApiPort,
+  });
+} catch (error) {
+  fail(error.message);
+}
+if (metricsConfig && args["metrics-host"] === undefined) metricsConfig.host = "127.0.0.1";
 
 const rollbackGuardOptionNames = [
   "rollback-guard-checkpoint", "rollback-guard-policy", "rollback-guard-revocations",
@@ -493,6 +514,7 @@ const node = new ChainNode({
 });
 const server = createHttpServer(node, tlsIdentity);
 const walletApi = walletApiPort === null ? null : createWalletApiServer(node);
+let metricsEndpoint = null;
 let shuttingDown = false;
 let serverStartPromise = null;
 let serverClosePromise = null;
@@ -503,7 +525,7 @@ function closeServer() {
     if (serverStartPromise) {
       try { await serverStartPromise; } catch { return; }
     }
-    for (const listener of [walletApi, server]) {
+    for (const listener of [metricsEndpoint?.server, walletApi, server]) {
       if (!listener?.listening) continue;
       try { listener.closeAllConnections?.(); } catch {}
       await new Promise((resolve, reject) => {
@@ -583,6 +605,11 @@ try {
       });
     });
     console.log(JSON.stringify({ event: "wallet-api", url: `http://${walletApiHost.includes(":") ? `[${walletApiHost}]` : walletApiHost}:${walletApiPort}/wallet-api/v1` }));
+  }
+  if (metricsConfig) {
+    metricsEndpoint = createMetricsEndpoint({ node, token: metricsConfig.token, host: metricsConfig.host, port: metricsConfig.port });
+    await metricsEndpoint.ready;
+    console.log(JSON.stringify({ event: "metrics", url: `http://${metricsConfig.host}:${metricsEndpoint.port}/metrics` }));
   }
 
   if (shuttingDown) {

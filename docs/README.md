@@ -327,6 +327,7 @@
 - [crypto/pqc-integration.md](crypto/pqc-integration.md)
 - [performance/fee-volume.md](performance/fee-volume.md)
 - [performance/piece27-evm-load-and-disk-full.md](performance/piece27-evm-load-and-disk-full.md)
+- [performance/piece28-peer-scale-and-restart.md](performance/piece28-peer-scale-and-restart.md)
 - [mining/phone-mining.md](mining/phone-mining.md)
 - [mining/reward-security.md](mining/reward-security.md)
 

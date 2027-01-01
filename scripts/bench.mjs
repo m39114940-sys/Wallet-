@@ -166,21 +166,21 @@ function benchDht(nodes) {
 }
 
 function benchVrf(samples) {
-  const secretKey = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
-  const publicKey = publicKeyFromSecret(secretKey);
+  const vrfSeed = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
+  const publicKey = publicKeyFromSecret(vrfSeed);
   const proveTimings = [];
   const verifyTimings = [];
   const selectTimings = [];
   for (let i = 0; i < samples; i++) {
     const alpha = `snn-bench|0|${i}|seed`;
     const t0 = performance.now();
-    const { proof } = prove(secretKey, alpha);
+    const { proof } = prove(vrfSeed, alpha);
     proveTimings.push(performance.now() - t0);
     const t1 = performance.now();
     verify(publicKey, alpha, proof);
     verifyTimings.push(performance.now() - t1);
     const t2 = performance.now();
-    prove(secretKey, alpha);
+    prove(vrfSeed, alpha);
     verify(publicKey, alpha, proof);
     selectTimings.push(performance.now() - t2);
   }

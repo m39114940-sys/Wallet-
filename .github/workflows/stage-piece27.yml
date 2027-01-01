@@ -1,5 +1,8 @@
 name: stage-piece27
 on:
+  push:
+    branches:
+      - security/piece27-performance-gaps
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,6 +16,7 @@ jobs:
           fetch-depth: 0
       - name: Apply patch and commit
         run: |
+          if [ ! -f piece27-existing.patch ]; then echo "already staged"; exit 0; fi
           git apply piece27-existing.patch
           rm piece27-existing.patch .github/workflows/stage-piece27.yml
           git config user.name "Freebuff"

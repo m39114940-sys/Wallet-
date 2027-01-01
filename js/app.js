@@ -33,6 +33,7 @@ let pendingSend = null; // { to, amount } waiting for user confirmation
 // Balances, nonces and history then come from the node, and transfers are submitted to it.
 // Without a node the wallet keeps its local demo ledger, exactly as before.
 let network = null; // { chainId, height, feeUnits }
+let networkError = null;
 let nodeAccount = null; // { units, nonce, pendingNonce }
 let nodeHistory = [];
 let refreshTimer = null;
@@ -178,7 +179,9 @@ function renderNetworkBadge() {
   badge.textContent = network ? `متصل بالعقدة · ${network.chainId}` : "Testnet · تجريبي محلي";
   badge.title = network
     ? "الرصيد والسجل من عقدة الشبكة، والتحويلات تُرسل إليها."
-    : "لا توجد عقدة على هذا العنوان؛ المحفظة تعمل بسجل محلي داخل المتصفح.";
+    : networkError
+      ? `تعذّر الاتصال بالعقدة (${networkError})؛ المحفظة تعمل بسجل محلي داخل المتصفح.`
+      : "لا توجد عقدة على هذا العنوان؛ المحفظة تعمل بسجل محلي داخل المتصفح.";
 }
 
 function renderDashboard() {
@@ -214,15 +217,21 @@ function stopRefresh() {
   refreshTimer = null;
 }
 
-// Looks for the node wallet API on this origin. Any failure keeps the local demo mode.
+// Looks for the node wallet API on the page origin. A configured node URL may be
+// supplied with ?node=... or localStorage snn.nodeUrl; the same origin is the
+// sane default. Any failure keeps the local demo mode and is shown, never hidden.
 async function detectNode() {
   try {
     const status = await fetchNodeStatus(nodeFetch, { timeoutMs: 4000 });
     network = { chainId: status.chainId, height: status.height, feeUnits: status.feeUnits };
-  } catch {
+    networkError = null;
+  } catch (err) {
     network = null;
+    networkError = err?.message || "node unreachable";
+    console.warn("node detection failed:", networkError, "(configured URL:", baseUrl, ")");
   }
   renderNetworkBadge();
+  if (networkError) toast("تعذّر الاتصال بالعقدة؛ المحفظة في وضع عدم اتصال.", "error");
 }
 
 // Reloads status, balance and history from the node. Errors are shown once, the last good view stays.

@@ -1,3 +1,7 @@
+## 1.0.7
+
+- B135: closed owned gaps without consensus change; added operator-level stake policy; browser wallet offline status; PKCS#11 software path documented; added quantum-walk peer/committee sampling module (classical, sampling-only).
+
 ## 1.0.6 (2027-01-01)
 - B134: finished hybrid mining on the real path. `node/security-pipeline.js` gained `runFrom`/`runFromSync`, fixing `/submit-share` hybrid signature verification. `node/external-miner-https-transport.js` now routes inbound requests through the unified pipeline (size -> rate) with one authoritative rate limiter; private token bucket retained only as a thin wrapper. Consolidated hybrid-mining share tests into `tests/hybrid-mining-pipeline.test.js` (30 tests). Added `docs/AUDIT-2027-01-01-b134.md` and updated the B133 audit status. Version 1.0.6. No Genesis, consensus, SNN economy, Mainnet or cryptography change.
 

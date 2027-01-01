@@ -9,6 +9,9 @@ import { validateWork, PowError } from "../chain/pow.js";
 import { P2PConnectionLimiter, P2POutstandingLimiter, BoundedQueue, normalizeP2PAbuseLimits } from "./p2p-abuse-limits.js";
 import { MiningLeaseCoordinator, leaseSubmissionHash } from "./mining-lease-coordinator.js";
 import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
+import { SecurityPipeline } from "./security-pipeline.js";
+import { P2PRateLimiter } from "./p2p-rate-limits.js";
+import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 
 const MAX_BODY_BYTES = 1024;
 const JOB_ID = /^[0-9a-f]{64}$/;
@@ -256,7 +259,14 @@ export class ExternalMinerHttpsTransport {
       requestCert: false,
       rejectUnauthorized: true,
     };
-    this.allow = createRateLimiter({ burst, refillPerSecond, maxBuckets });
+    this.rateLimiter = new P2PRateLimiter({ ratePerSec: refillPerSecond, burst, now: () => Date.now() });
+    this.ddosGuard = new P2PDDoSGuard({ maxMessageBytes: MAX_BODY_BYTES, ratePerSec: refillPerSecond, burst, rateCheck: (peerId) => this.rateLimiter.allow(peerId), now: () => Date.now() });
+    this.securityPipeline = new SecurityPipeline({ name: "external-miner-https", now: () => Date.now(), limits: { maxMessageBytes: MAX_BODY_BYTES }, ddosGuard: this.ddosGuard });
+    // Thin compatibility wrapper for old callers; the pipeline is the only authority.
+    this.allow = (key) => {
+      try { this.securityPipeline.runSync({ peerId: key ?? "unknown", size: 0 }, () => {}); return true; }
+      catch { return false; }
+    };
     this.maxConnections = maxConnections;
     this.limits = sharedLimits;
     this.log = log;
@@ -343,10 +353,6 @@ export class ExternalMinerHttpsTransport {
 
   handler = (req, res) => {
     const remote = req.socket.remoteAddress ?? "unknown";
-    if (!this.allow(remote)) {
-      this.logReject("RATE_LIMITED", remote);
-      return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" }, { "retry-after": "1" });
-    }
     const declaredHeader = req.headers?.["content-length"];
     if (declaredHeader !== undefined) {
       const declared = Number(declaredHeader);
@@ -358,6 +364,21 @@ export class ExternalMinerHttpsTransport {
         this.logReject("MINER_BODY_TOO_LARGE", remote);
         return send(res, 413, { error: "Request body exceeds the mining transport limit.", code: "MINER_BODY_TOO_LARGE" });
       }
+    }
+    let declaredSize = 0;
+    if (declaredHeader !== undefined) {
+      const declared = Number(declaredHeader);
+      if (Number.isSafeInteger(declared) && declared >= 0) declaredSize = declared;
+    }
+    try {
+      this.securityPipeline.runSync({ peerId: remote, size: declaredSize, ddosSize: declaredSize }, () => {});
+    } catch (error) {
+      const code = (error && typeof error.code === "string") ? error.code : "RATE_LIMITED";
+      this.logReject(code, remote);
+      if (code === "P2P_MESSAGE_TOO_LARGE" || code === "MINER_BODY_TOO_LARGE") {
+        return send(res, 413, { error: "request body too large", code: "MINER_BODY_TOO_LARGE" });
+      }
+      return send(res, 429, { error: "rate limited", code: "RATE_LIMITED" }, { "retry-after": "1" });
     }
     const admitted = this.outstanding.admit(remote);
     if (!admitted.ok) {
@@ -596,6 +617,8 @@ export class ExternalMinerHttpsTransport {
     }
     return send(res, 404, { error: "not found", code: "NOT_FOUND" });
   }
+
+  securityPipelineReport() { return this.securityPipeline.report(); }
 
   listen({ port, host = "0.0.0.0" }) {
     if (this.closed) throw new ExternalMinerTransportError("MINER_TRANSPORT_CLOSED", "Mining transport is closed.");

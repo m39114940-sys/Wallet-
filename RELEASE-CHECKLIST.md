@@ -1,4 +1,4 @@
-# Release Checklist (1.0.0-rc1)
+# Release Checklist (1.0.6)
 
 Owner rules that never change: no Genesis change, no mainnet economy change, no
 Mainnet activation, no new cryptography without approval.
@@ -7,7 +7,7 @@ Mainnet activation, no new cryptography without approval.
 - [ ] `npm test` passes (0 failures) on CI for the release commit.
 - [ ] `npm run test:ci`/`run-tests --verify` shows no duplicate test files.
 - [ ] `npm audit --omit=dev` reviewed (no high/critical).
-- [ ] Secret scan clean (no keys in repo).
+- [x] Secret scan clean (no keys in repo).
 - [x] Genesis/economics/consensus unchanged in this release.
 - [ ] Mainnet remains unauthorized.
 - [x] Docs index (`tests/docs-index.test.js`) passes.
@@ -22,6 +22,8 @@ Mainnet activation, no new cryptography without approval.
       (`node scripts/testnet-limited.mjs`, evidence kept).
 - [ ] Signer started with `--production` against a real PKCS#11 HSM, and a
       signing failure confirmed to stop signing (`docs/operations/hsm-pkcs11-runbook.md`).
-- [ ] Incident runbook rehearsed (`docs/operations/incident-response.md`).
+- [ ] Incident runbook rehearsed by a person (`docs/operations/incident-response.md`).
+- [ ] Peer reputation store inspected and unban path checked (`docs/operations/peer-reputation.md`).
+- [ ] Automated operational drills passed with evidence (`npm run drills`, `docs/operations/drills.md`).
 - [ ] Independent external audit completed or explicitly deferred by the owner.
 - [ ] Owner approval recorded for the release tag.

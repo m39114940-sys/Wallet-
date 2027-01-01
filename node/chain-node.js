@@ -12,12 +12,16 @@ import { StorageLock } from "./storage-lock.js";
 import { loadOrCreateAdmissionSecret } from "./p2p-admission-secret-store.js";
 import { DurableAdmissionReplayLedger } from "./durable-admission-replay-ledger.js";
 import { formatStorageVerificationReport, recordStorageStartup } from "./storage-integrity-report.js";
+import { createStoreRecovery, formatStoreRecoveryReport, nodeStoreDefinitions, StoreRecoveryError, STORE_RECOVERY_DEFAULTS } from "./store-recovery.js";
+import { createGenerationStoreWriters, recordGeneration } from "./store-generations.js";
 import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
 import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
 import { requireInboundAdmission } from "./p2p-request-admission.js";
 import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
+import { SecurityPipeline } from "./security-pipeline.js";
+import { createPeerReputationLedger, offenseCodeForViolation } from "./peer-reputation.js";
 import { FeeMarket } from "./fee-market.js";
 import { computeUnifiedFee } from "./dynamic-unified-fees.js";
 import { RewardClaimStore } from "./reward-claim-store.js";
@@ -37,7 +41,7 @@ import { validateRoster, rosterEntries, authorityKey, AUTHORITIES } from "./auth
 const BLOCK_LOG_DIR = "blocks-log";
 const P2P_HELLO_ADMISSION_PURPOSE = "p2p-hello-v1";
 import { join, dirname, resolve, basename } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash as nodeCreateHash, randomUUID } from "node:crypto";
 import { createHash } from "../chain/pqc/hash-engine.js";
 import { verifyHybridSignature, decodeHybridSignatureEnvelope } from "../chain/pqc/hybrid-signature.js";
 import { channelPacketFromBase64 } from "./hybrid-message-channel.js";
@@ -664,8 +668,6 @@ export class ChainNode {
     }
     this.storageLock.acquire();
     this.dataDir = this.storageLock.dataDirectory;
-    this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
-    this.#loadFeeHolds();
     const resourceAdapter = {
       read: () => {
         try {
@@ -713,6 +715,40 @@ export class ChainNode {
     try {
       this.lifecycle.init(this.testnetConfig ? validateTestnetConfig : undefined);
       this.lifecycle.recover();
+      // B131: recover declared durable stores before the chain store, tx logs
+      // and peer reputation ledger are loaded. Required failures stop startup.
+      this.storeRecovery = createStoreRecovery({
+        dataDir: this.dataDir,
+        stores: nodeStoreDefinitions({ dataDir: this.dataDir }),
+        now: () => Date.now(),
+        // Recovery restores a store only from a verified generation. When none
+        // exists it leaves the bad file in place and reports the condition, so
+        // the store's own loader below still refuses startup with its stable
+        // legacy error code (and records it in health metrics) as before.
+        deferToLoader: true,
+      });
+      const recoveryReport = this.storeRecovery.recover();
+      this.storageRecoveryReport = recoveryReport;
+      this.log(formatStoreRecoveryReport(recoveryReport));
+      if (!recoveryReport.ok) {
+        const failed = recoveryReport.stores.find((entry) => entry.status === "unrecoverable" && entry.required);
+        const recoveryError = new StoreRecoveryError(
+          failed?.errorCode ?? "STORE_RECOVERY_NO_VALID_GENERATION",
+          "Store recovery failed closed.",
+        );
+        recoveryError.report = recoveryReport;
+        throw recoveryError;
+      }
+      // B130: load durable peer reputation before any P2P work. A corrupt or
+      // unsafe store fails closed exactly like the other durable stores.
+      this.peerReputationPath = join(this.dataDir, "peer-reputation.json");
+      this.peerReputation = createPeerReputationLedger({
+        store: this.peerReputationPath,
+        generations: { schema: "snn-peer-reputation-v1", version: 1 },
+      });
+      if (existsSync(this.peerReputationPath)) this.peerReputation.load();
+      this.feeHoldsPath = join(this.dataDir, "fee-holds.json");
+      this.#loadFeeHolds();
       // An independent witness journal: every signing intent is fsynced here before the
       // signer runs, and a restart refuses to sign below the highest recorded slot.
       const storageVerification = (this.storageVerification = []);
@@ -893,10 +929,19 @@ export class ChainNode {
     const limits = this.durableStoreOptions;
     try {
       recordStorageStartup(storageVerification, "tx-transition-log", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "tx-transitions.json"),
+          schema: "tx-transition-log",
+          version: 1,
+          companionPaths: [join(this.dataDir, "tx-transitions.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.txTransitionLog = new TxTransitionLog(join(this.dataDir, "tx-transitions.json"), {
           identity,
           maxEntries: limits.maxTxTransitionEntries,
           maxBytes: limits.maxTxTransitionBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.txTransitionLog.load();
         if (limits.auditRetentionDepth > 0) {
@@ -912,10 +957,19 @@ export class ChainNode {
         sealedTerminalEntries: this.txTransitionLog.sealedTerminalEntries(),
       });
       recordStorageStartup(storageVerification, "tx-settlement-log", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "tx-settlements.json"),
+          schema: "tx-settlement-log",
+          version: 1,
+          companionPaths: [join(this.dataDir, "tx-settlements.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.txSettlementLog = new TxSettlementLog(join(this.dataDir, "tx-settlements.json"), {
           identity,
           maxEntries: limits.maxTxSettlementEntries,
           maxBytes: limits.maxTxSettlementBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.txSettlementLog.load();
         if (limits.auditRetentionDepth > 0) {
@@ -927,10 +981,19 @@ export class ChainNode {
         return this.txSettlementLog.verificationSummary();
       });
       recordStorageStartup(storageVerification, "mempool-store", () => {
+        const writers = createGenerationStoreWriters({
+          path: join(this.dataDir, "mempool.json"),
+          schema: "mempool-store",
+          version: 1,
+          companionPaths: [join(this.dataDir, "mempool.json.highwater.json")],
+          maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+        });
         this.mempoolStore = new MempoolStore(join(this.dataDir, "mempool.json"), {
           identity,
           maxEntries: limits.maxMempoolEntries,
           maxBytes: this.maxMempoolBytes,
+          atomicWrite: writers.atomicWrite,
+          atomicWriteAnchor: writers.atomicWriteAnchor,
         });
         this.mempoolStore.load();
         return this.mempoolStore.verificationSummary();
@@ -1242,6 +1305,11 @@ export class ChainNode {
       this.admissionReplayLedger = null;
     }
     this.admissionSecret = null;
+    // B130: persist the bounded reputation ledger before the storage lock goes.
+    if (this.peerReputation) {
+      try { this.peerReputation.save(); } catch (error) { shutdownErrors.push(error); }
+      this.peerReputation = null;
+    }
     try {
       if (this.storageLock.token !== null) this.storageLock.release();
     } catch (error) {
@@ -1260,6 +1328,13 @@ export class ChainNode {
     this.storageLock.assertHeld();
     if (this.storage === "log") return this.persistLog(blocks);
     const path = join(this.dataDir, "chain.json");
+    let previousChain = null;
+    try {
+      const previousStat = lstatSync(path);
+      if (previousStat.isFile() && !previousStat.isSymbolicLink() && previousStat.size <= STORE_RECOVERY_DEFAULTS.maxStoreBytes) {
+        previousChain = readFileSync(path);
+      }
+    } catch { /* fresh chain or unreadable previous file */ }
     // Use an unpredictable, exclusively-created sibling file: never follow a pre-planted .tmp symlink.
     const tmp = `${path}.${randomUUID()}.tmp`;
     let created = false;
@@ -1284,6 +1359,18 @@ export class ChainNode {
       renamed = true;
       // Persist the rename itself so a power loss cannot roll back the directory entry.
       syncDirectory(this.dataDir);
+      if (previousChain !== null) {
+        try {
+          recordGeneration(path, previousChain, {
+            schema: "snn-chain-json-v1",
+            version: 1,
+            now: () => Date.now(),
+            maxGenerations: STORE_RECOVERY_DEFAULTS.maxGenerations,
+          });
+        } catch (error) {
+          this.log("chain generation rotation skipped: " + (error?.message ?? String(error)));
+        }
+      }
     } finally {
       // Remove only a temporary file this call successfully created; never touch a pre-planted path.
       if (created && !renamed) {
@@ -1405,6 +1492,43 @@ export class ChainNode {
     return this.hybridTransport ? this.hybridTransport.stats() : { enabled: false, peers: 0, jobs: 0, counters: {} };
   }
 
+  peerReputationStats() {
+    return this.peerReputation ? this.peerReputation.stats(Date.now()) : null;
+  }
+
+  // Last startup store recovery report without absolute filesystem paths.
+  storageRecoveryStatus() {
+    const report = this.storageRecoveryReport;
+    if (!report) return null;
+    return {
+      ok: report.ok,
+      dryRun: report.dryRun,
+      generatedAt: report.generatedAt,
+      summary: report.summary,
+      stores: report.stores.map((entry) => ({
+        store: entry.store,
+        status: entry.status,
+        action: entry.action,
+        classification: entry.classification,
+        errorCode: entry.errorCode,
+        quarantinePath: entry.quarantinePath ? basename(entry.quarantinePath) : null,
+        restoredFrom: entry.restoredFrom ? basename(entry.restoredFrom) : null,
+      })),
+    };
+  }
+
+  // Address-free ban summary: a truncated hash of the peer id, never the id
+  // itself, so the public status surface cannot leak peer addresses.
+  peerReputationBanSummary() {
+    if (!this.peerReputation) return [];
+    return this.peerReputation.bans(Date.now()).slice(0, 100).map((entry) => ({
+      peerIdHash: nodeCreateHash("sha256").update(entry.peerId, "utf8").digest("hex").slice(0, 16),
+      level: entry.level,
+      permanent: entry.permanent,
+      bannedUntil: entry.bannedUntil,
+    }));
+  }
+
   status() {
     this.assertStorageHealthy();
     return {
@@ -1427,6 +1551,9 @@ export class ChainNode {
       lifecycleState: this.lifecycle ? this.lifecycle.state : undefined,
       activationLevel: this.activation ? this.activation.currentLevel() : undefined,
       healthOk: this.health ? this.health.snapshot().ok : undefined,
+      peerReputation: this.peerReputationStats(),
+      peerReputationBans: this.peerReputationBanSummary(),
+      storage: { recovery: this.storageRecoveryStatus() },
       hybridTransport: this.hybridTransport ? this.hybridTransport.stats() : { enabled: false },
       hybridTransportCounters: this.hybridTransport ? this.hybridTransport.stats().counters : {},
       phoneMiningSupervisor: this.phoneMiningSupervisor !== null,
@@ -3232,7 +3359,7 @@ export class ChainNode {
 
   p2pStats() {
     if (!this.miningDistributor) this.miningDistributor = new MiningDistributor();
-    if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard();
+    if (!this.ddosGuard) this.ddosGuard = new P2PDDoSGuard({ reputation: this.peerReputation ?? null });
     if (!this.feeMarket) this.feeMarket = new FeeMarket();
     if (!this.rewardClaims) this.rewardClaims = new RewardClaimStore({ filePath: join(this.dataDir, "reward-claims.jsonl") });
     const dist = this.miningDistributor.stats();
@@ -3255,6 +3382,8 @@ export class ChainNode {
       acceptedShares: this.acceptedShares ?? 0,
       invalidPow: this.invalidPow ?? 0,
       credited: this.rewardClaims.claims?.size ?? this.credited ?? 0,
+      peerReputation: this.peerReputationStats(),
+      peerReputationBans: this.peerReputationBanSummary(),
     };
   }
 
@@ -3385,11 +3514,34 @@ export function makeLimiter({ maxBuckets = 10_000, ratePerSec = RATE_PER_SEC, bu
 
 // tlsOptions: { key, cert } PEM. Without it the server is plain HTTP, which only tests should use.
 // abuseOptions: optional P2P abuse limit overrides; defaults come from node.p2pAbuseLimits or the shared defaults.
+// B130: a stable reputation id for a peer, derived from the TLS fingerprint
+// when one is pinned and from the remote address otherwise. Unknown shapes get
+// a "peer:" prefix so an address can never be confused with a public key.
+function reputationPeerIdOf(peer) {
+  if (typeof peer !== "string" || peer.length === 0) return null;
+  if (/^[0-9a-f]{32,128}$/i.test(peer)) return peer.toLowerCase();
+  if (/^[A-Za-z][A-Za-z0-9._:-]{1,127}$/.test(peer)) return peer;
+  return "peer:" + peer;
+}
+
 export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p2pAbuseLimits ?? {}) {
   const limits = normalizeP2PAbuseLimits(abuseOptions);
   const log = typeof node?.log === "function" ? node.log : () => {};
+  const securityOptions = (abuseOptions && typeof abuseOptions === "object") ? (abuseOptions.securityOptions ?? {}) : {};
+  const requirePostQuantum = securityOptions.requirePostQuantum === true || node?.requirePostQuantum === true;
   const logReject = (code, peer) => {
-    try { log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`); } catch { /* logging must not break request handling */ }
+    try {
+      log(`p2p-reject code=${code} peer=${peer ?? "unknown"}`);
+      // B130: protocol violations feed the reputation ledger. Plain rate
+      // limiting stays with the limiter, so a slow client is throttled but not
+      // banned, and the guard handles transport-level floods itself.
+      const reputation = node?.peerReputation ?? null;
+      const offense = offenseCodeForViolation(code);
+      if (reputation && offense !== null && offense !== "RATE_LIMIT_EXCEEDED") {
+        const peerId = reputationPeerIdOf(peer);
+        if (peerId !== null) reputation.recordOffense(peerId, offense, Date.now());
+      }
+    } catch { /* logging and reputation must not break request handling */ }
   };
   // B122: per-route service limits. Mining and consensus routes have their own
   // per-peer token bucket and a tighter request body cap than the global default.
@@ -3459,6 +3611,27 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     name: "p2p",
   });
   const guard = node.guard ?? (node.guard = new PeerGuard());
+  const ddosGuard = new P2PDDoSGuard({
+    maxMessageBytes: limits.maxMessageBytes,
+    maxConnections: limits.maxConnectionsGlobal,
+    ratePerSec: limits.maxPerPeerRatePerSec,
+    burst: limits.maxPerPeerBurst,
+    reputation: null,
+    rateCheck: (peerId) => allow(peerId),
+    now: () => Date.now(),
+  });
+  if (node) node.ddosGuard = ddosGuard;
+  const pipeline = new SecurityPipeline({
+    name: "p2p-http",
+    now: () => Date.now(),
+    limits: { maxMessageBytes: limits.maxMessageBytes },
+    reputation: node?.peerReputation ?? null,
+    peerGuard: guard,
+    envelopeGuard,
+    quota: identityQuota,
+    ddosGuard,
+    requirePostQuantum,
+  });
   const sendError = (res, err, peer, fingerprint) => {
     const abuse = err instanceof P2PAbuseError || (typeof err?.code === "string" && err.code.startsWith("P2P_"));
     const known = err instanceof LedgerError || err instanceof ChainError || err instanceof OwnerKeyConsensusError || err instanceof Stage5IntegrationError || err instanceof ConsensusFinalityError || abuse;
@@ -3650,6 +3823,19 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
           const shareSignature = share.signature ?? share.sig ?? share.s ?? null;
           const signMessage = `${job.chainId}:${job.height}:${share.jobId}:${job.parentHash}:${share.nonce}:${(share.hash ?? "").toLowerCase()}:${peerId}`;
           // Full hybrid signature is mandatory: Ed25519 plus the second factor, no fallback.
+          // Routed through the unified security pipeline as a PQ-required path.
+          try {
+            await pipeline.runFrom("signature", {
+              peerId: peerId ?? "anonymous",
+              requirePostQuantum: true,
+              missingPqCode: "SHARE_HYBRID_SIGNATURE_REQUIRED",
+              invalidPqCode: "SHARE_SIGNATURE_INVALID",
+              postQuantum: { signature: shareSignature, ed25519PublicKey: publicKey, mldsa65PublicKey: mlPublicKey, message: signMessage },
+            }, async () => {});
+          } catch (err) {
+            node.rejectedShares = (node.rejectedShares ?? 0) + 1;
+            return sendJson(res, 400, { accepted: false, code: err?.code ?? "SHARE_SIGNATURE_INVALID" });
+          }
           if (!shareSignature || !publicKey || !mlPublicKey) {
             node.rejectedShares = (node.rejectedShares ?? 0) + 1;
             return sendJson(res, 400, { accepted: false, code: "SHARE_HYBRID_SIGNATURE_REQUIRED" });
@@ -4001,15 +4187,52 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
       req.socket.destroy();
       return;
     }
+    // B130: a peer banned by the reputation ledger is refused before any size,
+    // rate, admission or queue work is done.
+    const reputationPeerId = reputationPeerIdOf(peer);
+    let reputationBan = reputationPeerId !== null && node?.peerReputation
+      ? node.peerReputation.banInfo(reputationPeerId, Date.now())
+      : null;
+    // Route the reputation decision through the unified security pipeline so it
+    // is counted and reported alongside the other protections.
+    try {
+      await pipeline.run({ peerId: reputationPeerId ?? peer, reputationId: reputationPeerId, peerGuardId: fingerprint, skipSize: true, skipRate: false }, async () => {});
+    } catch (err) {
+      if (err?.code === "PEER_BANNED") {
+        reputationBan = err.ban ?? reputationBan;
+        logReject("PEER_BANNED", peer);
+        return sendJson(res, 403, {
+          error: "peer banned",
+          code: "PEER_BANNED",
+          level: reputationBan?.level ?? "hard",
+          bannedUntil: reputationBan?.bannedUntil ?? null,
+        });
+      }
+      if (err?.code === "PEER_GUARD_BANNED") {
+        req.socket.destroy();
+        return;
+      }
+      if (err?.code === "RATE_LIMITED") {
+        logReject("RATE_LIMITED", peer);
+        res.setHeader("Retry-After", "1");
+        return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
+      }
+      throw err;
+    }
+    if (reputationBan !== null) {
+      logReject("PEER_BANNED", peer);
+      return sendJson(res, 403, {
+        error: "peer banned",
+        code: "PEER_BANNED",
+        level: reputationBan.level,
+        bannedUntil: reputationBan.bannedUntil,
+      });
+    }
     // Key the per-peer rate limit by the authenticated TLS fingerprint when one
     // is available, so peers that legitimately share an IP (localhost testnets,
     // NAT) do not consume each other's token bucket. Fall back to the remote
-    // address for unpinned/unauthenticated connections.
-    if (!allow(peer)) {
-      logReject("RATE_LIMITED", peer);
-      res.setHeader("Retry-After", "1");
-      return sendJson(res, 429, { error: "rate limited", code: "RATE_LIMITED" });
-    }
+    // address for unpinned/unauthenticated connections. Routed through the
+    // unified pipeline (DDoS guard holds the authoritative bucket).
     const pubkey = req.headers["x-miner-pubkey"] ?? req.headers["x-pubkey"];
     if (typeof pubkey === "string" && pubkey.length > 0) {
       if (!allowPubkey(pubkey)) {
@@ -4162,12 +4385,15 @@ export function createHttpServer(node, tlsOptions = null, abuseOptions = node?.p
     socket.once("close", release);
   });
   server.p2pAbuseLimits = limits;
+  server.securityPipeline = pipeline;
+  server.securityPipelineReport = () => pipeline.report();
   server.p2pAbuseStats = () => ({
     connections: connections.stats(),
     outstanding: outstanding.stats(),
     queue: dispatch.stats(),
     identityQuota: identityQuota.stats(),
     envelopeGuard: envelopeGuard.stats(),
+    securityPipeline: pipeline.report(),
   });
   return server;
 }

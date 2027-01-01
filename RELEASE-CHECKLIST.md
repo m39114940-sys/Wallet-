@@ -1,4 +1,4 @@
-# Release Checklist (1.0.0-rc1)
+# Release Checklist (1.0.0)
 
 Owner rules that never change: no Genesis change, no mainnet economy change, no
 Mainnet activation, no new cryptography without approval.
@@ -7,7 +7,7 @@ Mainnet activation, no new cryptography without approval.
 - [ ] `npm test` passes (0 failures) on CI for the release commit.
 - [ ] `npm run test:ci`/`run-tests --verify` shows no duplicate test files.
 - [ ] `npm audit --omit=dev` reviewed (no high/critical).
-- [ ] Secret scan clean (no keys in repo).
+- [x] Secret scan clean (no keys in repo).
 - [x] Genesis/economics/consensus unchanged in this release.
 - [ ] Mainnet remains unauthorized.
 - [x] Docs index (`tests/docs-index.test.js`) passes.

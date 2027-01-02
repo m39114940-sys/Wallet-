@@ -106,6 +106,21 @@ test("B54: real sockets 3 nodes + miner", async () => {
   } finally {
     for (const p of nodeProcs) { try { p.kill("SIGTERM"); } catch {} }
     if (minerProcRef.p) { try { minerProcRef.p.kill("SIGTERM"); } catch {} }
-    rmSync(dir, { recursive: true, force: true });
+    // Wait for child processes to release file handles before removing the
+    // temporary tree; otherwise rmSync can race and fail with ENOTEMPTY.
+    await Promise.all(nodeProcs.map((p) => new Promise((resolve) => {
+      if (p.exitCode !== null || p.signalCode) resolve();
+      else p.once("exit", resolve);
+      setTimeout(resolve, 5000);
+    })));
+    if (minerProcRef.p) {
+      await new Promise((resolve) => {
+        if (minerProcRef.p.exitCode !== null || minerProcRef.p.signalCode) resolve();
+        else minerProcRef.p.once("exit", resolve);
+        setTimeout(resolve, 5000);
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });

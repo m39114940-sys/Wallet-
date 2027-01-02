@@ -61,6 +61,7 @@
 - [AUDIT-2027-01-02-b138.md](AUDIT-2027-01-02-b138.md)
 - [AUDIT-2027-01-02-b139.md](AUDIT-2027-01-02-b139.md)
 - [TRIAGE-2027-01-02.md](TRIAGE-2027-01-02.md)
+- [TRIAGE-2027-01-02-b140.md](TRIAGE-2027-01-02-b140.md)
 - [STATUS.md](STATUS.md)
 - [hybrid-mining-halving.md](hybrid-mining-halving.md)
 - [AUDIT-2026-12-30-b100.md](AUDIT-2026-12-30-b100.md)

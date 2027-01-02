@@ -1,3 +1,13 @@
+## 1.0.12
+
+B140: repository cleanup tooling and triage.
+
+- Added `scripts/cleanup-classify.mjs` and `scripts/cleanup.mjs` (dry-run by default, `--apply` for writes).
+- Added `tests/b140-cleanup-classifier.test.js`.
+- Added `docs/TRIAGE-2027-01-02-b140.md`.
+- Classified 117 open PRs and 622 open issues; 1 PR and 601 issues safe to close, 115 PRs and 20 issues kept, 1 PR and 1 issue need owner decision.
+- Version 1.0.12.
+
 ## 1.0.11
 
 B139: full-suite truth and Windows loopback hardening.

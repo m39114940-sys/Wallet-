@@ -2,6 +2,8 @@
 // Research/runtime helper. No central coordinator. No new consensus/economics.
 
 import crypto from "node:crypto";
+import { atomicWriteFile } from "../atomic-store-file.js";
+import { readCrashSafeJson } from "../storage-recovery.js";
 import { StressGuard } from "./stress-guard.js";
 
 export class MiningShareError extends Error {
@@ -78,6 +80,28 @@ export class MiningShareService {
     this.currentHead = options.currentHead ?? options.head ?? options.currentTip?.hash ?? null;
     this.currentTarget = options.currentTarget ?? options.target ?? options.currentTip?.target ?? null;
     this.peerReputation = options.peerReputation ?? options.reputation ?? null;
+    this.bannedPeers = options.bannedPeers instanceof Set ? new Set(options.bannedPeers) : new Set(Array.isArray(options.bannedPeers) ? options.bannedPeers : []);
+    // Durable credited-share set (atomic store).
+    const creditedPathCandidate = options.creditedPath ?? options.creditPath ?? options.creditedStorePath ?? options.replayPath ?? options.storePath ?? null;
+    let creditedPath = (typeof creditedPathCandidate === "string" && creditedPathCandidate.length > 0) ? creditedPathCandidate : null;
+    if (creditedPath === null) {
+      const dataDir = options.dataDir ?? options.dataDirectory ?? options.dir ?? options.path ?? null;
+      if (typeof dataDir === "string" && dataDir.length > 0) creditedPath = dataDir.endsWith(".json") ? dataDir : (dataDir + "/mining-credited-shares.json");
+    }
+    this.creditedPath = creditedPath;
+    this.creditedShares = new Set();
+    this.creditedKeys = new Set();
+    this.seenSharePayloads = new Set();
+    if (this.creditedPath) {
+      try {
+        const data = readCrashSafeJson(this.creditedPath);
+        if (Array.isArray(data)) for (const v of data) if (typeof v === "string") this.creditedShares.add(v);
+        if (data && typeof data === "object" && !Array.isArray(data) && Array.isArray(data.credited)) {
+          for (const v of data.credited) if (typeof v === "string") this.creditedShares.add(v);
+          if (Array.isArray(data.keys)) for (const v of data.keys) if (typeof v === "string") this.creditedKeys.add(v);
+        }
+      } catch {}
+    }
     this.stressGuard = options.stressGuard instanceof StressGuard ? options.stressGuard : new StressGuard(options.stressGuardOptions ?? {});
     this.acks = new Map();
     this.maxShares = Number.isSafeInteger(options.maxShares) && options.maxShares > 0 ? options.maxShares : 100000;
@@ -87,6 +111,27 @@ export class MiningShareService {
   addTrustedPeer(peerId) { this.trustedPeers.add(String(peerId)); return true; }
   removeTrustedPeer(peerId) { this.trustedPeers.delete(String(peerId)); return true; }
   isTrustedPeer(peerId) { return this.trustedPeers.has(String(peerId)); }
+
+  #isBannedPeer(peer) {
+    if (this.bannedPeers.has(peer)) return true;
+    const rep = this.peerReputation;
+    if (!rep) return false;
+    try {
+      if (typeof rep.isBanned === "function") {
+        if (rep.isBanned(peer, this.now()) === true) return true;
+        if (rep.isBanned(peer) === true) return true;
+      }
+    } catch {}
+    if (rep instanceof Set) return rep.has(peer);
+    return false;
+  }
+
+  #persistCredited() {
+    if (!this.creditedPath) return;
+    try {
+      atomicWriteFile(this.creditedPath, JSON.stringify({ version: 1, credited: [...this.creditedShares], keys: [...this.creditedKeys] }) + "\n");
+    } catch {}
+  }
 
   registerMiner(minerId, publicKey, peerId = null) {
     if (typeof minerId !== "string" || minerId.length === 0) fail("MINING_SHARE_MINER_INVALID", "minerId required");
@@ -185,6 +230,9 @@ export class MiningShareService {
     if (typeof signature !== "string" || signature.length === 0) fail("MINING_SHARE_SIGNATURE_MISSING", "signature required");
     if (typeof shareId !== "string" || !HASH.test(shareId)) fail("MINING_SHARE_ID_INVALID", "shareId invalid");
 
+    // banned peer
+    if (this.#isBannedPeer(peer)) fail("MINING_SHARE_PEER_BANNED", "peer is banned");
+
     // trusted peer
     if (!this.isTrustedPeer(peer)) fail("MINING_SHARE_PEER_UNTRUSTED", "peer not trusted");
 
@@ -205,8 +253,13 @@ export class MiningShareService {
     if (job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
     if (job.height !== height) fail("MINING_SHARE_HEIGHT_MISMATCH", "height mismatch");
 
-    // duplicate
+    // duplicate within this process keeps its own code
     if (this.seenShares.has(shareId)) fail("MINING_SHARE_DUPLICATE", "duplicate share");
+    // replay: already credited (also across a restart), same work payload, or same job+miner+share id
+    const payloadHash = crypto.createHash("sha256").update(`${jobId}:${height}:${nonce}:${minerId}`).digest("hex");
+    if (this.creditedShares.has(shareId) || this.seenSharePayloads.has(payloadHash) || this.creditedKeys.has(`${jobId}:${minerId}:${shareId}`)) {
+      fail("MINING_SHARE_REPLAY", "replayed share");
+    }
     const recomputed = crypto.createHash("sha256").update(payload).digest("hex");
     if (recomputed !== shareId) fail("MINING_SHARE_ID_MISMATCH", "share id mismatch");
 
@@ -238,6 +291,10 @@ export class MiningShareService {
 
     // all-or-nothing accept
     this.seenShares.add(shareId);
+    this.seenSharePayloads.add(payloadHash);
+    this.creditedShares.add(shareId);
+    this.creditedKeys.add(`${jobId}:${minerId}:${shareId}`);
+    this.#persistCredited();
     this.shares.set(shareId, { ...share, peerId: peer, acceptedAt: this.now() });
     const ack = { status: "ACCEPTED", shareId, jobId, minerId };
     this.acks.set(shareId, ack);

@@ -1,3 +1,15 @@
+## 1.0.17
+
+B145: reward security (no double payout, no share replay).
+
+- Bound share credit to job id + miner identity + share id in `node/p2p/mining-share-protocol.js`.
+- Reject replayed shares with `MINING_SHARE_REPLAY`.
+- Persist the credited set with `node/atomic-store-file.js`; crash-safe atomic writes.
+- Reject rewards for shares submitted after job expiry (`MINING_SHARE_STALE`) or banned peers (`MINING_SHARE_PEER_BANNED`).
+- Hardened `DurableShareStore` to write through the atomic store.
+- Added `tests/b145-reward-security.test.js` (7 tests).
+- Version 1.0.17.
+
 ## 1.0.16
 
 B144: phone resource management for mining.

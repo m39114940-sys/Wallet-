@@ -3,10 +3,10 @@
   "scope": "phone mining P2P share ingestion over real TLS/TCP with 3 nodes and an external phone miner",
   "nodes": [
     {
-      "nodeId": "7c61893eb3b3f98231e0da3512a287db7cb03125cb0e85d420e2bf2690ff5f07",
-      "port": 60754,
+      "nodeId": "d3a2038ca8530c7052737d1197131147ea79e39c921cb8d3ed9e8eda66bc4ed2",
+      "port": 38103,
       "height": 1,
-      "acceptedNonce": 14242,
+      "acceptedNonce": 68126,
       "acceptedOnce": true,
       "attacks": {
         "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
@@ -18,10 +18,10 @@
       }
     },
     {
-      "nodeId": "1bfb3feded8b20dd4fc7e53e474ea0e59ac9be3a6ca9ec120b41ef637eed663c",
-      "port": 54745,
+      "nodeId": "7a6bef866dc135ca4f43f7c2e1fc478d3afee4aac946d16e554577c98abb19e3",
+      "port": 35851,
       "height": 1,
-      "acceptedNonce": 14242,
+      "acceptedNonce": 68126,
       "acceptedOnce": true,
       "attacks": {
         "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
@@ -33,10 +33,10 @@
       }
     },
     {
-      "nodeId": "09a968b5aee55f9b0a8b9692d51ab81e0cc59a12e6f52cdd5c34c1d5be2bc738",
-      "port": 57072,
+      "nodeId": "4def7c1dde2acccad9e958de43fc226bf07cf3a72cc12664e8a5bce5f0910a37",
+      "port": 33215,
       "height": 1,
-      "acceptedNonce": 14242,
+      "acceptedNonce": 68126,
       "acceptedOnce": true,
       "attacks": {
         "unsignedShare": "MINING_PEER_SIGNATURE_REQUIRED",
@@ -49,9 +49,9 @@
     }
   ],
   "flood": {
-    "nodePort": 60754,
+    "nodePort": 38103,
     "requests": 30,
-    "rateLimited": 12,
+    "rateLimited": 10,
     "serverAliveAfterFlood": true
   },
   "falseResourceClaim": {

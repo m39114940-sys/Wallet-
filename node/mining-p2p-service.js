@@ -154,6 +154,8 @@ export class MiningP2PService {
     this.minerIdentitiesByPeer = new Map();
     this.seenSolutionIds = new Set();
     this.broadcastJobs = new Map();
+    this.relayedShares = new Set();
+    this.maxRelayedShares = 100000;
     this.evidenceStore = new MiningEvidenceStore({ maxEntries: 100_000, evictionPolicy: "oldest-first", now: this.now });
     this.miningMetricsState = new MiningMetrics();
     this.broadcastAccepted = 0;
@@ -901,6 +903,45 @@ export class MiningP2PService {
     return { peers: results.length, delivered: results.filter((r) => r.delivered).length, results };
   }
 
+  async relayShare(...args) {
+    let share = null;
+    let peers = [];
+    let originPeerId = null;
+    if (args.length === 1 && args[0] && typeof args[0] === "object" && ("share" in args[0] || "peers" in args[0])) {
+      share = args[0].share ?? args[0].message ?? null;
+      peers = Array.isArray(args[0].peers) ? args[0].peers : [];
+      originPeerId = args[0].originPeerId ?? args[0].origin ?? null;
+    } else {
+      share = args[0];
+      peers = Array.isArray(args[1]) ? args[1] : [];
+      originPeerId = args[2] ?? null;
+    }
+    if (!share || typeof share !== "object" || typeof share.shareId !== "string") {
+      fail("MINING_P2P_SHARE_INVALID", "Mining share is invalid.");
+    }
+    if (this.relayedShares.has(share.shareId)) {
+      return { delivered: 0, peers: peers.length, duplicate: true, targets: [] };
+    }
+    if (this.relayedShares.size >= this.maxRelayedShares) {
+      const first = this.relayedShares.values().next().value;
+      this.relayedShares.delete(first);
+    }
+    this.relayedShares.add(share.shareId);
+    const results = [];
+    for (const peer of peers) {
+      if (peer === null || typeof peer !== "object" || typeof peer.peerId !== "string" || typeof peer.url !== "string") {
+        fail("MINING_P2P_PEER_INVALID", "Mining peer record is malformed.");
+      }
+      let delivered = null;
+      let error = null;
+      try { delivered = await this.send(peer.url, "/mining/share", { share }); } catch (e) { error = e; }
+      results.push({ peerId: peer.peerId, delivered: !!delivered, error });
+    }
+    const targets = peers.map((p) => p.peerId);
+    return { peers: peers.length, delivered: results.filter((r) => r.delivered).length, duplicate: false, targets, results };
+  }
+  forwardShare(...args) { return this.relayShare(...args); }
+
   // Bounded status for operators. No keys, signatures, peer addresses or job IDs are exposed.
   status({ height = null, tipHash = null } = {}) {
     const stats = this.broker.stats();
@@ -946,3 +987,5 @@ export class MiningP2PService {
 export { MINING_BROKER_LIMITS };
 
 export * from "./p2p/mining-share-protocol.js";
+
+MiningP2PService.prototype.relay = MiningP2PService.prototype.relayShare;

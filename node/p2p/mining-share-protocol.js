@@ -74,8 +74,14 @@ export class MiningShareService {
     this.jobs = new Map(); // jobId -> job
     this.seenShares = new Set();
     this.shares = new Map();
+    this.jobNonces = new Map(); // jobId -> Set nonce
+    this.currentHead = options.currentHead ?? options.head ?? options.currentTip?.hash ?? null;
+    this.currentTarget = options.currentTarget ?? options.target ?? options.currentTip?.target ?? null;
+    this.peerReputation = options.peerReputation ?? options.reputation ?? null;
     this.stressGuard = options.stressGuard instanceof StressGuard ? options.stressGuard : new StressGuard(options.stressGuardOptions ?? {});
     this.acks = new Map();
+    this.maxShares = Number.isSafeInteger(options.maxShares) && options.maxShares > 0 ? options.maxShares : 100000;
+    this.maxJobs = Number.isSafeInteger(options.maxJobs) && options.maxJobs > 0 ? options.maxJobs : 100000;
   }
 
   addTrustedPeer(peerId) { this.trustedPeers.add(String(peerId)); return true; }
@@ -93,11 +99,25 @@ export class MiningShareService {
     return { ok: true, minerId };
   }
 
-  announceJob(job) {
+  announceJob(job, context = {}) {
     if (!job || typeof job !== "object") fail("MINING_SHARE_JOB_INVALID", "job required");
     if (typeof job.jobId !== "string" || !HASH.test(job.jobId)) fail("MINING_SHARE_JOB_INVALID", "jobId invalid");
     if (!Number.isSafeInteger(job.height) || job.height < 1) fail("MINING_SHARE_JOB_INVALID", "height invalid");
     if (!Number.isSafeInteger(job.expiresAt) || job.expiresAt <= this.now()) fail("MINING_SHARE_JOB_EXPIRED", "job expired");
+    if (typeof job.chainId === "string" && job.chainId !== this.chainId) fail("MINING_SHARE_CHAIN_MISMATCH", "chain id mismatch");
+    const head = context.head ?? context.currentHead ?? context.currentTip?.hash ?? this.currentHead;
+    if (head !== null && head !== undefined && typeof job.parentHash === "string" && job.parentHash !== head) {
+      fail("MINING_SHARE_HEAD_MISMATCH", "announced job does not match the chain head");
+    }
+    const target = context.target ?? context.currentTarget ?? this.currentTarget;
+    if (target !== null && target !== undefined && typeof job.target === "string" && job.target !== target) {
+      fail("MINING_SHARE_TARGET_MISMATCH", "announced job target mismatch");
+    }
+    // bound job cache
+    if (this.jobs.size >= this.maxJobs && !this.jobs.has(job.jobId)) {
+      const first = this.jobs.keys().next().value;
+      this.jobs.delete(first);
+    }
     this.jobs.set(job.jobId, { ...job });
     return { ok: true, job: this.jobs.get(job.jobId) };
   }
@@ -132,8 +152,24 @@ export class MiningShareService {
     return share;
   }
 
+  #recordPeerOffense(peerId, code) {
+    if (!this.peerReputation || typeof this.peerReputation.recordOffense !== "function") return;
+    const mapped =
+      code === "MINING_SHARE_SIGNATURE_INVALID" ? "INVALID_SIGNATURE" :
+      code === "MINING_SHARE_DUPLICATE" ? "REPLAYED_MESSAGE" :
+      code === "MINING_SHARE_RATE_LIMITED" ? "RATE_LIMIT_EXCEEDED" :
+      code === "MINING_SHARE_PEER_UNTRUSTED" ? "MALFORMED_MESSAGE" :
+      "MALFORMED_MESSAGE";
+    try { this.peerReputation.recordOffense(String(peerId), mapped, this.now()); } catch {}
+  }
+
   submitShare(peerId, share) {
-    return this.handleShare(share, peerId);
+    try {
+      return this.handleShare(share, peerId);
+    } catch (error) {
+      this.#recordPeerOffense(peerId, error?.code);
+      throw error;
+    }
   }
 
   handleShare(share, peerId = null) {
@@ -174,6 +210,28 @@ export class MiningShareService {
     const recomputed = crypto.createHash("sha256").update(payload).digest("hex");
     if (recomputed !== shareId) fail("MINING_SHARE_ID_MISMATCH", "share id mismatch");
 
+    // one nonce cannot be claimed by two different miners
+    if (!this.jobNonces.has(jobId)) this.jobNonces.set(jobId, new Set());
+    const nonces = this.jobNonces.get(jobId);
+    if (nonces.has(nonce)) fail("MINING_SHARE_NONCE_REUSED", "nonce already claimed for this job");
+
+    // record nonce claim
+    this.jobNonces.get(jobId).add(nonce);
+
+    // bound caches
+    if (this.seenShares.size >= this.maxShares) {
+      const first = this.seenShares.values().next().value;
+      this.seenShares.delete(first);
+    }
+    if (this.shares.size >= this.maxShares) {
+      const first = this.shares.keys().next().value;
+      this.shares.delete(first);
+    }
+    if (this.jobNonces.size >= this.maxJobs) {
+      const first = this.jobNonces.keys().next().value;
+      this.jobNonces.delete(first);
+    }
+
     // stress guard rate limit
     const gr = this.stressGuard.allowMessage(peer, 1, shareId);
     if (!gr.ok) fail(gr.code ?? "MINING_SHARE_RATE_LIMITED", "rate limited");
@@ -185,6 +243,22 @@ export class MiningShareService {
     this.acks.set(shareId, ack);
     return { accepted: true, ack, reason: null };
   }
+
+  relayShare(share, originPeerId = null, peers = []) {
+    if (!share || typeof share !== "object") fail("MINING_SHARE_INVALID", "share invalid");
+    if (this.seenShares.has(share.shareId)) {
+      return { accepted: false, duplicate: true, targets: [], reason: "MINING_SHARE_DUPLICATE" };
+    }
+    this.submitShare(originPeerId ?? share.peerId ?? "unknown", share);
+    const origin = originPeerId ?? share.peerId ?? null;
+    const list = Array.isArray(peers) ? peers : [];
+    const targets = list.filter((p) => p !== origin);
+    return { accepted: true, duplicate: false, targets, reason: null };
+  }
+
+  relay(share, originPeerId = null, peers = []) { return this.relayShare(share, originPeerId, peers); }
+  forwardShare(...args) { return this.relayShare(...args); }
+  forward(...args) { return this.relayShare(...args); }
 
   ackShare(shareId) {
     return this.acks.get(shareId) ?? null;

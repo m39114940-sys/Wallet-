@@ -7,6 +7,8 @@ import { SecurityPipeline } from "./security-pipeline.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { P2PRateLimiter } from "./p2p-rate-limits.js";
 import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
+import { x25519 } from "@noble/curves/ed25519.js";
+import { keygen as mlkemKeygen } from "../chain/pqc/mlkem768.js";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue, MiningEvidenceStore, MiningMetrics, auditShareWeight } from "./reward-security.js";
@@ -270,6 +272,21 @@ export class HybridPeerTransport {
     this.headHash = (typeof o.headHash === "string" && /^[0-9a-f]{64}$/i.test(o.headHash)) ? o.headHash.toLowerCase() : (typeof o.head === "string" && /^[0-9a-f]{64}$/i.test(o.head) ? o.head.toLowerCase() : null);
     this.workerKey = (typeof o.workerKey === "string") ? o.workerKey : null;
     this.now = typeof o.now === "function" ? o.now : () => Date.now();
+    this.entropy = typeof o.entropy === "function" ? o.entropy
+      : (typeof o.random === "function" ? o.random
+      : (typeof o.randomBytes === "function" ? o.randomBytes : () => randomBytes(16)));
+    this.requireEncryption = o.requireEncryption !== false;
+    // Bounded key lifetime / rekey thresholds (injected clock drives time bound).
+    const msgAliases = [o.rekeyAfterMessages, o.maxMessagesPerKey, o.messageLimit, o.rekeyMessageCount, o.keyLifetimeMessages, o.messagesPerKey];
+    this.rekeyAfterMessages = msgAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
+    const byteAliases = [o.rekeyAfterBytes, o.maxBytesPerKey, o.byteLimit, o.rekeyByteCount, o.keyLifetimeBytes, o.bytesPerKey];
+    this.rekeyAfterBytes = byteAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
+    const timeAliases = [o.rekeyAfterMs, o.keyLifetimeMs, o.maxKeyAgeMs, o.rekeyIntervalMs, o.keyLifetime, o.rekeyAfterTimeMs];
+    this.rekeyAfterMs = timeAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
+    this.autoRekey = o.autoRekey === true;
+    this.sessionMessageCounts = new Map();
+    this.sessionByteCounts = new Map();
+    this.sessionStartedAt = new Map();
     // Load durable hybrid key state before the first operation. A completed atomic
     // write wins; a torn write leaves the previous file untouched.
     this.#loadPersistedState();
@@ -424,6 +441,53 @@ export class HybridPeerTransport {
 
   get verificationSecrets() { return this.#secretCandidates(); }
 
+  #resetSessionCounters(peerId) {
+    if (peerId) {
+      this.sessionMessageCounts.set(peerId, 0);
+      this.sessionByteCounts.set(peerId, 0);
+      this.sessionStartedAt.set(peerId, nowMs(this.now));
+      const peer = this.peers.get(peerId);
+      if (peer) {
+        const entropyHex = Buffer.from(this.entropy()).toString("hex");
+        peer.sessionId = sha256Hex(`${peerId}:${Buffer.from(peer.keys.x25519PublicKey).toString("hex")}:${nowMs(this.now)}:${entropyHex}`);
+      }
+    } else {
+      for (const key of this.sessionMessageCounts.keys()) this.sessionMessageCounts.set(key, 0);
+      for (const key of this.sessionByteCounts.keys()) this.sessionByteCounts.set(key, 0);
+      for (const key of this.sessionStartedAt.keys()) this.sessionStartedAt.set(key, nowMs(this.now));
+    }
+  }
+
+  shouldRekey(peerId = null) {
+    const now = nowMs(this.now);
+    const targets = peerId ? [peerId] : [...this.peers.keys()];
+    for (const pid of targets) {
+      const msgs = this.sessionMessageCounts.get(pid) ?? 0;
+      const bytes = this.sessionByteCounts.get(pid) ?? 0;
+      const started = this.sessionStartedAt.get(pid) ?? now;
+      if (this.rekeyAfterMessages !== null && msgs >= this.rekeyAfterMessages) return true;
+      if (this.rekeyAfterBytes !== null && bytes >= this.rekeyAfterBytes) return true;
+      if (this.rekeyAfterMs !== null && now - started >= this.rekeyAfterMs) return true;
+    }
+    return false;
+  }
+  needsRekey(peerId = null) { return this.shouldRekey(peerId); }
+  rekeyDue(peerId = null) { return this.shouldRekey(peerId); }
+  isRekeyDue(peerId = null) { return this.shouldRekey(peerId); }
+  rekeyRequired(peerId = null) { return this.shouldRekey(peerId); }
+  checkRekey(peerId = null) { return this.shouldRekey(peerId); }
+
+  rekey(peerId = null, options = {}) {
+    const xsk = x25519.utils.randomSecretKey();
+    const xpk = x25519.getPublicKey(xsk);
+    const kem = mlkemKeygen();
+    const nk = { x25519PublicKey: xpk, mlkemPublicKey: kem.publicKey };
+    const ns = { x25519SecretKey: xsk, mlkemSecretKey: kem.secretKey };
+    const res = this.rotateKeys(nk, ns, { windowMs: 0, ...options });
+    this.#resetSessionCounters(peerId);
+    return { ok: true, keys: nk, secret: ns, ...res };
+  }
+
   rotateKeys(nextKeysOrContainer, nextSecret, options = {}) {
     let keysInput = nextKeysOrContainer;
     let secretInput = nextSecret;
@@ -516,8 +580,14 @@ export class HybridPeerTransport {
         Buffer.compare(Buffer.from(existing.keys.mlkemPublicKey), normalized.mlkemPublicKey) !== 0)) {
       this.counters.keyRotations += 1;
     }
-    this.peers.set(peerId, { keys: normalized, since: nowMs(this.now), confirmed: true });
-    this.trackConnection(peerId, nowMs(this.now));
+    const now = nowMs(this.now);
+    const entropyHex = Buffer.from(this.entropy()).toString("hex");
+    const sessionId = sha256Hex(`${peerId}:${Buffer.from(normalized.x25519PublicKey).toString("hex")}:${now}:${entropyHex}`);
+    this.peers.set(peerId, { keys: normalized, since: now, confirmed: true, sessionId });
+    this.sessionMessageCounts.set(peerId, 0);
+    this.sessionByteCounts.set(peerId, 0);
+    this.sessionStartedAt.set(peerId, now);
+    this.trackConnection(peerId, now);
     this.counters.handshakes += 1;
     return { ok: true, rotated: !!existing, confirmed: true };
   }
@@ -654,6 +724,14 @@ export class HybridPeerTransport {
     if (this.sessionBackoffUntil.has(peerId) && this.sessionBackoffUntil.get(peerId) > this.now()) {
       throw new HybridTransportError("HYBRID_TRANSPORT_BACKOFF", "session is in backoff");
     }
+    // Bounded key lifetime: if the bound is reached, rekey is required before more traffic.
+    if (this.shouldRekey(peerId)) {
+      if (this.autoRekey) {
+        this.rekey(peerId);
+      } else {
+        throw new HybridTransportError("HYBRID_TRANSPORT_REKEY_REQUIRED", "session key lifetime exceeded; rekey required");
+      }
+    }
     const packet = sealChannelMessage(peer.keys, plaintext, { ...aad, suite: this.suite });
     if (packet.suite !== this.suite) { this.counters.downgradeRejected += 1; throw new HybridTransportError("HYBRID_TRANSPORT_DOWNGRADE", "downgrade rejected"); }
     if (!this.#sizeOk(packet)) throw new HybridTransportError("HYBRID_TRANSPORT_TOO_LARGE", "envelope too large");
@@ -664,6 +742,11 @@ export class HybridPeerTransport {
       throw new HybridTransportError("HYBRID_TRANSPORT_MEMORY_LIMIT", "session memory limit exceeded");
     }
     this.sessionBytes += pktSize;
+    // Track key lifetime counters.
+    const currentMsgs = (this.sessionMessageCounts.get(peerId) ?? 0) + 1;
+    this.sessionMessageCounts.set(peerId, currentMsgs);
+    const currentBytes = (this.sessionByteCounts.get(peerId) ?? 0) + pktSize;
+    this.sessionByteCounts.set(peerId, currentBytes);
     return packet;
   }
 
@@ -689,6 +772,11 @@ export class HybridPeerTransport {
         this.counters.decryptedPayloads += 1;
         if (aad && (aad.jobId || aad.type === "job")) this.counters.decryptedJobs += 1;
         if (aad && (aad.shareId || aad.type === "share")) this.counters.decryptedShares += 1;
+        const pktSize = (packet.envelopeB64 ? Buffer.byteLength(packet.envelopeB64) : 0) + 64;
+        if (peerId) {
+          this.sessionMessageCounts.set(peerId, (this.sessionMessageCounts.get(peerId) ?? 0) + 1);
+          this.sessionByteCounts.set(peerId, (this.sessionByteCounts.get(peerId) ?? 0) + pktSize);
+        }
         return opened;
       } catch (e) {
         lastError = e;

@@ -1,4 +1,4 @@
-# Release Checklist (1.0.13)
+# Release Checklist (1.0.14)
 
 Owner rules that never change: no Genesis change, no mainnet economy change, no
 Mainnet activation, no new cryptography without approval.

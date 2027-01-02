@@ -154,6 +154,8 @@ export function offenseCodeForViolation(reasonCode) {
     case "P2P_QUEUE_FULL":
     case "P2P_PEER_OUTSTANDING_LIMIT":
     case "P2P_GLOBAL_OUTSTANDING_LIMIT":
+    case "P2P_QUEUE_OVERFLOW":
+    case "P2P_PEER_INFLIGHT_LIMIT":
       return "RATE_LIMIT_EXCEEDED";
     case "BAD_JSON":
     case "P2P_BAD_CONTENT_LENGTH":

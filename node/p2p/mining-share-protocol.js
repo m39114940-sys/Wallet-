@@ -106,6 +106,11 @@ export class MiningShareService {
     this.acks = new Map();
     this.maxShares = Number.isSafeInteger(options.maxShares) && options.maxShares > 0 ? options.maxShares : 100000;
     this.maxJobs = Number.isSafeInteger(options.maxJobs) && options.maxJobs > 0 ? options.maxJobs : 100000;
+    // B146: bounded inbound share queue / in-flight per peer.
+    this.maxPendingSharesPerPeer = Number.isSafeInteger(options.maxPendingSharesPerPeer) && options.maxPendingSharesPerPeer > 0 ? options.maxPendingSharesPerPeer : 64;
+    this.maxInflightSharesPerPeer = Number.isSafeInteger(options.maxInflightSharesPerPeer) && options.maxInflightSharesPerPeer > 0 ? options.maxInflightSharesPerPeer : 8;
+    this.peerPendingShares = new Map();
+    this.peerInflightShares = new Map();
   }
 
   addTrustedPeer(peerId) { this.trustedPeers.add(String(peerId)); return true; }
@@ -219,6 +224,17 @@ export class MiningShareService {
 
   handleShare(share, peerId = null) {
     const peer = peerId ?? share?.peerId ?? "unknown";
+    // B146: bounded inbound share queue / in-flight per peer.
+    const _pending = this.peerPendingShares.get(peer) ?? 0;
+    if (_pending >= this.maxPendingSharesPerPeer) fail("P2P_QUEUE_OVERFLOW", "pending share queue overflow");
+    this.peerPendingShares.set(peer, _pending + 1);
+    const _inflight = this.peerInflightShares.get(peer) ?? 0;
+    if (_inflight >= this.maxInflightSharesPerPeer) {
+      this.peerPendingShares.set(peer, _pending);
+      fail("P2P_PEER_INFLIGHT_LIMIT", "too many in-flight shares");
+    }
+    this.peerInflightShares.set(peer, _inflight + 1);
+    try {
     // basic shape
     if (!share || typeof share !== "object") fail("MINING_SHARE_INVALID", "share invalid");
     const { jobId, height, nonce, minerId, minerPublicKey, signature, shareId } = share;
@@ -299,6 +315,12 @@ export class MiningShareService {
     const ack = { status: "ACCEPTED", shareId, jobId, minerId };
     this.acks.set(shareId, ack);
     return { accepted: true, ack, reason: null };
+  } finally {
+    const c = this.peerInflightShares.get(peer) ?? 0;
+    if (c <= 1) this.peerInflightShares.delete(peer); else this.peerInflightShares.set(peer, c - 1);
+    const p = this.peerPendingShares.get(peer) ?? 0;
+    if (p <= 1) this.peerPendingShares.delete(peer); else this.peerPendingShares.set(peer, p - 1);
+  }
   }
 
   relayShare(share, originPeerId = null, peers = []) {

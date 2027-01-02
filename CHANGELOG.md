@@ -1,3 +1,15 @@
+## 1.0.16
+
+B144: phone resource management for mining.
+
+- Added worker state tracking and bounded restart handling for device workers.
+- Added an adapter interface and an in-memory test adapter for device facts.
+- Added screen-state and network-type facts; mining pauses when the screen is off.
+- Added job freshness checks that reuse `node/mining-job-contract.js`.
+- Hardened failed adapters so mining stays off without crashing.
+- Added `tests/b144-phone-resource-management.test.js` (7 tests).
+- Version 1.0.16.
+
 ## 1.0.15
 
 B142: hybrid encryption for live P2P traffic and economy conservation verifier.

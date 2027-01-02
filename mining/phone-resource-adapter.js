@@ -150,12 +150,16 @@ export class BrowserPhoneResourceAdapter {
       charging,
       thermalState,
       visibilityState,
+      screenState: "on",
+      networkType: "unknown",
       pressureState: pressure,
       timestamp: now,
       batteryStatus: battery ? "available" : "unavailable",
       thermalStatus: pressure ? "available" : "unavailable",
       memoryStatus: nav && nav.deviceMemory !== undefined && nav.deviceMemory !== null ? "available" : "unavailable",
       cpuStatus: "unavailable",
+      screenStatus: "available",
+      networkStatus: "unavailable",
     });
 
     this._lastReadAt = now;

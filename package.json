@@ -1,6 +1,6 @@
 {
   "name": "snn-wallet-web",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Testnet web wallet for SmartNode Network (SNN). Prototype, not for real funds.",
   "private": true,
   "type": "module",

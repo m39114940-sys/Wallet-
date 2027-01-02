@@ -510,12 +510,15 @@ export class ChainNode {
   }
 
   // Serializes only the final durable chain mutation; network downloads stay outside this lock.
+  // A failed mutation must not poison the queue: otherwise every later commit or sync adoption
+  // waits on a promise that never settles and the node stops making progress.
   withChainMutation(fn) {
     const previous = this.chainMutation ?? Promise.resolve();
     let release;
     const current = new Promise((resolve) => { release = resolve; });
-    this.chainMutation = previous.then(() => current);
-    return previous.then(fn).finally(release);
+    this.chainMutation = previous.then(() => current, () => current);
+    const result = previous.then(() => fn(), () => fn());
+    return result.finally(release);
   }
 
   start() {

@@ -23,7 +23,6 @@ import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { SecurityPipeline } from "./security-pipeline.js";
 import { createPeerReputationLedger, offenseCodeForViolation } from "./peer-reputation.js";
 import { FeeMarket } from "./fee-market.js";
-import { computeUnifiedFee } from "./dynamic-unified-fees.js";
 import { RewardClaimStore } from "./reward-claim-store.js";
 import { PhoneMiningSupervisor } from "./phone-mining-supervisor.js";
 import { DurableMiningSubmissionStore } from "./mining-submission-store.js";
@@ -1909,11 +1908,13 @@ export class ChainNode {
     this.mempoolStore.save(this.#mempoolRecords());
   }
 
-  #feeHoldAmount(tx, raw = tx) {
+  #feeHoldAmount(tx, raw = tx, sendFee = this.nextFee()) {
     const limit = tx?.gasLimit ?? tx?.limit ?? tx?.resourceUnits ??
       raw?.gasLimit ?? raw?.limit ?? raw?.resourceUnits ?? 0;
-    const fee = computeUnifiedFee({ utilisationBps: 0n, resourceUnits: typeof limit === "bigint" ? limit : (Number(limit) || 0) });
-    return fee.totalFee;
+    const units = typeof limit === "bigint" ? limit : (Number(limit) || 0);
+    // Hold the actual next-block send fee plus the worst-case execution fee, so a
+    // dynamic send fee from a full parent cannot exceed the hold at settlement.
+    return sendFee + executionFeeFor(units, DEFAULT_FEES_V11);
   }
 
   #settlementHoldId(txId) {
@@ -1933,14 +1934,13 @@ export class ChainNode {
       if (!tx) continue;
       if (isWithdrawal(tx)) return 0n;
       const parent = block.height > 0 ? this.blocks[block.height - 1] : this.genesis;
-      const fee = feeOf(parent ?? this.genesis, this.genesis);
-      return fee > hold.amount ? hold.amount : fee;
+      return feeOf(parent ?? this.genesis, this.genesis);
     }
     return this.#maxAdmission(hold);
   }
 
   #buildSettlementRecord(txIdToRecord, outcome, hold, options = {}) {
-    const held = hold ? hold.amount : 0n;
+    let held = hold ? hold.amount : 0n;
     const big = (value, fallback = 0n) => {
       if (value === undefined || value === null) return fallback;
       try { return BigInt(value); } catch { return fallback; }
@@ -1976,6 +1976,14 @@ export class ChainNode {
       executionReason = "EXECUTION_COST_REAL";
     }
     if (admissionFee < 0n || executionFee < 0n) throw new ChainError("FEE_MODEL_AMOUNT_INVALID", "مبلغ رسم غير صالح.");
+    // A pending transaction can wait across blocks while the parent-utilisation
+    // send fee rises. The ledger debits the real block fee, so the settlement
+    // record and hold must reflect that amount instead of capping it at the
+    // admission estimate.
+    if (outcome === "Committed" && hold && admissionFee > held) {
+      held = admissionFee;
+      hold.amount = held;
+    }
     if (admissionFee + executionFee > held) throw new ChainError("FEE_MODEL_OVERCHARGE", "الرسم المطلوب يتجاوز مبلغ الاحتجاز.");
     const charged = admissionFee + executionFee;
     const refunded = held - charged;
@@ -2172,8 +2180,8 @@ export class ChainNode {
     if (this.mempoolStore) this.mempoolStore.assertCapacity(this.#mempoolRecords({ tx }));
 
     const lifecycleState = this.txLifecycle ? this.txLifecycle.status(id).state : "UNKNOWN";
-    const sendFee = computeUnifiedFee({ utilisationBps: 0n, resourceUnits: 0n }).sendFee;
-    const holdAmount = this.#feeHoldAmount(tx, raw);
+    const sendFee = this.nextFee();
+    const holdAmount = this.#feeHoldAmount(tx, raw, sendFee);
     // A terminal transaction can never re-enter. Still validate it against a shadow copy first
     // so a replay or a second spend with the same nonce reports the stable ledger reason code.
     if (this.txLifecycle && lifecycleState !== "UNKNOWN" && lifecycleState !== "Committed" && this.txLifecycle.isTerminal(id)) {
@@ -2881,12 +2889,12 @@ export class ChainNode {
       // The fee actually debited for an SNN transaction is the block fee of the
       // parent (feeOf), not a value read from tx fields that normalise away.
       // Withdrawals pay no user fee. Charge only what the ledger moved.
-      const blockFee = feeOf(block, this.genesis);
+      const blockFee = feeOf(this.tip, this.genesis);
       for (const tx of block.txs ?? []) {
         const id = txId(tx);
         const hold = this.feeHolds.get(id);
         if (!hold) continue;
-        const admission = isWithdrawal(tx) ? 0n : (blockFee > hold.amount ? hold.amount : blockFee);
+        const admission = isWithdrawal(tx) ? 0n : blockFee;
         // Consensus currently debits only the admission fee for an SNN transfer.
         // The execution hold is therefore refunded in full; execution cost is real (zero here).
         try {

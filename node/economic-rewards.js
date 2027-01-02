@@ -96,7 +96,8 @@ export class RewardDistributor {
     }
     if (validators + miners + treasury + burn !== 10000n) fail("REWARD_SPLIT_SUM_INVALID", "Split bps must sum to 10000.");
     // Single source of truth: econ/fee-policy.js owns the split arithmetic.
-    const split = splitByBps(fee, { validators, miners, treasury, burn }, "burn");
+    // The rounding remainder goes to validators, matching splitBaseFee/splitApprovedFee.
+    const split = splitByBps(fee, { validators, miners, treasury, burn }, "validators");
     return Object.freeze({ validators: split.validators, miners: split.miners, treasury: split.treasury, burn: split.burn });
   }
 }

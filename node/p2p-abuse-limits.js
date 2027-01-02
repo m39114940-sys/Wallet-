@@ -261,3 +261,88 @@ export class BoundedQueue {
     };
   }
 }
+
+// B146: bounded inbound message queue per peer with a total buffered-byte cap.
+// Fails closed with P2P_QUEUE_OVERFLOW instead of growing memory under a flood.
+export class P2PInboundQueue {
+  constructor({ maxPendingPerPeer = 64, maxPendingGlobal = 1024, maxBufferedBytesPerPeer = 1024 * 1024 } = {}) {
+    if (!Number.isSafeInteger(maxPendingPerPeer) || maxPendingPerPeer < 1) throw new TypeError("maxPendingPerPeer must be a positive safe integer");
+    if (!Number.isSafeInteger(maxPendingGlobal) || maxPendingGlobal < 1) throw new TypeError("maxPendingGlobal must be a positive safe integer");
+    if (!Number.isSafeInteger(maxBufferedBytesPerPeer) || maxBufferedBytesPerPeer < 1) throw new TypeError("maxBufferedBytesPerPeer must be a positive safe integer");
+    this.maxPendingPerPeer = maxPendingPerPeer;
+    this.maxPendingGlobal = maxPendingGlobal;
+    this.maxBufferedBytesPerPeer = maxBufferedBytesPerPeer;
+    this.byPeer = new Map();
+    this.total = 0;
+    this.rejected = 0;
+  }
+  enqueue(peerId, size = 0) {
+    const key = typeof peerId === "string" && peerId.length > 0 ? peerId : "unknown";
+    const n = Number.isSafeInteger(size) && size >= 0 ? size : 0;
+    const st = this.byPeer.get(key) ?? { count: 0, bytes: 0 };
+    if (st.count >= this.maxPendingPerPeer) { this.rejected += 1; return { ok: false, code: "P2P_QUEUE_OVERFLOW", stats: this.stats() }; }
+    if (this.total >= this.maxPendingGlobal) { this.rejected += 1; return { ok: false, code: "P2P_QUEUE_OVERFLOW", stats: this.stats() }; }
+    if (st.bytes + n > this.maxBufferedBytesPerPeer) { this.rejected += 1; return { ok: false, code: "P2P_QUEUE_OVERFLOW", stats: this.stats() }; }
+    st.count += 1;
+    st.bytes += n;
+    this.byPeer.set(key, st);
+    this.total += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const cur = this.byPeer.get(key);
+      if (cur) {
+        if (cur.count <= 1) this.byPeer.delete(key);
+        else { cur.count -= 1; cur.bytes = Math.max(0, cur.bytes - n); this.byPeer.set(key, cur); }
+      }
+      if (this.total > 0) this.total -= 1;
+    };
+    return { ok: true, release, stats: this.stats() };
+  }
+  stats() {
+    return { total: this.total, peers: this.byPeer.size, maxPendingPerPeer: this.maxPendingPerPeer, maxPendingGlobal: this.maxPendingGlobal, maxBufferedBytesPerPeer: this.maxBufferedBytesPerPeer, rejected: this.rejected };
+  }
+}
+
+// B146: bounded concurrent in-flight (handshakes / requests) per peer + global.
+export class P2PInflightLimiter {
+  constructor({ maxPerPeer = 8, maxGlobal = 64 } = {}) {
+    if (!Number.isSafeInteger(maxPerPeer) || maxPerPeer < 1) throw new TypeError("maxPerPeer must be a positive safe integer");
+    if (!Number.isSafeInteger(maxGlobal) || maxGlobal < 1) throw new TypeError("maxGlobal must be a positive safe integer");
+    this.maxPerPeer = maxPerPeer;
+    this.maxGlobal = maxGlobal;
+    this.byPeer = new Map();
+    this.total = 0;
+    this.rejected = 0;
+  }
+  acquire(peerId) {
+    const key = typeof peerId === "string" && peerId.length > 0 ? peerId : "unknown";
+    const count = this.byPeer.get(key) ?? 0;
+    if (count >= this.maxPerPeer) { this.rejected += 1; return { ok: false, code: "P2P_PEER_INFLIGHT_LIMIT", stats: this.stats() }; }
+    if (this.total >= this.maxGlobal) { this.rejected += 1; return { ok: false, code: "P2P_PEER_INFLIGHT_LIMIT", stats: this.stats() }; }
+    this.byPeer.set(key, count + 1);
+    this.total += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const cur = this.byPeer.get(key) ?? 0;
+      if (cur <= 1) this.byPeer.delete(key);
+      else this.byPeer.set(key, cur - 1);
+      if (this.total > 0) this.total -= 1;
+    };
+    return { ok: true, release, stats: this.stats() };
+  }
+  release(peerId) {
+    const key = typeof peerId === "string" && peerId.length > 0 ? peerId : "unknown";
+    const cur = this.byPeer.get(key) ?? 0;
+    if (cur <= 1) this.byPeer.delete(key);
+    else this.byPeer.set(key, cur - 1);
+    if (this.total > 0) this.total -= 1;
+  }
+  stats() { return { total: this.total, peers: this.byPeer.size, maxPerPeer: this.maxPerPeer, maxGlobal: this.maxGlobal, rejected: this.rejected }; }
+}
+
+export const P2PHandshakeLimiter = P2PInflightLimiter;
+export const P2PInflightGuard = P2PInflightLimiter;

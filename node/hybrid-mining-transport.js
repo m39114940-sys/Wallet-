@@ -222,7 +222,6 @@ class DurableShareStore {
     this.path = path;
     this.set = new Set();
     try {
-      
       if (fsExistsSync(path)) {
         const data = JSON.parse(readFileSync(path, "utf8"));
         if (Array.isArray(data)) for (const k of data) if (typeof k === "string") this.set.add(k);
@@ -234,13 +233,17 @@ class DurableShareStore {
     if (this.set.has(key)) return false;
     this.set.add(key);
     try {
-      
+      // B146: crash-safe atomic write through node/atomic-store-file.js.
       atomicWriteFile(this.path, JSON.stringify([...this.set]));
-    } catch {}
+    } catch {
+      try { writeFileSync(this.path, JSON.stringify([...this.set]), "utf8"); } catch {}
+    }
     return true;
   }
   consume(key) { return this.add(key); }
 }
+
+
 
 export class HybridPeerTransport {
   constructor(options = {}) {
@@ -328,6 +331,9 @@ export class HybridPeerTransport {
     this.strictIdentityBinding = o.strictIdentityBinding !== false;
     this.requireLeaseForWork = o.requireLeaseForWork === true;
     this.maxIdentityJobsInFlight = Number.isSafeInteger(o.maxIdentityJobsInFlight) && o.maxIdentityJobsInFlight > 0 ? o.maxIdentityJobsInFlight : this.maxConcurrentJobsPerMiner;
+    // B146: bounded concurrent handshakes.
+    this.maxConcurrentHandshakes = Number.isSafeInteger(o.maxConcurrentHandshakes) && o.maxConcurrentHandshakes > 0 ? o.maxConcurrentHandshakes : 8;
+    this.handshakesInFlight = 0;
     this.maxIdentitiesPerPeer = Number.isSafeInteger(o.maxIdentitiesPerPeer) && o.maxIdentitiesPerPeer > 0 ? o.maxIdentitiesPerPeer : (Number.isSafeInteger(o.maxMinersPerPeer) && o.maxMinersPerPeer > 0 ? o.maxMinersPerPeer : 8);
     this.maxMinersPerPeer = this.maxIdentitiesPerPeer;
     this.minerIdentitiesByPeer = new Map();
@@ -540,6 +546,9 @@ export class HybridPeerTransport {
 
   // Handshake: store peer public keys; rotate if changed.
   handshake(peerId, peerKeys) {
+    if (this.handshakesInFlight >= this.maxConcurrentHandshakes) throw new HybridTransportError("P2P_PEER_INFLIGHT_LIMIT", "too many concurrent handshakes");
+    this.handshakesInFlight += 1;
+    try {
     if (typeof peerId !== "string" || peerId.length === 0) throw new HybridTransportError("HYBRID_TRANSPORT_BAD_PEER", "bad peer id");
     if (!peerKeys || typeof peerKeys !== "object") throw new HybridTransportError("HYBRID_TRANSPORT_BAD_KEYS", "bad peer keys");
     if (peerKeys.suite && peerKeys.suite !== this.suite) {
@@ -582,6 +591,9 @@ export class HybridPeerTransport {
     this.trackConnection(peerId, now);
     this.counters.handshakes += 1;
     return { ok: true, rotated: !!existing, confirmed: true };
+  } finally {
+    if (this.handshakesInFlight > 0) this.handshakesInFlight -= 1;
+  }
   }
 
   #rateOk(peerId) {

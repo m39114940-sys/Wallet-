@@ -67,6 +67,10 @@ export class SecurityPipeline {
     this.quota = options.quota ?? null;
     this.ddosGuard = options.ddosGuard ?? null;
     this.requirePostQuantum = options.requirePostQuantum === true;
+    this.maxInflight = Number.isSafeInteger(options.maxInflight) && options.maxInflight > 0 ? options.maxInflight : 0;
+    this.maxInflightPerPeer = Number.isSafeInteger(options.maxInflightPerPeer) && options.maxInflightPerPeer > 0 ? options.maxInflightPerPeer : this.maxInflight;
+    this.inflightByPeer = new Map();
+    this.inflightTotal = 0;
     this.requireEnvelope = options.requireEnvelope === true;
     this.counters = {
       requests: 0,
@@ -233,6 +237,21 @@ export class SecurityPipeline {
     const startIndex = Math.max(0, SECURITY_STAGE_ORDER.indexOf(start));
     const ctx = context ?? {};
     this.counters.requests += 1;
+    // B146: bounded concurrent in-flight requests. Fail closed under a flood.
+    const peerKey = (typeof ctx?.peerId === "string" && ctx.peerId.length > 0) ? ctx.peerId : "unknown";
+    let inflightAcquired = false;
+    if (this.maxInflight > 0) {
+      const perPeer = this.inflightByPeer.get(peerKey) ?? 0;
+      if (perPeer >= this.maxInflightPerPeer || this.inflightTotal >= this.maxInflight) {
+        const code = "P2P_PEER_INFLIGHT_LIMIT";
+        this.#recordRejection("rate", code);
+        this.#recordOffense(ctx, code);
+        throw new SecurityPipelineError("rate", code, code);
+      }
+      this.inflightByPeer.set(peerKey, perPeer + 1);
+      this.inflightTotal += 1;
+      inflightAcquired = true;
+    }
     let currentStage = SECURITY_STAGE_ORDER[startIndex];
     try {
       for (let i = startIndex; i < SECURITY_STAGE_ORDER.length; i += 1) {
@@ -261,6 +280,13 @@ export class SecurityPipeline {
         throw new SecurityPipelineError(stage, code, error?.message ?? code, { ban: error?.ban });
       }
       throw error;
+    } finally {
+      if (inflightAcquired) {
+        const cur = this.inflightByPeer.get(peerKey) ?? 0;
+        if (cur <= 1) this.inflightByPeer.delete(peerKey);
+        else this.inflightByPeer.set(peerKey, cur - 1);
+        if (this.inflightTotal > 0) this.inflightTotal -= 1;
+      }
     }
   }
 

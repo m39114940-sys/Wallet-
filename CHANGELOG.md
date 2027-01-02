@@ -1,3 +1,15 @@
+## 1.0.18
+
+B146: P2P stress and flood hardening.
+
+- Added `P2PInboundQueue` (per-peer and global pending cap, per-peer buffered-byte cap) and `P2PInflightLimiter` in `node/p2p-abuse-limits.js`; both fail closed with `P2P_QUEUE_OVERFLOW` and `P2P_PEER_INFLIGHT_LIMIT`.
+- Gated `SecurityPipeline#run` with optional `maxInflight` / `maxInflightPerPeer` bounds.
+- Bounded inbound share queue and in-flight shares per peer in `node/p2p/mining-share-protocol.js`.
+- Bounded concurrent handshakes in `node/hybrid-mining-transport.js`; `DurableShareStore` now writes through `node/atomic-store-file.js` with an fs fallback.
+- Mapped the new codes to the existing `RATE_LIMIT_EXCEEDED` offense in `node/peer-reputation.js`.
+- Added `tests/b146-p2p-flood-hardening.test.js` (8 tests).
+- Version 1.0.18.
+
 ## 1.0.17
 
 B145: reward security (no double payout, no share replay).
@@ -20,7 +32,7 @@ B144: phone resource management for mining.
 - Added job freshness checks that reuse `node/mining-job-contract.js`.
 - Hardened failed adapters so mining stays off without crashing.
 - Added `tests/b144-phone-resource-management.test.js` (7 tests).
-- Version 1.0.16.
+- Version 1.0.18.
 
 ## 1.0.15
 

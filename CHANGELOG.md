@@ -1,3 +1,13 @@
+## 1.0.13
+
+B141: fix stalled chain mutation queue after a failed mutation.
+
+- Fixed `withChainMutation` so a rejected mutation no longer poisons the serialized mutation queue; later commits and sync adoptions can still run.
+- Added `tests/b141-chain-mutation-queue.test.js`.
+- `npm test`: 0 failures (4 environment skips).
+- `tests/long-outage-load.test.js`: 10 of 10 passing runs on Node v22.12.0.
+- Version 1.0.13.
+
 ## 1.0.12
 
 B140: repository cleanup tooling and triage.

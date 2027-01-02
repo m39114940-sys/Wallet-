@@ -20,6 +20,7 @@ import {
 import { createHash, createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { canonicalJson } from "../chain/crypto.js";
+import { atomicWriteHighWater, highWaterPath, loadHighWater, sha256Hex, verifyHighWater } from "./atomic-store-file.js";
 
 export const ANCHOR_CHECKPOINT_PROTOCOL = "SNN-ANCHOR-CHECKPOINT-V1";
 const SIGNING_DOMAIN = Buffer.from("SNN-INTERNAL-TRUST-ANCHOR-CHECKPOINT-V1\n", "utf8");
@@ -440,6 +441,9 @@ export class AnchorQuorumStore {
   #genesisHash;
   #maxRecords;
   #revokedAnchorIds;
+  #sidecarPath;
+  #identity;
+  #stateText = "";
 
   constructor(path, {
     policy,
@@ -462,6 +466,8 @@ export class AnchorQuorumStore {
     this.#revokedAnchorIds = validateRevocationsInternal(revocations, this.#policy);
     const ledgerPath = resolve(path);
     this.#lockPath = ledgerPath + ".lock";
+    this.#sidecarPath = highWaterPath(ledgerPath);
+    this.#identity = sha256Hex(`anchor-quorum-store:${chainId}:${genesisHash}`);
     let openedFd = null;
     try {
       mkdirSync(dirname(ledgerPath), { recursive: true, mode: 0o700 });
@@ -493,6 +499,37 @@ export class AnchorQuorumStore {
         try { record = JSON.parse(line); } catch { fail("ANCHOR_STORE_CORRUPT"); }
         this.#loadRecord(record);
       }
+      this.#stateText = contents;
+      const sidecar = loadHighWater(this.#sidecarPath, {
+        store: "anchor-quorum-store",
+        identity: this.#identity,
+        codes: {
+          highwaterTooLarge: "ANCHOR_STORE_SIDECAR_CORRUPT",
+          highwaterCorrupt: "ANCHOR_STORE_SIDECAR_CORRUPT",
+          identityMismatch: "ANCHOR_STORE_IDENTITY_MISMATCH",
+        },
+      });
+      if (sidecar === null) {
+        // Legacy anchor floors predate the high-water sidecar. Adopt the
+        // validated ledger and create its sidecar; later rollbacks restore an
+        // old ledger while the newer sidecar survives and are refused.
+        this.#writeSidecar();
+      } else {
+        const check = verifyHighWater({
+          anchor: sidecar,
+          sequence: this.#sequence,
+          stateHash: sha256Hex(contents),
+          stateExists: true,
+          codes: {
+            highwaterMissing: "ANCHOR_STORE_SIDECAR_MISSING",
+            highwaterCorrupt: "ANCHOR_STORE_SIDECAR_CORRUPT",
+            rollback: "ANCHOR_STORE_ROLLBACK",
+            stateMissing: "ANCHOR_STORE_ROLLBACK",
+            hashMismatch: "ANCHOR_STORE_STATE_HASH_MISMATCH",
+          },
+        });
+        if (check.needsAnchor) this.#writeSidecar();
+      }
       this.#fd = openedFd;
       openedFd = null;
     } catch (error) {
@@ -501,7 +538,22 @@ export class AnchorQuorumStore {
       }
       this.#cleanupLock();
       if (error instanceof AnchorQuorumError) throw error;
+      if (typeof error?.code === "string" && error.code.startsWith("ANCHOR_STORE_")) fail(error.code);
       fail("ANCHOR_STORE_IO_ERROR");
+    }
+  }
+
+  #writeSidecar() {
+    try {
+      atomicWriteHighWater(this.#sidecarPath, {
+        store: "anchor-quorum-store",
+        identity: this.#identity,
+        sequence: this.#sequence,
+        stateHash: sha256Hex(this.#stateText),
+      });
+    } catch {
+      this.#failed = true;
+      fail("ANCHOR_STORE_WRITE_FAILED");
     }
   }
 
@@ -581,6 +633,8 @@ export class AnchorQuorumStore {
     }
     this.#sequence = body.sequence;
     this.#lastRecordHash = record.recordHash;
+    this.#stateText += line;
+    this.#writeSidecar();
     return record;
   }
 

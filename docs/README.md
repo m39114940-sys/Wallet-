@@ -349,6 +349,8 @@
 - [AUDIT-2027-01-01-b134.md](AUDIT-2027-01-01-b134.md)
 - [AUDIT-2027-01-01-b135.md](AUDIT-2027-01-01-b135.md)
 - [AUDIT-2027-01-02-b136.md](AUDIT-2027-01-02-b136.md)
+- [security/piece30-adversarial-coverage-matrix.md](security/piece30-adversarial-coverage-matrix.md)
+- [security/piece30-audit-readiness.md](security/piece30-audit-readiness.md)
 - [AUDIT-2026-12-31-b115.md](AUDIT-2026-12-31-b115.md)
 - [AUDIT-2026-12-31-b116.md](AUDIT-2026-12-31-b116.md)
 - [AUDIT-2026-12-31-b117.md](AUDIT-2026-12-31-b117.md)

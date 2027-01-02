@@ -185,7 +185,7 @@ export class ChainNode {
   #feeOpRecorded = new Set();
   // validator: { publicKey, privateKeyDer } or null. A node without a validator key relays and verifies only.
   // storage: "json" (default, chain.json rewritten on every change) or "log" (blocks appended to blocks-log/).
-  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, syncTimeoutMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true, snapshotPath = null, snapshot = null, snapshotDir = null }) {
+  constructor({ dataDir, genesis, validator = null, tlsIdentity = null, nodeIdentity = null, trustedNodes = new Map(), selfUrl = null, roundMs = 1000, lossRate = 0, lossSeed = null, log = () => {}, storage = "json", syncIntervalMs = 30_000, syncTimeoutMs = 30_000, externalMiningProvider = null, peerMining = false, maxMempoolBytes = MAX_MEMPOOL_BYTES, testnetConfig = null, config = null, activationLevel, featureFlags = {}, economicsEnabled = false, enabled = false, healthOptions = {}, p2pAbuseLimits = null, authorityRoster = null, authorityRosterPath = null, keystoreProvider = null, keystore = null, keyProvider = null, peerSourceLimits = null, hybridTransport = null, requireEncryption = undefined, anchorPath = null, externalAnchor = null, maxTxTransitionEntries, maxTxTransitionBytes, maxTxSettlementEntries, maxTxSettlementBytes, maxMempoolEntries, maxWitnessEntries, maxWitnessBytes, maxAdmissionLedgerEntries, maxAdmissionLedgerBytes, maxMiningLeaseEntries, maxMiningLeaseBytes, maxEvidenceEntries, maxEvidenceBytes, auditRetentionDepth, sealedSegmentMaxEntries, delayMs = 0, delayJitter = false, duplicateRate = 0, reorderWindowMs = 0, electionRule, electionMinimumStake, electionValidatorCount, ownerKeys = null, ownerThreshold = null, ownerEnabled = true, snapshotPath = null, snapshot = null, snapshotDir = null }) {
     if (storage !== "json" && storage !== "log") throw new Error("نوع التخزين غير معروف.");
     this.p2pAbuseLimits = normalizeP2PAbuseLimits(p2pAbuseLimits ?? {});
     this.peerSourceLimits = normalizePeerSourceLimits(peerSourceLimits ?? {});
@@ -400,6 +400,12 @@ export class ChainNode {
     this.stage5 = new ConsensusEconomicsIntegration({ enabled: ownerEnabled !== false, featureFlags: { consensusFinality: ownerEnabled !== false }, dataDir });
     this.activationLevel = Number.isInteger(activationLevel) ? activationLevel : (this.testnetConfig?.activationLevel ?? 0);
     this.featureFlags = featureFlags ?? {};
+    this.config = config ?? {};
+    this.p2pConfig = (this.config && typeof this.config === "object" && this.config.p2p && typeof this.config.p2p === "object") ? this.config.p2p : {};
+    if (requireEncryption !== undefined) this.requireEncryption = requireEncryption === true;
+    else if (featureFlags && featureFlags.requireEncryption !== undefined) this.requireEncryption = featureFlags.requireEncryption === true;
+    else if (this.p2pConfig.requireEncryption !== undefined) this.requireEncryption = this.p2pConfig.requireEncryption === true;
+    else this.requireEncryption = false;
     this.economicsEnabled = economicsEnabled || enabled || false;
     this.activation = new ActivationLadder({ level: this.activationLevel });
     this.activationLadder = this.activation;
@@ -1745,6 +1751,9 @@ export class ChainNode {
       if (d > 0) await new Promise((r) => setTimeout(r, d));
     }
     if (this.lossRate > 0 && this.lossRng() < this.lossRate) return false;
+    if (!this.hybridTransport && this.requireEncryption) {
+      throw new HybridTransportError("HYBRID_TRANSPORT_REQUIRED", "hybrid channel required but absent");
+    }
     if (this.hybridTransport) {
       const peerId = await this.ensureHybridPeer(peer);
       const packet = this.hybridTransport.seal(peerId, JSON.stringify({ path, body }), { chainId: this.genesis.chainId });

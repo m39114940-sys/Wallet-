@@ -1,3 +1,13 @@
+## 1.0.9
+
+B137: independent multi-node verification and generated status.
+
+- Wallet network adapter asks configured nodes (minimum 3) for chain head and state proof and verifies locally; outcomes verified/conflict/unverified.
+- Offline local-ledger mode remains clearly labelled local and unverified.
+- Added scripts/status.mjs generating docs/STATUS.md; release checklist gates bound to commands.
+- Consolidated duplicate predictability math re-export module.
+- Docs: audit B137, known gaps updated.
+
 ## 1.0.8
 
 B136: anti-prediction math system inside the P2P protocols.

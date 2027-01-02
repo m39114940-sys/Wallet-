@@ -2,6 +2,7 @@
 // Lifecycle: idle -> running -> paused -> resumed -> stopped.
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
 import { PhoneResourcePolicy } from "./phone-resource-supervisor.js";
+import { validateMiningJob } from "./mining-job-contract.js";
 
 export class PhoneMiningSupervisorError extends Error {
   constructor(code, message) { super(message ?? code); this.name = "PhoneMiningSupervisorError"; this.code = code; }
@@ -89,6 +90,10 @@ export class PhoneMiningSupervisor {
     this.consecutivePauses = 0;
     this.transitions = [];
     this.lastTickAt = 0;
+    this.currentJob = null;
+    this.job = null;
+    this.lastStateChangeReason = null;
+    this.lastStateChangeAt = this.now();
     this.load();
   }
 
@@ -102,19 +107,29 @@ export class PhoneMiningSupervisor {
     const from = this.state;
     this.transitions.push({ from, to, reason: reason ?? null, at: this.now() });
     this.state = to;
+    this.lastStateChangeReason = reason ?? null;
+    this.lastStateChangeAt = this.now();
     this.logger(`phone-mining: ${from} -> ${to} (${reason ?? ""})`);
   }
 
   start(job = {}) {
     if (this.state === "running") return this.status();
     if (this.state === "paused") fail("PHONE_MINING_ALREADY_PAUSED", "resume first");
-    // B122: production mining requires a trusted local resource adapter; without it
-    // the supervisor cannot enforce device limits, so it fails closed.
     if (this.productionMode && !this.resourceAdapter) {
       fail("PHONE_RESOURCE_ADAPTER_REQUIRED", "Production phone mining requires a trusted resource adapter.");
     }
+    const incomingJob = (job && typeof job === "object" && (job.job || job.currentJob || job.version === 1 || job.jobId || job.height !== undefined))
+      ? (job.job ?? job.currentJob ?? (job.version === 1 ? job : null))
+      : null;
+    // Only treat a real job-contract object as a current job; simple {jobId,height} is config.
+    if (incomingJob && typeof incomingJob === "object" && incomingJob.version === 1 && typeof incomingJob.jobId === "string") {
+      try { validateMiningJob(incomingJob); } catch (e) { fail("PHONE_MINING_JOB_INVALID", e?.message ?? "job invalid"); }
+      this.currentJob = incomingJob;
+      this.job = incomingJob;
+    }
     this.jobId = (job.jobId === undefined || job.jobId === null) ? this.jobId : String(job.jobId);
-    this.height = Number.isSafeInteger(job.height) ? job.height : this.height;
+    if (this.currentJob && !this.jobId) this.jobId = this.currentJob.jobId;
+    this.height = Number.isSafeInteger(job.height) ? job.height : (this.currentJob ? this.currentJob.height : this.height);
     this.currentNonce = Number.isSafeInteger(job.startNonce) ? job.startNonce : (this.currentNonce ?? 0);
     if (this.jobId && !/^[0-9a-f]{64}$/i.test(this.jobId)) fail("PHONE_MINING_JOB_INVALID", "jobId invalid");
     this.pauseReason = null;
@@ -223,6 +238,8 @@ export class PhoneMiningSupervisor {
       pauseReason: this.pauseReason,
       consecutivePauses: this.consecutivePauses,
       backoffUntil: this.backoffUntil,
+      job: this.currentJob ?? this.job ?? null,
+      currentJob: this.currentJob ?? this.job ?? null,
       savedAt: this.now(),
     };
     try {
@@ -243,6 +260,8 @@ export class PhoneMiningSupervisor {
     this.jobId = (raw.jobId === null || raw.jobId === undefined) ? null : String(raw.jobId);
     this.height = Number.isSafeInteger(raw.height) ? raw.height : null;
     this.currentNonce = Number.isSafeInteger(raw.currentNonce) ? raw.currentNonce : 0;
+    if (raw.job && typeof raw.job === "object") { this.currentJob = raw.job; this.job = raw.job; if (!this.jobId) this.jobId = raw.job.jobId; }
+    if (raw.currentJob && typeof raw.currentJob === "object") { this.currentJob = raw.currentJob; this.job = raw.currentJob; }
     this.sharesSent = new Set(Array.isArray(raw.sharesSent) ? raw.sharesSent.filter((x) => typeof x === "string") : []);
     this.pauseReason = (typeof raw.pauseReason === "string") ? raw.pauseReason : null;
     this.consecutivePauses = Number.isSafeInteger(raw.consecutivePauses) ? raw.consecutivePauses : 0;
@@ -251,18 +270,76 @@ export class PhoneMiningSupervisor {
   }
 
   // Stale job handling: if height changed or job expired, discard old work.
-  invalidateIfStale(currentHeight, currentJobId = null) {
+  invalidateIfStale(currentHeight, currentJobId = null, context = null) {
     const heightChanged = Number.isSafeInteger(currentHeight) && this.height !== null && currentHeight !== this.height;
     const jobChanged = currentJobId !== null && currentJobId !== undefined && String(currentJobId) !== String(this.jobId);
-    if (heightChanged || jobChanged) {
-      this.jobId = currentJobId !== null && currentJobId !== undefined ? String(currentJobId) : null;
-      this.height = Number.isSafeInteger(currentHeight) ? currentHeight : null;
+    let jobStale = false;
+    let jobReason = null;
+    const activeJob = this.currentJob ?? this.job;
+    if (activeJob && context && typeof context === "object") {
+      try {
+        validateMiningJob(activeJob);
+        if (context.chainId !== undefined && activeJob.chainId !== context.chainId) jobStale = true;
+        if (context.currentTip && typeof context.currentTip === "object") {
+          if (activeJob.height !== context.currentTip.height + 1 ||
+              activeJob.parentHash !== context.currentTip.hash ||
+              activeJob.timestamp <= context.currentTip.timestamp) jobStale = true;
+        }
+        if (context.expectedTarget !== undefined) {
+          const expected = (typeof context.expectedTarget === "bigint") ? context.expectedTarget.toString(16) : String(context.expectedTarget);
+          if (activeJob.target !== expected) jobStale = true;
+        }
+      } catch (e) {
+        jobStale = true;
+        jobReason = e?.code ?? "MINING_JOB_INVALID";
+      }
+    }
+    if (heightChanged || jobChanged || jobStale) {
+      this.jobId = currentJobId !== null && currentJobId !== undefined ? String(currentJobId) : (context && context.jobId ? String(context.jobId) : null);
+      this.height = Number.isSafeInteger(currentHeight) ? currentHeight : (context && Number.isSafeInteger(context.height) ? context.height : null);
       this.currentNonce = 0;
       this.sharesSent.clear();
+      if (jobStale) { this.currentJob = null; this.job = null; }
       this.save();
-      return { invalidated: true, reason: heightChanged ? "height-changed" : "job-changed" };
+      return { invalidated: true, reason: heightChanged ? "height-changed" : (jobChanged ? "job-changed" : (jobReason ?? "job-stale")) };
     }
     return { invalidated: false };
+  }
+
+  validateJob(job = null, context = {}) {
+    const targetJob = job ?? this.currentJob ?? this.job;
+    if (!targetJob) return { ok: true, reason: null };
+    try {
+      validateMiningJob(targetJob);
+      if (context && typeof context === "object") {
+        if (context.chainId !== undefined && targetJob.chainId !== context.chainId) return { ok: false, reason: "MINING_JOB_WRONG_CHAIN" };
+        if (context.currentTip && typeof context.currentTip === "object") {
+          if (targetJob.height !== context.currentTip.height + 1 ||
+              targetJob.parentHash !== context.currentTip.hash ||
+              targetJob.timestamp <= context.currentTip.timestamp) return { ok: false, reason: "MINING_JOB_STALE" };
+        }
+        if (context.expectedTarget !== undefined) {
+          const expected = (typeof context.expectedTarget === "bigint") ? context.expectedTarget.toString(16) : String(context.expectedTarget);
+          if (targetJob.target !== expected) return { ok: false, reason: "MINING_JOB_TARGET_MISMATCH" };
+        }
+      }
+      return { ok: true, reason: null };
+    } catch (e) {
+      return { ok: false, reason: e?.code ?? "MINING_JOB_INVALID", error: e };
+    }
+  }
+  isJobStale(...args) { return !this.validateJob(...args).ok; }
+  jobIsCurrent(...args) { return this.validateJob(...args).ok; }
+  checkJob(...args) { return this.validateJob(...args); }
+  ensureJobCurrent(job = null, context = {}) {
+    const result = this.validateJob(job, context);
+    if (!result.ok) fail(result.reason ?? "MINING_JOB_STALE", "Mining job is stale.");
+    return result;
+  }
+  rejectStaleJob(job = null, context = {}) {
+    const result = this.validateJob(job, context);
+    if (!result.ok) fail(result.reason ?? "MINING_JOB_STALE", "Mining job is stale.");
+    return result;
   }
 
   status() {

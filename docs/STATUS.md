@@ -33,7 +33,7 @@ Status legend: CLOSED (evidence in this repo) or STILL OPEN - NEEDS OWNER DECISI
 
 B142: hybrid encryption for live P2P traffic and economy conservation verifier.
 
-- `p2p.requireEncryption` defaults to true; plaintext fallback only when explicitly false.
+- `p2p.requireEncryption` defaults to false (classic path preserved); explicit true fails closed.
 - Added bounded key lifetime and rekey decision helpers to `HybridPeerTransport`.
 - Added `scripts/economy-audit.mjs` and `node/economy-audit.js`.
 - Version 1.0.14.

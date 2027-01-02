@@ -277,12 +277,9 @@ export class HybridPeerTransport {
       : (typeof o.randomBytes === "function" ? o.randomBytes : () => randomBytes(16)));
     this.requireEncryption = o.requireEncryption !== false;
     // Bounded key lifetime / rekey thresholds (injected clock drives time bound).
-    const msgAliases = [o.rekeyAfterMessages, o.maxMessagesPerKey, o.messageLimit, o.rekeyMessageCount, o.keyLifetimeMessages, o.messagesPerKey];
-    this.rekeyAfterMessages = msgAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
-    const byteAliases = [o.rekeyAfterBytes, o.maxBytesPerKey, o.byteLimit, o.rekeyByteCount, o.keyLifetimeBytes, o.bytesPerKey];
-    this.rekeyAfterBytes = byteAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
-    const timeAliases = [o.rekeyAfterMs, o.keyLifetimeMs, o.maxKeyAgeMs, o.rekeyIntervalMs, o.keyLifetime, o.rekeyAfterTimeMs];
-    this.rekeyAfterMs = timeAliases.find((v) => Number.isSafeInteger(v) && v > 0) ?? null;
+    this.rekeyAfterMessages = Number.isSafeInteger(o.rekeyAfterMessages) && o.rekeyAfterMessages > 0 ? o.rekeyAfterMessages : null;
+    this.rekeyAfterBytes = Number.isSafeInteger(o.rekeyAfterBytes) && o.rekeyAfterBytes > 0 ? o.rekeyAfterBytes : null;
+    this.rekeyAfterMs = Number.isSafeInteger(o.rekeyAfterMs) && o.rekeyAfterMs > 0 ? o.rekeyAfterMs : null;
     this.autoRekey = o.autoRekey === true;
     this.sessionMessageCounts = new Map();
     this.sessionByteCounts = new Map();
@@ -471,11 +468,6 @@ export class HybridPeerTransport {
     }
     return false;
   }
-  needsRekey(peerId = null) { return this.shouldRekey(peerId); }
-  rekeyDue(peerId = null) { return this.shouldRekey(peerId); }
-  isRekeyDue(peerId = null) { return this.shouldRekey(peerId); }
-  rekeyRequired(peerId = null) { return this.shouldRekey(peerId); }
-  checkRekey(peerId = null) { return this.shouldRekey(peerId); }
 
   rekey(peerId = null, options = {}) {
     const xsk = x25519.utils.randomSecretKey();
@@ -581,9 +573,7 @@ export class HybridPeerTransport {
       this.counters.keyRotations += 1;
     }
     const now = nowMs(this.now);
-    const entropyHex = Buffer.from(this.entropy()).toString("hex");
-    const sessionId = sha256Hex(`${peerId}:${Buffer.from(normalized.x25519PublicKey).toString("hex")}:${now}:${entropyHex}`);
-    this.peers.set(peerId, { keys: normalized, since: now, confirmed: true, sessionId });
+    this.peers.set(peerId, { keys: normalized, since: now, confirmed: true });
     this.sessionMessageCounts.set(peerId, 0);
     this.sessionByteCounts.set(peerId, 0);
     this.sessionStartedAt.set(peerId, now);

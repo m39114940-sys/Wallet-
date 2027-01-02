@@ -402,10 +402,10 @@ export class ChainNode {
     this.featureFlags = featureFlags ?? {};
     this.config = config ?? {};
     this.p2pConfig = (this.config && typeof this.config === "object" && this.config.p2p && typeof this.config.p2p === "object") ? this.config.p2p : {};
-    if (requireEncryption !== undefined) this.requireEncryption = requireEncryption !== false;
-    else if (featureFlags && featureFlags.requireEncryption !== undefined) this.requireEncryption = featureFlags.requireEncryption !== false;
-    else if (this.p2pConfig.requireEncryption !== undefined) this.requireEncryption = this.p2pConfig.requireEncryption !== false;
-    else this.requireEncryption = true;
+    if (requireEncryption !== undefined) this.requireEncryption = requireEncryption === true;
+    else if (featureFlags && featureFlags.requireEncryption !== undefined) this.requireEncryption = featureFlags.requireEncryption === true;
+    else if (this.p2pConfig.requireEncryption !== undefined) this.requireEncryption = this.p2pConfig.requireEncryption === true;
+    else this.requireEncryption = false;
     this.economicsEnabled = economicsEnabled || enabled || false;
     this.activation = new ActivationLadder({ level: this.activationLevel });
     this.activationLadder = this.activation;

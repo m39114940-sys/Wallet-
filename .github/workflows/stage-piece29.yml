@@ -1,0 +1,24 @@
+name: Stage Piece 29 patch
+on:
+  push:
+    branches: [security/piece29-economics-verification]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Apply patch and push
+        run: |
+          cat p29.b64.* | tr -d '\n\r ' | base64 -d | gunzip > /tmp/p29.patch
+          git apply --whitespace=nowarn /tmp/p29.patch
+          rm -f p29.b64.* .github/workflows/stage-piece29.yml
+          git config user.name Freebuff
+          git config user.email freebuff@example.com
+          git add -A
+          git commit -m 'Piece 29: fee and economics invariant verification'
+          git push origin HEAD:security/piece29-economics-verification

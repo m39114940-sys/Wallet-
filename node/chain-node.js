@@ -18,6 +18,9 @@ import { createAdmissionChallenge } from "./p2p-admission-hashcash.js";
 import { P2P_ADMISSION_PURPOSES, admissionDifficultyBitsForPurpose, admissionPurposeForPath, isSessionAdmissionPath } from "./p2p-network-paths.js";
 import { requireInboundAdmission } from "./p2p-request-admission.js";
 import { normalizePeerSourceLimits, peerSourceKeyForAddress, selectDiverseTargets, PEER_SOURCE_LIMIT_DEFAULTS } from "./p2p-source-diversity.js";
+import { samplePeers, verifyQuantumWalkSample } from "./hsp/quantum-walk-sampling.js";
+import { createRoundBeacon } from "./round-beacon.js";
+import { boundedJitter, staggeredDelay, jitteredRetryDelay } from "./p2p-timing-jitter.js";
 import { MiningDistributor } from "./p2p-mining-distribution.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { SecurityPipeline } from "./security-pipeline.js";
@@ -3311,7 +3314,34 @@ export class ChainNode {
         break;
       }
       let progress = false;
-      for (const peer of this.peers) {
+      const peersForRound = [...this.peers];
+      let orderedPeers = peersForRound;
+      try {
+        const beacon = createRoundBeacon({
+          roundId: `sync:${this.genesis.chainId}:${this.tip?.height ?? 0}:${round}`,
+          chainId: this.genesis.chainId,
+          participants: peersForRound,
+        });
+        for (let index = 0; index < peersForRound.length; index += 1) {
+          beacon.commit(peersForRound[index], this.tip?.height ?? 0, index + 1);
+          beacon.reveal(peersForRound[index], this.tip?.height ?? 0, index + 1);
+        }
+        const seed = beacon.seed;
+        const graph = {
+          nodes: peersForRound,
+          edges: peersForRound.flatMap((a, i) => peersForRound.slice(i + 1).map((b) => [a, b, 1])),
+          hamiltonian: "adjacency",
+        };
+        const sample = samplePeers({ seed, graph, candidates: peersForRound, count: peersForRound.length });
+        if (verifyQuantumWalkSample(sample, graph) && sample.selected.length === peersForRound.length) {
+          orderedPeers = sample.selected;
+        }
+      } catch {
+        orderedPeers = peersForRound;
+      }
+      for (let peerIndex = 0; peerIndex < orderedPeers.length; peerIndex += 1) {
+        const peer = orderedPeers[peerIndex];
+        if (peerIndex > 0) await new Promise((resolve) => setTimeout(resolve, staggeredDelay(peerIndex, 50)));
         if (this.closing || this.closed) break;
         if (deadline !== Infinity && Date.now() >= deadline) break;
         let lastErr = null;
@@ -3327,7 +3357,7 @@ export class ChainNode {
             if (this.storageFault !== null || err?.code === "STORAGE_FAULT") throw err;
             lastErr = err;
             anyFailure = true;
-            if (attempt < 4) await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+            if (attempt < 4) await new Promise((r) => setTimeout(r, jitteredRetryDelay(attempt, 100, 50, `${peer}:${attempt}`)));
           }
         }
         if (lastErr !== null) {

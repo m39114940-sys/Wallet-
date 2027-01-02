@@ -13,4 +13,4 @@ Status legend: CLOSED (evidence in this repo) or STILL OPEN - NEEDS OWNER DECISI
 - VRF wired to proposer selection. — STILL OPEN - NEEDS OWNER DECISION.
 - Validator set fixed from genesis / Sybil protection. — STILL OPEN - NEEDS OWNER DECISION.
 - Quantum-walk peer/committee sampling. — CLOSED for sampling only: `node/hsp/quantum-walk-sampling.js` is a classical algorithm derived from Schrodinger evolution; it is not wired into consensus, block production, or validator selection and adds no quantum security.
-EOF
+- Predictable P2P selection and timing patterns. — CLOSED for sampling and timing only: round beacon plus quantum-walk peer selection and bounded jitter are wired into mining peer selection and sync peer ordering; no consensus, Genesis, or SNN economy change; no mixnet or anonymity claim.

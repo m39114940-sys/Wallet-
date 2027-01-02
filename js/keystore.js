@@ -13,11 +13,12 @@ import {
   PUBLIC_KEY_BYTES,
 } from "./signing.js";
 import { isValidAddress } from "./ledger.js";
+import { MIN_PASSPHRASE_LENGTH, MAX_PASSPHRASE_LENGTH, checkPassphrase } from "./passphrase-policy.js";
+export { MIN_PASSPHRASE_LENGTH, MAX_PASSPHRASE_LENGTH, checkPassphrase } from "./passphrase-policy.js";
 
 export const DEFAULT_ITERATIONS = 600_000;
 export const MIN_ITERATIONS = 100_000;
 export const MAX_ITERATIONS = 1_000_000; // upper bound so a crafted file cannot exhaust a phone's CPU
-export const MAX_PASSPHRASE_LENGTH = 256;
 export const MAX_KEYSTORE_BYTES = 4096;
 
 const KEYSTORE_KEYS = ["address", "cipher", "format", "kdf", "publicKey", "version"];
@@ -43,6 +44,7 @@ async function deriveWrappingKey(passphrase, salt, iterations) {
 }
 
 export async function createKeystore(passphrase, iterations = DEFAULT_ITERATIONS) {
+  checkPassphrase(passphrase);
   let privateKeyDer = null;
   try {
     const account = await createAccount();
@@ -164,7 +166,7 @@ export async function changeKeystorePassphrase(keystore, oldPassphrase, newPassp
   if (typeof oldPassphrase !== "string" || oldPassphrase.length === 0 || oldPassphrase.length > MAX_PASSPHRASE_LENGTH) {
     throw new Error("كلمة المرور غير صحيحة أو ملف المحفظة تالف.");
   }
-  if (typeof newPassphrase !== "string" || newPassphrase.length === 0 || newPassphrase.length > MAX_PASSPHRASE_LENGTH) {
+  if (typeof newPassphrase !== "string" || newPassphrase.length < MIN_PASSPHRASE_LENGTH || newPassphrase.length > MAX_PASSPHRASE_LENGTH) {
     throw new Error("كلمة المرور قصيرة أو غير صالحة.");
   }
   if (newPassphrase === oldPassphrase) {

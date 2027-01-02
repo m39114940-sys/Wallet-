@@ -1,3 +1,15 @@
+## 1.0.19
+
+B147: security hardening (passphrase policy, log redaction, verification, peer reputation).
+
+- Added `js/passphrase-policy.js` as the single source of truth for the passphrase rule (`MIN_PASSPHRASE_LENGTH` 10, `MAX_PASSPHRASE_LENGTH` 256, `checkPassphrase`); `node/passphrase-policy.js` re-exports it.
+- Applied the policy on creation and rekey in `js/keystore.js`, `js/ledger-seal.js`, `node/keyfile.js` and `node/wallet-storage.js`; opening a file made before the policy only rejects an empty or oversized passphrase, so old wallets still open.
+- Added `js/redact.js` / `node/redact.js` and used it at the log boundary in `js/app.js` and `node/cli.js` so secrets, session ids and long key material do not reach logs.
+- `node/wallet-network-adapter.js` now fails closed with `MULTINODE_VERIFICATION_REQUIRED` when enough nodes are configured to cross-check and the result is `conflict` or `unverified`; single-node use stays available when only one node is configured or `devMode` is explicit.
+- `node/hybrid-mining-transport.js` refuses a banned peer at handshake with `HYBRID_TRANSPORT_PEER_BANNED` when a `PeerReputationLedger` is supplied.
+- Added `tests/b147-security-hardening.test.js` (8 tests).
+- Version 1.0.19.
+
 ## 1.0.18
 
 B146: P2P stress and flood hardening.
@@ -32,7 +44,7 @@ B144: phone resource management for mining.
 - Added job freshness checks that reuse `node/mining-job-contract.js`.
 - Hardened failed adapters so mining stays off without crashing.
 - Added `tests/b144-phone-resource-management.test.js` (7 tests).
-- Version 1.0.18.
+- Version 1.0.19.
 
 ## 1.0.15
 

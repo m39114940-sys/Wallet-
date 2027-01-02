@@ -5,6 +5,7 @@ import { buildTransferSummary } from "./txsummary.js";
 import { deriveLedgerKey, SEALED_LEDGER_FORMAT } from "./ledger-seal.js";
 import { fetchNodeStatus, fetchAccount, fetchHistory, submitTransfer, NodeApiError } from "./node-client.js";
 import { demoFaucetEnabled } from "./faucet-policy.js";
+import { redact } from "./redact.js";
 import { WalletSession } from "./wallet-session.js";
 import { ACTIVITY_EVENTS, DEFAULT_IDLE_LOCK_MS, lockedView } from "./session-policy.js";
 
@@ -418,7 +419,7 @@ async function executeSend(form) {
       cancelPendingSend();
       const expected = err instanceof NodeApiError || err instanceof LedgerError || err?.code === "SESSION_LOCKED";
       setMessage(form, expected ? err.message : "حدث خطأ غير متوقع أثناء الإرسال.");
-      if (!expected) console.error(err);
+      if (!expected) console.error(redact(err));
     } finally {
       confirmButton.disabled = false;
     }
@@ -461,7 +462,7 @@ async function executeSend(form) {
     if (err instanceof LedgerError || err?.code === "SESSION_LOCKED") {
       setMessage(form, err.message);
     } else {
-      console.error(err);
+      console.error(redact(err));
       setMessage(form, "حدث خطأ غير متوقع أثناء الإرسال.");
     }
   } finally {
@@ -522,7 +523,7 @@ $("#create-form").addEventListener("submit", async (event) => {
       "ok",
     );
   } catch (err) {
-    console.error(err);
+    console.error(redact(err));
     setMessage(
       form,
       err.message && err.message.includes("Ed25519")
@@ -634,7 +635,7 @@ $("#rekey-form").addEventListener("submit", async (event) => {
     setMessage(form, "تم تبديل كلمة المرور بنجاح.");
     toast("تم تبديل كلمة المرور", "ok");
   } catch (err) {
-    console.error(err);
+    console.error(redact(err));
     setMessage(form, err.message || "تعذّر تبديل كلمة المرور.");
   } finally {
     setBusy(form, false);

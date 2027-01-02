@@ -5,6 +5,7 @@
 // between chains or wallets. Editing the stored ledger without the passphrase makes decryption fail.
 
 import { fromHex, toHex } from "./signing.js";
+import { MAX_PASSPHRASE_LENGTH } from "./passphrase-policy.js";
 
 const subtle = globalThis.crypto.subtle;
 const encoder = new TextEncoder();
@@ -30,9 +31,11 @@ const concatBytes = (a, b) => {
   return out;
 };
 
-// Derives a non-extractable AES-GCM key from the passphrase. Usable only for encrypt and decrypt.
+// B147: the shared passphrase policy applies when a passphrase is created or changed. Opening an
+// existing sealed ledger must keep working for wallets created before the policy existed, so
+// decryption only rejects an empty passphrase.
 export async function deriveLedgerKey(passphrase, keystoreSaltHex, iterations) {
-  if (typeof passphrase !== "string" || passphrase.length === 0) throw new Error("كلمة المرور مطلوبة.");
+  if (typeof passphrase !== "string" || passphrase.length === 0 || passphrase.length > MAX_PASSPHRASE_LENGTH) throw new Error("كلمة المرور مطلوبة.");
   if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
     throw new Error("عدد تكرارات KDF غير صالح.");
   }

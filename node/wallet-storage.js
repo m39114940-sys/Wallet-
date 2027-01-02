@@ -16,7 +16,8 @@ export class WalletStorageError extends Error {
 const fail = (code, message) => { throw new WalletStorageError(code, message); };
 
 export const WALLET_FORMAT_VERSION = 1;
-export const MIN_PASSWORD_LENGTH = 8;
+import { MIN_PASSPHRASE_LENGTH as MIN_PASSWORD_LENGTH, MAX_PASSPHRASE_LENGTH as MAX_PASSWORD_LENGTH } from "../js/passphrase-policy.js";
+export { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH };
 export const SCRYPT_N = 16384;
 export const SCRYPT_R = 8;
 export const SCRYPT_P = 1;
@@ -141,7 +142,7 @@ export function recoverWallet(filePath) {
 // Encryption at rest: AES-256-GCM with scrypt KDF.
 export function encryptWallet(wallet, password) {
   validateWalletInput(wallet);
-  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
     fail("WALLET_PASSWORD_INVALID", "Password too short.");
   }
   const salt = randomBytes(SALT_LENGTH);
@@ -179,7 +180,9 @@ export function decryptWallet(blob, password) {
   if (!blob || typeof blob !== "object" || Array.isArray(blob)) fail("WALLET_BLOB_INVALID", "Invalid encrypted wallet.");
   if (blob.version !== WALLET_FORMAT_VERSION) fail("WALLET_VERSION_INVALID", "Unsupported wallet version.");
   if (blob.cipher !== "aes-256-gcm" || blob.kdf !== "scrypt") fail("WALLET_CIPHER_INVALID", "Unsupported cipher/kdf.");
-  if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
+  // B147: the shared policy applies when a password is created or changed. A wallet created before
+  // the policy existed must still open, so decryption only rejects an empty or oversized password.
+  if (typeof password !== "string" || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
   let salt, iv, tag, ct;
   try {
     salt = decodeCanonicalBase64(blob.salt, "salt");
@@ -236,8 +239,8 @@ export class ExternalWalletAdapter {
 }
 export function rekeyWallet(filePath, oldPassword, newPassword) {
   if (typeof filePath !== "string" || filePath.length === 0) fail("WALLET_PATH_INVALID", "Invalid file path.");
-  if (typeof oldPassword !== "string" || oldPassword.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
-  if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
+  if (typeof oldPassword !== "string" || oldPassword.length === 0 || oldPassword.length > MAX_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
+  if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) fail("WALLET_PASSWORD_INVALID", "Password too short.");
   if (oldPassword === newPassword) fail("WALLET_PASSWORD_INVALID", "New password must differ from old password.");
 
   const blob = readWalletFile(filePath);

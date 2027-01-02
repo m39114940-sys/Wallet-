@@ -14,6 +14,8 @@ export class RewardClaimError extends Error {
 const fail = (code, message) => { throw new RewardClaimError(code, message); };
 
 const HEX64 = /^[0-9a-f]{64}$/i;
+const HIGHWATER_VERSION = 1;
+const HIGHWATER_STORE = "reward-claim-store";
 const firstDefined = (obj, keys) => {
   for (const k of keys) {
     if (obj[k] !== undefined && obj[k] !== null) return obj[k];
@@ -44,6 +46,8 @@ export class RewardClaimStore {
     this.idempotentReplays = 0;
     this.loadErrors = [];
     this.rejectedShares = 0;
+    this.sequence = 0;
+    this.sidecarPath = filePath ? `${filePath}.highwater.json` : null;
     if (this.filePath) this.load();
   }
 
@@ -74,6 +78,79 @@ export class RewardClaimStore {
     return true;
   }
 
+  #stateDigestFromText(text) {
+    const used = new Set();
+    const idems = new Set();
+    const claims = new Map();
+    let sequence = 0;
+    for (const line of String(text).split("\n")) {
+      if (line === "") continue;
+      let obj;
+      try { obj = JSON.parse(line); } catch { continue; }
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+      if (obj.type === "meta") {
+        if (Number.isSafeInteger(obj.sequence) && obj.sequence > sequence) sequence = obj.sequence;
+      } else if (obj.type === "sig") {
+        if (typeof obj.value === "string" && HEX64.test(obj.value)) used.add(obj.value);
+      } else if (obj.type === "idempotency") {
+        if (typeof obj.value === "string" && obj.value.length > 0) idems.add(obj.value);
+      } else if (obj.type === "claim") {
+        if (typeof obj.identity === "string" && obj.identity.length > 0 &&
+            Number.isSafeInteger(obj.height) && obj.height >= 0 &&
+            typeof obj.blockHash === "string" && obj.blockHash.length > 0) {
+          const key = `${obj.identity}:${obj.height}:${obj.blockHash}`;
+          claims.set(key, [key, obj.identity, obj.height, obj.blockHash,
+            obj.peerId ?? null, obj.claimedAt ?? null, obj.idempotencyKey ?? null]);
+        }
+      }
+    }
+    const payload = JSON.stringify({
+      sequence,
+      usedSignatures: [...used].sort(),
+      idempotencyKeys: [...idems].sort(),
+      claims: [...claims.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value),
+    });
+    return { sequence, hash: crypto.createHash("sha256").update(payload).digest("hex") };
+  }
+
+  #readSidecar() {
+    if (!this.sidecarPath || !this.fs.existsSync(this.sidecarPath)) return null;
+    let text;
+    try { text = this.fs.readFileSync(this.sidecarPath, "utf8"); } catch { fail("REWARD_CLAIM_SIDECAR_CORRUPT", "claim store high-water sidecar unreadable"); }
+    let doc;
+    try { doc = JSON.parse(text); } catch { fail("REWARD_CLAIM_SIDECAR_CORRUPT", "claim store high-water sidecar is not JSON"); }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc) ||
+        doc.version !== HIGHWATER_VERSION || doc.store !== HIGHWATER_STORE ||
+        !Number.isSafeInteger(doc.sequence) || doc.sequence < 0 ||
+        typeof doc.hash !== "string" || !HEX64.test(doc.hash)) {
+      fail("REWARD_CLAIM_SIDECAR_CORRUPT", "claim store high-water sidecar is invalid");
+    }
+    return doc;
+  }
+
+  #writeSidecar(sequence, hash) {
+    if (!this.sidecarPath) return;
+    const data = JSON.stringify({ version: HIGHWATER_VERSION, store: HIGHWATER_STORE, sequence, hash }) + "\n";
+    const dir = path.dirname(this.sidecarPath);
+    const tmp = `${this.sidecarPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    let fd;
+    try {
+      fd = this.fs.openSync(tmp, "w", 0o600);
+      this.fs.writeSync(fd, data);
+      this.fs.fsyncSync(fd);
+      this.fs.closeSync(fd);
+      fd = undefined;
+      const written = this.fs.readFileSync(tmp, "utf8");
+      if (written !== data) fail("REWARD_CLAIM_WRITE_VERIFY_FAILED", "high-water write verification failed");
+      this.fs.renameSync(tmp, this.sidecarPath);
+      try { this.fs.fsyncSync(this.fs.openSync(dir, "r")); } catch {}
+    } catch (err) {
+      if (fd !== undefined) try { this.fs.closeSync(fd); } catch {}
+      try { if (this.fs.existsSync(tmp)) this.fs.unlinkSync(tmp); } catch {}
+      throw err;
+    }
+  }
+
   appendLine(obj) {
     if (!this.filePath) return;
     const line = JSON.stringify(obj) + "\n";
@@ -83,9 +160,13 @@ export class RewardClaimStore {
     try { existing = this.fs.readFileSync(this.filePath, "utf8"); } catch (err) {
       if (err && err.code !== "ENOENT") throw err;
     }
+    if (existing.length > 0 && !existing.endsWith("\n")) existing += "\n";
+    const nextSequence = this.sequence + 1;
+    const meta = JSON.stringify({ type: "meta", version: 1, sequence: nextSequence }) + "\n";
+    const nextText = existing + line + meta;
     const fd = this.fs.openSync(tmp, "w", 0o600);
     try {
-      this.fs.writeSync(fd, existing + line);
+      this.fs.writeSync(fd, nextText);
       this.fs.fsyncSync(fd);
     } finally {
       this.fs.closeSync(fd);
@@ -96,7 +177,7 @@ export class RewardClaimStore {
       try { this.fs.unlinkSync(tmp); } catch {}
       throw err;
     }
-    if (written !== existing + line) {
+    if (written !== nextText) {
       try { this.fs.unlinkSync(tmp); } catch {}
       fail("REWARD_CLAIM_WRITE_VERIFY_FAILED", "atomic write verification failed");
     }
@@ -107,10 +188,21 @@ export class RewardClaimStore {
       throw err;
     }
     try { this.fs.fsyncSync(this.fs.openSync(dir, "r")); } catch {}
+    this.sequence = nextSequence;
+    const digest = this.#stateDigestFromText(nextText);
+    this.#writeSidecar(nextSequence, digest.hash);
   }
 
   load() {
-    if (!this.filePath || !this.fs.existsSync(this.filePath)) return;
+    if (!this.filePath) return;
+    if (!this.fs.existsSync(this.filePath)) {
+      const missingSidecar = this.#readSidecar();
+      if (missingSidecar !== null && missingSidecar.sequence > 0) {
+        fail("REWARD_CLAIM_ROLLBACK", "claim store state is missing behind its high-water mark");
+      }
+      this.sequence = 0;
+      return;
+    }
     const raw = this.fs.readFileSync(this.filePath, "utf8");
     const lines = raw.split("\n");
     for (let i = 0; i < lines.length; i++) {
@@ -151,6 +243,25 @@ export class RewardClaimStore {
         }
       }
     }
+    const digest = this.#stateDigestFromText(raw);
+    const sidecar = this.#readSidecar();
+    if (sidecar === null) {
+      if (digest.sequence > 0) fail("REWARD_CLAIM_SIDECAR_MISSING", "claim store high-water sidecar is missing");
+      this.sequence = 0;
+      return;
+    }
+    if (digest.sequence < sidecar.sequence) fail("REWARD_CLAIM_ROLLBACK", "claim store state is behind its high-water mark");
+    if (digest.sequence === sidecar.sequence) {
+      if (digest.hash !== sidecar.hash) fail("REWARD_CLAIM_STATE_HASH_MISMATCH", "claim store state does not match its high-water hash");
+      this.sequence = digest.sequence;
+      return;
+    }
+    if (digest.sequence === sidecar.sequence + 1) {
+      this.sequence = digest.sequence;
+      this.#writeSidecar(digest.sequence, digest.hash);
+      return;
+    }
+    fail("REWARD_CLAIM_SIDECAR_CORRUPT", "claim store high-water sidecar is inconsistent");
   }
 
   // Strict miner-identity + finality/chain verification. Fail-closed.
@@ -401,7 +512,9 @@ export class RewardClaimStore {
     for (const claim of this.claims.values()) {
       lines.push(JSON.stringify({ type: "claim", identity: claim.identity, height: claim.height, blockHash: claim.blockHash, peerId: claim.peerId ?? null, claimedAt: claim.claimedAt, idempotencyKey: claim.idempotencyKey ?? null }));
     }
-    const data = lines.length ? (lines.join("\n") + "\n") : "";
+    const nextSequence = this.sequence + 1;
+    lines.push(JSON.stringify({ type: "meta", version: 1, sequence: nextSequence }));
+    const data = lines.join("\n") + "\n";
     const dir = path.dirname(this.filePath);
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
     let fd;
@@ -427,6 +540,9 @@ export class RewardClaimStore {
       throw e;
     }
     try { this.fs.fsyncSync(this.fs.openSync(dir, "r")); } catch {}
+    this.sequence = nextSequence;
+    const digest = this.#stateDigestFromText(data);
+    this.#writeSidecar(nextSequence, digest.hash);
   }
 
   // Reconcile durable claims with the canonical chain: remove claims whose

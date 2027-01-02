@@ -77,7 +77,9 @@ test("B99: rapid pause/resume applies backoff, no spin", () => {
   const dir = mkdtempSync(join(tmpdir(), "b99-"));
   const file = join(dir, "state.json");
   const hotAdapter = { read: () => ({ availableMemoryBytes: 1000, cpuLoad: 0.1, batteryLevel: 1, charging: true, thermalState: "hot", cpuCount: 4 }) };
-  const s = new PhoneMiningSupervisor({ filePath: file, resourceAdapter: hotAdapter, backoffMs: 50, maxBackoffMs: 200 });
+  // Use a controllable clock so backoff is not defeated by timer resolution or CI scheduling.
+  let now = 1000;
+  const s = new PhoneMiningSupervisor({ filePath: file, resourceAdapter: hotAdapter, backoffMs: 50, maxBackoffMs: 200, now: () => now });
   s.start({ jobId: JOB, height: 5, startNonce: 0 });
   s.tick(); // pause
   assert.equal(s.state, "paused");

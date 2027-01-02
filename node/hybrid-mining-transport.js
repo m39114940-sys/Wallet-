@@ -11,6 +11,7 @@ import { x25519 } from "@noble/curves/ed25519.js";
 import { keygen as mlkemKeygen } from "../chain/pqc/mlkem768.js";
 function sha256Hex(value) { return createHash("sha256").update(String(value), "utf8").digest("hex"); }
 import { readCrashSafeJson, writeCrashSafeJson } from "./storage-recovery.js";
+import { atomicWriteFile } from "./atomic-store-file.js";
 import { RewardLedger, RewardAuditTrail, FairWorkAccountant, MiningPeerQuota, MiningMessageValidator, MiningShareQueue, MiningEvidenceStore, MiningMetrics, auditShareWeight } from "./reward-security.js";
 import { join, resolve, dirname } from "node:path";
 import { mkdirSync, existsSync as fsExistsSync, readFileSync, writeFileSync } from "node:fs";
@@ -234,7 +235,7 @@ class DurableShareStore {
     this.set.add(key);
     try {
       
-      writeFileSync(this.path, JSON.stringify([...this.set]), "utf8");
+      atomicWriteFile(this.path, JSON.stringify([...this.set]));
     } catch {}
     return true;
   }
@@ -320,6 +321,7 @@ export class HybridPeerTransport {
     this.minerIdentities = new Map(); // minerId -> publicKey hex (identity binding)
     this.identityByPublicKey = new Map(); // publicKey hex -> minerId
     this.reputation = new Map(); // minerId -> { accepted, rejected, churn, score }
+    this.peerReputation = o.peerReputation ?? o.reputation ?? null;
     this.registeredLeases = new Map(); // minerId -> Set of lease ids
     this.identityJobsInFlight = new Map(); // minerId -> Set of job ids
     this.connectionChurn = new Map(); // peerId -> timestamps
@@ -874,6 +876,20 @@ export class HybridPeerTransport {
 
   requestJob(minerId, jobSpec, minerKey) { return this.issueJob(minerId, jobSpec, minerKey); }
 
+
+  #isBannedPeerHybrid(peer) {
+    const rep = this.peerReputation;
+    if (!rep) return false;
+    try {
+      if (typeof rep.isBanned === "function") {
+        if (rep.isBanned(peer, this.now()) === true) return true;
+        if (rep.isBanned(peer) === true) return true;
+      }
+    } catch {}
+    if (rep instanceof Set) return rep.has(peer);
+    return false;
+  }
+
   submitShare(minerId, jobId, nonce, signature, unitsOrOptions = undefined) {
     const peerId = (typeof minerId === "string" && minerId.length > 0) ? minerId : "unknown";
     const cm = this.peerQuota.checkMessage(peerId);
@@ -909,6 +925,10 @@ export class HybridPeerTransport {
       throw new HybridTransportError("HYBRID_TRANSPORT_REPLAYED_SHARE", "replayed share");
     }
     const job = this.jobs.get(jobId);
+    if (this.#isBannedPeerHybrid(peerId)) {
+      this.counters.sharesRejected += 1;
+      throw new HybridTransportError("MINING_SHARE_PEER_BANNED", "peer is banned");
+    }
     if (!job) {
       this.counters.sharesRejected += 1;
       throw new HybridTransportError("HYBRID_TRANSPORT_UNKNOWN_JOB", "unknown job");

@@ -1,5 +1,7 @@
 name: p30-stage
 on:
+  push:
+    branches: [security/piece30-adversarial-coverage-audit]
   workflow_dispatch:
 permissions:
   contents: write
@@ -9,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: main
           fetch-depth: 0
       - name: stage
         shell: bash
@@ -17,9 +18,10 @@ jobs:
           set -euo pipefail
           cat .github/p30/p1.b64 .github/p30/p2.b64 .github/p30/p3.b64 .github/p30/p4.b64 .github/p30/p5.b64 > /tmp/p.b64
           base64 -d /tmp/p.b64 | gunzip > /tmp/p.patch
+          git apply --whitespace=nowarn /tmp/p.patch
+          rm -rf .github/p30 .github/workflows/p30-stage.yml
           git config user.name "Freebuff"
           git config user.email "freebuff@example.com"
-          git checkout -B security/piece30-adversarial-coverage-audit origin/main
-          git apply --index /tmp/p.patch
+          git add -A
           git commit -m "Piece 30: adversarial coverage matrix and audit readiness"
-          git push --force origin security/piece30-adversarial-coverage-audit
+          git push origin HEAD:security/piece30-adversarial-coverage-audit

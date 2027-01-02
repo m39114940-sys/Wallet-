@@ -1,6 +1,8 @@
 // Wallet network adapter: connect to a node, fetch state, sign+ broadcast txs.
 // Exposes connection states: offline | connecting | synced.
 
+import { randomUUID } from "node:crypto";
+
 export class WalletNetworkAdapter {
   constructor({ fetchImpl = globalThis.fetch, wsFactory = null } = {}) {
     this.fetchImpl = fetchImpl;
@@ -25,7 +27,7 @@ export class WalletNetworkAdapter {
       return this.state;
     }
     this.nodeUrl = nodeUrl;
-    this.sessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.sessionId = `session-${randomUUID()}`;
     this.state = "connecting";
     try {
       const status = await this._get("/wallet-api/v1/status");
@@ -81,7 +83,7 @@ export class WalletNetworkAdapter {
     const r = await this.fetchImpl(this._url(path), {
       headers: {
         "x-session-id": this.sessionId ?? "anonymous",
-        "x-request-id": `req-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        "x-request-id": `req-${randomUUID()}`,
       },
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -94,7 +96,7 @@ export class WalletNetworkAdapter {
       headers: {
         "content-type": "application/json",
         "x-session-id": this.sessionId ?? "anonymous",
-        "x-request-id": `req-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        "x-request-id": `req-${randomUUID()}`,
       },
       body: JSON.stringify(body),
     });

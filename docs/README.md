@@ -118,6 +118,7 @@
 - [security/rollback-storage-integrity-gap-v1.md](security/rollback-storage-integrity-gap-v1.md)
 - [security/piece19-durable-store-lifecycle.md](security/piece19-durable-store-lifecycle.md)
 - [security/piece20-hybrid-elections.md](security/piece20-hybrid-elections.md)
+- [security/piece29-economics-verification.md](security/piece29-economics-verification.md)
 - [security/piece21-validators-anchors.md](security/piece21-validators-anchors.md)
 - [security/piece22-fault-stability.md](security/piece22-fault-stability.md)
 - [security/piece23-evm-hardening.md](security/piece23-evm-hardening.md)

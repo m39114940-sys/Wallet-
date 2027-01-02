@@ -20,6 +20,7 @@ import { ChainNode, createHttpServer } from "./node.js";
 import { TxReplayGuard } from "./tx-security.js";
 import { createWalletApiServer } from "./wallet-api.js";
 import { createMetricsEndpoint } from "./metrics-endpoint.js";
+import { redact } from "./redact.js";
 import { resolveMetricsConfig } from "./monitoring-config.js";
 import { fingerprintOfPem } from "./tls.js";
 import { isEncryptedKeyfile, openValidatorKey, rekeyKeyfile } from "./keyfile.js";
@@ -636,7 +637,7 @@ try {
     }
   }
 } catch (error) {
-  console.error(JSON.stringify({ event: "startup-error", message: error.message }));
+  console.error(JSON.stringify({ event: "startup-error", message: redact(error.message) }));
   try { await closeServer(); } catch (closeError) {
     console.error(JSON.stringify({ event: "server-close-error", message: closeError.message }));
   }

@@ -6,6 +6,7 @@ import { consumeToken } from "./p2p-abuse-limits.js";
 import { SecurityPipeline } from "./security-pipeline.js";
 import { P2PDDoSGuard } from "./p2p-ddos-guard.js";
 import { P2PRateLimiter } from "./p2p-rate-limits.js";
+import { PeerReputationLedger } from "./peer-reputation.js";
 import { createPublicKey, verify as verifyEd25519, createHash, randomBytes } from "node:crypto";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { keygen as mlkemKeygen } from "../chain/pqc/mlkem768.js";
@@ -329,6 +330,8 @@ export class HybridPeerTransport {
     this.identityJobsInFlight = new Map(); // minerId -> Set of job ids
     this.connectionChurn = new Map(); // peerId -> timestamps
     this.strictIdentityBinding = o.strictIdentityBinding !== false;
+    this.peerReputation = (o.peerReputation instanceof PeerReputationLedger) ? o.peerReputation
+      : (o.reputation instanceof PeerReputationLedger ? o.reputation : null);
     this.requireLeaseForWork = o.requireLeaseForWork === true;
     this.maxIdentityJobsInFlight = Number.isSafeInteger(o.maxIdentityJobsInFlight) && o.maxIdentityJobsInFlight > 0 ? o.maxIdentityJobsInFlight : this.maxConcurrentJobsPerMiner;
     // B146: bounded concurrent handshakes.
@@ -546,6 +549,12 @@ export class HybridPeerTransport {
 
   // Handshake: store peer public keys; rotate if changed.
   handshake(peerId, peerKeys) {
+    if (this.peerReputation && typeof this.peerReputation.isBanned === "function") {
+      const now = nowMs(this.now);
+      if (this.peerReputation.isBanned(peerId, now)) {
+        throw new HybridTransportError("HYBRID_TRANSPORT_PEER_BANNED", "peer is banned");
+      }
+    }
     if (this.handshakesInFlight >= this.maxConcurrentHandshakes) throw new HybridTransportError("P2P_PEER_INFLIGHT_LIMIT", "too many concurrent handshakes");
     this.handshakesInFlight += 1;
     try {

@@ -7,13 +7,14 @@ import { createCipheriv, createDecipheriv, pbkdf2Sync, randomBytes } from "node:
 import { readFileSync, writeFileSync, copyFileSync, existsSync, renameSync, unlinkSync, chmodSync, fsyncSync, openSync, closeSync } from "node:fs";
 import { dirname, join, basename } from "node:path";
 import { ChainError } from "../chain/core.js";
+import { MIN_PASSPHRASE_LENGTH, MAX_PASSPHRASE_LENGTH } from "../js/passphrase-policy.js";
 
 export const KEYFILE_FORMAT = "snn-validator-key";
 export const KEYFILE_VERSION = 1;
 export const DEFAULT_KEYFILE_ITERATIONS = 600_000;
 const MIN_ITERATIONS = 100_000;
 const MAX_ITERATIONS = 1_000_000; // a crafted file must not be able to exhaust a machine's CPU
-export const MAX_PASSPHRASE_LENGTH = 256;
+export { MIN_PASSPHRASE_LENGTH, MAX_PASSPHRASE_LENGTH } from "../js/passphrase-policy.js";
 
 export const isEncryptedKeyfile = (obj) => obj?.format === KEYFILE_FORMAT;
 
@@ -29,8 +30,17 @@ function checkIterations(iterations) {
   }
 }
 
+// B147: two rules, one source of truth. A passphrase that is being created or changed must meet
+// the shared policy; a passphrase that opens an existing file must keep working even if it was
+// created before the policy existed, so it only has to be non-empty and bounded.
 function checkPassphrase(passphrase) {
   if (typeof passphrase !== "string" || passphrase.length === 0 || passphrase.length > MAX_PASSPHRASE_LENGTH) {
+    throw new ChainError("BAD_PASSPHRASE", "كلمة مرور مفتاح المدقق غير صالحة.");
+  }
+}
+
+function checkNewPassphrase(passphrase) {
+  if (typeof passphrase !== "string" || passphrase.length < MIN_PASSPHRASE_LENGTH || passphrase.length > MAX_PASSPHRASE_LENGTH) {
     throw new ChainError("BAD_PASSPHRASE", "كلمة مرور مفتاح المدقق غير صالحة.");
   }
 }
@@ -64,7 +74,7 @@ function validateSealedParts(kdf, cipher) {
 
 // plain: { publicKey, privateKeyDer, tls: { key, cert } }. Returns the file object to write.
 export function encryptKeyfile(plain, passphrase, iterations = DEFAULT_KEYFILE_ITERATIONS) {
-  checkPassphrase(passphrase);
+  checkNewPassphrase(passphrase);
   checkIterations(iterations);
   const salt = randomBytes(16);
   const iv = randomBytes(12);
@@ -149,7 +159,7 @@ export function openSecret(sealed, label, passphrase) {
 
 export function rekeyKeyfile(file, oldPass, newPass, iterations = DEFAULT_KEYFILE_ITERATIONS) {
   checkPassphrase(oldPass);
-  checkPassphrase(newPass);
+  checkNewPassphrase(newPass);
   if (oldPass === newPass) throw new ChainError("BAD_PASSPHRASE", "كلمة المرور الجديدة يجب أن تختلف عن القديمة.");
   checkIterations(iterations);
 
@@ -201,7 +211,7 @@ export function rekeyKeyfile(file, oldPass, newPass, iterations = DEFAULT_KEYFIL
 
 export function rekeySealedSecret(sealed, label, oldPass, newPass, iterations = DEFAULT_KEYFILE_ITERATIONS) {
   checkPassphrase(oldPass);
-  checkPassphrase(newPass);
+  checkNewPassphrase(newPass);
   if (oldPass === newPass) throw new ChainError("BAD_PASSPHRASE", "كلمة المرور الجديدة يجب أن تختلف عن القديمة.");
   checkIterations(iterations);
 

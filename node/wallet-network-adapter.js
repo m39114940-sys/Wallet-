@@ -90,6 +90,14 @@ export class WalletNetworkAdapter {
     minimumNodes = null,
     minQuorum = null,
     quorum = null,
+    devMode = null,
+    dev = null,
+    development = null,
+    testMode = null,
+    allowSingle = null,
+    allowSingleNode = null,
+    allowUnverified = null,
+    singleNode = null,
   } = {}) {
     this.fetchImpl = fetchImpl;
     this.wsFactory = wsFactory;
@@ -101,6 +109,8 @@ export class WalletNetworkAdapter {
     this.feeUnits = null;
     this.lastError = null;
     this.demoMode = false;
+    const devFlag = devMode ?? dev ?? development ?? testMode ?? allowSingle ?? allowSingleNode ?? allowUnverified ?? singleNode;
+    this.devMode = !!devFlag;
 
     const configured = normaliseNodes(nodes ?? nodeUrls ?? endpoints ?? (nodeUrl ? [nodeUrl] : []));
     this.nodes = configured;
@@ -111,9 +121,13 @@ export class WalletNetworkAdapter {
       // Keep the configured list, but verification will report "unverified".
       this.lastError = "not enough configured nodes for independent verification";
     }
+    // B147: with enough nodes to cross-check, a conflict or unverified result must fail closed
+    // instead of silently trusting one node. Single-node use stays allowed only when it is
+    // explicit (dev/test) or when fewer nodes are configured than an independent check needs.
+    this.allowSingle = this.devMode || this.nodes.length < this.minNodes;
   }
 
-  setDemoMode(on) { this.demoMode = !!on; }
+  setDemoMode(on) { this.demoMode = !!on; this.allowSingle = this.demoMode || this.devMode || this.nodes.length < this.minNodes; }
 
   configureNodes(nodes) {
     this.nodes = normaliseNodes(nodes);
@@ -122,6 +136,7 @@ export class WalletNetworkAdapter {
     } else {
       this.lastError = null;
     }
+    this.allowSingle = this.devMode || this.demoMode || this.nodes.length < this.minNodes;
     return this.nodes;
   }
 
@@ -159,6 +174,14 @@ export class WalletNetworkAdapter {
 
   async fetchAccount(address) {
     if (this.state !== "synced" || !this.nodeUrl) throw new Error("not synced");
+    if (!this.allowSingle) {
+      const result = await this.verifyNetworkState(address);
+      if (!result || result.verified !== true) {
+        const err = new Error("multi-node verification required");
+        err.code = "MULTINODE_VERIFICATION_REQUIRED";
+        throw err;
+      }
+    }
     const a = await this._getFromNode(this.nodeUrl, `/wallet-api/v1/account?address=${encodeURIComponent(address)}`);
     this.account = a;
     return a;
@@ -174,12 +197,30 @@ export class WalletNetworkAdapter {
 
   async signAndBroadcast(tx, secretKeyHex) {
     if (this.state !== "synced" || !this.nodeUrl) throw new Error("not synced");
+    if (!this.allowSingle) {
+      const addr = tx?.from ?? tx?.sender ?? tx?.address ?? null;
+      const result = await this.verifyNetworkState(addr);
+      if (!result || result.verified !== true) {
+        const err = new Error("multi-node verification required");
+        err.code = "MULTINODE_VERIFICATION_REQUIRED";
+        throw err;
+      }
+    }
     const res = await this._postToNode(this.nodeUrl, "/wallet-api/v1/tx", tx);
     return res;
   }
 
   async broadcast(tx) {
     if (this.state !== "synced" || !this.nodeUrl) throw new Error("not synced");
+    if (!this.allowSingle) {
+      const addr = tx?.from ?? tx?.sender ?? tx?.address ?? null;
+      const result = await this.verifyNetworkState(addr);
+      if (!result || result.verified !== true) {
+        const err = new Error("multi-node verification required");
+        err.code = "MULTINODE_VERIFICATION_REQUIRED";
+        throw err;
+      }
+    }
     return this._postToNode(this.nodeUrl, "/wallet-api/v1/tx", tx);
   }
 

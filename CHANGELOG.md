@@ -1,3 +1,13 @@
+## 1.0.10
+
+B138: VRF proposer and validator registry prepared behind OFF switches.
+
+- Added `consensus/vrf-proposer-policy.js`: VRF proposer selection behind `consensus.vrfProposer.enabled` (default false); default path unchanged; invalid or missing proof fails closed.
+- Added `consensus/validator-registry-policy.js`: operator registry and genesis-anchored membership behind `consensus.validatorRegistry.enabled` (default false); per-operator limit on top of unchanged per-identity cap; ambiguity fails closed.
+- Added `scripts/triage.mjs` and generated `docs/TRIAGE-2027-01-02.md` (read-only).
+- Docs: audit B138, known gaps moved to ready/awaiting owner decision, README link.
+- Version 1.0.10.
+
 ## 1.0.9
 
 B137: independent multi-node verification and generated status.

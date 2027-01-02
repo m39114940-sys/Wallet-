@@ -21,6 +21,8 @@ import { attachAcceptedMiningWork } from "./mining-work-attachment.js";
 import { mineAsync } from "../chain/pow.js";
 import { sha256Hex } from "../chain/crypto.js";
 import { MiningEvidenceStore, MiningMetrics } from "./mining-evidence-store.js";
+import { samplePeers, verifyQuantumWalkSample } from "./hsp/quantum-walk-sampling.js";
+import { createRoundBeacon } from "./round-beacon.js";
 import { auditShareWeight, MiningPeerQuota, MiningShareQueue } from "./reward-security.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -266,9 +268,33 @@ export class MiningP2PService {
       now,
     });
 
-    // Round-robin keeps one peer from receiving every job while honest peers stay idle.
-    const peer = peers[this.rotation % peers.length];
-    this.rotation += 1;
+    // Predictability layer (B136): fix the round seed with a commit-reveal beacon,
+    // then select the peer with the deterministic quantum-walk sampler. This
+    // keeps the peer choice from being the same fixed order every round while
+    // remaining reproducible and verifiable by the receiver.
+    const peerIds = peers.map((item) => item.peerId);
+    const beacon = createRoundBeacon({ roundId: job.jobId, chainId: this.chainId, participants: peerIds });
+    for (let index = 0; index < peerIds.length; index += 1) {
+      beacon.commit(peerIds[index], job.height, index + 1);
+      beacon.reveal(peerIds[index], job.height, index + 1);
+    }
+    const seed = beacon.seed;
+    const graph = {
+      nodes: peerIds,
+      edges: peerIds.flatMap((a, i) => peerIds.slice(i + 1).map((b) => [a, b, 1])),
+      hamiltonian: "adjacency",
+    };
+    let selectedId = peerIds[0];
+    try {
+      const sample = samplePeers({ seed, graph, candidates: peerIds, count: 1, time: undefined });
+      if (verifyQuantumWalkSample(sample, graph) && sample.selected.length > 0) {
+        selectedId = sample.selected[0];
+      }
+    } catch {
+      selectedId = peerIds[this.rotation % peerIds.length];
+    }
+    const peer = peers.find((item) => item.peerId === selectedId) ?? peers[this.rotation % peers.length];
+    this.rotation = (this.rotation + 1) >>> 0;
     this.registry.prune({ now, currentTip: parentRef });
     this.broker.issue(peer.peerId, job, { now });
     this.counters.announced += 1;

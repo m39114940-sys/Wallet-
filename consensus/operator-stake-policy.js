@@ -107,3 +107,10 @@ export function enforceOperatorCap(stakes, registry, options = {}) {
   }
   return { ok: true, total, maxOperatorShare, operators: registry.operators.size };
 }
+
+// Policy-layer committee sampling (B136). Consensus rules are untouched.
+import { sampleCommittee as sampleCommitteeCandidates } from "../node/hsp/quantum-walk-sampling.js";
+
+export function sampleCommitteeFromCandidates(options) {
+  return sampleCommitteeCandidates(options);
+}

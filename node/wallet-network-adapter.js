@@ -1,17 +1,21 @@
 // Wallet network adapter: connect to a node, fetch state, sign+ broadcast txs.
 // Exposes connection states: offline | connecting | synced.
 
+import { randomUUID } from "node:crypto";
+
 export class WalletNetworkAdapter {
   constructor({ fetchImpl = globalThis.fetch, wsFactory = null } = {}) {
     this.fetchImpl = fetchImpl;
     this.wsFactory = wsFactory;
     this.state = "offline";
     this.nodeUrl = null;
+    this.sessionId = null;
     this.chainId = null;
     this.account = null;
     this.feeUnits = null;
     this.lastError = null;
     this.demoMode = false;
+    this.sessionId = null;
   }
 
   setDemoMode(on) { this.demoMode = !!on; }
@@ -23,6 +27,7 @@ export class WalletNetworkAdapter {
       return this.state;
     }
     this.nodeUrl = nodeUrl;
+    this.sessionId = `session-${randomUUID()}`;
     this.state = "connecting";
     try {
       const status = await this._get("/wallet-api/v1/status");
@@ -40,6 +45,7 @@ export class WalletNetworkAdapter {
   disconnect() {
     this.state = "offline";
     this.nodeUrl = null;
+    this.sessionId = null;
     this.chainId = null;
     this.account = null;
     this.feeUnits = null;
@@ -74,7 +80,12 @@ export class WalletNetworkAdapter {
   _url(path) { return this.nodeUrl.replace(/\/$/, "") + path; }
 
   async _get(path) {
-    const r = await this.fetchImpl(this._url(path));
+    const r = await this.fetchImpl(this._url(path), {
+      headers: {
+        "x-session-id": this.sessionId ?? "anonymous",
+        "x-request-id": `req-${randomUUID()}`,
+      },
+    });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   }
@@ -82,7 +93,11 @@ export class WalletNetworkAdapter {
   async _post(path, body) {
     const r = await this.fetchImpl(this._url(path), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-session-id": this.sessionId ?? "anonymous",
+        "x-request-id": `req-${randomUUID()}`,
+      },
       body: JSON.stringify(body),
     });
     const data = await r.json().catch(() => ({}));

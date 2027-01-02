@@ -2,7 +2,7 @@
 //
 // This module improves PEER AND COMMITTEE SAMPLING DISTRIBUTION QUALITY only.
 // It adds no quantum security: consensus and block production still use the
-// existing ML-KEM-768 / ML-DSA-65 cryptography. No quantum hardware and no
+// existing post-quantum cryptography. No quantum hardware and no
 // quantum simulator are used; the walk is evaluated with exact small-matrix
 // real/complex linear algebra on a classical computer.
 //

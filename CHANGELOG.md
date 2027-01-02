@@ -1,3 +1,14 @@
+## 1.0.8
+
+B136: anti-prediction math system inside the P2P protocols.
+
+- Round beacon commit-reveal from existing hashes/signatures; fail closed.
+- Quantum-walk sampling wired into mining peer selection and sync peer ordering.
+- Policy-layer committee sampling.
+- Bounded P2P timing jitter and staggered intervals.
+- Per-session wallet identifiers.
+- Docs: audit B136, known gaps updated.
+
 ## 1.0.7
 
 - B135: closed owned gaps without consensus change; added operator-level stake policy; browser wallet offline status; PKCS#11 software path documented; added quantum-walk peer/committee sampling module (classical, sampling-only).

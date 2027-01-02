@@ -27,6 +27,9 @@ export class MiningDistributor {
     this.rotationIndex = 0;
     this.delivered = new Map();
     this.jobs = new Map();
+    this.maxDelivered = Number.isSafeInteger(opts.maxDelivered) && opts.maxDelivered > 0 ? opts.maxDelivered : 100000;
+    this.maxJobs = Number.isSafeInteger(opts.maxJobs) && opts.maxJobs > 0 ? opts.maxJobs : 100000;
+    this.reputation = opts.reputation ?? opts.peerReputation ?? null;
     this.peerScores = new Map();
     this.blockedPeers = new Set();
     this.blockedUntil = new Map();
@@ -72,6 +75,14 @@ export class MiningDistributor {
     if (deliveredSet && deliveredSet.size > 0) {
       return { targets: [], duplicate: true };
     }
+    if (this.delivered.size >= this.maxDelivered) {
+      const first = this.delivered.keys().next().value;
+      this.delivered.delete(first);
+    }
+    if (this.jobs.size >= this.maxJobs && !this.jobs.has(msg.jobId)) {
+      const first = this.jobs.keys().next().value;
+      this.jobs.delete(first);
+    }
     this.jobs.set(msg.jobId, msg);
     const exclude = new Set();
     if (originPeerId) exclude.add(originPeerId);
@@ -88,6 +99,21 @@ export class MiningDistributor {
     const next = msgs.incrementHop(msg);
     return this.announce(next, { originPeerId });
   }
+
+  relayShare(share, originPeerId = null, peers = []) {
+    if (!share || typeof share !== "object") fail("MINING_DIST_MSG_INVALID", "Invalid share.");
+    const id = typeof share.shareId === "string" ? share.shareId : typeof share.messageId === "string" ? share.messageId : null;
+    if (id && this.delivered.has(`share:${id}`)) {
+      return { targets: [], duplicate: true, stopped: false };
+    }
+    if (id) this.delivered.set(`share:${id}`, new Set());
+    const exclude = new Set();
+    if (originPeerId) exclude.add(originPeerId);
+    const targets = this.selectTargets(exclude);
+    return { targets, duplicate: false, stopped: false };
+  }
+  forwardShare(...args) { return this.relayShare(...args); }
+  forward(...args) { return this.relayShare(...args); }
 
   isStaleJob(jobId, currentTipHeight, currentParentHash) {
     const msg = this.jobs.get(jobId);
@@ -120,9 +146,21 @@ export class MiningDistributor {
     return next;
   }
 
+  #reputationCode(reason) {
+    if (typeof reason === "string" && Object.hasOwn && reason in (globalThis.PEER_OFFENSE_CODES || {})) return reason;
+    const r = String(reason ?? "").toUpperCase();
+    if (r.includes("SIGNATURE")) return "INVALID_SIGNATURE";
+    if (r.includes("REPLAY") || r.includes("DUPLICATE")) return "REPLAYED_MESSAGE";
+    if (r.includes("RATE")) return "RATE_LIMIT_EXCEEDED";
+    return "MALFORMED_MESSAGE";
+  }
+
   penalizePeer(peerId, reason = "bad-solution", amount = this.peerPenalty) {
     this.rejectedCount += 1;
     const delta = -Math.abs(Number.isFinite(amount) ? amount : this.peerPenalty);
+    if (this.reputation && typeof this.reputation.recordOffense === "function") {
+      try { this.reputation.recordOffense(peerId, this.#reputationCode(reason)); } catch {}
+    }
     return this.adjustScore(peerId, delta);
   }
 
@@ -157,6 +195,10 @@ export class MiningDistributor {
     this.rejectedCount += 1;
     if (peerId) this.penalizePeer(peerId, reason);
     return this.rejectedCount;
+  }
+
+  recordViolation(peerId, reason = "bad-solution") {
+    return this.recordRejected(peerId, reason);
   }
 
   // Idempotent solution recording; penalizes a peer when a duplicate is reported.

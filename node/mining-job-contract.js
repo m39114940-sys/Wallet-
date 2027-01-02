@@ -74,7 +74,7 @@ function validateJobFields(job) {
   }
 }
 
-function jobDigest(fields) {
+export function jobDigest(fields) {
   return sha256Hex(DOMAIN + ":" + canonicalJson(fields));
 }
 
@@ -99,6 +99,14 @@ function expectedJobFields(job) {
     expiresAt: job.expiresAt,
   };
 }
+
+export function deriveJobId(job) {
+  const validated = validateMiningJob(job);
+  return validated.jobId;
+}
+export const computeJobId = deriveJobId;
+export const miningJobId = deriveJobId;
+export const jobIdFromFields = deriveJobId;
 
 export function validateMiningJob(rawJob) {
   const job = snapshotRecord(rawJob, JOB_KEYS, "MINING_JOB_INVALID");

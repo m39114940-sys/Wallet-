@@ -1,6 +1,6 @@
 // Round beacon: commit-reveal randomness from existing primitives only.
 //
-// This module uses only the hashes and Ed25519/ML-DSA signatures already present
+// This module uses only the hashes and Ed25519 signatures already present
 // in the repository. It invents no new cryptography. The beacon fixes the
 // sampling seed for a round before any participant can steer it: every
 // participant commits first, reveals second, and a reveal that does not match

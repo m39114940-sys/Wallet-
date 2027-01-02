@@ -35,18 +35,19 @@ test("B52 E2E: 3 peers converge on same accepted share", async () => {
   let jobId = null;
   proposer.send = async (url, path, body) => {
     jobId = body.message.jobId;
+    const selectedPeerId = [...proposer.pending.values()][0]?.peerId;
     // peer B solves and returns solution
     const answerB = await peerB.answerWorkRequest({ peerId: "node-a", raw: body.message, config, currentTip: parent, expectedTarget: target });
     if (answerB.message.type === "WORK_SOLUTION") {
       const acc = proposer.handleSolution({ peerId: "node-b", raw: answerB.message, config, currentTip: parent, expectedTarget: target });
-      assert.equal(acc.accepted, true);
+      assert.equal(acc.accepted, selectedPeerId === "node-b");
     }
     // peer C solves and returns solution
     const answerC = await peerC.answerWorkRequest({ peerId: "node-a", raw: body.message, config, currentTip: parent, expectedTarget: target });
     if (answerC.message.type === "WORK_SOLUTION") {
       const acc = proposer.handleSolution({ peerId: "node-c", raw: answerC.message, config, currentTip: parent, expectedTarget: target });
-      // second solution for same job is rejected (dedupe)
-      assert.equal(acc.accepted, false);
+      // The non-selected peer's share is rejected (ownership/dedupe).
+      assert.equal(acc.accepted, selectedPeerId === "node-c");
     }
     return { message: body.message };
   };

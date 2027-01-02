@@ -21,7 +21,9 @@ async function until(predicate, message, limit = 50_000) {
 async function listen(server) {
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    // A large backlog keeps a burst of simultaneous loopback connections from
+    // being refused before the admission handler runs (notably on Windows).
+    server.listen(0, "127.0.0.1", 1024, () => {
       server.off("error", reject);
       resolve();
     });
@@ -29,9 +31,24 @@ async function listen(server) {
   return server.address().port;
 }
 
+// Open sockets in small batches so a single accept backlog is not overwhelmed.
+// This changes scheduling only; the same sockets and assertions are used.
+async function openSockets(port, localAddress, count) {
+  const sockets = [];
+  const batchSize = 8;
+  for (let done = 0; done < count; done += batchSize) {
+    const batch = Math.min(batchSize, count - done);
+    const opened = await Promise.all(
+      Array.from({ length: batch }, () => openSocket(port, localAddress)),
+    );
+    sockets.push(...opened);
+  }
+  return sockets;
+}
+
 function openSocket(port, localAddress) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: "127.0.0.1", port, localAddress });
+    const socket = net.connect({ host: "127.0.0.1", port, localAddress, family: 4 });
     socket.once("connect", () => resolve(socket));
     socket.once("error", reject);
   });
@@ -41,7 +58,7 @@ function openSocket(port, localAddress) {
 // sees close/error. The timer is only a failure guard; correctness uses events.
 function expectRejected(port, localAddress) {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: "127.0.0.1", port, localAddress });
+    const socket = net.connect({ host: "127.0.0.1", port, localAddress, family: 4 });
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error(`connection from ${localAddress} stayed open past a cap`));
@@ -116,9 +133,7 @@ test("P28: default connection caps reject per-peer and global overflow, stay bou
 
     // Fill one source to the per-peer cap (64), then prove the next socket from
     // the same source is rejected before it takes a slot.
-    const firstBatch = await Promise.all(
-      Array.from({ length: perPeer }, () => openSocket(port, "127.0.0.1")),
-    );
+    const firstBatch = await openSockets(port, "127.0.0.1", perPeer);
     accepted.push(...firstBatch);
     await until(() => server.p2pAbuseStats().connections.total === perPeer, "per-peer batch was not admitted");
     await expectRejected(port, "127.0.0.1");
@@ -128,9 +143,7 @@ test("P28: default connection caps reject per-peer and global overflow, stay bou
 
     // Fill the remaining seven sources to reach the default global ceiling 512.
     for (let source = 2; source <= sources; source += 1) {
-      const batch = await Promise.all(
-        Array.from({ length: perPeer }, () => openSocket(port, `127.0.0.${source}`)),
-      );
+      const batch = await openSockets(port, `127.0.0.${source}`, perPeer);
       accepted.push(...batch);
     }
     await until(

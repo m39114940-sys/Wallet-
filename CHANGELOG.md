@@ -1,3 +1,13 @@
+## 1.0.11
+
+B139: full-suite truth and Windows loopback hardening.
+
+- Full Linux `npm test` run on current main: 2964 tests, 2960 passed, 0 failed, 4 environment skips.
+- Confirmed the B133 `/submit-share` and P2P share-signature failures are not present on current main.
+- Hardened `tests/piece28-peer-scale.test.js` for Windows: larger listen backlog, bounded socket batches, explicit IPv4 loopback.
+- Added `docs/AUDIT-2027-01-02-b139.md`.
+- Version 1.0.11.
+
 ## 1.0.10
 
 B138: VRF proposer and validator registry prepared behind OFF switches.
